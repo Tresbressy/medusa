@@ -45,7 +45,7 @@ import {
 } from 'lucide-react'
 import { Feed } from './feed'
 import { Palette, usePaletteHotkey, type Command as PaletteCommand } from './palette'
-import { History } from './history'
+import { History, leftLabel } from './history'
 import { RemoteSettings } from './remote-settings'
 import {
   providers,
@@ -1171,8 +1171,8 @@ function App() {
                         <div key={i} className="line runtime">
                           <span>{date(h.at)}</span>
                           <b>{h.provider}</b>
-                          {h.identity}
-                          <span>{percentLeft(h.limits)} remaining</span>
+                          {h.identity && <span>{h.identity}</span>}
+                          <span>{leftLabel(h.limits)}</span>
                         </div>
                       ))
                     ) : (

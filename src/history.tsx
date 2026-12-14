@@ -1,5 +1,6 @@
 import React, { useRef } from 'react'
-import type { Provider, Run, State } from './types'
+import type { Limit, Provider, Run, State } from './types'
+import { percentLeft, remaining } from './types'
 import { elapsed } from './feed'
 import { roll, tiltIn, useMotion } from './motion'
 import './modules.css'
@@ -43,6 +44,9 @@ export const summarize = (state: State) => {
     success: [...tally].map(([provider, c]) => ({ provider, ...c, rate: c.attempted ? c.accepted / c.attempted : null })),
   }
 }
+
+// One reading's lowest known limit, or a plain "Usage unknown" (never "Unknown remaining").
+export const leftLabel = (limits: Limit[]) => (remaining(limits) === null ? 'Usage unknown' : percentLeft(limits) + ' left')
 
 // Digits sit in clipped 0-9 strips so they can roll; the rendered transform is the final value.
 function Ticker({ value }: { value: string }) {
@@ -135,7 +139,11 @@ export function History({ state, open }: { state: State; open: (runId: string) =
               key={run.id}
               tabIndex={0}
               onClick={() => open(run.id)}
-              onKeyDown={(e) => e.key === 'Enter' && open(run.id)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return
+                e.preventDefault()
+                open(run.id)
+              }}
             >
               <td className="history-goal" title={run.goal}>
                 {run.goal}
