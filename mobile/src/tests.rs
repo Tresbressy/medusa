@@ -291,3 +291,16 @@ fn a_toast_waiting_to_fade_does_not_keep_the_app_repainting() {
     phone.idle(1.0);
     assert!(phone.app.toast.is_none());
 }
+
+#[test]
+fn system_bar_insets_survive_odd_screen_sizes() {
+    assert_eq!(bars(30.0, 760.0, 800.0), (30.0, 40.0));
+    assert_eq!(bars(30.0, 300.0, 800.0).1.round(), 480.0, "a keyboard taller than 60 % of the screen is capped");
+    // a window shrunk to almost nothing (split screen, a resize mid-way) leaves less than 16 pt for the cap
+    let (top, bottom) = bars(30.0, 10.0, 20.0);
+    assert!(top.is_finite() && (0.0..=20.0).contains(&bottom), "{bottom}");
+    for (t, b, h) in [(f32::NAN, f32::NAN, f32::NAN), (30.0, 700.0, f32::NAN), (f32::INFINITY, 0.0, 0.0), (30.0, f32::NAN, 800.0)] {
+        let (top, bottom) = bars(t, b, h);
+        assert!(top.is_finite() && bottom.is_finite() && bottom >= 0.0, "{t} {b} {h} gave {top} {bottom}");
+    }
+}

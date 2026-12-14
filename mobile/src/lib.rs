@@ -1338,7 +1338,7 @@ fn insets(ctx: &egui::Context) -> (f32, f32) {
             let ppp = ctx.pixels_per_point();
             let h = ctx.viewport_rect().height();
             if r.bottom > r.top {
-                return ((r.top as f32 / ppp).clamp(24.0, 64.0), (h - r.bottom as f32 / ppp).clamp(16.0, h * 0.6));
+                return bars(r.top as f32 / ppp, r.bottom as f32 / ppp, h);
             }
         }
         (32.0, 24.0)
@@ -1348,6 +1348,17 @@ fn insets(ctx: &egui::Context) -> (f32, f32) {
         let _ = ctx;
         (0.0, 0.0)
     }
+}
+
+/// The top and bottom insets from where the content view starts and ends on a screen `h` points tall.
+/// Never panics: the keyboard cap (60 % of the screen) is at least the 16 pt floor even on a tiny window, and
+/// a NaN from a size Android has not reported yet falls back to the same insets as no content rect at all.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))] // only Android has system bars; tests call it everywhere
+fn bars(content_top: f32, content_bottom: f32, h: f32) -> (f32, f32) {
+    let top = if !content_top.is_finite() { 32.0 } else { content_top.clamp(24.0, 64.0) };
+    let gap = h - content_bottom;
+    let bottom = if !gap.is_finite() { 24.0 } else { gap.clamp(16.0, (h * 0.6).max(16.0)) };
+    (top, bottom)
 }
 
 // ---------------------------------------------------------------- data helpers
