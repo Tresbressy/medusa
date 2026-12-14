@@ -20,8 +20,10 @@ export function useMotion(
   }, deps)
 }
 
-// One short fade for things that open occasionally (modals, toasts).
-export const enter = (el: Element, from: gsap.TweenVars = {}) => gsap.from(el, { opacity: 0, y: 6, ...from })
+// One short fade for things that open occasionally (modals, toasts). It clears its inline styles at the end:
+// a leftover transform: translate(0, 0) made the modal a containing block and kept it on its own layer.
+export const enter = (el: Element, from: gsap.TweenVars = {}) =>
+  gsap.from(el, { opacity: 0, y: 6, clearProps: 'opacity,transform', ...from })
 
 export const shake = (el: Element) =>
   gsap.fromTo(
