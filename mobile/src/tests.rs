@@ -476,3 +476,20 @@ fn the_address_and_port_fields_fit_a_very_narrow_window() {
         phone.idle(1.0);
     }
 }
+
+#[test]
+fn an_edge_swipe_over_the_suggestions_opens_only_the_drawer() {
+    let mut phone = Phone::paired();
+    // a touch screen, as on a phone: egui drag-scrolls only there
+    let touch = egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase: egui::TouchPhase::Cancel, pos: pos2(200.0, 300.0), force: None };
+    phone.frame(vec![touch]);
+    // on a 400 x 800 screen the suggestion row sits between y 568 and 644
+    phone.swipe(pos2(300.0, 606.0), pos2(120.0, 608.0), 12);
+    phone.idle(3.0); // past the fling
+    let scrolled = phone.app.suggest_scroll;
+    assert!(scrolled > 100.0, "a drag in the middle scrolls the row: {scrolled}");
+    phone.swipe(pos2(5.0, 606.0), pos2(300.0, 610.0), 12);
+    assert!(phone.app.drawer, "a swipe from the edge opens the drawer");
+    phone.idle(1.0);
+    assert_eq!(phone.app.suggest_scroll, scrolled, "and does not scroll the row under it");
+}

@@ -170,6 +170,10 @@ struct App {
     scroll: f32,
     swipe: Option<Swipe>,
     pull: Pull,
+    /// The suggestion row's sideways scroll offset last frame.
+    suggest_scroll: f32,
+    /// The finger went down in the drawer's edge strip (kept through the frame it lifts): the drag is the drawer's.
+    edge_drag: bool,
     /// The composer's height last frame (it grows with the text).
     composer_h: f32,
 }
@@ -230,6 +234,8 @@ impl App {
             scroll: 0.0,
             swipe: None,
             pull: Pull::default(),
+            suggest_scroll: 0.0,
+            edge_drag: false,
             composer_h: 52.0,
         }
     }
@@ -934,8 +940,14 @@ impl App {
             (Icon::Sparkle, "Refactor", "Split the largest module into smaller parts"),
         ];
         let at = self.enter_at() + 0.35;
-        ui.scope_builder(UiBuilder::new().max_rect(rect).id_salt("suggest"), |ui| {
-            ScrollArea::horizontal().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+        // the row runs to the screen edge, where a swipe right opens the drawer: a drag that starts in that strip
+        // belongs to the drawer alone, so the row under it neither scrolls nor flings as well
+        let source = egui::scroll_area::ScrollSource {
+            drag: if self.edge_drag { egui::scroll_area::DragScroll::Never } else { egui::scroll_area::DragScroll::OnTouch },
+            ..Default::default()
+        };
+        let out = ui.scope_builder(UiBuilder::new().max_rect(rect).id_salt("suggest"), |ui| {
+            ScrollArea::horizontal().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).scroll_source(source).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
                     ui.spacing_mut().item_spacing.x = 10.0;
@@ -950,8 +962,9 @@ impl App {
                     }
                     ui.add_space(6.0);
                 });
-            });
+            })
         });
+        self.suggest_scroll = out.inner.state.clamped_offset().x;
     }
 
     /// Edge swipe opens the drawer and follows the finger; a swipe left on it (or its scrim) closes it.
@@ -959,6 +972,12 @@ impl App {
         let id = Id::unique("drawer");
         let w = drawer_width(ctx.content_rect());
         let (down, origin, pos, vel) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.press_origin(), i.pointer.interact_pos(), i.pointer.velocity()));
+        // egui forgets the press origin on the frame the finger lifts, so the edge mark holds through that frame
+        if let Some(o) = origin {
+            self.edge_drag = !self.drawer && o.x < ctx.content_rect().left() + EDGE;
+        } else if !ctx.input(|i| i.pointer.any_released()) {
+            self.edge_drag = false;
+        }
         // A swipe under way comes first: egui forgets the press origin on the frame the finger lifts, so the
         // release has to be handled from the swipe's own record (and the last position if the touch is gone).
         if let Some(s) = &mut self.swipe {
