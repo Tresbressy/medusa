@@ -505,7 +505,14 @@ export class Engine {
         r.note = msg(e)
       }
       for (const t of r.tasks) if (['running', 'reviewing'].includes(t.status)) t.status = 'blocked'
-      this.save(r, r.note)
+      // The failure may be the store itself (disk full, database locked). A second throw here would reject a
+      // promise nobody awaits, an unhandled rejection in the main process; the run stays blocked in memory and
+      // the UI still hears about it below.
+      try {
+        this.save(r, r.note)
+      } catch (e) {
+        console.error('Medusa could not save run', r.id + ':', msg(e))
+      }
     } finally {
       this.controller = undefined
       this.current = undefined

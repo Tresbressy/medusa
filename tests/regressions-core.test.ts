@@ -88,3 +88,35 @@ it('R3: a failed write when a run starts does not leave the engine busy forever'
     process.off('unhandledRejection', onRejection)
   }
 }, 30000)
+
+it('R3b: a store that keeps failing to save neither rejects unhandled nor leaves the engine busy', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'medusa-core-'))
+  const dir = join(home, 'repo')
+  await git(home, 'init', '-b', 'main', dir)
+  await git(dir, '-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '--allow-empty', '-m', 'init')
+  const store = new Store(join(home, 'db'))
+  const e = new Engine(store, home, () => {}, async () => 'ok', fake)
+  await e.project(dir)
+  await e.refresh()
+  const put = store.put.bind(store)
+  store.put = (table, id, data) => {
+    if (table === 'runs') throw Error('disk full')
+    put(table, id, data)
+  }
+  const rejections: unknown[] = []
+  const onRejection = (r: unknown) => rejections.push(r)
+  process.on('unhandledRejection', onRejection)
+  try {
+    e.start('test', { ...e.state.settings, enabled: ['Codex'], lead: 'Codex' })
+    for (let i = 0; i < 50 && e.controller; i++) await new Promise((r) => setTimeout(r, 20))
+    await new Promise((r) => setTimeout(r, 20))
+    // The save in execute()'s catch threw again: the promise nobody awaits rejected and crashed the main process.
+    expect(rejections).toEqual([])
+    expect(e.controller).toBeUndefined()
+    expect(e.current).toBeUndefined()
+    expect(e.state.runs[0].status).toBe('blocked')
+    expect(e.state.runs[0].note).toContain('disk full')
+  } finally {
+    process.off('unhandledRejection', onRejection)
+  }
+}, 30000)
