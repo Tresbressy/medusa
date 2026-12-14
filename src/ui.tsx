@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { gsap } from 'gsap'
-import { useMotion, useChange, enter, leave, shake } from './motion'
+import { useMotion, useChange, enter, leave, shake, pop } from './motion'
 import { createRoot } from 'react-dom/client'
 import {
   LayoutDashboard,
@@ -152,6 +152,44 @@ function Modal({
         {children}
       </section>
     </div>
+  )
+}
+function Title({ text }: { text: string }) {
+  const ref = useRef<HTMLHeadingElement>(null)
+  useMotion(
+    ref,
+    (el) =>
+      gsap.from(el.querySelectorAll('.word > span'), {
+        yPercent: 100,
+        opacity: 0,
+        filter: 'blur(3px)',
+        stagger: 0.05,
+        duration: 0.3,
+        ease: 'power2.out',
+        clearProps: 'filter',
+      }),
+    [text],
+  )
+  return (
+    <h1 ref={ref}>
+      {text.split(' ').map((w, i) => (
+        <React.Fragment key={text + i}>
+          {i > 0 && ' '}
+          <span className="word">
+            <span>{w}</span>
+          </span>
+        </React.Fragment>
+      ))}
+    </h1>
+  )
+}
+function TaskStatus({ value }: { value: string }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useChange(value, () => value === 'accepted' && pop(ref.current!))
+  return (
+    <span ref={ref} className="pill">
+      {value}
+    </span>
   )
 }
 function Toast({ text, close }: { text: string; close: () => void }) {
@@ -397,7 +435,7 @@ function App() {
       {tasks.map((t) => (
         <details key={t.id}>
           <summary>
-            <span className="pill">{t.status}</span> {t.title}{' '}
+            <TaskStatus value={t.status} /> {t.title}{' '}
             <em>
               {run.profiles.find((p) => p.id === t.worker)?.provider} · {t.minutes}m
             </em>
@@ -523,7 +561,7 @@ function App() {
         <div className="body">
           <div className="line title">
             <div>
-              <h1>{page}</h1>
+              <Title text={page} />
               <p>
                 {
                   [

@@ -642,6 +642,16 @@ input[type='checkbox'] {
     animation: breathe 1.6s ease-in-out infinite;
   }
 }
+.word {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+  padding-bottom: 0.15em;
+  margin-bottom: -0.15em;
+}
+.word > span {
+  display: inline-block;
+}
 @keyframes breathe {
   50% {
     opacity: 0.35;
