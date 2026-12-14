@@ -56,3 +56,35 @@ it('R1: an HTTP 429 from the provider still marks it rate limited', async () => 
   const { e } = await setup(crashing('API Error: 429 {"type":"error"}'), { enabled: ['Codex'], lead: 'Codex' })
   expect(e.state.probes.Codex!.status).toBe('Usage limit reached')
 }, 30000)
+
+it('R3: a failed write when a run starts does not leave the engine busy forever', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'medusa-core-'))
+  const dir = join(home, 'repo')
+  await git(home, 'init', '-b', 'main', dir)
+  await git(dir, '-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '--allow-empty', '-m', 'init')
+  const store = new Store(join(home, 'db'))
+  const e = new Engine(store, home, () => {}, async () => 'ok', fake)
+  await e.project(dir)
+  await e.refresh()
+  const put = store.put.bind(store)
+  let failures = 1
+  store.put = (table, id, data) => {
+    if (table === 'runs' && failures-- > 0) throw Error('disk I/O error')
+    put(table, id, data)
+  }
+  const rejections: unknown[] = []
+  const onRejection = (r: unknown) => rejections.push(r)
+  process.on('unhandledRejection', onRejection)
+  try {
+    e.start('test', { ...e.state.settings, enabled: ['Codex'], lead: 'Codex' })
+    for (let i = 0; i < 50 && e.controller; i++) await new Promise((r) => setTimeout(r, 20))
+    await new Promise((r) => setTimeout(r, 20))
+    // Before the fix the engine stayed "busy" for good, so no run could start and Medusa refused to quit.
+    expect(e.controller).toBeUndefined()
+    expect(e.state.runs[0].status).toBe('blocked')
+    expect(e.state.runs[0].note).toContain('disk I/O error')
+    expect(rejections).toEqual([])
+  } finally {
+    process.off('unhandledRejection', onRejection)
+  }
+}, 30000)

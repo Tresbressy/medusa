@@ -281,8 +281,8 @@ export class Engine {
     this.controller = new AbortController()
     this.waiting = false
     const { signal } = this.controller
-    this.save(r, 'Preparing run')
     try {
+      this.save(r, 'Preparing run')
       await this.refresh()
       signal.throwIfAborted()
       if (r.pending) {
