@@ -120,6 +120,9 @@ struct App {
     drawer: bool,
     conn: Conn,
     link: Option<(Sender<Msg>, Receiver<Msg>)>,
+    /// Action results come back here, not on the live link: a reconnect replaces the link, and a result sent to
+    /// the dropped one would be lost, leaving `busy` set and the action buttons disabled for good.
+    actions: (Sender<Msg>, Receiver<Msg>),
     snap: Option<Snapshot>,
     goal: String,
     focus: bool,
@@ -185,6 +188,7 @@ impl App {
             drawer: false,
             conn: Conn::Connecting,
             link: None,
+            actions: channel(),
             snap: None,
             goal: String::new(),
             focus: false,
@@ -340,10 +344,10 @@ impl App {
     }
 
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
-        if let Some((tx, _)) = &self.link {
+        if self.link.is_some() {
             self.busy = true;
             self.last_op = body["op"].as_str().unwrap_or_default().into();
-            api::spawn_action(self.base(), self.token.trim().into(), body, tx.clone(), ctx.clone());
+            api::spawn_action(self.base(), self.token.trim().into(), body, self.actions.0.clone(), ctx.clone());
         }
     }
 
@@ -413,10 +417,13 @@ impl App {
     }
 
     fn drain(&mut self, now: f64) {
-        let Some((_, rx)) = &self.link else { return };
+        let mut msgs: Vec<Msg> = self.actions.1.try_iter().collect();
+        if let Some((_, rx)) = &self.link {
+            msgs.extend(rx.try_iter());
+        }
         let mut toast = None;
         let mut open = None;
-        while let Ok(msg) = rx.try_recv() {
+        for msg in msgs {
             match msg {
                 Msg::Live(s) => {
                     if let (Some(prev), Some(first)) = (&self.await_new, s.runs.first())

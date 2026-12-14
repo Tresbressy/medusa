@@ -123,7 +123,7 @@ fn a_started_run_opens_when_it_arrives() {
     assert_eq!((app.run.as_deref(), app.await_new.as_ref(), app.drawer), (Some("r3"), None, false));
     // an error toast lasts longer than a success
     (app.last_op, app.busy) = ("merge".into(), true);
-    tx.send(Msg::Done(Err("Merge conflict".into()))).unwrap();
+    app.actions.0.send(Msg::Done(Err("Merge conflict".into()))).unwrap();
     app.drain(3.0);
     let t = app.toast.as_ref().unwrap();
     assert_eq!((t.msg.as_str(), t.color, t.until), ("Merge conflict", ERR, 9.0));
@@ -334,4 +334,24 @@ fn unpairing_forgets_the_desktop_so_the_next_launch_does_not_reconnect() {
     let saved: Saved = eframe::get_value(&store, eframe::APP_KEY).expect("saved");
     assert!(saved.host.is_empty() && saved.token.is_empty(), "App::new only reconnects with a saved host and token");
     assert!(app.pair_token.is_empty(), "the token is not left in the pair screen's field either");
+}
+
+#[test]
+fn reconnecting_never_loses_an_action_in_flight() {
+    // a Retry, "Save and reconnect" or a new pairing while an action runs used to drop its result with the old
+    // link, so `busy` stayed set and every action button stayed disabled until the app restarted
+    let ctx = egui::Context::default();
+    let mut app = App::blank();
+    (app.host, app.port, app.token) = ("127.0.0.1".into(), "1".into(), "t".into()); // nothing listens: fails fast
+    app.connect(&ctx);
+    app.act(&ctx, serde_json::json!({ "op": "pause", "run": "r1" }));
+    assert!(app.busy);
+    app.connect(&ctx);
+    let start = std::time::Instant::now();
+    while app.busy && start.elapsed() < Duration::from_secs(10) {
+        app.drain(start.elapsed().as_secs_f64());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!app.busy, "the action's result arrived after the reconnect");
+    assert!(app.toast.as_ref().is_some_and(|t| t.color == ERR), "and its outcome still shows");
 }
