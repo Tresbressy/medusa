@@ -56,8 +56,39 @@ declare global {
   }
 }
 const api = window.medusa
-const pages = ['Command center', 'Agents', 'Accounts', 'Review', 'Intelligence', 'Team workspace']
-const icons = [LayoutDashboard, Boxes, Users, GitPullRequest, ChartNoAxesCombined, Layers]
+// Sidebar pages, in order. To add a page, add it here and render it below with page === name.
+const pages = [
+  {
+    name: 'Command center',
+    icon: LayoutDashboard,
+    blurb: 'Plan, delegate and review work across your coding agents.',
+  },
+  {
+    name: 'Team workspace',
+    icon: Layers,
+    blurb: 'Share project decisions and manage organization spending.',
+  },
+  {
+    name: 'Agents',
+    icon: Boxes,
+    blurb: 'Manage your worker pool and inspect current assignments.',
+  },
+  {
+    name: 'Accounts',
+    icon: Users,
+    blurb: 'Connect native profiles and track subscription limits.',
+  },
+  {
+    name: 'Review',
+    icon: GitPullRequest,
+    blurb: 'Inspect changes and test results before merging.',
+  },
+  {
+    name: 'Intelligence',
+    icon: ChartNoAxesCombined,
+    blurb: 'Performance measured from your local runs.',
+  },
+]
 const time = (n: number) => new Date(n).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const date = (n: number) =>
   new Date(n).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -226,7 +257,7 @@ function Limits({ q }: { q?: Probe }) {
 }
 function App() {
   const [s, set] = useState<State>(),
-    [page, go] = useState(pages[0]),
+    [page, go] = useState(pages[0].name),
     [goal, write] = useState(''),
     [settings, configure] = useState<Settings>(),
     [modal, open] = useState(''),
@@ -267,7 +298,6 @@ function App() {
   const all = s.runs.filter((r) => r.root === s.root),
     current = all.find((r) => ['planning', 'active', 'testing'].includes(r.status)),
     run = all.find((r) => r.id === focus) || current || all[0]
-  const idx = pages.indexOf(page)
   const active = s.profiles.filter(
     (p) => cfg.enabled.includes(p.id) && !reasonUnavailable(p, s.probes[p.provider], cfg.reserve),
   )
@@ -498,17 +528,13 @@ function App() {
           <span>M</span>Medusa
         </div>
         <div className="navtitle">WORKSPACE</div>
-        {[0, 5, 1, 2, 3, 4].map((i) => {
-          const n = pages[i],
-            Icon = icons[i]
-          return (
-            <button key={n} className={i === idx ? 'chosen' : ''} onClick={() => go(n)}>
-              <Icon />
-              {n}
-              {i === 3 && all.some((r) => r.status === 'ready') && <i />}
-            </button>
-          )
-        })}
+        {pages.map(({ name, icon: Icon }) => (
+          <button key={name} className={name === page ? 'chosen' : ''} onClick={() => go(name)}>
+            <Icon />
+            {name}
+            {name === 'Review' && all.some((r) => r.status === 'ready') && <i />}
+          </button>
+        ))}
         <div className="navtitle">RECENT RUNS</div>
         <div className="recent">
           {all.length ? (
@@ -562,20 +588,9 @@ function App() {
           <div className="line title">
             <div>
               <Title text={page} />
-              <p>
-                {
-                  [
-                    'Plan, delegate and review work across your coding agents.',
-                    'Manage your worker pool and inspect current assignments.',
-                    'Connect native profiles and track subscription limits.',
-                    'Inspect changes and test results before merging.',
-                    'Performance measured from your local runs.',
-                    'Share project decisions and manage organization spending.',
-                  ][idx]
-                }
-              </p>
+              <p>{pages.find((p) => p.name === page)?.blurb}</p>
             </div>
-            {idx === 2 ? (
+            {page === 'Accounts' ? (
               <div className="row">
                 {refresh}
                 <button className="primary" onClick={() => editProfile()}>
@@ -583,16 +598,16 @@ function App() {
                   Add profile
                 </button>
               </div>
-            ) : idx === 1 ? (
+            ) : page === 'Agents' ? (
               refresh
-            ) : idx === 0 ? (
+            ) : page === 'Command center' ? (
               <button className="border" onClick={() => open('config')}>
                 <SlidersHorizontal />
                 Run settings
               </button>
             ) : null}
           </div>
-          {idx === 0 && (
+          {page === 'Command center' && (
             <section className="compose card">
               <textarea
                 aria-label="Objective"
@@ -633,7 +648,7 @@ function App() {
               </div>
             </section>
           )}
-          {idx === 0 && (
+          {page === 'Command center' && (
             <div className="line section">
               <h2>Worker pool</h2>
               <button className="link" onClick={() => go('Agents')}>
@@ -641,9 +656,13 @@ function App() {
               </button>
             </div>
           )}
-          {idx <= 1 && grid()}
-          {idx <= 1 && run && <div className="section">{panel}</div>}
-          {idx === 0 && (
+          {(page === 'Command center' || page === 'Agents') && (
+            <>
+              {grid()}
+              {run && <div className="section">{panel}</div>}
+            </>
+          )}
+          {page === 'Command center' && (
             <>
               <div className="line section">
                 <h2>Activity</h2>
@@ -675,7 +694,7 @@ function App() {
               </section>
             </>
           )}
-          {idx === 1 && (
+          {page === 'Agents' && (
             <section className="card panel section">
               <h2>Native runtimes</h2>
               {workers.map((p) => (
@@ -700,7 +719,7 @@ function App() {
               ))}
             </section>
           )}
-          {idx === 2 && (
+          {page === 'Accounts' && (
             <>
               <div className="accounts">{accounts()}</div>
               <p>
@@ -709,14 +728,14 @@ function App() {
               </p>
             </>
           )}
-          {idx === 3 &&
+          {page === 'Review' &&
             (panel || (
               <div className="empty card">
                 <GitPullRequest />
                 No runs in this repository
               </div>
             ))}
-          {idx === 4 && (
+          {page === 'Intelligence' && (
             <>
               <section className="panel card">
                 <h2>Model outcomes</h2>
@@ -755,13 +774,13 @@ function App() {
               </section>
             </>
           )}
-          {idx === 5 && (
+          {page === 'Team workspace' && (
             <TeamPage
               key={s.root}
               root={s.root}
               usePlan={(v) => {
                 write(v)
-                go(pages[0])
+                go(pages[0].name)
               }}
             />
           )}
