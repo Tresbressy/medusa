@@ -37,7 +37,7 @@ async function setup() {
   await h('member', { name: 'M', key: remote.key, cap: 5 })
   await h('policy', { context: 'notes', cap: 10 })
   await m('sync')
-  return { dir, h, m, host }
+  return { dir, h, m, host, owner, native }
 }
 it('BUG D: a request that expires before the owner syncs locks the member out of submitting', async () => {
   const { h, m } = await setup()
@@ -70,4 +70,16 @@ it('BUG F: an owner-signed request file replayed as the manifest crashes member 
   copyFileSync(join(dir, host.key + '.json'), join(dir, 'medusa-team.json'))
   // Expected: rejected as "Stale or unrelated project". Actual: TypeError.
   await expect(m('sync')).rejects.toThrow('Stale or unrelated project')
+}, 30000)
+it('BUG J: input the Rust service would reject is refused before a call is reserved', async () => {
+  const { h, m, owner, native } = await setup()
+  owner.rpc = native // the real service, which rejects oversized input before any network call
+  await h('policy', { context: '"'.repeat(6900), cap: 10 })
+  await m('sync')
+  await m('submit', { goal: '"'.repeat(5000) })
+  const id = (await h('sync')).team!.jobs[0].id
+  await expect(h('assess', { id })).rejects.toThrow('Shorten project context or objective')
+  const t = (await h('get')).team!
+  expect(t.used, 'organization calls used').toBe(0)
+  expect(t.jobs[0].stage).toBe('Submitted')
 }, 30000)

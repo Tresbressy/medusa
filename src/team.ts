@@ -276,6 +276,9 @@ export class Workspace {
           throw Error('Request is not eligible')
         const token = premium && j.category === 'coding' ? this.keys.anthropic : this.keys.openai
         if (!token) throw Error('Owner must configure the organization API key first')
+        // Same check as the Rust service, made before a call is reserved.
+        if (Buffer.byteLength(JSON.stringify({ project: j.context, task: j.goal })) > 16000)
+          throw Error('Shorten project context or objective')
         reserve(t, j.author)
         j.stage = 'Processing'
         save()

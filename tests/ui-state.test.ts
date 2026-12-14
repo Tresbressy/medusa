@@ -12,5 +12,10 @@ it('BUG H: a member sees the shared context the owner saved, after Sync', () => 
 
 it('BUG I: usage history says Unknown, not "Unknown%", when no limit is known', () => {
   expect(percentLeft([{ name: 'week', left: null }])).toBe('Unknown')
-  expect(percentLeft([{ name: 'week', left: 40 }, { name: 'day', left: 25 }])).toBe('25%')
+  expect(
+    percentLeft([
+      { name: 'week', left: 40 },
+      { name: 'day', left: 25 },
+    ]),
+  ).toBe('25%')
 })
