@@ -109,6 +109,10 @@ export const remaining = (limits: Limit[]) => {
   const known = limits.flatMap((l) => (l.left === null ? [] : [l.left]))
   return known.length ? Math.min(...known) : null
 }
+export const percentLeft = (limits: Limit[]) => {
+  const left = remaining(limits)
+  return left === null ? 'Unknown' : left + '%'
+}
 export const reasonUnavailable = (p: Profile, q: Probe | undefined, reserve: number) => {
   if (p.monitor || p.provider === 'ChatGPT') return 'Monitor only'
   if (!q?.installed) return 'CLI unavailable'
