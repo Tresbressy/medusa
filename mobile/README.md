@@ -39,34 +39,47 @@ Enter in the mock's window for a new code. `CODE=K7MW3P` fixes the code, `PAIR_T
 Debug builds only (not in release):
 
 - `MEDUSA_SHOT=C:/tmp/shot` saves `shot_N.bmp` at 0.15, 0.4, 0.8, 1.6, 3 and 5 s (or at `MEDUSA_SHOT_AT=0.2,1,4`), then quits.
-- `MEDUSA_SCREEN=new | home | pair | agents | more | settings | drawer | <run id> | <run id>!` opens that screen first
-  (`!` = cancel confirm showing; with nothing saved it pairs with the mock at `127.0.0.1`, token `test-token`).
+- `MEDUSA_SCREEN=new | home | pair | agents | more | settings | runs | activity | about | drawer | <run id> | <run id>!`
+  opens that screen first (`!` = the cancel sheet showing; with nothing saved it pairs with the mock at
+  `127.0.0.1`, token `test-token`).
+- `MEDUSA_SIZE=360x740` opens that window size instead of 440x860 (and does not restore the saved size), for layout
+  checks on small and large phones. `MEDUSA_GOAL=...` prefills the composer.
 - `MEDUSA_LINK=medusa://pair?host=192.168.1.20:47821&code=K7MW3P` acts like a deep link at startup.
 - `MEDUSA_REDUCED=1` acts like Android's "remove animations".
 
 ## Motion
 
 `src/motion.rs` holds the kit: ease-out/in-out curves, time-based tweens and a 35 ms stagger (capped at 8 items), a
-damped spring (small overshoot, interruptible), and the ambient art (soft orbs, thin arcs, the Medusa mark traced from
-the desktop's `medusa.svg`). Everything reads egui's clock. The app repaints continuously only while something is
-moving; the ambient backdrop (splash, pairing, empty Home) and live dots tick at about 11 fps; otherwise it sleeps
-until data, a timer or a toast. With Android's **Remove animations** on, everything snaps to its final state.
+damped spring (small overshoot, interruptible, and one that carries a finger's flick), and the ambient art (soft orbs,
+thin arcs, the Medusa mark traced from the desktop's `medusa.svg`). Timings follow DESIGN.md: 160 ms presses, 240 ms
+entrances, 320 ms sheets. Everything reads egui's clock.
+
+The app repaints only as fast as what is on screen needs: every frame while something moves (a press, a sheet, a
+spring, a typed greeting); about 30 fps for live effects (the thinking shimmer, typing dots, the progress glint,
+skeletons, pull-to-refresh); about 11 fps for the ambient backdrop; once a second while a timer shows; otherwise it
+sleeps until data or a toast. With Android's **Remove animations** on, everything snaps to its final state and the
+shimmer, glint and breathing stop.
 
 | Where | What moves |
 |---|---|
-| Launch | the Medusa mark traces itself over drifting orbs and arcs, "Medusa" rises through a mask, then it fades into the real screen (~0.85 s) |
-| Pair screen | a glowing pill opens into a phone outline with a QR and a scan line; "Pair your phone" word by word; the form rises in |
-| Pair button | morphs into a narrower "Pairing" pill with orbiting dots; error: the code field shakes, the fix is shown; success: a green ring and check draw, then Home |
-| Home | the greeting types itself with a caret, the question reveals word by word, open runs rise in |
-| Navigation | content slides 28 pt from the side it came from and fades in; tab pill and drawer ride a spring with a synced scrim |
-| Lists | drawer runs, run cards, agent cards and More tiles rise in 35 ms apart, once per visit (live updates do not replay) |
-| Live | running runs pulse; progress and quota bars ease to new values; skeleton cards shimmer until the first snapshot |
-| Buttons | pills, tiles and round buttons ease down to 96% while pressed |
+| Launch | the Medusa mark traces itself in the signature gradient over drifting orbs, "Medusa" rises through a mask, then it fades into the real screen |
+| Pair screen | a glowing pill opens into a phone outline with a QR and a scan line; numbered gradient steps and the code card rise in; Advanced opens with a turning chevron |
+| Pair button | morphs into a narrower "Pairing" pill with orbiting dots; error: the code boxes shake; success: a green ring and check draw, then Home |
+| Home | the mark breathes over its glow, the greeting types itself with a gradient caret, the question reveals word by word, open runs and suggestion cards rise in |
+| Run (chat) | the goal rises in as your message, then Medusa's reply; while agents work, three dots bounce and the current step shimmers; the gradient progress bar glows and a glint travels along it |
+| Composer | grows with the text up to five lines; the focus ring fades in as a gradient; the send button morphs from grey to gradient, and to a spinner while sending |
+| Tab bar | a floating capsule; the selected tab's pill slides on a spring and its icon cross-fades to the filled one |
+| Drawer | follows a swipe from the left edge (or the menu button) and settles by flick speed, else by halfway; swipe left or tap the scrim to close |
+| Sheets | Cancel and Merge confirmations slide up on a spring over a dimmed screen; drag down to dismiss |
+| Pull to refresh | on Agents, pull down past the threshold to refresh usage (on Runs, Activity and History it reconnects when offline); the arrow turns with the pull, then spins until the desktop answers |
+| Navigation | content slides 28 pt from the side it came from and fades in |
+| Buttons and cards | ease down to 97% while pressed, with a light haptic tick; toggles and picks use the selection tick |
 
 ## Tests
 
 ```
-cargo test     # API.md Snapshot example, deep-link and code validation, pairing errors, credential keeping, easing, spring
+cargo test     # API.md Snapshot example, deep-link and code validation, pairing errors, credential keeping, easing,
+               # spring, drawer settling, sheets, status wording, layout fits, icons and gradient geometry
 ```
 
 ## Build the Android APK
@@ -111,11 +124,20 @@ Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound 
 ## Layout
 
 - `src/api.rs`: API.md types, the SSE reader thread (reconnects with backoff 1 s to 30 s), POST actions.
-- `src/lib.rs`: the egui app, theme, drawn icons, `android_main`. Layout: top bar (menu, repo, status + refresh),
-  three tabs (Home: greeting or the open run as a chat with a composer at the bottom; Agents: quota cards; More: tile
-  grid for Runs, Activity, History, Refresh usage, Settings, About) and a side drawer with the run list. Uses the
-  phone's Roboto (Segoe UI on Windows) when present, else egui's built-in font.
-- `src/motion.rs`: easing, tweens, stagger, spring, ambient art and the traced Medusa mark.
+- `src/lib.rs`: the egui app and its chrome: state, actions, the frame loop and repaint tiers, a top bar (large title
+  that collapses as the list scrolls, solid with a soft fade under it), the floating tab bar (Home, Agents, More), the
+  composer, suggestion cards, the connection-lost banner, the side drawer, bottom sheets, toasts, gestures, the
+  splash and `android_main`. Bars are drawn over the screen, which gets top and bottom padding so nothing hides under them.
+- `src/screens.rs`: the screens: Pair, Home (greeting or the open run as a chat: your goal on the right, Medusa's
+  reply with status, progress and a task timeline), Agents (quota rings), More and its pages (Runs, Activity,
+  History, Settings, About), and the offline and loading states.
+- `src/theme.rs`: DESIGN.md's tokens (colours, radii, the 44 pt target) and type scale. Inter is bundled
+  (`assets/fonts`, SIL Open Font License in `OFL.txt`) with egui's fonts as fallback for other scripts and emoji.
+- `src/paint.rs`: gradient fills and rings drawn as egui meshes with per-vertex colours (the 135 degree
+  apricot, coral, violet signature), soft shadows and glows, round-capped lines, the text shimmer and typing dots.
+- `src/icons.rs`: Medusa's own line icons (1.75 pt strokes at 24 pt, round caps) and filled variants for the selected tab.
+- `src/widgets.rs`: pills, icon buttons, cards, list rows, chips, fields, bars, empty states and text helpers.
+- `src/motion.rs`: easing, tweens, stagger, springs, ambient art and the traced Medusa mark.
 - `src/android.rs`: JNI callbacks from `MedusaActivity.java` (deep links into one slot the UI drains, the
-  "remove animations" switch). `android/`: the activity and `build.ps1`.
-- `src/main.rs`: desktop entry. `src/devshot.rs`: debug-only screenshot hook.
+  "remove animations" switch, haptics). `android/`: the activity and `build.ps1`.
+- `src/main.rs`: desktop entry. `src/devshot.rs`: debug-only screenshot hook. `src/tests.rs`: app-level tests.
