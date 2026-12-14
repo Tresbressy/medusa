@@ -28,14 +28,8 @@ export function locate(name: string): { file: string; args: string[] } | undefin
     if (node) return { file: node.file, args: [entry] }
   } catch {}
 }
-const binaries: Partial<Record<Provider, string>> = {
-  'Claude Code': 'claude',
-  Codex: 'codex',
-  Antigravity: 'agy',
-  Cursor: 'cursor-agent',
-}
 export function cli(provider: Provider) {
-  const name = binaries[provider]
+  const name = adapters[provider]?.bin
   return name ? locate(name) : undefined
 }
 function stop(child: ReturnType<typeof spawn>) {
@@ -144,7 +138,7 @@ export function quota(data: any): Limit[] {
   visit(data, '')
   return limits
 }
-async function codexInfo(bin: NonNullable<ReturnType<typeof cli>>, cwd: string) {
+async function codexInfo(bin: Bin, cwd: string) {
   const child = spawn(bin.file, [...bin.args, 'app-server'], { cwd, windowsHide: true })
   const pending = new Map<number, (r: any) => void>()
   const fail = () => {
@@ -212,36 +206,13 @@ export async function probe(provider: Provider, cwd: string, old?: Probe): Promi
     updated: Date.now(),
     status: provider === 'ChatGPT' ? 'Manual handoff' : bin ? 'Native login' : 'CLI unavailable',
   }
-  if (!bin) return q
+  const adapter = adapters[provider]
+  if (!bin || !adapter) return q
   const run = (args: string[]) => command(bin.file, [...bin.args, ...args], cwd, undefined, '', 15000)
   try {
-    if (provider === 'Codex') Object.assign(q, await codexInfo(bin, cwd))
-    if (provider === 'Claude Code') {
-      const a = JSON.parse(await run(['auth', 'status', '--json']))
-      q.status = !a.loggedIn
-        ? 'Signed out'
-        : /api.key/i.test(a.authMethod)
-          ? 'API billing'
-          : a.subscriptionType || 'Connected'
-      if (a.email) q.identity = fingerprint(a.email)
-      if (q.identity && old?.identity === q.identity) {
-        q.limits = old.limits.filter((l) => l.reset && l.reset > Date.now())
-        q.updated = old.updated
-      }
-    }
-    if (provider === 'Antigravity') {
-      const data = JSON.parse(await run(['usage', '--json']))
-      q.limits = quota(data)
-      if (data.email) q.identity = fingerprint(data.email)
-    }
-    if (provider === 'Cursor') {
-      const status = await run(['status'])
-      const email = status.match(/[\w.+-]+@[\w.-]+/)
-      if (email) q.identity = fingerprint(email[0])
-      if (/not logged|not authenticated/i.test(status)) q.status = 'Signed out'
-    }
+    await adapter.probe(q, run, { bin, cwd, old })
   } catch {
-    q.status = provider === 'Antigravity' ? 'Usage unavailable' : 'Signed out'
+    q.status = adapter.probeFailed ?? 'Signed out'
   }
   return q
 }
@@ -255,7 +226,6 @@ export async function invoke(
 ) {
   const bin = cli(p.provider)
   if (!bin) throw Error('CLI unavailable')
-  const model = p.model ? ['--model', p.model] : []
   let result = '',
     failure = ''
   const onLine = (line: string) => {
@@ -282,56 +252,123 @@ export async function invoke(
   }
   const call = (args: string[], input = '') =>
     command(bin.file, [...bin.args, ...args], cwd, signal, input, 1800000, onLine)
-  switch (p.provider) {
-    case 'Codex':
-      await call(
-        [
-          'exec',
-          '--json',
-          '--ephemeral',
-          '-s',
-          readonly ? 'read-only' : 'workspace-write',
-          ...model,
-          ...(p.effort ? ['-c', 'model_reasoning_effort="' + p.effort + '"'] : []),
-          '-',
-        ],
-        prompt,
-      )
-      break
-    case 'Claude Code':
-      await call(
-        [
-          '-p',
-          '--verbose',
-          '--output-format',
-          'stream-json',
-          '--permission-mode',
-          readonly ? 'plan' : 'acceptEdits',
-          ...model,
-          ...(p.effort ? ['--effort', p.effort] : []),
-        ],
-        prompt,
-      )
-      break
-    case 'Antigravity':
-    case 'Cursor': {
-      if (prompt.length > 27000) throw Error('Prompt too large for the CLI')
-      const out = await call([
+  const adapter = adapters[p.provider]
+  if (!adapter) throw Error('Manual handoff only')
+  const { args, input } = adapter.args(p, readonly, prompt)
+  const out = await call(args, input)
+  if (adapter.read) ({ result, failure } = adapter.read(out))
+  if (failure || !result) throw Error(failure || 'Agent returned no final response')
+  return String(result)
+}
+
+const model = (p: Profile) => (p.model ? ['--model', p.model] : [])
+type Bin = NonNullable<ReturnType<typeof locate>>
+// One entry per agent CLI. To add a provider, add its name to `providers` in types.ts, an entry
+// here and a logo colour (.l5, .l6 …) in ui.css. ChatGPT has no entry: it is monitor-only.
+type Adapter = {
+  bin: string // command name looked up on PATH
+  // Arguments for one call, and the prompt on stdin when the CLI reads it there.
+  args: (p: Profile, readonly: boolean, prompt: string) => { args: string[]; input?: string }
+  // For CLIs that print one JSON result instead of streaming events.
+  read?: (out: string) => { result: string; failure: string }
+  // Fills in sign-in status, identity and usage limits.
+  probe: (
+    q: Probe,
+    run: (args: string[]) => Promise<string>,
+    ctx: { bin: Bin; cwd: string; old?: Probe },
+  ) => Promise<void>
+  probeFailed?: string // status shown when the probe throws; 'Signed out' if unset
+}
+// Antigravity and Cursor share the same one-shot JSON interface.
+const oneShot: Pick<Adapter, 'args' | 'read'> = {
+  args: (p, readonly, prompt) => {
+    if (prompt.length > 27000) throw Error('Prompt too large for the CLI')
+    return {
+      args: [
         '-p',
         prompt,
         '--output-format',
         'json',
-        ...model,
+        ...model(p),
         ...(readonly ? ['--mode', 'plan'] : []),
-      ])
-      const data = JSON.parse(out)
-      result = data.response || data.result || data.text
-      if (data.is_error || data.error) failure = String(data.error?.message || data.error || result)
-      break
+      ],
     }
-    default:
-      throw Error('Manual handoff only')
-  }
-  if (failure || !result) throw Error(failure || 'Agent returned no final response')
-  return String(result)
+  },
+  read: (out) => {
+    const data = JSON.parse(out)
+    const result = data.response || data.result || data.text
+    return {
+      result,
+      failure:
+        data.is_error || data.error ? String(data.error?.message || data.error || result) : '',
+    }
+  },
+}
+const adapters: Partial<Record<Provider, Adapter>> = {
+  Codex: {
+    bin: 'codex',
+    args: (p, readonly, prompt) => ({
+      args: [
+        'exec',
+        '--json',
+        '--ephemeral',
+        '-s',
+        readonly ? 'read-only' : 'workspace-write',
+        ...model(p),
+        ...(p.effort ? ['-c', 'model_reasoning_effort="' + p.effort + '"'] : []),
+        '-',
+      ],
+      input: prompt,
+    }),
+    probe: async (q, _, { bin, cwd }) => void Object.assign(q, await codexInfo(bin, cwd)),
+  },
+  'Claude Code': {
+    bin: 'claude',
+    args: (p, readonly, prompt) => ({
+      args: [
+        '-p',
+        '--verbose',
+        '--output-format',
+        'stream-json',
+        '--permission-mode',
+        readonly ? 'plan' : 'acceptEdits',
+        ...model(p),
+        ...(p.effort ? ['--effort', p.effort] : []),
+      ],
+      input: prompt,
+    }),
+    probe: async (q, run, { old }) => {
+      const a = JSON.parse(await run(['auth', 'status', '--json']))
+      q.status = !a.loggedIn
+        ? 'Signed out'
+        : /api.key/i.test(a.authMethod)
+          ? 'API billing'
+          : a.subscriptionType || 'Connected'
+      if (a.email) q.identity = fingerprint(a.email)
+      if (q.identity && old?.identity === q.identity) {
+        q.limits = old.limits.filter((l) => l.reset && l.reset > Date.now())
+        q.updated = old.updated
+      }
+    },
+  },
+  Antigravity: {
+    bin: 'agy',
+    ...oneShot,
+    probe: async (q, run) => {
+      const data = JSON.parse(await run(['usage', '--json']))
+      q.limits = quota(data)
+      if (data.email) q.identity = fingerprint(data.email)
+    },
+    probeFailed: 'Usage unavailable',
+  },
+  Cursor: {
+    bin: 'cursor-agent',
+    ...oneShot,
+    probe: async (q, run) => {
+      const status = await run(['status'])
+      const email = status.match(/[\w.+-]+@[\w.-]+/)
+      if (email) q.identity = fingerprint(email[0])
+      if (/not logged|not authenticated/i.test(status)) q.status = 'Signed out'
+    },
+  },
 }
