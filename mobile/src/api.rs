@@ -168,8 +168,171 @@ pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Se
     });
 }
 
+// ---------------------------------------------------------------- pairing (API.md "Pairing")
+
+/// Where and how to pair: a private-LAN IPv4 literal, a port and a one-time code. Built only by `pair_target`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    pub host: String,
+    pub port: String,
+    pub code: String,
+}
+
+pub const CODE_CHARS: &str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/// Validates host, port and code the same way for typed input and for deep links.
+pub fn pair_target(host: &str, port: &str, code: &str) -> Result<Target, &'static str> {
+    let ip: std::net::Ipv4Addr = host.parse().map_err(|_| "Enter the desktop's IP address, like 192.168.1.20")?;
+    if !ip.is_private() || ip.to_string() != host {
+        return Err("Use the desktop's Wi-Fi address (192.168.x.x, 10.x.x.x or 172.16-31.x.x)");
+    }
+    let port_ok = (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit()) && !port.starts_with('0');
+    if !port_ok || port.parse::<u16>().is_err() {
+        return Err("Port is a number like 47821");
+    }
+    if code.len() != 6 || !code.chars().all(|c| CODE_CHARS.contains(c)) {
+        return Err("The code is 6 letters and digits, shown under the QR code");
+    }
+    Ok(Target { host: host.into(), port: port.into(), code: code.into() })
+}
+
+/// Accepts exactly `medusa://pair?host=<LAN IPv4>:<port>&code=<code>` (parameters in any order, each once).
+pub fn parse_link(uri: &str) -> Option<Target> {
+    let query = uri.strip_prefix("medusa://pair?")?;
+    if query.contains(['#', '@', '/', '\\', ' ', '+']) {
+        return None;
+    }
+    let (mut host, mut code) = (None, None);
+    for kv in query.split('&') {
+        let (k, v) = kv.split_once('=')?;
+        let slot = match k {
+            "host" => &mut host,
+            "code" => &mut code,
+            _ => return None,
+        };
+        if slot.replace(v).is_some() {
+            return None; // duplicate parameter
+        }
+    }
+    // Chrome may escape the colon in the query; nothing else may be escaped
+    let host = host?.replacen("%3A", ":", 1).replacen("%3a", ":", 1);
+    let (h, p) = host.split_once(':')?;
+    if host.contains('%') {
+        return None;
+    }
+    pair_target(h, p, code?).ok()
+}
+
+/// What the user should do about a failed exchange (API.md status table).
+pub fn pair_error(status: u16, error: &str) -> String {
+    match (status, error) {
+        (401, _) | (_, "invalid_code") => "Wrong code. Check the 6 characters on the desktop and try again.".into(),
+        (410, _) | (_, "code_expired") => "This code expired or was already used. Tap New code on the desktop and scan again.".into(),
+        (429, _) | (_, "too_many_attempts") => "Too many wrong tries, so the code was cancelled. Make a new code on the desktop.".into(),
+        (400, _) => "The desktop did not accept that code. Check it and try again.".into(),
+        (404, _) => "This desktop app has no QR pairing yet. Update Medusa, or use a token under Advanced.".into(),
+        _ => format!("Pairing failed (HTTP {status}). Try a new code on the desktop."),
+    }
+}
+
+/// POST /api/pair with no bearer token and no redirects; the result is the desktop's token or a message to show.
+pub fn spawn_pair(t: Target, tx: Sender<Result<String, String>>, ctx: Context) {
+    std::thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(10)))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .build()
+            .into();
+        let res = agent
+            .post(format!("http://{}:{}/api/pair", t.host, t.port))
+            .content_type("application/json")
+            .send(serde_json::json!({ "code": t.code }).to_string());
+        let out = match res {
+            Ok(mut r) => {
+                let body = r.body_mut().with_config().limit(4096).read_to_string().unwrap_or_default();
+                let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                let token = v["token"].as_str().unwrap_or_default();
+                if r.status() == 200 && valid_token(token) {
+                    Ok(token.to_string())
+                } else {
+                    Err(pair_error(r.status().as_u16(), v["error"].as_str().unwrap_or_default()))
+                }
+            }
+            Err(_) => Err(format!("Can't reach {}:{}. Same Wi-Fi? Is Phone remote on in Medusa?", t.host, t.port)),
+        };
+        let _ = tx.send(out);
+        ctx.request_repaint();
+    });
+}
+
+/// A token we will put in an Authorization header: printable ASCII, no spaces, sane length.
+fn valid_token(t: &str) -> bool {
+    (8..=512).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_graphic())
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn links_accept_only_lan_pairing() {
+        let ok = Target { host: "192.168.1.20".into(), port: "47821".into(), code: "K7MW3P".into() };
+        assert_eq!(parse_link("medusa://pair?host=192.168.1.20:47821&code=K7MW3P"), Some(ok.clone()));
+        assert_eq!(parse_link("medusa://pair?code=K7MW3P&host=192.168.1.20%3A47821"), Some(ok));
+        assert!(parse_link("medusa://pair?host=10.0.0.5:80&code=ABCDEF").is_some());
+        assert!(parse_link("medusa://pair?host=172.31.255.1:65535&code=ABCDEF").is_some());
+        for bad in [
+            "",
+            "https://pair?host=192.168.1.20:47821&code=K7MW3P",
+            "medusa://evil?host=192.168.1.20:47821&code=K7MW3P",
+            "MEDUSA://pair?host=192.168.1.20:47821&code=K7MW3P",
+            "medusa://pair?host=8.8.8.8:47821&code=K7MW3P",            // public address
+            "medusa://pair?host=127.0.0.1:47821&code=K7MW3P",          // loopback
+            "medusa://pair?host=172.32.0.1:47821&code=K7MW3P",         // outside 172.16/12
+            "medusa://pair?host=evil.com:47821&code=K7MW3P",           // names
+            "medusa://pair?host=192.168.001.20:47821&code=K7MW3P",     // non-canonical
+            "medusa://pair?host=192.168.1.20&code=K7MW3P",             // no port
+            "medusa://pair?host=192.168.1.20:0&code=K7MW3P",
+            "medusa://pair?host=192.168.1.20:65536&code=K7MW3P",
+            "medusa://pair?host=192.168.1.20:+80&code=K7MW3P",
+            "medusa://pair?host=192.168.1.20:047821&code=K7MW3P",
+            "medusa://pair?host=192.168.1.20:47821&code=k7mw3p",       // lower case
+            "medusa://pair?host=192.168.1.20:47821&code=K7MW3O",       // O is not in the alphabet
+            "medusa://pair?host=192.168.1.20:47821&code=K7MW3PX",
+            "medusa://pair?host=192.168.1.20:47821&code=K7MW3P&code=ABCDEF", // duplicate
+            "medusa://pair?host=192.168.1.20:47821&host=10.0.0.1:1&code=K7MW3P",
+            "medusa://pair?host=192.168.1.20:47821&code=K7MW3P&token=x",  // unknown parameter
+            "medusa://pair?host=192.168.1.20:47821&code=K7MW3P#frag",
+            "medusa://pair?host=user@192.168.1.20:47821&code=K7MW3P",
+            "medusa://pair?host=192.168.1.20:47821/x&code=K7MW3P",
+            "medusa://pair?host=192.168.1.20%3A47821%3A1&code=K7MW3P",
+            "medusa://pair?host=192.168.1.20:47821&code",
+        ] {
+            assert_eq!(parse_link(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn typed_input_uses_the_same_rules() {
+        assert!(pair_target("192.168.1.20", "47821", "K7MW3P").is_ok());
+        assert!(pair_target(" 192.168.1.20", "47821", "K7MW3P").is_err());
+        assert!(pair_target("192.168.1.20", "", "K7MW3P").is_err());
+        assert!(pair_target("192.168.1.20", "47821", "").is_err());
+    }
+
+    #[test]
+    fn pairing_errors_say_what_to_do() {
+        assert!(pair_error(401, "invalid_code").starts_with("Wrong code"));
+        assert!(pair_error(410, "code_expired").contains("New code"));
+        assert!(pair_error(429, "too_many_attempts").contains("new code"));
+        assert!(pair_error(404, "").contains("Advanced"));
+        assert!(pair_error(500, "").contains("HTTP 500"));
+        assert!(valid_token("0123456789abcdef"));
+        assert!(!valid_token("has space inside"));
+        assert!(!valid_token("short"));
+    }
+
     #[test]
     fn parses_api_md_example() {
         let md = include_str!("../API.md");

@@ -1,12 +1,14 @@
 //! Medusa phone remote: egui app shared by desktop (main.rs) and Android (android_main).
+mod android;
 mod api;
 #[cfg(debug_assertions)]
 mod devshot;
+mod motion;
 
 use api::{Msg, Run, Snapshot};
 use eframe::egui::{
     self, Align, Align2, Color32, FontFamily, FontId, Frame, Id, Key, Layout, Margin, Painter, Pos2, Rect, Response,
-    RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
+    RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, emath::TSTransform, pos2, text::LayoutJob, vec2,
 };
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
@@ -101,13 +103,38 @@ struct App {
     busy: bool,
     last_op: String,
     toast: Option<(String, Color32, f64)>,
+    // Pairing inputs stay apart from host/port/token until an exchange succeeds, so a failure keeps the old link.
+    pair_host: String,
+    pair_port: String,
+    code: String,
+    pair_token: String,
+    pair: PairState,
+    pair_to: Option<api::Target>,
+    pair_rx: Option<Receiver<Result<String, String>>>,
+    /// Pair screen over a paired app: a link arrived (confirm replacing) or "Pair a new desktop".
+    pair_open: bool,
+    advanced: bool,
+    // Motion clocks (egui time, seconds).
+    splash: Option<f64>,
+    nav: (bool, u8, u8, Option<String>),
+    nav_at: f64,
+    nav_dir: f32,
+    greet_at: Option<f64>,
+    drawer_at: f64,
+    ambient: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+enum PairState {
+    Idle,
+    Pairing,
+    Success(f64),
+    Error(String, f64),
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        style(&cc.egui_ctx);
-        let saved: Option<Saved> = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY));
-        let mut app = Self {
+    fn blank() -> Self {
+        Self {
             host: String::new(),
             port: "47821".into(),
             token: String::new(),
@@ -127,11 +154,34 @@ impl App {
             busy: false,
             last_op: String::new(),
             toast: None,
-        };
+            pair_host: String::new(),
+            pair_port: "47821".into(),
+            code: String::new(),
+            pair_token: String::new(),
+            pair: PairState::Idle,
+            pair_to: None,
+            pair_rx: None,
+            pair_open: false,
+            advanced: false,
+            splash: None,
+            nav: (true, 0, 0, None),
+            nav_at: 0.0,
+            nav_dir: 1.0,
+            greet_at: None,
+            drawer_at: 0.0,
+            ambient: false,
+        }
+    }
+
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        style(&cc.egui_ctx);
+        android::register(&cc.egui_ctx);
+        let saved: Option<Saved> = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY));
+        let mut app = Self::blank();
         if let Some(s) = saved {
             (app.host, app.port, app.token) = (s.host, s.port, s.token);
         }
-        // dev only, with devshot: MEDUSA_SCREEN=pair | new | agents | more | settings | drawer | <run id> | <run id>!
+        // dev only, with devshot: MEDUSA_SCREEN=pair | home | new | agents | more | settings | drawer | <run id> | <run id>!
         #[cfg(debug_assertions)]
         if let Ok(s) = std::env::var("MEDUSA_SCREEN") {
             if app.host.is_empty() {
@@ -140,6 +190,7 @@ impl App {
             app.confirm_cancel = s.ends_with('!');
             match s.trim_end_matches('!') {
                 "pair" => app.host.clear(),
+                "home" => {}
                 "new" => app.focus = true,
                 "agents" => app.tab = Tab::Agents,
                 "more" => app.tab = Tab::More,
@@ -148,10 +199,58 @@ impl App {
                 id => app.run = Some(id.into()),
             }
         }
+        (app.pair_host, app.pair_port, app.pair_token) = (app.host.clone(), app.port.clone(), app.token.clone());
         if !app.host.is_empty() && !app.token.is_empty() {
             app.connect(&cc.egui_ctx);
         }
         app
+    }
+
+    /// A `medusa://pair` link from the browser: pair right away, or ask first when it would replace a paired desktop.
+    fn on_link(&mut self, ctx: &egui::Context, uri: &str, now: f64) {
+        let Some(t) = api::parse_link(uri) else {
+            self.toast = Some(("That pairing link is not valid. Scan the QR code again.".into(), ERR, now + 5.0));
+            return;
+        };
+        self.cancel_pair(); // a newer link wins over an exchange still in flight
+        (self.pair_host, self.pair_port, self.code) = (t.host.clone(), t.port.clone(), t.code.clone());
+        (self.advanced, self.drawer) = (false, false);
+        if self.paired {
+            self.pair_open = true; // the pair screen shows "Replace and pair"
+        } else {
+            self.begin_pair(ctx, t);
+        }
+    }
+
+    /// Exchanges the code for the token. No bearer token is sent; a newer attempt drops the older result.
+    fn begin_pair(&mut self, ctx: &egui::Context, t: api::Target) {
+        let (tx, rx) = channel();
+        api::spawn_pair(t.clone(), tx, ctx.clone());
+        (self.pair_to, self.pair_rx, self.pair) = (Some(t), Some(rx), PairState::Pairing);
+    }
+
+    fn on_pair(&mut self, ctx: &egui::Context, res: Result<String, String>, now: f64) {
+        let Some(t) = self.pair_to.take() else { return }; // cancelled meanwhile
+        match res {
+            Ok(token) => {
+                (self.host, self.port, self.token) = (t.host, t.port, token);
+                self.pair_token = self.token.clone();
+                self.code.clear();
+                (self.pair_open, self.advanced, self.tab, self.page, self.run) = (false, false, Tab::Home, None, None);
+                self.connect(ctx);
+                self.pair = PairState::Success(now);
+            }
+            Err(e) => self.pair = PairState::Error(e, now), // host, port, token and the live link stay as they were
+        }
+    }
+
+    fn cancel_pair(&mut self) {
+        (self.pair_open, self.pair_to, self.pair_rx, self.pair) = (false, None, None, PairState::Idle);
+    }
+
+    /// When the current screen started entering: after the splash, or at the last navigation.
+    fn enter_at(&self) -> f64 {
+        self.nav_at.max(self.splash.unwrap_or(0.0) + 0.55)
     }
 
     fn base(&self) -> String {
@@ -185,6 +284,13 @@ impl App {
 
     fn live(&self) -> bool {
         matches!(self.conn, Conn::Live)
+    }
+
+    fn down(&self) -> Option<&str> {
+        match &self.conn {
+            Conn::Down(why) => Some(why),
+            _ => None,
+        }
     }
 
     fn drain(&mut self, now: f64) {
@@ -237,7 +343,16 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         devshot::tick(&ctx);
         let time = ctx.input(|i| i.time);
+        let splash = *self.splash.get_or_insert(time);
+        self.ambient = false;
+        if let Some(link) = android::take_link() {
+            self.on_link(&ctx, &link, time);
+        }
         self.drain(time);
+        if let Some(res) = self.pair_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.pair_rx = None;
+            self.on_pair(&ctx, res, time);
+        }
         if self.toast.as_ref().is_some_and(|t| t.2 < time) {
             self.toast = None;
         }
@@ -245,36 +360,63 @@ impl eframe::App for App {
         let (top, bottom) = insets(&ctx);
         let mut timer = false;
 
-        if !self.paired {
+        // navigation clock: content slides in from the side it came from, lists stagger from here
+        let pairing = !self.paired || self.pair_open || matches!(self.pair, PairState::Success(t) if time < t + 1.3);
+        let key = (pairing, self.tab as u8, self.page.map_or(0, |p| p as u8 + 1), self.run.clone());
+        if key != self.nav {
+            let rank = |k: &(bool, u8, u8, Option<String>)| k.1 as i32 * 10 + k.2.min(1) as i32 + k.3.is_some() as i32;
+            self.nav_dir = if rank(&key) >= rank(&self.nav) { 1.0 } else { -1.0 };
+            (self.nav, self.nav_at) = (key, time);
+        }
+
+        if pairing {
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(16, 0)))
-                .show(ui, |ui| self.pair(ui, &ctx, top));
+                .show(ui, |ui| self.pair(ui, &ctx, top, time));
         } else {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.drawer = false;
             }
-            self.top_bar(ui, &ctx, top);
+            // empty Home: the backdrop spans the whole screen, so the panels above it go see-through (no seams)
+            let bare = self.tab == Tab::Home && self.run.is_none();
+            let fill = if bare { Color32::TRANSPARENT } else { BG };
+            if bare {
+                let p = ctx.layer_painter(egui::LayerId::background());
+                let screen = ctx.content_rect();
+                p.rect_filled(screen, 0.0, BG);
+                motion::ambient(&p, screen, time, motion::tween(time, self.enter_at(), 0.6) * 0.7, ACCENT, LAVENDER);
+                self.ambient = true;
+            }
+            self.top_bar(ui, &ctx, top, fill);
             // a tall bottom inset means the soft keyboard is up: hide the tabs, keep the composer above it
             let keyboard = bottom > 120.0;
             if !keyboard {
-                self.tab_bar(ui, bottom);
+                self.tab_bar(ui, bottom, time);
             }
             if self.tab == Tab::Home {
-                self.composer(ui, &ctx, if keyboard { bottom } else { 0.0 });
+                self.composer(ui, &ctx, if keyboard { bottom } else { 0.0 }, fill);
             }
             egui::CentralPanel::default()
-                .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(16, 0)))
+                .frame(Frame::new().fill(fill).inner_margin(Margin::symmetric(16, 0)))
                 .show(ui, |ui| {
-                    timer = match self.tab {
-                        Tab::Home => self.home(ui, &ctx, now),
-                        Tab::Agents => {
-                            self.agents(ui);
-                            false
-                        }
-                        Tab::More => self.more(ui, &ctx, now),
-                    };
+                    let k = motion::tween(time, self.enter_at(), 0.26);
+                    let slide = TSTransform::from_translation(vec2((1.0 - k) * 28.0 * self.nav_dir, 0.0));
+                    ui.with_visual_transform(slide, |ui| {
+                        ui.multiply_opacity(k);
+                        timer = match self.tab {
+                            Tab::Home => self.home(ui, &ctx, now, time),
+                            Tab::Agents => {
+                                self.agents(ui, time);
+                                false
+                            }
+                            Tab::More => self.more(ui, &ctx, now, time),
+                        };
+                    });
                 });
-            self.drawer_ui(&ctx, top, bottom);
+            self.drawer_ui(&ctx, top, bottom, time);
+        }
+        if !motion::reduced() && time < splash + 0.85 {
+            splash_ui(&ctx, time - splash);
         }
         if let Some((msg, color, _)) = &self.toast {
             egui::Area::new(Id::unique("toast"))
@@ -294,9 +436,14 @@ impl eframe::App for App {
                 });
         }
 
-        // repaint only for new data (the stream thread wakes us), timers, toasts and animations
-        if self.snap.as_ref().is_some_and(|s| s.refreshing) {
+        // repaint only for new data (the stream thread wakes us), timers, toasts and animations;
+        // the ambient backdrop and live pulses tick at ~11 fps
+        if motion::take_busy() {
+            ctx.request_repaint();
+        } else if self.snap.as_ref().is_some_and(|s| s.refreshing) {
             ctx.request_repaint_after(Duration::from_millis(16)); // spinning refresh icon
+        } else if self.ambient && !motion::reduced() {
+            ctx.request_repaint_after(Duration::from_millis(90));
         } else if timer {
             ctx.request_repaint_after(Duration::from_secs(1));
         } else if let Some(t) = &self.toast {
@@ -315,11 +462,11 @@ impl eframe::App for App {
 // ---------------------------------------------------------------- chrome: top bar, tabs, composer, drawer
 
 impl App {
-    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32) {
+    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32, fill: Color32) {
         egui::Panel::top("top")
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(BG).inner_margin(Margin { left: 16, right: 16, top: 0, bottom: 8 }))
+            .frame(Frame::new().fill(fill).inner_margin(Margin { left: 16, right: 16, top: 0, bottom: 8 }))
             .show(ui, |ui| {
                 ui.add_space(top + 8.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::hover());
@@ -345,6 +492,11 @@ impl App {
                     Conn::Connecting => WARN,
                     Conn::Down(_) => ERR,
                 };
+                let working_now = self.snap.as_ref().is_some_and(|s| s.runs.iter().any(|r| working(&r.status)));
+                if self.live() && working_now {
+                    pulse(p, pos2(r.left() + 24.0, r.center().y), 5.0, dot, ctx.input(|i| i.time));
+                    self.ambient = true;
+                }
                 p.circle_filled(pos2(r.left() + 24.0, r.center().y), 5.0, dot);
                 let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
                 let spin = if refreshing { ctx.input(|i| i.time) as f32 * 6.0 } else { 0.0 };
@@ -359,7 +511,7 @@ impl App {
             });
     }
 
-    fn tab_bar(&mut self, ui: &mut Ui, bottom: f32) {
+    fn tab_bar(&mut self, ui: &mut Ui, bottom: f32, time: f64) {
         egui::Panel::bottom("tabs")
             .resizable(false)
             .show_separator_line(false)
@@ -367,7 +519,8 @@ impl App {
             .show(ui, |ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
                 let w = rect.width() / 3.0;
-                let x = ui.ctx().animate_value_with_time(Id::unique("tab-pill"), self.tab as usize as f32, 0.18);
+                // the pill springs to the selected tab and settles after a small overshoot
+                let x = motion::spring(ui.ctx(), Id::unique("tab-pill"), self.tab as usize as f32, time);
                 let pill = Rect::from_center_size(pos2(rect.left() + w * (x + 0.5), rect.center().y), vec2((w - 8.0).min(88.0), 44.0));
                 ui.painter().rect_filled(pill, 22.0, RAISED);
                 for (i, (tab, icon_kind)) in [(Tab::Home, Icon::Home), (Tab::Agents, Icon::Agents), (Tab::More, Icon::More)].into_iter().enumerate() {
@@ -384,11 +537,11 @@ impl App {
             });
     }
 
-    fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, bottom: f32) {
+    fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, bottom: f32, fill: Color32) {
         egui::Panel::bottom("composer")
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(BG).inner_margin(Margin { left: 16, right: 16, top: 8, bottom: 12 }))
+            .frame(Frame::new().fill(fill).inner_margin(Margin { left: 16, right: 16, top: 8, bottom: 12 }))
             .show(ui, |ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
                 let id = Id::unique(COMPOSER);
@@ -436,16 +589,18 @@ impl App {
             });
     }
 
-    fn drawer_ui(&mut self, ctx: &egui::Context, top: f32, bottom: f32) {
-        let t = ctx.animate_bool_with_time_and_easing(Id::unique("drawer"), self.drawer, 0.18, egui::emath::easing::cubic_out);
-        if t <= 0.0 {
+    fn drawer_ui(&mut self, ctx: &egui::Context, top: f32, bottom: f32, time: f64) {
+        // a spring, so a tap mid-way reverses smoothly; the scrim follows the same value
+        let t = motion::spring(ctx, Id::unique("drawer"), if self.drawer { 1.0 } else { 0.0 }, time);
+        if t <= 0.001 {
+            self.drawer_at = time; // rows stagger in from the next opening
             return;
         }
         let screen = ctx.content_rect();
         // backdrop: dims the app, a tap anywhere on it closes the drawer
         egui::Area::new(Id::unique("backdrop")).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha((150.0 * t) as u8));
+            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha((150.0 * t.clamp(0.0, 1.0)) as u8));
             if resp.clicked() {
                 self.drawer = false;
             }
@@ -458,7 +613,8 @@ impl App {
             if swipe.dragged() && swipe.drag_delta().x < -4.0 {
                 self.drawer = false; // swipe left closes
             }
-            ui.painter().rect_filled(rect, 0.0, DRAWER);
+            // painted wider to the left, so the overshoot never shows a gap at the screen edge
+            ui.painter().rect_filled(rect.with_min_x(rect.left() - 48.0), 0.0, DRAWER);
             let foot = rect.bottom() - bottom - 16.0 - 52.0;
             let body = Rect::from_min_max(pos2(rect.left() + 12.0, rect.top() + top + 16.0), pos2(rect.right() - 12.0, foot - 8.0));
             ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
@@ -480,9 +636,10 @@ impl App {
                     });
                 }
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    for run in &runs {
+                    for (i, run) in runs.iter().enumerate() {
                         let open = self.tab == Tab::Home && self.run.as_deref() == Some(run.id.as_str());
-                        if run_row(ui, run, open).clicked() {
+                        let k = motion::stagger(time, self.drawer_at + 0.06, i, 0.3);
+                        if rise(ui, k, |ui| run_row(ui, run, open)).clicked() {
                             (self.tab, self.run, self.confirm_cancel, self.drawer) = (Tab::Home, Some(run.id.clone()), false, false);
                         }
                     }
@@ -522,50 +679,119 @@ impl App {
 // ---------------------------------------------------------------- screens
 
 impl App {
-    fn pair(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32) {
+    fn pair(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32, time: f64) {
+        let at = self.enter_at();
+        motion::ambient(ui.painter(), ui.max_rect().expand2(vec2(16.0, 0.0)), time, motion::tween(time, at - 0.3, 0.8), ACCENT, LAVENDER);
+        self.ambient = true;
+        let success = match self.pair {
+            PairState::Success(t) => Some(t),
+            _ => None,
+        };
+        let (error, shake) = match &self.pair {
+            PairState::Error(e, t) => (Some(e.clone()), motion::shake(time, *t)),
+            _ => (None, 0.0),
+        };
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.add_space(top + 56.0);
+            ui.add_space(top + 24.0);
+            let w = ui.available_width().min(420.0);
             ui.vertical_centered(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 28.0, ACCENT);
-                icon(ui.painter(), Icon::Agents, r.center(), 30.0, BG);
-                ui.add_space(8.0);
-                ui.label(bold_text("Medusa Remote", 28.0));
-                ui.label(RichText::new("Pair this phone with the desktop app.").size(17.0).color(MUTED));
+                ui.set_max_width(w);
+                // a glowing pill opens into a phone, a scan line reads the QR on it; a green check on success
+                let (hero, _) = ui.allocate_exact_size(vec2(w, 244.0), Sense::hover());
+                phone_hero(ui.painter(), hero, time, at, success);
+                let title = match (success, self.paired) {
+                    (Some(_), _) => "Paired",
+                    (None, true) => "Pair a new desktop",
+                    (None, false) => "Pair your phone",
+                };
+                reveal(ui, title, bold(28.0), TEXT, time, at + 0.35);
+                rise(ui, motion::tween(time, at + 0.55, 0.4), |ui| {
+                    let sub = if success.is_some() {
+                        "Connected to your desktop. Opening Medusa…"
+                    } else {
+                        "On your computer open Medusa > Settings > Phone remote, scan the QR code with this phone's camera and tap Open Medusa."
+                    };
+                    ui.label(RichText::new(sub).size(16.0).color(MUTED));
+                });
             });
-            ui.add_space(24.0);
-            card(ui, |ui| {
-                field(ui, "Host / IP", &mut self.host, "192.168.1.20", false);
-                field(ui, "Port", &mut self.port, "47821", false);
-                field(ui, "Token", &mut self.token, "Pairing token", true);
-                ui.add_space(8.0);
-                let ready = !self.host.trim().is_empty() && !self.token.trim().is_empty();
-                ui.add_enabled_ui(ready, |ui| {
-                    if pill(ui, "Connect", None, Some(ACCENT), ui.available_width()).clicked() {
-                        self.connect(ctx);
+            if success.is_some() {
+                return;
+            }
+            ui.add_space(16.0);
+            rise(ui, motion::stagger(time, at + 0.6, 1, 0.4), |ui| {
+                card(ui, |ui| {
+                    ui.label(bold_text("Or type the code", 16.0));
+                    ui.add_space(4.0);
+                    field(ui, "Desktop IP", &mut self.pair_host, "192.168.1.20", false);
+                    field(ui, "Port", &mut self.pair_port, "47821", false);
+                    ui.label(RichText::new("Code").size(14.0).color(MUTED));
+                    ui.with_visual_transform(TSTransform::from_translation(vec2(shake, 0.0)), |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.code)
+                                .hint_text("6 characters")
+                                .char_limit(6)
+                                .font(FontId::monospace(26.0))
+                                .align(Align2::CENTER_CENTER)
+                                .desired_width(f32::INFINITY)
+                                .margin(Margin::symmetric(14, 10)),
+                        );
+                    });
+                    self.code = self.code.to_uppercase().chars().filter(|c| api::CODE_CHARS.contains(*c)).collect();
+                    if let Some(e) = &error {
+                        ui.label(RichText::new(e.as_str()).size(14.0).color(ERR));
+                    }
+                    if self.paired {
+                        ui.label(RichText::new("This replaces the desktop this phone is paired with now.").size(14.0).color(WARN));
+                    }
+                    ui.add_space(8.0);
+                    let label = if self.paired { "Replace and pair" } else { "Pair" };
+                    if pair_button(ui, &self.pair, time, label).clicked() && self.pair != PairState::Pairing {
+                        match api::pair_target(self.pair_host.trim(), self.pair_port.trim(), &self.code) {
+                            Ok(t) => self.begin_pair(ctx, t),
+                            Err(e) => self.pair = PairState::Error(e.into(), time),
+                        }
+                    }
+                    if self.paired && pill(ui, "Cancel", None, None, ui.available_width()).clicked() {
+                        self.cancel_pair();
                     }
                 });
             });
             ui.add_space(8.0);
-            ui.label(
-                RichText::new("Find the token in Medusa under Settings > Phone remote. Both devices must be on the same Wi-Fi.")
-                    .size(14.0)
-                    .color(MUTED),
-            );
+            rise(ui, motion::stagger(time, at + 0.6, 2, 0.4), |ui| {
+                let arrow = if self.advanced { "Hide token sign-in" } else { "Advanced: use a token instead" };
+                if pill(ui, arrow, None, None, ui.available_width()).clicked() {
+                    self.advanced = !self.advanced;
+                }
+                if self.advanced {
+                    card(ui, |ui| {
+                        field(ui, "Token", &mut self.pair_token, "From Settings > Phone remote", true);
+                        let ready = !self.pair_host.trim().is_empty() && !self.pair_token.trim().is_empty();
+                        ui.add_enabled_ui(ready, |ui| {
+                            if pill(ui, "Connect with token", None, Some(ACCENT), ui.available_width()).clicked() {
+                                (self.host, self.port, self.token) = (self.pair_host.trim().into(), self.pair_port.trim().into(), self.pair_token.trim().into());
+                                self.cancel_pair();
+                                self.connect(ctx);
+                            }
+                        });
+                    });
+                }
+                ui.label(RichText::new("Both devices must be on the same Wi-Fi. Plain HTTP on your local network only.").size(14.0).color(MUTED));
+                ui.add_space(24.0);
+            });
         });
     }
 
-    fn home(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64) -> bool {
+    fn home(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, time: f64) -> bool {
         match self.run.clone() {
-            Some(id) => self.run_view(ui, ctx, now, &id),
+            Some(id) => self.run_view(ui, ctx, now, &id, time),
             None => {
-                self.greeting(ui);
+                self.greeting(ui, time);
                 false
             }
         }
     }
 
-    fn greeting(&mut self, ui: &mut Ui) {
+    fn greeting(&mut self, ui: &mut Ui, time: f64) {
         let open: Vec<Run> = self
             .snap
             .as_ref()
@@ -573,9 +799,14 @@ impl App {
             .unwrap_or_default();
         let block = 76.0 + if open.is_empty() { 0.0 } else { 24.0 + open.len() as f32 * 52.0 };
         ui.add_space(((ui.available_height() - block) / 2.0).max(16.0));
+        // typed once per launch; the open runs rise in on every visit
+        let hello = greeting(local_hour());
+        let at = *self.greet_at.get_or_insert(self.enter_at());
+        let typed_end = at + TYPE_STEP * hello.len() as f64;
+        let enter = self.enter_at().max(typed_end);
         ui.vertical_centered(|ui| {
-            ui.label(bold_text(greeting(local_hour()), 28.0));
-            ui.label(bold_text("What should your agents build?", 20.0).color(MUTED));
+            typed(ui, hello, bold(28.0), time, at);
+            reveal(ui, "What should your agents build?", bold(20.0), MUTED, time, typed_end + 0.05);
             match &self.conn {
                 Conn::Live => {}
                 Conn::Connecting => {
@@ -590,8 +821,9 @@ impl App {
             if !open.is_empty() {
                 ui.add_space(24.0);
                 let w = ui.available_width().min(340.0);
-                for run in &open {
-                    if pill(ui, &run.goal, Some((Icon::Dot, run_color(&run.status))), None, w).clicked() {
+                for (i, run) in open.iter().enumerate() {
+                    let k = motion::stagger(time, enter + 0.2, i, 0.35);
+                    if rise(ui, k, |ui| pill(ui, &run.goal, Some((Icon::Dot, run_color(&run.status))), None, w)).clicked() {
                         (self.run, self.confirm_cancel) = (Some(run.id.clone()), false);
                     }
                 }
@@ -599,9 +831,9 @@ impl App {
         });
     }
 
-    fn run_view(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, id: &str) -> bool {
+    fn run_view(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, id: &str, time: f64) -> bool {
         let Some(snap) = self.snap.clone() else {
-            waiting(ui);
+            waiting(ui, time, self.down());
             return false;
         };
         let Some(run) = snap.runs.iter().find(|r| r.id == id).cloned() else {
@@ -616,21 +848,32 @@ impl App {
         };
         let mut timer = false;
         let events: Vec<_> = snap.events.iter().filter(|e| e.run.as_deref() == Some(id)).collect();
+        // the chat builds itself once per visit: the goal, then Medusa's reply (SSE updates do not replay it)
+        let at = self.enter_at();
+        let step = |i: usize| motion::stagger(time, at, i, 0.3);
+        let live_pulse = working(&run.status) && self.live();
+        self.ambient |= live_pulse;
         ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
             ui.add_space(8.0);
             // the goal, as the user's message
             let max = ui.available_width() * 0.82;
-            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                Frame::new().fill(SURFACE).corner_radius(20).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
-                    ui.set_max_width(max);
-                    ui.add(egui::Label::new(RichText::new(&run.goal).size(17.0)).wrap());
+            rise(ui, step(0), |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    Frame::new().fill(SURFACE).corner_radius(20).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+                        ui.set_max_width(max);
+                        ui.add(egui::Label::new(RichText::new(&run.goal).size(17.0)).wrap());
+                    });
                 });
             });
             ui.add_space(16.0);
 
             // Medusa's reply: status, progress, tasks, activity
+            ui.multiply_opacity(step(1));
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                if live_pulse {
+                    pulse(ui.painter(), r.center(), 12.0, ACCENT, time);
+                }
                 ui.painter().circle_filled(r.center(), 12.0, ACCENT);
                 icon(ui.painter(), Icon::Agents, r.center(), 15.0, BG);
                 ui.label(bold_text("Medusa", 16.0));
@@ -649,7 +892,7 @@ impl App {
             }
             ui.add_space(8.0);
             if !run.tasks.is_empty() {
-                card(ui, |ui| {
+                rise(ui, step(2), |ui| card(ui, |ui| {
                     for (i, t) in run.tasks.iter().enumerate() {
                         if i > 0 {
                             ui.add_space(4.0);
@@ -673,8 +916,9 @@ impl App {
                             }
                         });
                     }
-                });
+                }));
             }
+            ui.multiply_opacity(step(3));
             if !events.is_empty() {
                 ui.add_space(8.0);
                 ui.label(bold_text("Activity", 14.0).color(MUTED));
@@ -723,11 +967,12 @@ impl App {
         timer
     }
 
-    fn agents(&mut self, ui: &mut Ui) {
+    fn agents(&mut self, ui: &mut Ui, time: f64) {
         let Some(snap) = &self.snap else {
-            waiting(ui);
+            waiting(ui, time, self.down());
             return;
         };
+        let at = self.enter_at();
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -740,8 +985,8 @@ impl App {
             if snap.agents.is_empty() {
                 ui.label(RichText::new("No agents").color(MUTED));
             }
-            for a in &snap.agents {
-                card(ui, |ui| {
+            for (i, a) in snap.agents.iter().enumerate() {
+                rise(ui, motion::stagger(time, at, i, 0.35), |ui| card(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(bold_text(&a.provider, 19.0));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -753,7 +998,8 @@ impl App {
                     match a.left {
                         Some(left) => {
                             let c = if left > 50.0 { OK } else if left > 20.0 { WARN } else { ERR };
-                            bar(ui, left / 100.0, c, 12.0);
+                            let shown = ui.ctx().animate_value_with_time(Id::unique(("left", &a.id)), left / 100.0, 0.5);
+                            bar(ui, shown, c, 12.0);
                             ui.horizontal(|ui| {
                                 ui.label(bold_text(format!("{left:.0}%"), 22.0));
                                 ui.label(RichText::new("left").size(15.0).color(MUTED));
@@ -764,16 +1010,17 @@ impl App {
                             ui.label(RichText::new("Quota unknown").size(15.0).color(MUTED));
                         }
                     }
-                });
+                }));
                 ui.add_space(4.0);
             }
         });
     }
 
-    fn more(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64) -> bool {
+    fn more(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, time: f64) -> bool {
         if let Some(p) = self.page {
-            return self.more_page(ui, ctx, now, p);
+            return self.more_page(ui, ctx, now, p, time);
         }
+        let at = self.enter_at();
         let snap = self.snap.clone().unwrap_or_default();
         let active = snap.runs.iter().filter(|r| working(&r.status)).count();
         let done = snap.runs.iter().filter(|r| finished(&r.status)).count();
@@ -789,11 +1036,12 @@ impl App {
             ui.add_space(4.0);
             let gap = 12.0;
             let w = (ui.available_width() - gap) / 2.0;
-            for pair in tiles.chunks(2) {
+            for (row, pair) in tiles.chunks(2).enumerate() {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
-                    for (title, icon_kind, color, note, page) in pair {
-                        if tile(ui, title, *icon_kind, *color, note, w).clicked() {
+                    for (col, (title, icon_kind, color, note, page)) in pair.iter().enumerate() {
+                        let k = motion::stagger(time, at, row * 2 + col, 0.35);
+                        if rise(ui, k, |ui| tile(ui, title, *icon_kind, *color, note, w)).clicked() {
                             match page {
                                 Some(p) => self.page = Some(*p),
                                 None if !snap.refreshing && !self.busy => self.act(ctx, serde_json::json!({ "op": "refresh" })),
@@ -817,7 +1065,8 @@ impl App {
         false
     }
 
-    fn more_page(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, page: Page) -> bool {
+    fn more_page(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, page: Page, time: f64) -> bool {
+        let at = self.enter_at();
         let mut timer = false;
         let snap = self.snap.clone().unwrap_or_default();
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::hover());
@@ -834,8 +1083,8 @@ impl App {
                 if runs.is_empty() {
                     ui.label(RichText::new("No runs yet").color(MUTED));
                 }
-                for run in runs {
-                    if run_card(ui, run, now, &mut timer).clicked() {
+                for (i, run) in runs.into_iter().enumerate() {
+                    if rise(ui, motion::stagger(time, at, i, 0.35), |ui| run_card(ui, run, now, &mut timer)).clicked() {
                         (self.tab, self.run, self.page, self.confirm_cancel) = (Tab::Home, Some(run.id.clone()), None, false);
                     }
                     ui.add_space(4.0);
@@ -868,11 +1117,15 @@ impl App {
                             self.toast = Some(("Reconnecting".into(), WARN, ctx.input(|i| i.time) + 2.5));
                         }
                     });
+                    if pill(ui, "Pair with a QR code", None, None, ui.available_width()).clicked() {
+                        (self.pair_host, self.pair_port, self.pair_open, self.pair) = (self.host.clone(), self.port.clone(), true, PairState::Idle);
+                    }
                     if pill(ui, "Unpair", None, None, ui.available_width()).clicked() {
                         (self.link, self.paired, self.page, self.run, self.tab) = (None, false, None, None, Tab::Home);
+                        self.cancel_pair();
                     }
                 });
-                ui.label(RichText::new("Unpair stops the live link and goes back to the pair screen.").size(14.0).color(MUTED));
+                ui.label(RichText::new("Pairing again keeps this desktop until the new one says yes. Unpair stops the live link.").size(14.0).color(MUTED));
             }
             Page::About => {
                 card(ui, |ui| {
@@ -1016,9 +1269,199 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> Response {
         .response
 }
 
-/// Pressed things shrink a touch: the app heard the tap.
+/// Pressed things ease down to 96% and spring back on release: the app heard the tap.
 fn press(resp: &Response, rect: Rect) -> Rect {
-    if resp.is_pointer_button_down_on() { rect.shrink2(rect.size() * 0.015) } else { rect }
+    let k = resp.ctx.animate_bool_with_time_and_easing(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.12, motion::ease_out);
+    rect.shrink2(rect.size() * 0.02 * k)
+}
+
+/// Enters from 10 pt below while fading in; `k` is its 0..1 progress. Always the same scope, so widget ids stay stable.
+fn rise<R>(ui: &mut Ui, k: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.with_visual_transform(TSTransform::from_translation(vec2(0.0, (1.0 - k) * 10.0)), |ui| {
+        ui.multiply_opacity(k);
+        add(ui)
+    })
+    .inner
+}
+
+/// A one-line heading revealed word by word: each word rises 6 pt and fades in, 55 ms apart.
+fn reveal(ui: &mut Ui, text: &str, font: FontId, color: Color32, time: f64, start: f64) {
+    let p = ui.painter().clone();
+    let words: Vec<_> = text.split(' ').map(|w| p.layout_no_wrap(w.into(), font.clone(), color)).collect();
+    let space = p.layout_no_wrap("a a".into(), font.clone(), color).size().x - p.layout_no_wrap("aa".into(), font, color).size().x;
+    let w = words.iter().map(|g| g.size().x).sum::<f32>() + space * (words.len().saturating_sub(1)) as f32;
+    let h = words.iter().map(|g| g.size().y).fold(0.0, f32::max);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    let mut x = rect.left();
+    for (i, g) in words.into_iter().enumerate() {
+        let k = motion::tween(time, start + i as f64 * 0.055, 0.3);
+        let mut wp = p.clone();
+        wp.multiply_opacity(k);
+        let gw = g.size().x;
+        wp.galley(pos2(x, rect.top() + (1.0 - k) * 6.0), g, color);
+        x += gw + space;
+    }
+}
+
+const TYPE_STEP: f64 = 0.045;
+
+/// Types `text` once from `start` with a caret that blinks a few times, in the space of the finished text.
+fn typed(ui: &mut Ui, text: &str, font: FontId, time: f64, start: f64) {
+    let p = ui.painter().clone();
+    let full = p.layout_no_wrap(text.into(), font.clone(), TEXT);
+    let (rect, _) = ui.allocate_exact_size(full.size() + vec2(8.0, 0.0), Sense::hover());
+    let count = text.chars().count();
+    let n = if motion::reduced() { count } else { (((time - start) / TYPE_STEP).max(0.0) as usize).min(count) };
+    let shown = p.layout_no_wrap(text.chars().take(n).collect(), font, TEXT);
+    let caret_x = rect.left() + shown.size().x + 3.0;
+    p.galley(rect.min, shown, TEXT);
+    let done = start + TYPE_STEP * count as f64;
+    let caret = if motion::reduced() || time > done + 1.6 {
+        false
+    } else {
+        motion::busy();
+        time < done || ((time - done) / 0.4) as i32 % 2 == 1
+    };
+    if caret {
+        p.rect_filled(Rect::from_min_size(pos2(caret_x, rect.top() + 5.0), vec2(2.5, rect.height() - 10.0)), 1.0, ACCENT);
+    }
+}
+
+/// A soft ring that swells out of a live dot. Callers keep the ~11 fps ambient repaint on while it shows.
+fn pulse(p: &Painter, c: Pos2, r: f32, color: Color32, time: f64) {
+    if motion::reduced() {
+        return;
+    }
+    let f = (time * 0.8).fract() as f32;
+    p.circle_filled(c, r + 8.0 * motion::ease_out(f), color.gamma_multiply(0.35 * (1.0 - f)));
+}
+
+/// The pair button morphs: full width "Pair", a narrower "Pairing" pill with orbiting dots, then green.
+fn pair_button(ui: &mut Ui, state: &PairState, time: f64, label: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+    let busy = *state == PairState::Pairing;
+    let k = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("morph"), busy, 0.25, motion::ease_in_out);
+    let w = rect.width() + (176.0f32.min(rect.width()) - rect.width()) * k;
+    let r = press(&resp, Rect::from_center_size(rect.center(), vec2(w, rect.height())));
+    let p = ui.painter();
+    let fill = match state {
+        PairState::Success(_) => OK,
+        _ => ACCENT,
+    };
+    p.rect_filled(r, r.height() / 2.0, fill);
+    if busy {
+        let g = p.layout_no_wrap("Pairing".into(), bold(17.0), BG);
+        let x = r.center().x - (g.size().x + 26.0) / 2.0;
+        p.galley(pos2(x, r.center().y - g.size().y / 2.0), g.clone(), BG);
+        let c = pos2(x + g.size().x + 16.0, r.center().y);
+        for i in 0..3 {
+            let a = time as f32 * 5.0 + i as f32 * std::f32::consts::TAU / 3.0;
+            p.circle_filled(c + egui::Vec2::angled(a) * 6.0, 2.4, BG);
+        }
+        if !motion::reduced() {
+            motion::busy();
+        }
+    } else {
+        let text = if matches!(state, PairState::Success(_)) { "Paired" } else { label };
+        p.text(r.center(), Align2::CENTER_CENTER, text, bold(17.0), BG);
+    }
+    resp
+}
+
+/// Pairing hero: a glowing pill opens into a phone outline with a QR and a scan line; on success, a green check.
+fn phone_hero(p: &Painter, rect: Rect, time: f64, at: f64, success: Option<f64>) {
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let m = motion::ease_in_out(motion::linear(time, at + 0.05, 0.6));
+    let gone = success.map_or(0.0, |t| motion::tween(time, t, 0.3));
+    let c = rect.center();
+    motion::orb(p, c, lerp(110.0, 170.0, m), ACCENT.gamma_multiply(0.3 * (1.0 - gone)));
+    let phone = Rect::from_center_size(c, vec2(lerp(156.0, 118.0, m), lerp(30.0, 214.0, m)));
+    let radius = lerp(15.0, 24.0, m);
+    let mut ph = p.clone();
+    ph.multiply_opacity(1.0 - gone);
+    ph.rect_filled(phone, radius, ACCENT.gamma_multiply(0.85 * (1.0 - m)));
+    ph.rect_stroke(phone, radius, Stroke::new(6.0, ACCENT.gamma_multiply(0.12)), StrokeKind::Middle);
+    ph.rect_stroke(phone, radius, Stroke::new(1.6, ACCENT.lerp_to_gamma(TEXT, m * 0.6)), StrokeKind::Middle);
+    let inner = ((m - 0.6) / 0.4).clamp(0.0, 1.0);
+    if inner > 0.0 {
+        ph.multiply_opacity(inner);
+        ph.rect_filled(Rect::from_center_size(pos2(c.x, phone.top() + 12.0), vec2(30.0, 5.0)), 3.0, BORDER);
+        // a stand-in QR: three finder squares and a sprinkle of modules
+        let qr = Rect::from_center_size(c + vec2(0.0, 4.0), vec2(70.0, 70.0));
+        let cell = qr.width() / 9.0;
+        let ink = TEXT.gamma_multiply(0.75);
+        for (fx, fy) in [(0.0, 0.0), (6.0, 0.0), (0.0, 6.0)] {
+            let f = Rect::from_min_size(qr.min + vec2(fx, fy) * cell, vec2(3.0, 3.0) * cell);
+            ph.rect_stroke(f.shrink(cell * 0.35), 2.0, Stroke::new(cell * 0.7, ink), StrokeKind::Middle);
+            ph.rect_filled(Rect::from_center_size(f.center(), vec2(cell, cell)), 1.5, ink);
+        }
+        for i in 0..9u32 {
+            for j in 0..9u32 {
+                let corner = (i < 4 && j < 4) || (i > 4 && j < 4) || (i < 4 && j > 4);
+                if !corner && ((i * 31 + j * 17) ^ (i * j)) % 5 < 3 {
+                    let r = Rect::from_min_size(qr.min + vec2(i as f32, j as f32) * cell, vec2(cell, cell));
+                    ph.rect_filled(r.shrink(0.8), 1.0, ink);
+                }
+            }
+        }
+        // the scan line sweeps down and back (ambient rate)
+        let phase = if motion::reduced() { 0.5 } else { ((time - at) / 1.3).rem_euclid(2.0) as f32 };
+        let y = qr.top() - 6.0 + (qr.height() + 12.0) * motion::ease_in_out(if phase > 1.0 { 2.0 - phase } else { phase });
+        let (x0, x1) = (phone.left() + 12.0, phone.right() - 12.0);
+        ph.rect_filled(Rect::from_min_max(pos2(x0, y - 7.0), pos2(x1, y + 7.0)), 7.0, ACCENT.gamma_multiply(0.14));
+        ph.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(1.6, FOCUS));
+        ph.text(pos2(c.x, phone.bottom() - 22.0), Align2::CENTER_CENTER, "Scan", FontId::proportional(13.0), MUTED);
+    }
+    if let Some(t) = success {
+        let ring = motion::tween(time, t, 0.45);
+        motion::orb(p, c, 120.0, OK.gamma_multiply(0.3 * ring));
+        let pts: Vec<Pos2> = (0..=64).map(|i| c + egui::Vec2::angled(-std::f32::consts::FRAC_PI_2 + ring * std::f32::consts::TAU * i as f32 / 64.0) * 44.0).collect();
+        p.line(pts, Stroke::new(3.0, OK));
+        check(p, c, 44.0, motion::ease_out(motion::linear(time, t + 0.2, 0.3)), OK);
+    }
+}
+
+/// A checkmark in a box of half-size `s` around `c`, drawn up to fraction `t`.
+fn check(p: &Painter, c: Pos2, s: f32, t: f32, color: Color32) {
+    let pts = [c + vec2(-0.45, 0.02) * s, c + vec2(-0.12, 0.34) * s, c + vec2(0.48, -0.3) * s];
+    let (a, b) = (pts[0].distance(pts[1]), pts[1].distance(pts[2]));
+    let mut left = (a + b) * t;
+    let mut line = vec![pts[0]];
+    for (i, len) in [a, b].into_iter().enumerate() {
+        line.push(pts[i] + (pts[i + 1] - pts[i]) * (left / len).min(1.0));
+        left -= len;
+        if left <= 0.0 {
+            break;
+        }
+    }
+    if t > 0.0 {
+        p.line(line, Stroke::new(4.0, color));
+    }
+}
+
+/// First 0.85 s: the Medusa mark traces itself over drifting orbs and arcs, the wordmark rises, then it all
+/// fades into the real screen. Taps go straight through to the app underneath.
+fn splash_ui(ctx: &egui::Context, s: f64) {
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("splash")));
+    let screen = ctx.content_rect();
+    let time = ctx.input(|i| i.time);
+    let out = motion::ease_out(((s - 0.55) / 0.3).clamp(0.0, 1.0) as f32);
+    motion::busy();
+    p.rect_filled(screen, 0.0, BG.gamma_multiply(1.0 - out));
+    let mut p = p.clone();
+    p.multiply_opacity(1.0 - out);
+    motion::ambient(&p, screen, time, motion::ease_out((s / 0.4) as f32), ACCENT, LAVENDER);
+    let draw = motion::ease_in_out(((s - 0.02) / 0.5).clamp(0.0, 1.0) as f32);
+    let size = 132.0 * (1.0 + 0.12 * out);
+    let c = screen.center() - vec2(0.0, 36.0);
+    motion::orb(&p, c, 150.0, ACCENT.gamma_multiply(0.28 * draw));
+    motion::logo(&p, Rect::from_center_size(c, vec2(size, size)), draw, FOCUS, 1.6);
+    // the wordmark rises through a mask the size of its final line
+    let rise = motion::ease_out(((s - 0.2) / 0.35).clamp(0.0, 1.0) as f32);
+    let g = p.layout_no_wrap("Medusa".into(), bold(30.0), TEXT);
+    let pos = pos2(c.x - g.size().x / 2.0, c.y + size / 2.0 + 18.0);
+    let clip = Rect::from_min_size(pos, g.size());
+    p.with_clip_rect(clip).galley(pos + vec2(0.0, (1.0 - rise) * g.size().y), g, TEXT);
 }
 
 /// Pill button, radius = half height. `fill` None = surface with a border. Long text is cut with "…".
@@ -1157,14 +1600,53 @@ fn bar(ui: &mut Ui, frac: f32, color: Color32, h: f32) {
 fn progress(ui: &mut Ui, run: &Run) {
     let total = run.tasks.len();
     let done = run.tasks.iter().filter(|t| t.status == "accepted").count();
-    bar(ui, if total == 0 { 0.0 } else { done as f32 / total as f32 }, run_color(&run.status), 6.0);
+    let target = if total == 0 { 0.0 } else { done as f32 / total as f32 };
+    let shown = ui.ctx().animate_value_with_time(Id::unique(("progress", &run.id)), target, 0.5);
+    bar(ui, shown, run_color(&run.status), 6.0);
 }
 
-fn waiting(ui: &mut Ui) {
-    ui.add_space(32.0);
+/// Before the first snapshot: three skeleton cards with a slow highlight sweeping across.
+/// The sweep stops (cards stay) once the link reports an error.
+fn waiting(ui: &mut Ui, time: f64, error: Option<&str>) {
+    ui.add_space(8.0);
+    let sweep = error.is_none() && !motion::reduced();
+    let phase = if sweep { (time / 1.4).fract() as f32 } else { -1.0 };
+    for (i, h) in [104.0, 76.0, 128.0].into_iter().enumerate() {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+        let p = ui.painter();
+        p.rect(r, 20.0, SURFACE, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+        let lines = [(0.45, 18.0), (0.8, 12.0), (0.6, 12.0)];
+        for (j, (frac, lh)) in lines.into_iter().enumerate().take(if i == 1 { 2 } else { 3 }) {
+            let line = Rect::from_min_size(r.min + vec2(18.0, 20.0 + j as f32 * 26.0), vec2((r.width() - 36.0) * frac, lh));
+            p.rect_filled(line, lh / 2.0, RAISED);
+            if phase >= 0.0 {
+                // the highlight: a soft band crossing every line at the same x, cards one after another
+                let x = r.left() - 120.0 + (r.width() + 240.0) * ((phase * 1.3 - i as f32 * 0.1).rem_euclid(1.3)).min(1.0);
+                let mut m = egui::Mesh::default();
+                let glow = Color32::from_white_alpha(14);
+                for (k, (dx, c)) in [(-70.0, Color32::TRANSPARENT), (0.0, glow), (70.0, Color32::TRANSPARENT)].into_iter().enumerate() {
+                    m.colored_vertex(pos2(x + dx, line.top()), c);
+                    m.colored_vertex(pos2(x + dx, line.bottom()), c);
+                    if k > 0 {
+                        let b = k as u32 * 2;
+                        m.add_triangle(b - 2, b - 1, b);
+                        m.add_triangle(b - 1, b, b + 1);
+                    }
+                }
+                p.with_clip_rect(line.shrink2(vec2(lh / 2.0, 0.0))).add(Shape::mesh(m));
+            }
+        }
+        ui.add_space(4.0);
+    }
+    if sweep {
+        motion::busy();
+    }
     ui.vertical_centered(|ui| {
-        ui.spinner();
-        ui.label(RichText::new("Waiting for the desktop app…").color(MUTED));
+        let (text, color) = match error {
+            Some(e) => (format!("Reconnecting: {e}"), ERR),
+            None => ("Waiting for the desktop app…".into(), MUTED),
+        };
+        ui.label(RichText::new(text).size(14.0).color(color));
     });
 }
 
@@ -1398,12 +1880,46 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_pairing_keeps_the_old_desktop() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank();
+        (app.host, app.port, app.token, app.paired) = ("192.168.1.5".into(), "47821".into(), "old-token-123".into(), true);
+        let t = api::pair_target("192.168.1.20", "47821", "K7MW3P").unwrap();
+        app.pair_to = Some(t.clone());
+        app.on_pair(&ctx, Err("Wrong code".into()), 1.0);
+        assert_eq!((app.host.as_str(), app.token.as_str()), ("192.168.1.5", "old-token-123"));
+        assert!(matches!(app.pair, PairState::Error(..)));
+        // a result nobody waits for any more (cancelled or superseded) changes nothing
+        app.on_pair(&ctx, Ok("new-token-456".into()), 2.0);
+        assert_eq!(app.token, "old-token-123");
+        // success commits host, port and token together and forgets the code
+        (app.pair_to, app.code) = (Some(t), "K7MW3P".into());
+        app.on_pair(&ctx, Ok("new-token-456".into()), 3.0);
+        assert_eq!((app.host.as_str(), app.token.as_str(), app.code.as_str()), ("192.168.1.20", "new-token-456", ""));
+        assert_eq!(app.pair, PairState::Success(3.0));
+    }
+
+    #[test]
+    fn links_ask_before_replacing_a_paired_desktop() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank();
+        (app.paired, app.token) = (true, "old-token-123".into());
+        app.on_link(&ctx, "medusa://pair?host=192.168.1.20:47821&code=K7MW3P", 0.0);
+        assert!(app.pair_open && app.pair_to.is_none(), "waits for a tap, sends nothing yet");
+        assert_eq!((app.pair_host.as_str(), app.code.as_str()), ("192.168.1.20", "K7MW3P"));
+        app.on_link(&ctx, "medusa://pair?host=8.8.8.8:47821&code=K7MW3P", 0.0);
+        assert!(app.toast.is_some() && app.pair_host == "192.168.1.20", "a bad link only shows a toast");
+    }
+
     #[test]
     fn greeting_and_local_hour() {
-        assert_eq!(super::greeting(9), "Good morning");
-        assert_eq!(super::greeting(13), "Good afternoon");
-        assert_eq!(super::greeting(22), "Good evening");
-        assert_eq!(super::greeting(2), "Good evening");
-        assert!(super::local_hour() < 24);
+        assert_eq!(greeting(9), "Good morning");
+        assert_eq!(greeting(13), "Good afternoon");
+        assert_eq!(greeting(22), "Good evening");
+        assert_eq!(greeting(2), "Good evening");
+        assert!(local_hour() < 24);
     }
 }

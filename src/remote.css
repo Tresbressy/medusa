@@ -100,6 +100,106 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+.pairing {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+}
+/* The QR sits on white with its own quiet zone over a soft accent glow. */
+.qr {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 176px;
+  height: 176px;
+}
+.qr-frame {
+  display: grid;
+  place-items: center;
+  width: 176px;
+  height: 176px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 8px 40px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.qr-frame canvas {
+  display: block;
+  border-radius: 8px;
+  transition: opacity 200ms ease;
+}
+.qr[data-dim] canvas {
+  opacity: 0.15;
+}
+.qr-pill {
+  position: absolute;
+  width: 110px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 24px 4px color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+.qr-done {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  color: #42684c;
+  font: 500 18px/1.2 var(--display, Georgia, serif);
+}
+.qr-done svg {
+  width: 44px;
+  height: 44px;
+  padding: 10px;
+  border-radius: 50%;
+  background: #42684c;
+  color: #fff;
+  stroke-width: 2.5;
+}
+.pair-info {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+}
+.pair-info small {
+  margin: 0;
+}
+.pair-code {
+  font: 600 26px/1.2 ui-monospace, Consolas, monospace;
+  letter-spacing: 0.18em;
+}
+.pair-host,
+.pair-info select {
+  font: 13px/1.4 ui-monospace, Consolas, monospace;
+  color: var(--muted);
+}
+.pair-info select {
+  margin-top: 0;
+  height: 32px;
+}
+.pair-info button {
+  margin-top: 6px;
+  gap: 8px;
+}
+.remote-advanced summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 4px 0;
+}
+.remote-advanced[open] summary {
+  margin-bottom: 8px;
+}
+@media (max-width: 480px) {
+  .pairing {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .remote-switch span,
   .remote-switch span::after {

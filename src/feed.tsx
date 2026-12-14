@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Run, State } from './types'
 import { percentLeft, remaining } from './types'
+import { moving, stagger } from './motion'
 import './modules.css'
 
 export const elapsed = (ms: number) => {
@@ -31,17 +32,27 @@ export function Feed({ run, state }: { run: Run; state: State }) {
     if (el && stick.current) el.scrollTop = el.scrollHeight
   }, [last])
   const seen = new Map<string, number>()
+  // Only cards for workers that just started fade in; live updates to existing cards stay still.
+  const cards = useRef<HTMLUListElement>(null)
+  const shown = useRef({ run: '', ids: new Set<string>() })
+  const ids = active.map((t) => t.id).join()
+  useLayoutEffect(() => {
+    if (shown.current.run !== run.id) shown.current = { run: run.id, ids: new Set() }
+    const fresh = [...(cards.current?.children || [])].filter((li) => !shown.current.ids.has((li as HTMLElement).dataset.id!))
+    for (const li of fresh) shown.current.ids.add((li as HTMLElement).dataset.id!)
+    if (fresh.length && moving()) stagger(fresh)
+  }, [run.id, ids])
 
   return (
     <div className="feed">
       {live ? (
-        <ul className="feed-workers">
+        <ul className="feed-workers" ref={cards}>
           {active.map((t) => {
             const profile = run.profiles.find((p) => p.id === t.worker)
             const probe = profile && state.probes[profile.provider]
             const left = probe ? remaining(probe.limits) : null
             return (
-              <li className="feed-worker" key={t.id}>
+              <li className="feed-worker" key={t.id} data-id={t.id}>
                 <div>
                   <div className="feed-provider">{profile?.provider ?? 'Unassigned'}</div>
                   <div className="feed-title" title={t.title}>

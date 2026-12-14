@@ -1,5 +1,14 @@
-import { expect, it } from 'vitest'
-import { Remote, snapshot } from '../src/remote'
+import { afterEach, expect, it, vi } from 'vitest'
+import { timingSafeEqual } from 'node:crypto'
+import { get } from 'node:http'
+import { Remote, codeShape, pairLife, snapshot } from '../src/remote'
+import { pairEvent } from '../src/remote-settings'
+
+vi.mock('node:crypto', async (load) => {
+  const real = await load<typeof import('node:crypto')>()
+  return { ...real, timingSafeEqual: vi.fn(real.timingSafeEqual) }
+})
+afterEach(() => vi.useRealTimers())
 import { defaults, type State } from '../src/types'
 
 const state = (): State => ({
@@ -49,4 +58,153 @@ it('serves state only with the token and rejects unknown actions', async () => {
   } finally {
     r.stop()
   }
+})
+
+const TOKEN = 'secret-token-123'
+async function serve(onPair = vi.fn()) {
+  const r = new Remote(state, async () => {}, TOKEN, onPair)
+  await r.start(0)
+  const base = 'http://127.0.0.1:' + (r.server!.address() as { port: number }).port
+  const pair = (body: unknown, type = 'application/json') =>
+    fetch(base + '/api/pair', {
+      method: 'POST',
+      headers: { 'content-type': type },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    })
+  return { r, base, pair, onPair }
+}
+const wrong = (code: string) => (code[0] === 'A' ? 'B' : 'A') + code.slice(1)
+
+it('pairing codes are six characters from the unambiguous alphabet', () => {
+  const r = new Remote(state, async () => {}, TOKEN)
+  for (let i = 0; i < 50; i++) expect(r.issuePair().code).toMatch(codeShape)
+  expect(codeShape.test('K7MW3O')).toBe(false) // O, 0, I, 1 are excluded
+})
+
+it('exchanges a valid code for the token exactly once; concurrent exchanges yield one success', async () => {
+  const { r, pair, onPair } = await serve()
+  try {
+    const { code, id } = r.issuePair()
+    const [a, b] = await Promise.all([pair({ code }), pair({ code })])
+    expect([a.status, b.status].sort()).toEqual([200, 410])
+    const ok = a.status === 200 ? a : b
+    expect(ok.headers.get('cache-control')).toBe('no-store')
+    expect(await ok.json()).toEqual({ token: TOKEN })
+    expect((await pair({ code })).status).toBe(410)
+    expect(onPair).toHaveBeenCalledOnce()
+    expect(onPair).toHaveBeenCalledWith({ id, status: 'paired' })
+  } finally {
+    r.stop()
+  }
+})
+
+it('expires at exactly 300 seconds', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(0)
+  const r = new Remote(state, async () => {}, TOKEN)
+  const { code } = r.issuePair()
+  vi.setSystemTime(pairLife - 1)
+  expect(r.consumePair(code).status).toBe(200)
+  vi.setSystemTime(0)
+  const next = r.issuePair().code
+  vi.setSystemTime(pairLife)
+  expect(r.consumePair(next)).toEqual({ status: 410, body: { error: 'code_expired' } })
+})
+
+it('four wrong guesses still allow the right code; the fifth locks it until a new code', () => {
+  const onPair = vi.fn()
+  const r = new Remote(state, async () => {}, TOKEN, onPair)
+  let { code } = r.issuePair()
+  for (let i = 0; i < 4; i++) expect(r.consumePair(wrong(code)).status).toBe(401)
+  expect(r.consumePair(code).status).toBe(200)
+  const second = r.issuePair()
+  for (let i = 0; i < 4; i++) r.consumePair(wrong(second.code))
+  expect(r.consumePair(wrong(second.code))).toEqual({ status: 429, body: { error: 'too_many_attempts' } })
+  expect(onPair).toHaveBeenLastCalledWith({ id: second.id, status: 'locked' })
+  expect(r.consumePair(second.code).status).toBe(410)
+  code = r.issuePair().code
+  expect(r.consumePair(code).status).toBe(200)
+})
+
+it('a new code, stopping the server or a new token (new Remote) invalidates the old code', async () => {
+  const r = new Remote(state, async () => {}, TOKEN)
+  const old = r.issuePair().code
+  const now = r.issuePair().code
+  if (old !== now) expect(r.consumePair(old).status).toBe(401)
+  expect(r.consumePair(now).status).toBe(200)
+  const kept = r.issuePair().code
+  r.stop() // main.ts rotates the token by stopping this Remote and starting a new one
+  expect(r.consumePair(kept).status).toBe(410)
+})
+
+it('rejects malformed, oversized and non-JSON pairing requests', async () => {
+  const { r, pair } = await serve()
+  try {
+    r.issuePair()
+    expect((await pair('{bad')).status).toBe(400)
+    expect((await pair({ code: 'k7mw3p' })).status).toBe(400)
+    expect((await pair({ code: 'K7MW3PX' })).status).toBe(400)
+    expect((await pair({ code: 123456 })).status).toBe(400)
+    const big = await pair({ code: 'K7MW3P', pad: 'x'.repeat(2000) })
+    expect([big.status, await big.json()]).toEqual([413, { error: 'body_too_large' }])
+    const text = await pair('{"code":"K7MW3P"}', 'text/plain')
+    expect([text.status, await text.json()]).toEqual([415, { error: 'unsupported_media_type' }])
+    expect((await pair({ code: 'K7MW3P' }, 'application/json; charset=utf-8')).status).not.toBe(415)
+  } finally {
+    r.stop()
+  }
+})
+
+it('compares codes with timingSafeEqual on equal-length buffers', () => {
+  const spy = vi.mocked(timingSafeEqual)
+  const r = new Remote(state, async () => {}, TOKEN)
+  const { code } = r.issuePair()
+  spy.mockClear()
+  r.consumePair(wrong(code))
+  r.consumePair(code)
+  expect(spy).toHaveBeenCalledTimes(2)
+  for (const [a, b] of spy.mock.calls) expect((a as Buffer).length).toBe((b as Buffer).length)
+})
+
+it('GET /pair is a no-store landing page that never leaks the token or checks the code', async () => {
+  const { r, base } = await serve()
+  try {
+    const { code } = r.issuePair()
+    const pages = await Promise.all([code, wrong(code)].map((c) => fetch(base + '/pair?code=' + c)))
+    const [right, guess] = await Promise.all(pages.map((p) => p.text()))
+    for (const p of pages) {
+      expect(p.status).toBe(200)
+      expect(p.headers.get('content-type')).toBe('text/html; charset=utf-8')
+      expect(p.headers.get('cache-control')).toBe('no-store')
+      expect(p.headers.get('referrer-policy')).toBe('no-referrer')
+      expect(p.headers.get('content-security-policy')).toContain("default-src 'none'")
+    }
+    expect(right).not.toContain(TOKEN)
+    expect(right.replaceAll(code, '')).toBe(guess.replaceAll(wrong(code), ''))
+    expect(right).toContain('intent://pair?host=127.0.0.1:' + new URL(base).port + '&amp;code=' + code)
+    expect((await fetch(base + '/pair?code=bad')).status).toBe(400)
+    expect((await fetch(base + '/pair?code=' + code + '&code=' + code)).status).toBe(400)
+    expect((await fetch(base + '/pair')).status).toBe(400)
+    const spoofed = await new Promise<string>((ok) =>
+      get(base + '/pair?code=' + code, { headers: { host: 'evil.example:80' } }, (res) => {
+        let text = ''
+        res.on('data', (d) => (text += d)).on('end', () => ok(text))
+      }),
+    )
+    expect(spoofed).not.toContain('evil')
+    expect(spoofed).toContain('host=127.0.0.1:')
+    // The page did not consume the code, and authenticated routes still need the token.
+    expect(r.consumePair(code).status).toBe(200)
+    expect((await fetch(base + '/api/state')).status).toBe(401)
+    expect((await fetch(base + '/api/events')).status).toBe(401)
+  } finally {
+    r.stop()
+  }
+})
+
+it('the QR panel ignores results for a code it no longer shows', () => {
+  const shown = { id: 2, code: 'K7MW3P', expires: 1 }
+  expect(pairEvent(shown, { id: 1, status: 'paired' })).toBe(shown)
+  expect(pairEvent(shown, { id: 2, status: 'paired' })).toEqual({ ...shown, status: 'paired' })
+  expect(pairEvent(undefined, { id: 2, status: 'paired' })).toBeUndefined()
 })
