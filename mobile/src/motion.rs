@@ -202,9 +202,10 @@ fn mark() -> &'static Vec<Vec<Pos2>> {
     })
 }
 
-/// Draws the Medusa mark into the square `rect`, each outline traced up to fraction `t` (0..1).
-pub fn logo(p: &Painter, rect: Rect, t: f32, color: Color32, width: f32) {
+/// The mark's outlines placed in the square `rect`, each traced up to fraction `t` (0..1).
+pub fn mark_paths(rect: Rect, t: f32) -> Vec<Vec<Pos2>> {
     let s = rect.width();
+    let mut out = Vec::new();
     for path in mark() {
         let pts: Vec<Pos2> = path.iter().map(|q| rect.min + q.to_vec2() * s).collect();
         let total: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
@@ -219,11 +220,36 @@ pub fn logo(p: &Painter, rect: Rect, t: f32, color: Color32, width: f32) {
             drawn.push(w[1]);
             left -= d;
         }
+        // drop zero-length steps so stroke normals stay defined
+        drawn.dedup_by(|a, b| a.distance(*b) < 0.05);
         if drawn.len() > 1 {
-            p.line(drawn.clone(), Stroke::new(width * 4.0, color.gamma_multiply(0.12)));
-            p.line(drawn, Stroke::new(width, color));
+            out.push(drawn);
         }
     }
+    out
+}
+
+/// Draws the Medusa mark into the square `rect`, each outline traced up to fraction `t` (0..1).
+pub fn logo(p: &Painter, rect: Rect, t: f32, color: Color32, width: f32) {
+    for drawn in mark_paths(rect, t) {
+        p.line(drawn.clone(), Stroke::new(width * 4.0, color.gamma_multiply(0.12)));
+        p.line(drawn, Stroke::new(width, color));
+    }
+}
+
+/// Ease-out progress (0..1) of a press: things pressed ease down to 97 % and spring back on release.
+pub fn press_scale(k: f32) -> f32 {
+    1.0 - 0.03 * k.clamp(0.0, 1.0)
+}
+
+/// Puts a spring at `x` with no velocity, for gestures that drag the value by hand.
+pub fn spring_set(ctx: &Context, id: Id, x: f32, now: f64) {
+    ctx.data_mut(|d| d.insert_temp(id, (x, 0.0f32, now)));
+}
+
+/// Hands a dragged spring back with the finger's velocity, so the release carries on smoothly.
+pub fn spring_fling(ctx: &Context, id: Id, x: f32, v: f32, now: f64) {
+    ctx.data_mut(|d| d.insert_temp(id, (x, v, now)));
 }
 
 #[cfg(test)]
