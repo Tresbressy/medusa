@@ -207,6 +207,7 @@ export class Workspace {
         if (Math.abs(Date.now() - req.created) > 7 * 86400000) {
           seen.push(req.id)
           m.received = req.id // expired: release the member's pending slot
+          if (req.id === data.pending) delete data.pending
           continue
         }
         if (t.jobs.length >= 40) throw Error('Archive finished tasks before syncing')
@@ -245,18 +246,29 @@ export class Workspace {
     }
     const j = t.jobs.find((j) => j.id === d.id)
     if (j) {
+      // Put a held Astra answer back on the job once premium review is over.
+      const release = () => {
+        if (data!.held?.[j.id] === undefined) return
+        j.answer = data!.held[j.id]
+        delete data!.held[j.id]
+      }
       const finish = (name: string) => {
+        if (data!.held) delete data!.held[j.id]
         j.stage = 'Complete'
         j.chosen = name
         delete j.options
         delete flip[j.id]
-        if (data!.held) delete data!.held[j.id]
       }
-      if (op === 'archive' && ['Complete', 'Declined', 'Failed'].includes(j.stage))
+      if (op === 'archive' && ['Complete', 'Declined', 'Failed'].includes(j.stage)) {
+        release()
         t.jobs = t.jobs.filter((x) => x.id !== j.id)
-      if (op === 'decline' && j.stage !== 'Complete') j.stage = 'Declined'
+      }
+      if (op === 'decline' && j.stage !== 'Complete') {
+        release()
+        j.stage = 'Declined'
+      }
       if (op === 'baseline' && j.stage === 'Premium review') {
-        j.answer = data.held?.[j.id] ?? j.answer
+        release()
         finish('Astra Low')
       }
       if (op === 'vote' && j.stage === 'Compare' && [0, 1].includes(d.pick)) {
@@ -311,6 +323,7 @@ export class Workspace {
             }
           }
         } catch (e) {
+          release()
           j.stage = 'Failed'
           j.error = String(e).slice(0, 240)
         }

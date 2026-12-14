@@ -83,3 +83,35 @@ it('BUG J: input the Rust service would reject is refused before a call is reser
   expect(t.used, 'organization calls used').toBe(0)
   expect(t.jobs[0].stage).toBe('Submitted')
 }, 30000)
+it('K: a premium call that fails gives back the baseline answer the team paid for', async () => {
+  const { h, m, owner } = await setup()
+  await m('submit', { goal: 'Build a feature' })
+  const id = (await h('sync')).team!.jobs[0].id
+  await h('assess', { id })
+  const assess = owner.rpc
+  owner.rpc = async (v) => (v.op === 'premium' ? Promise.reject(Error('429')) : assess(v))
+  const job = (await h('premium', { id })).team!.jobs[0]
+  expect(job.stage).toBe('Failed')
+  expect(job.answer).toBe('Baseline')
+}, 30000)
+it('K: declining a job at premium review gives back the baseline answer', async () => {
+  const { h, m } = await setup()
+  await m('submit', { goal: 'Build a feature' })
+  const id = (await h('sync')).team!.jobs[0].id
+  await h('assess', { id })
+  const job = (await h('decline', { id })).team!.jobs[0]
+  expect(job.stage).toBe('Declined')
+  expect(job.answer).toBe('Baseline')
+}, 30000)
+it("L: the owner's own expired request no longer blocks the owner's next submit", async () => {
+  const { h } = await setup()
+  await h('submit', { goal: 'owner task' })
+  const realNow = Date.now
+  Date.now = () => realNow() + 8 * 86400000
+  try {
+    await h('sync')
+    await h('submit', { goal: 'second owner task' })
+  } finally {
+    Date.now = realNow
+  }
+}, 30000)
