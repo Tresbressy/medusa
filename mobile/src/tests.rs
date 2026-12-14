@@ -447,3 +447,16 @@ fn the_pair_screen_lets_the_phone_sleep_even_with_the_code_field_focused() {
     // the caret blinks about 3.6 times a second: a frame per change, not one every 16 ms
     assert!(frames <= 24, "{frames} frames in 5 s while the caret blinks");
 }
+
+#[test]
+fn a_working_run_on_the_runs_page_keeps_its_progress_glint_moving() {
+    let mut phone = Phone::paired();
+    let snap = Snapshot { runs: vec![run_with("active", &["accepted", "running"])], ..Default::default() };
+    (phone.app.snap, phone.app.tab, phone.app.page) = (Some(snap), Tab::More, Some(Page::Runs));
+    let (_, delay) = phone.sleep(3.0);
+    assert!(delay <= Duration::from_millis(40), "the glint runs at the live rate, not {delay:?}");
+    // offline, the run is not moving: the glint stops and the page sleeps
+    phone.app.conn = Conn::Down("gone".into());
+    let (_, delay) = phone.sleep(3.0);
+    assert!(delay >= Duration::from_secs(1), "{delay:?}");
+}

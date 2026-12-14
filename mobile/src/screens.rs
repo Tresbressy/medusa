@@ -526,6 +526,7 @@ impl App {
         let mut timer = false;
         let snap = self.snap.clone().unwrap_or_default();
         let list = matches!(page, Page::Runs | Page::History | Page::Activity);
+        let live = self.live();
         if list && self.pull_track(ctx, ui.max_rect(), time) {
             if self.down().is_some() {
                 self.connect(ctx);
@@ -556,7 +557,9 @@ impl App {
                         });
                     }
                     for (i, run) in runs.into_iter().enumerate() {
-                        let resp = rise(ui, motion::stagger(time, at, i, 0.35), |ui| tap_card(ui, ("run-card", &run.id), |ui| run_card(ui, run, now, time, &mut timer)));
+                        let resp = rise(ui, motion::stagger(time, at, i, 0.35), |ui| tap_card(ui, ("run-card", &run.id), |ui| run_card(ui, run, now, time, live, &mut timer)));
+                        // the progress bar's glint and glow move while the run works
+                        self.live_fx |= live && working(&run.status) && !run.tasks.is_empty();
                         if tapped(&resp) {
                             self.open_run(&run.id);
                         }
@@ -742,8 +745,8 @@ fn open_run_row(ui: &mut Ui, run: &Run, time: f64) {
     icon(p, Icon::Chevron, pos2(r.right() - 6.0, r.center().y), 16.0, FAINT);
 }
 
-/// A run in the Runs and History lists.
-fn run_card(ui: &mut Ui, run: &Run, now: f64, time: f64, timer: &mut bool) {
+/// A run in the Runs and History lists. `live`: the desktop is connected, so a working run's bar moves.
+fn run_card(ui: &mut Ui, run: &Run, now: f64, time: f64, live: bool, timer: &mut bool) {
     ui.horizontal(|ui| {
         chip(ui, &run.status, run_color(&run.status));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -765,7 +768,7 @@ fn run_card(ui: &mut Ui, run: &Run, now: f64, time: f64, timer: &mut bool) {
         let shown = ui.ctx().animate_value_with_time(Id::unique(("card-progress", &run.id)), frac, 0.6);
         let color = if run.status == "ready" || run.status == "merged" { Some(OK) } else if finished(&run.status) { Some(FAINT) } else { None };
         ui.add_space(2.0);
-        bar(ui, shown, color, 4.0, working(&run.status), time);
+        bar(ui, shown, color, 4.0, live && working(&run.status), time);
     }
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
