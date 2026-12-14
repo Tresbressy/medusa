@@ -219,10 +219,23 @@ pub fn list_row(ui: &mut Ui, kind: Icon, tint: Color32, title: &str, value: &str
 
 /// Labelled text field: caption label, raised fill, a coral ring while focused.
 pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, secret: bool) -> Response {
+    field_inner(ui, None, label, value, hint, secret)
+}
+
+/// A field with a fixed id, so it keeps its focus and cursor wherever it moves on the screen.
+pub fn field_with_id(ui: &mut Ui, id: Id, label: &str, value: &mut String, hint: &str, secret: bool) -> Response {
+    field_inner(ui, Some(id), label, value, hint, secret)
+}
+
+fn field_inner(ui: &mut Ui, id: Option<Id>, label: &str, value: &mut String, hint: &str, secret: bool) -> Response {
     ui.label(RichText::new(label).font(caption()).color(MUTED));
     ui.add_space(-2.0);
+    let mut edit = egui::TextEdit::singleline(value);
+    if let Some(id) = id {
+        edit = edit.id(id);
+    }
     let resp = ui.add(
-        egui::TextEdit::singleline(value)
+        edit
             .hint_text(RichText::new(hint).color(FAINT))
             .password(secret)
             .font(FontId::proportional(16.0))

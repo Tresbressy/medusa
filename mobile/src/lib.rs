@@ -148,6 +148,10 @@ struct App {
     /// Pair screen over a paired app: a link arrived (confirm replacing) or "Pair a new desktop".
     pair_open: bool,
     advanced: bool,
+    // Settings edits these drafts; Save and reconnect commits them, leaving Settings throws them away.
+    edit_host: String,
+    edit_port: String,
+    edit_token: String,
     // Motion clocks (egui time, seconds).
     splash: Option<f64>,
     nav: (bool, u8, u8, Option<String>),
@@ -220,6 +224,9 @@ impl App {
             pair_rx: None,
             pair_open: false,
             advanced: false,
+            edit_host: String::new(),
+            edit_port: String::new(),
+            edit_token: String::new(),
             splash: None,
             nav: (true, 0, 0, None),
             nav_at: 0.0,
@@ -357,6 +364,14 @@ impl App {
         self.conn = Conn::Connecting;
         self.snap = None;
         self.paired = true;
+    }
+
+    /// Settings › Save and reconnect: the edited address, port and token become the desktop in use.
+    fn save_settings(&mut self, ctx: &egui::Context, time: f64) {
+        (self.host, self.port, self.token) = (self.edit_host.trim().into(), self.edit_port.trim().into(), self.edit_token.trim().into());
+        (self.edit_host, self.edit_port, self.edit_token) = (self.host.clone(), self.port.clone(), self.token.clone());
+        self.connect(ctx);
+        self.say("Reconnecting", WARN, time, 2.5);
     }
 
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
@@ -553,6 +568,8 @@ impl eframe::App for App {
             self.nav_dir = if rank(&key) >= rank(&self.nav) { 1.0 } else { -1.0 };
             (self.nav, self.nav_at, self.scroll) = (key, time, 0.0);
             self.pull = Pull::default();
+            // Settings opens on the desktop in use: an edit left there unsaved is gone
+            (self.edit_host, self.edit_port, self.edit_token) = (self.host.clone(), self.port.clone(), self.token.clone());
         }
 
         // the backdrop drifts for a few seconds after a screen opens and while something works, then holds still

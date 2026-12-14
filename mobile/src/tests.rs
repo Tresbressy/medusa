@@ -493,3 +493,34 @@ fn an_edge_swipe_over_the_suggestions_opens_only_the_drawer() {
     phone.idle(1.0);
     assert_eq!(phone.app.suggest_scroll, scrolled, "and does not scroll the row under it");
 }
+
+#[test]
+fn settings_edits_wait_for_save_and_reconnect() {
+    let mut phone = Phone::paired();
+    (phone.app.host, phone.app.port) = ("127.0.0.1".into(), "47821".into());
+    (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+    phone.idle(1.0);
+    let host_field = Id::unique(("settings", "host"));
+    phone.ctx.memory_mut(|m| m.request_focus(host_field));
+    phone.frame(vec![]);
+    phone.frame(vec![egui::Event::Key { key: Key::End, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+    phone.frame(vec![egui::Event::Text("9".into())]);
+    phone.idle(0.2);
+    assert_eq!(phone.app.edit_host, "127.0.0.19", "the field shows the edit");
+    assert_eq!(phone.app.host, "127.0.0.1", "but the desktop stays as it was until Save and reconnect");
+    let mut store = Store::default();
+    eframe::App::save(&mut phone.app, &mut store);
+    let saved: Saved = eframe::get_value(&store, eframe::APP_KEY).expect("saved");
+    assert_eq!(saved.host, "127.0.0.1", "an unsaved edit is not written to storage either");
+    // leaving Settings discards the edit
+    phone.app.tab = Tab::Home;
+    phone.idle(0.5);
+    (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+    phone.idle(0.5);
+    assert_eq!(phone.app.edit_host, "127.0.0.1");
+    // Save and reconnect commits it
+    (phone.app.edit_host, phone.app.edit_token) = (" 192.168.1.9 ".into(), "new-token".into());
+    let ctx = phone.ctx.clone();
+    phone.app.save_settings(&ctx, phone.time);
+    assert_eq!((phone.app.host.as_str(), phone.app.port.as_str(), phone.app.token.as_str()), ("192.168.1.9", "47821", "new-token"));
+}

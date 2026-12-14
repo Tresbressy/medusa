@@ -63,7 +63,7 @@ impl App {
                     ui.label(RichText::new("Or enter the code").font(headline()).color(TEXT));
                     ui.label(RichText::new("It is under the QR code on the desktop.").font(body()).color(MUTED));
                     ui.add_space(6.0);
-                    host_port(ui, ("Desktop IP", &mut self.pair_host), &mut self.pair_port);
+                    host_port(ui, "pair", ("Desktop IP", &mut self.pair_host), &mut self.pair_port);
                     ui.label(RichText::new("Code").font(caption()).color(MUTED));
                     ui.with_visual_transform(TSTransform::from_translation(vec2(shake, 0.0)), |ui| {
                         code_boxes(ui, &mut self.code, error.is_some(), time);
@@ -586,14 +586,13 @@ impl App {
                     big_title(ui, "Settings", None);
                     section(ui, "Desktop");
                     card(ui, |ui| {
-                        host_port(ui, ("Host / IP", &mut self.host), &mut self.port);
-                        widgets::field(ui, "Token", &mut self.token, "Pairing token", true);
+                        host_port(ui, "settings", ("Host / IP", &mut self.edit_host), &mut self.edit_port);
+                        widgets::field_with_id(ui, Id::unique(("settings", "token")), "Token", &mut self.edit_token, "Pairing token", true);
                         ui.add_space(6.0);
-                        let ready = !self.host.trim().is_empty() && !self.token.trim().is_empty();
+                        let ready = !self.edit_host.trim().is_empty() && !self.edit_token.trim().is_empty();
                         ui.add_enabled_ui(ready, |ui| {
                             if tapped(&pill(ui, "Save and reconnect", Some(Icon::Refresh), Kind::Primary, ui.available_width())) {
-                                self.connect(ctx);
-                                self.say("Reconnecting", WARN, time, 2.5);
+                                self.save_settings(ctx, time);
                             }
                         });
                     });
@@ -898,17 +897,18 @@ fn agent_card(ui: &mut Ui, a: &Agent, time: f64) {
 
 /// Address and port side by side: the address takes two thirds, the port at least 84 pt, and in a very narrow
 /// window (split screen) they share what is left, never asking for a negative width.
-fn host_port(ui: &mut Ui, (label, host): (&str, &mut String), port: &mut String) {
+/// `form` names the form, so each field keeps its own id.
+fn host_port(ui: &mut Ui, form: &str, (label, host): (&str, &mut String), port: &mut String) {
     let w = ui.available_width();
     let gap = 10.0;
     let pw = ((w - gap) / 3.0).max(84.0).min(((w - gap) / 2.0).max(0.0));
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         ui.allocate_ui_with_layout(vec2((w - pw - gap).max(0.0), 90.0), Layout::top_down(Align::Min), |ui| {
-            widgets::field(ui, label, host, "192.168.1.20", false);
+            widgets::field_with_id(ui, Id::unique((form, "host")), label, host, "192.168.1.20", false);
         });
         ui.allocate_ui_with_layout(vec2(pw, 90.0), Layout::top_down(Align::Min), |ui| {
-            widgets::field(ui, "Port", port, "47821", false);
+            widgets::field_with_id(ui, Id::unique((form, "port")), "Port", port, "47821", false);
         });
     });
 }
