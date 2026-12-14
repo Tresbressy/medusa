@@ -77,6 +77,20 @@ test('the pairing landing page is public, validated and never cached', async () 
   assert.match(await r.text(), /intent:\/\/pair\?host=127\.0\.0\.1:\d+&code=K7MW3P#Intent;scheme=medusa;package=dev\.medusa\.remote;end/)
 })
 
+test('the landing page takes exactly one code', async () => {
+  assert.equal((await fetch(base + '/pair')).status, 400, 'missing')
+  assert.equal((await fetch(base + '/pair?code=K7MW3P&code=K7MW3P')).status, 400, 'duplicate')
+  assert.equal((await fetch(base + '/pair?code=K7MW3P&code=AAAAAA')).status, 400, 'two different codes')
+})
+
+test('pairing reads the media type like the desktop and counts the body in bytes', async () => {
+  // checked before the real code is used, so none of these consume or guess the challenge
+  assert.equal((await pair('{"code":"AAAAAA"', 'application/jsonp')).status, 415, 'only application/json')
+  assert.equal((await pair('not json', 'Application/JSON; charset=utf-8')).status, 400, 'type is case-insensitive')
+  const wide = JSON.stringify({ code: 'AAAAAA', pad: 'é'.repeat(600) }) // 615 characters, 1215 bytes
+  assert.equal((await pair(wide)).status, 413, 'over 1 KiB in UTF-8')
+})
+
 test('pairing errors follow the table, then the code works once', async () => {
   assert.equal((await pair('{"code":"K7MW3P"}', 'text/plain')).status, 415)
   assert.equal((await pair(JSON.stringify({ code: 'x'.repeat(2000) }))).status, 413)
@@ -89,6 +103,16 @@ test('pairing errors follow the table, then the code works once', async () => {
   const ok = await pair('{"code":"K7MW3P"}')
   assert.deepEqual(await ok.json(), { token })
   assert.equal((await pair('{"code":"K7MW3P"}')).status, 410, 'single use')
+})
+
+test('five wrong guesses cancel a code, and then even the right one is gone', async () => {
+  mock.stdin.write('r\n') // a fresh random code we do not know
+  await new Promise((ok) => setTimeout(ok, 200))
+  for (let i = 1; i <= 4; i++) assert.equal((await pair('{"code":"AAAAAA"}')).status, 401, `guess ${i}`)
+  const fifth = await pair('{"code":"AAAAAA"}')
+  assert.equal(fifth.status, 429)
+  assert.deepEqual(await fifth.json(), { error: 'too_many_attempts' })
+  assert.equal((await pair('{"code":"AAAAAA"}')).status, 410, 'gone until regenerated')
 })
 
 let failed = 0
