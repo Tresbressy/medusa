@@ -24,7 +24,7 @@ it('everyone is on the free beta with the limits the app had before plans', () =
 })
 it('the plan decides how many workers may run in parallel', () => {
   const e = new Engine(new Store(':memory:'), mkdtempSync(join(tmpdir(), 'medusa-plan-')), () => {})
-  const settings = { ...e.state.settings, enabled: ['x'], lead: '' }
+  const settings = { ...e.state.settings, enabled: ['Codex'], lead: '' }
   expect(() => e.settings({ ...settings, parallel: 2 }, false)).not.toThrow()
   expect(() => e.settings({ ...settings, parallel: 3 }, false)).toThrow('Invalid settings')
 })

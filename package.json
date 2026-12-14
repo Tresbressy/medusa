@@ -25,6 +25,7 @@
       "dist/ui.js",
       "dist/ui.css",
       "dist/index.html",
+      "dist/medusa.svg",
       "dist/icon.ico"
     ],
     "extraResources": [
@@ -39,12 +40,16 @@
       "icon": "dist/icon.ico"
     },
     "nsis": {
+      "installerIcon": "dist/icon.ico",
+      "uninstallerIcon": "dist/icon.ico",
+      "installerHeaderIcon": "dist/icon.ico",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "runAfterFinish": false
     }
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

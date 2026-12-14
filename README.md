@@ -32,6 +32,14 @@ Sign in with the official provider tools. Enable trusted profiles in **Accounts*
 
 Medusa defaults to Astra Low for a default Codex profile when discovered. Local runs use Git worktrees and review changes before an explicit fast-forward merge. A clean original branch is required. Select an integration check or review manually. Fresh worktrees do not copy ignored dependencies. Repositories with a shared TASKS.md currently stop for manual owner coordination. Pausing waits for a batch boundary. Review preserved worktrees and any processes after interruption before resuming.
 
+## Shortcuts, history and notifications
+
+Press **Ctrl+K** for the command palette: go to any page, start a new task, switch theme, refresh usage or open a recent run. **History** lists past runs with duration, agent calls and success rate per provider. A run's live activity feed shows each working agent, its elapsed time and remaining quota. Windows notifies you when a run is ready to merge, is blocked or has merged while Medusa is in the background.
+
+## Phone remote
+
+Open **Settings > Phone remote** and turn it on. Medusa listens on port 47821 of your local network. Pair the Android app in [mobile](mobile/README.md) with the address and token shown there. The phone sees runs of the selected repository only and can start, pause, resume, cancel and merge them. It is plain HTTP: use it only on a network you trust. A new token disconnects paired phones. The API is documented in [mobile/API.md](mobile/API.md).
+
 ## Development
 
 Use Windows x64 with Node 22.23 or newer, Git, stable Rust MSVC, Visual Studio C++ build tools and CMake. Run `npm ci`, then `node node_modules/electron/install.js` if the runtime is missing. Run `npm test`, `npm run smoke`, `npm run package` and `node smoke.mjs --packaged`. Use `npm start` for development.

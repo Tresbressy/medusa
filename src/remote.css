@@ -1,0 +1,108 @@
+.remote {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  background: var(--bg);
+}
+.remote-head {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: start;
+}
+.remote-head h3 {
+  font: 500 16px/1.3 var(--display, Georgia, serif);
+}
+.remote-head p,
+.remote-note {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 4px;
+}
+.remote-body {
+  margin-top: 16px;
+  display: grid;
+  gap: 8px;
+}
+.remote-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.remote-row > span {
+  width: 64px;
+  flex: none;
+  color: var(--muted);
+  font-size: 13px;
+}
+.remote-row code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 13px/1.4 ui-monospace, Consolas, monospace;
+  background: var(--soft);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.remote-row button {
+  min-height: 32px;
+  width: 32px;
+  padding: 0;
+  border-radius: 8px;
+}
+.remote-row button:hover {
+  background: var(--hover);
+}
+.remote-error {
+  color: var(--red);
+  font-size: 13px;
+  margin-top: 8px;
+}
+.remote-switch {
+  position: relative;
+  width: 40px;
+  height: 24px;
+}
+.remote-switch input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.remote-switch span {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: var(--line);
+  transition: background 150ms ease-out;
+  pointer-events: none;
+}
+.remote-switch span::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 150ms ease-out;
+}
+.remote-switch input:checked + span {
+  background: var(--accent, #d97757);
+}
+.remote-switch input:checked + span::after {
+  transform: translateX(16px);
+}
+.remote-switch input:focus-visible + span {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .remote-switch span,
+  .remote-switch span::after {
+    transition: none;
+  }
+}

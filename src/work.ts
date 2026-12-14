@@ -55,7 +55,7 @@ export function plan(text: string): Task[] {
   return data.map((d) => {
     if (
       typeof d.id !== 'string' ||
-      !/^t[1-9]\d?$/.test(d.id) ||
+      !/^t([1-9]|1\d|2[0-4])$/.test(d.id) ||
       seen.has(d.id) ||
       !Array.isArray(d.depends) ||
       !d.depends.every((v: unknown) => typeof v === 'string' && seen.has(v))
@@ -169,9 +169,10 @@ export async function commit(task: Task, base: string) {
   )
   return head(task.path!)
 }
-export async function integrate(run: Run, sha: string) {
+export async function integrate(run: Run, sha: string, signal?: AbortSignal) {
   await clean(run.path)
   if ((await head(run.path)) !== run.head) throw Error('Integration branch changed')
+  signal?.throwIfAborted()
   await git(
     run.path,
     '-c',
@@ -183,6 +184,22 @@ export async function integrate(run: Run, sha: string) {
     sha,
   )
   run.head = await head(run.path)
+}
+const patchId = async (path: string, sha: string) =>
+  (
+    await command('git.exe', ['patch-id', '--stable'], path, undefined, await git(path, 'diff', '--no-ext-diff', '--no-textconv', sha + '^', sha))
+  ).split(' ')[0]
+// After a crash: the HEAD of a cherry-pick of run.pending that landed, '' if it never landed.
+export async function recover(run: Run) {
+  const p = run.pending!,
+    now = await head(run.path)
+  if (now === p.base) return ''
+  const parent = (await git(run.path, 'log', '-1', '--format=%P', now)).trim()
+  const id = parent === p.base && (await patchId(run.path, now))
+  if (id && id === (await patchId(run.path, p.sha))) return now
+  throw Error(
+    `Integration branch ${run.branch} is at ${now.slice(0, 12)}, not at ${p.base.slice(0, 12)} or a cherry-pick of task ${p.task} commit ${p.sha.slice(0, 12)} on it. Inspect git log in ${run.path} and fix the branch yourself, or cancel the run.`,
+  )
 }
 export async function verify(run: Run, signal: AbortSignal) {
   const name = run.settings.test

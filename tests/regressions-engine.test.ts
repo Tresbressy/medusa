@@ -6,6 +6,7 @@ import { Store } from '../src/store'
 import { Engine } from '../src/engine'
 import { git } from '../src/work'
 import { type invoke, type probe } from '../src/providers'
+import type { Probe, Run } from '../src/types'
 const task = (i: number, extra = {}) => ({
   id: 't' + (i + 1),
   title: 'Write file ' + i,
@@ -28,6 +29,7 @@ async function setup(
   agent: (e: Engine) => typeof invoke,
   settings: any = {},
   after?: (e: Engine) => void,
+  check: typeof probe = fake,
 ) {
   const home = mkdtempSync(join(tmpdir(), 'medusa-repro-'))
   const dir = join(home, 'repo')
@@ -49,14 +51,14 @@ async function setup(
     home,
     () => {},
     (...a) => agent(e)(...a),
-    fake,
+    check,
   )
   await e.project(dir)
   await e.refresh()
-  e.start('test', { ...e.state.settings, ...settings })
+  const id = e.start('test', { ...e.state.settings, ...settings })
   after?.(e)
   while (e.controller) await new Promise((r) => setTimeout(r, 20))
-  return { e, run: e.state.runs[0] }
+  return { e, run: e.state.runs[0], id }
 }
 const write = (path: string, prompt: string) =>
   writeFileSync(
@@ -161,3 +163,159 @@ it('P: a run paused before verification can finish when no lead is free', async 
   while (e.controller) await new Promise((r) => setTimeout(r, 20))
   expect(run.status, run.note).toBe('ready')
 }, 30000)
+
+const pass = () => async (p: any, path: string, prompt: string, read: boolean) => {
+  if (read)
+    return prompt.startsWith('Plan')
+      ? JSON.stringify({ tasks: [task(0)] })
+      : '{"pass":true,"reason":"ok"}'
+  write(path, prompt)
+  return 'ok'
+}
+
+it('B01: a merge holds the engine until it finishes; start returns the run id', async () => {
+  const { e, run, id } = await setup(pass, { enabled: ['Codex'], lead: 'Codex' })
+  expect(id).toBe(run.id)
+  expect(run.status, run.note).toBe('ready')
+  const merging = e.merge(run)
+  await expect(e.merge(run)).rejects.toThrow('not ready')
+  expect(() => e.cancel(run)).toThrow('Merge in progress')
+  expect(() => e.start('again', e.state.settings)).toThrow('while idle')
+  await merging
+  expect(run.status).toBe('merged')
+  expect(e.merging).toBe(false)
+}, 30000)
+
+it('B03: a run cancelled while the patch is inspected does not go on to review', async () => {
+  const { e, run } = await setup(
+    (e) => async (p, path, prompt, read) => {
+      if (read) return JSON.stringify({ tasks: [task(0)] })
+      write(path, prompt)
+      setTimeout(() => e.cancel(e.current!)) // lands while inspect() runs git
+      return 'ok'
+    },
+    { enabled: ['Codex'], lead: 'Codex' },
+  )
+  expect(run.status).toBe('cancelled')
+  expect(e.state.events.some((v) => v.message.startsWith('Review requested'))).toBe(false)
+  expect(run.tasks[0].status).toBe('blocked')
+}, 30000)
+
+it('B05: a streamed usage reading is recorded and an older probe cannot replace it', async () => {
+  let stale: Probe | undefined
+  const e = new Engine(
+    new Store(':memory:'),
+    mkdtempSync(join(tmpdir(), 'medusa-usage-')),
+    () => {},
+    async (p, path, prompt, read, signal, progress) => {
+      progress('Usage updated', { name: 'test', left: 40 })
+      return 'ok'
+    },
+    async (name, cwd, old) => (name === 'Claude Code' && stale) || fake(name, cwd, old),
+  )
+  await e.refresh()
+  const p = e.state.profiles.find((x) => x.id === 'Claude Code')!
+  // A probe that started before the stream reported new limits.
+  stale = { ...e.state.probes['Claude Code']!, updated: Date.now() - 1000 }
+  await e.ask({ id: 'r', settings: { reserve: 10 } } as Run, p, '', 'x', true, new AbortController().signal)
+  expect(e.state.history[0]).toMatchObject({ provider: 'Claude Code', limits: [{ name: 'test', left: 40 }] })
+  await e.refresh()
+  expect(e.state.probes['Claude Code']!.limits).toEqual([{ name: 'test', left: 40 }])
+})
+
+it('B06: the same limits on another account are a new usage reading', async () => {
+  let who = 'a'
+  const e = new Engine(
+    new Store(':memory:'),
+    mkdtempSync(join(tmpdir(), 'medusa-usage-')),
+    () => {},
+    async () => 'ok',
+    async (name, cwd, old) => ({ ...(await fake(name, cwd, old)), identity: who }),
+  )
+  await e.refresh()
+  who = 'b'
+  await e.refresh()
+  expect(e.state.history.filter((h) => h.provider === 'Codex').map((h) => h.identity)).toEqual(['b', 'a'])
+})
+
+it('B07: an automatic Astra lead is ranked by its own scores', async () => {
+  const planners: string[] = []
+  await setup(
+    () => async (p, path, prompt, read) => {
+      if (read && prompt.startsWith('Plan')) planners.push(p.provider + ' ' + p.model)
+      return pass()(p, path, prompt, read)
+    },
+    { lead: '' },
+    (e) => {
+      e.state.scores['Codex · gpt-6.3-astra · low / Architecture'] = { passed: 0, total: 10, minutes: 10 }
+    },
+    async (name, cwd, old) => ({ ...(await fake(name, cwd, old)), models: ['gpt-6.3-astra'] }),
+  )
+  expect(planners).toEqual(['Claude Code '])
+}, 30000)
+
+it('B02: a cherry-pick whose save was lost in a crash is accepted on resume', async () => {
+  let workers = 0,
+    crashed = false
+  const agent = () => async (p: any, path: string, prompt: string, read: boolean) => {
+    if (!read) workers++
+    return pass()(p, path, prompt, read)
+  }
+  const { e, run } = await setup(agent, { enabled: ['Codex'], lead: 'Codex' }, (e) => {
+    const save = e.save.bind(e)
+    // The app dies right after the cherry-pick: nothing from then on reaches the store.
+    e.save = (r, m) => {
+      if (m?.startsWith('Accepted')) crashed = true
+      if (!crashed) save(r, m)
+    }
+  })
+  expect(crashed).toBe(true)
+  const again = new Engine(new Store(join(e.home, 'db')), e.home, () => {}, agent(), fake)
+  const r = again.state.runs[0]
+  expect(r.status).toBe('paused')
+  again.resume(r)
+  while (again.controller) await new Promise((res) => setTimeout(res, 20))
+  expect(r.status, r.note).toBe('ready')
+  expect(r.tasks[0].status).toBe('accepted')
+  expect(r.head).toBe((await git(r.path, 'rev-parse', 'HEAD')).trim())
+  expect(r.pending).toBeUndefined()
+  expect(workers).toBe(1)
+}, 30000)
+
+it('B08: a failed review is retried without running the worker again', async () => {
+  let workers = 0,
+    reviews = 0
+  const { e, run } = await setup(
+    () => async (p, path, prompt, read) => {
+      if (read && !prompt.startsWith('Plan') && ++reviews === 1) return 'Looks good to me!'
+      if (!read) workers++
+      return pass()(p, path, prompt, read)
+    },
+    { enabled: ['Codex', 'Claude Code'], lead: 'Codex', parallel: 1 },
+  )
+  expect(run.note).toMatch(/lead could not review/)
+  e.resume(run)
+  while (e.controller) await new Promise((r) => setTimeout(r, 20))
+  expect(run.status, run.note).toBe('ready')
+  expect(run.tasks[0].status).toBe('accepted')
+  expect(reviews).toBe(2)
+  expect(workers).toBe(1)
+}, 30000)
+
+it('B09: runs of another repository cannot be changed', async () => {
+  const { e, run } = await setup(pass, { enabled: ['Codex'], lead: 'Codex' })
+  e.state.root = run.root + '-other'
+  expect(() => e.cancel(run)).toThrow('another repository')
+  expect(() => e.resume(run)).toThrow('another repository')
+  expect(() => e.pause(run)).toThrow('another repository')
+  await expect(e.merge(run)).rejects.toThrow('another repository')
+  expect(run.status).toBe('ready')
+}, 30000)
+
+it('B10: settings keep only known profiles and drop a lead that is not allowed', () => {
+  const e = new Engine(new Store(':memory:'), mkdtempSync(join(tmpdir(), 'medusa-set-')), () => {})
+  const value = e.settings({ ...e.state.settings, enabled: ['Codex', 'ghost'], lead: 'Cursor' }, true)
+  expect(value).toMatchObject({ enabled: ['Codex'], lead: '' })
+  expect(e.state.settings).toBe(value)
+  expect(() => e.settings({ ...e.state.settings, enabled: ['ghost'] }, false)).toThrow()
+})

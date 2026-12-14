@@ -1,11 +1,16 @@
 import { expect, it, vi } from 'vitest'
-import { mkdtempSync, writeFileSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, symlinkSync, copyFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 // Each provider's CLI is replaced by one script that echoes its arguments and stdin back.
 const bin = mkdtempSync(join(tmpdir(), 'medusa-cli-'))
-symlinkSync(process.execPath, join(bin, 'node.exe'))
+// Windows without Developer Mode refuses symlinks; a copy works the same here.
+try {
+  symlinkSync(process.execPath, join(bin, 'node.exe'))
+} catch {
+  copyFileSync(process.execPath, join(bin, 'node.exe'))
+}
 writeFileSync(
   join(bin, 'echo.js'),
   `let input = ''

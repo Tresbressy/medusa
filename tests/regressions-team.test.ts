@@ -115,3 +115,24 @@ it("L: the owner's own expired request no longer blocks the owner's next submit"
     Date.now = realNow
   }
 }, 30000)
+it('B13: a job left Processing by a crash is failed on reopen, never retried', async () => {
+  const { h, owner } = await setup()
+  await h('submit', { goal: 'Build a feature' })
+  const id = (await h('sync')).team!.jobs[0].id
+  await h('assess', { id })
+  // Simulate quitting mid premium call: reserved, Processing, baseline still held back.
+  const data = owner.store.get<any>('projects', 'team:p')
+  data.team.used++
+  data.team.jobs[0].stage = 'Processing'
+  const used = data.team.used
+  owner.store.put('projects', 'team:p', data)
+  const calls: string[] = []
+  const rpc = owner.rpc
+  owner.rpc = async (v) => (calls.push(v.op), rpc(v))
+  const t = (await h('get')).team!
+  expect(t.jobs[0].stage).toBe('Failed')
+  expect(t.jobs[0].error).toContain('Interrupted: the call may or may not have completed')
+  expect(t.jobs[0].answer).toBe('Baseline')
+  expect(t.used).toBe(used)
+  expect(calls.filter((op) => op === 'assess' || op === 'premium')).toEqual([])
+}, 30000)

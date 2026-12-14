@@ -4,14 +4,16 @@ import { mkdirSync, existsSync } from 'node:fs'
 import { Store } from './store'
 import { currentPlan } from './plan'
 import { invoke, probe } from './providers'
-import { clean, commit, git, head, inspect, integrate, parse, plan, ranked, rules, verify } from './work'
+import { clean, commit, git, head, inspect, integrate, parse, plan, ranked, recover, rules, verify } from './work'
 import {
   providers,
   skills,
   scoreKey,
   reasonUnavailable,
   tests,
+  type Probe,
   type Profile,
+  type Provider,
   type Run,
   type Settings,
   type State,
@@ -51,26 +53,21 @@ export class Engine {
     this.notify()
     this.refreshing = Promise.all(
       providers.map(async (provider) => {
-        const old = s.probes[provider],
-          q = await this.check(provider, this.home, old)
+        const q = await this.check(provider, this.home, s.probes[provider])
+        // Read after the probe so a limit hit while it ran still counts.
+        const old = s.probes[provider]
+        if (old && old.updated > q.updated) return
         if (
           old?.status === 'Usage limit reached' &&
           old.identity === q.identity &&
           old.updated > Date.now() - 300000
         )
           ((q.status = old.status), (q.updated = old.updated))
-        s.probes[provider] = q
+        this.usage(provider, q)
         const native = s.profiles.find((p) => p.id === provider)
         if (native && !native.identity && q.identity) {
           native.identity = q.identity
           this.store.put('accounts', native.id, native)
-        }
-        if (q.limits.length && JSON.stringify(old?.limits) !== JSON.stringify(q.limits)) {
-          s.history.unshift({ at: q.updated, provider, identity: q.identity, limits: q.limits })
-          s.history = s.history.slice(0, 100)
-          this.store.db
-            .prepare('INSERT INTO usage_snapshots VALUES(?,?,?,?)')
-            .run(q.updated, provider, q.identity || null, JSON.stringify(q.limits))
         }
       }),
     )
@@ -81,6 +78,24 @@ export class Engine {
         this.notify()
       })
     return this.refreshing
+  }
+  // Every probe change goes through here: an older reading never replaces a newer one,
+  // and each new reading of limits (or of another account) is kept in the usage history.
+  usage(provider: Provider, q: Probe) {
+    const s = this.state,
+      old = s.probes[provider]
+    if (old && old.updated > q.updated) return
+    s.probes[provider] = q
+    if (
+      q.limits.length &&
+      (old?.identity !== q.identity || JSON.stringify(old?.limits) !== JSON.stringify(q.limits))
+    ) {
+      s.history.unshift({ at: q.updated, provider, identity: q.identity, limits: q.limits })
+      s.history = s.history.slice(0, 100)
+      this.store.db
+        .prepare('INSERT INTO usage_snapshots VALUES(?,?,?,?)')
+        .run(q.updated, provider, q.identity || null, JSON.stringify(q.limits))
+    }
   }
   account(data: Profile, link: boolean) {
     if (this.controller) throw Error('Finish the current batch before editing accounts')
@@ -117,6 +132,8 @@ export class Engine {
     if (this.controller) throw Error('Pause the active run first')
     const root = (await git(dir, 'rev-parse', '--show-toplevel')).trim()
     await head(root)
+    // A run or merge may have started (e.g. from the phone) while git was checked.
+    if (this.controller || this.merging) throw Error('Pause the active run first')
     this.state.root = root
     this.store.put('projects', 'last', root)
     this.state.settings = this.store.settings(root, this.state.profiles)
@@ -131,19 +148,22 @@ export class Engine {
       ![0, 5, 10, 20].includes(value.reserve)
     )
       throw Error('Invalid settings')
-    if (!value.enabled.length || (value.lead && !value.enabled.includes(value.lead)))
-      throw Error('Choose allowed profiles including the lead')
+    // Drop deleted or unknown profiles, and the lead once it is no longer allowed.
+    const enabled = value.enabled.filter((id) => this.state.profiles.some((p) => p.id === id))
+    value = { ...value, enabled, lead: enabled.includes(value.lead) ? value.lead : '' }
+    if (!enabled.length) throw Error('Choose allowed profiles including the lead')
     if (persist) {
       this.state.settings = value
       this.store.put('projects', this.state.root, value)
       this.notify()
     }
+    return value
   }
-  start(goal: string, value: Settings) {
+  start(goal: string, settings: Settings) {
     const s = this.state
-    if (this.controller || !s.root || !goal.trim() || goal.length > 8000)
+    if (this.controller || this.merging || !s.root || !goal.trim() || goal.length > 8000)
       throw Error('Select a repository and enter an objective while idle')
-    this.settings(value, false)
+    const value = this.settings(settings, false)
     const id = randomUUID().slice(0, 12),
       dir = join(this.home, 'work', id)
     const run: Run = {
@@ -164,9 +184,15 @@ export class Engine {
     }
     s.runs.unshift(run)
     this.execute(run)
+    return id
+  }
+  // The UI only shows runs of the selected repository, so only those may change.
+  mine(r: Run) {
+    if (r.root !== this.state.root) throw Error('Run belongs to another repository')
   }
   resume(r: Run) {
-    if (this.controller || !['blocked', 'paused'].includes(r.status))
+    this.mine(r)
+    if (this.controller || this.merging || !['blocked', 'paused'].includes(r.status))
       throw Error('Run is busy or closed')
     for (const task of r.tasks)
       if (task.status === 'blocked') {
@@ -177,6 +203,7 @@ export class Engine {
     this.execute(r)
   }
   pause(r: Run) {
+    this.mine(r)
     if (!this.controller || this.current !== r || !['active', 'planning'].includes(r.status))
       throw Error('No active batch')
     this.waiting = true
@@ -184,24 +211,34 @@ export class Engine {
     this.save(r, r.note)
   }
   cancel(r: Run) {
+    this.mine(r)
+    if (this.merging) throw Error('Merge in progress')
     if (['merged', 'cancelled'].includes(r.status)) throw Error('Run closed')
     if (this.current === r) this.controller?.abort()
     r.status = 'cancelled'
     r.note = 'Cancelled. Worktrees retained for inspection.'
     this.save(r, r.note)
   }
+  merging = false
   async merge(r: Run) {
-    if (this.controller || r.status !== 'ready') throw Error('Run is not ready')
-    await clean(r.root)
-    await clean(r.path)
-    if ((await head(r.root)) !== r.base || (await head(r.path)) !== r.head)
-      throw Error('Repository changed since review')
-    const branch = (await git(r.root, 'symbolic-ref', '--short', 'HEAD')).trim()
-    if (branch !== r.branchBase) throw Error('Switch back to ' + r.branchBase)
-    await git(r.root, 'merge', '--ff-only', r.head)
-    r.status = 'merged'
-    r.note = 'Merged into ' + branch
-    this.save(r, r.note)
+    this.mine(r)
+    if (this.controller || this.merging || r.status !== 'ready') throw Error('Run is not ready')
+    // Held across the awaits below so no second merge, start, resume or cancel interleaves.
+    this.merging = true
+    try {
+      await clean(r.root)
+      await clean(r.path)
+      if ((await head(r.root)) !== r.base || (await head(r.path)) !== r.head)
+        throw Error('Repository changed since review')
+      const branch = (await git(r.root, 'symbolic-ref', '--short', 'HEAD')).trim()
+      if (branch !== r.branchBase) throw Error('Switch back to ' + r.branchBase)
+      await git(r.root, 'merge', '--ff-only', r.head)
+      r.status = 'merged'
+      r.note = 'Merged into ' + branch
+      this.save(r, r.note)
+    } finally {
+      this.merging = false
+    }
   }
   score(p: Profile, skill: Skill, pass: boolean, started: number) {
     const id = scoreKey(p, skill),
@@ -219,20 +256,20 @@ export class Engine {
     try {
       const result = await this.call(p, path, prompt, read, signal, (text, limit) => {
         const live = this.state.probes[p.provider]
-        if (limit && live) {
-          live.updated = Date.now()
-          live.limits = [...live.limits.filter((l) => l.name !== limit.name), limit]
-        }
+        if (limit && live)
+          this.usage(p.provider, {
+            ...live,
+            updated: Date.now(),
+            limits: [...live.limits.filter((l) => l.name !== limit.name), limit],
+          })
         this.save(r, p.provider + ' · ' + text)
       })
       signal.throwIfAborted()
       return result
     } catch (e) {
       const live = this.state.probes[p.provider]
-      if (limited(msg(e)) && live) {
-        live.status = 'Usage limit reached'
-        live.updated = Date.now()
-      }
+      if (limited(msg(e)) && live)
+        this.usage(p.provider, { ...live, status: 'Usage limit reached', updated: Date.now() })
       throw e
     }
   }
@@ -246,14 +283,26 @@ export class Engine {
     try {
       await this.refresh()
       signal.throwIfAborted()
-      const eligible = ranked(this.state, r, 'Architecture', [], true)
-      const astra =
-        !r.settings.lead &&
-        this.state.probes.Codex?.models.includes('gpt-6.3-astra') &&
-        eligible.find((c) => c.p.provider === 'Codex' && !c.p.model)?.p
-      const lead = astra
-        ? { ...astra, model: 'gpt-6.3-astra', effort: 'low' }
-        : eligible.find((c) => !r.settings.lead || c.p.id === r.settings.lead)?.p
+      if (r.pending) {
+        const t = r.tasks.find((x) => x.id === r.pending!.task)!
+        const landed = await recover(r)
+        if (landed) {
+          r.head = landed
+          t.commit = r.pending.sha
+          t.status = 'accepted'
+          t.feedback = undefined
+          t.reviewPending = undefined
+        }
+        r.pending = undefined
+        this.save(r, landed ? 'Recovered accepted · ' + t.title : undefined)
+      }
+      // An automatic lead runs the default Codex profile as Astra Low, so rank it under that model's scores.
+      const astra = !r.settings.lead && this.state.probes.Codex?.models.includes('gpt-6.3-astra')
+      const profiles = r.profiles.map((p) =>
+        astra && p.provider === 'Codex' && !p.model ? { ...p, model: 'gpt-6.3-astra', effort: 'low' } : p,
+      )
+      const eligible = ranked(this.state, { ...r, profiles }, 'Architecture', [], true)
+      const lead = eligible.find((c) => !r.settings.lead || c.p.id === r.settings.lead)?.p
       // A run with every task accepted only has verification left, which needs no lead.
       const verifyOnly = r.tasks.length > 0 && r.tasks.every((t) => t.status === 'accepted')
       if (!lead && !verifyOnly)
@@ -322,8 +371,12 @@ export class Engine {
             t.skill,
             batch.map((c) => c.p.provider),
           ).filter((c) => !t.pin || c.p.id === t.pin)
-          const chosen = candidates.find((c) => c.p.id !== t.worker) || candidates[0]
+          // A patch awaiting review stays with its worker; a retry goes elsewhere if it can.
+          const chosen =
+            candidates.find((c) => (t.reviewPending === undefined ? c.p.id !== t.worker : c.p.id === t.worker)) ||
+            candidates[0]
           if (!chosen) continue
+          if (chosen.p.id !== t.worker) t.reviewPending = undefined
           t.reason = chosen.why
           t.worker = chosen.p.id
           t.status = 'running'
@@ -341,6 +394,15 @@ export class Engine {
         const base = r.head
         const results = await Promise.allSettled(
           batch.map(async ({ t, p }) => {
+            const reviewed = t.reviewPending
+            t.reviewPending = undefined
+            // Review again without a worker call while its worktree still holds the same patch on the same base.
+            if (reviewed !== undefined && existsSync(t.path!) && (await inspect(t, base).catch(() => '')) === t.diff) {
+              signal.throwIfAborted()
+              t.status = 'reviewing'
+              this.save(r, 'Review requested again · ' + t.title)
+              return reviewed
+            }
             const dir = join(this.home, 'work', r.id, t.id + '-' + randomUUID().slice(0, 6))
             t.path = dir
             this.save(r, p.provider + ' → ' + t.title)
@@ -354,6 +416,7 @@ export class Engine {
               signal,
             )
             t.diff = await inspect(t, base)
+            signal.throwIfAborted()
             t.status = 'reviewing'
             this.save(r, 'Review requested · ' + t.title)
             return summary
@@ -390,6 +453,7 @@ export class Engine {
               // The worker is not at fault: keep its attempt and stop until the lead can review.
               t.attempts--
               t.status = 'queued'
+              t.reviewPending = (result as PromiseFulfilledResult<string>).value
               leadDown = t.feedback
               if (!limited(t.feedback)) this.score(lead!, 'Review', false, reviewStart)
             } else {
@@ -400,7 +464,12 @@ export class Engine {
             continue
           }
           signal.throwIfAborted()
-          await integrate(r, t.commit)
+          // Saved first so a crash between the cherry-pick and the next save is recovered on resume.
+          r.pending = { task: t.id, sha: t.commit, base: r.head }
+          this.save(r)
+          await integrate(r, t.commit, signal)
+          r.pending = undefined
+          // Once the cherry-pick ran, record it even if the run was cancelled meanwhile.
           t.status = 'accepted'
           t.feedback = undefined
           this.score(p, t.skill, true, t.started!)
