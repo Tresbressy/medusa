@@ -142,30 +142,56 @@ fn read_stream(
         Err(ureq::Error::StatusCode(401)) => return Some("Wrong token".into()),
         Err(e) => return Some(e.to_string()),
     };
+    read_sse(std::io::BufReader::new(resp.into_body().into_reader()), |snap| {
+        *backoff = 1;
+        tx.send(Msg::Live(snap)).ok()?;
+        ctx.request_repaint();
+        Some(())
+    })
+}
+
+/// The largest event we keep in memory. A snapshot is at most 20 runs and 40 events, a few hundred KiB at worst.
+const MAX_EVENT: usize = 4 << 20;
+
+/// Parses Server-Sent Events and hands each snapshot to `on`. Returns why the stream ended,
+/// or None as soon as `on` returns None (nobody listens any more).
+fn read_sse(mut reader: impl BufRead, mut on: impl FnMut(Box<Snapshot>) -> Option<()>) -> Option<String> {
+    let too_large = || Some("The desktop sent an update that is too large".to_string());
     let mut data = String::new();
-    for line in std::io::BufReader::new(resp.into_body().into_reader()).lines() {
-        let line = match line {
-            Ok(l) => l,
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        // never buffer more than one capped event, even from a server that sends no newline
+        let room = (MAX_EVENT - data.len() + 16) as u64;
+        match std::io::Read::take(&mut reader, room).read_until(b'\n', &mut raw) {
+            Ok(0) => return Some("Connection closed".into()),
+            Ok(n) if n as u64 == room && raw.last() != Some(&b'\n') => return too_large(),
+            Ok(_) => {}
             Err(e) => return Some(e.to_string()),
+        }
+        let Some(line) = raw.strip_suffix(b"\n") else {
+            return Some("Connection closed".into()); // cut off mid-line
+        };
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Ok(line) = std::str::from_utf8(line) else {
+            return Some("The desktop sent an unreadable update".into());
         };
         if let Some(d) = line.strip_prefix("data:") {
             if !data.is_empty() {
                 data.push('\n');
             }
             data.push_str(d.strip_prefix(' ').unwrap_or(d));
+            if data.len() > MAX_EVENT {
+                return too_large();
+            }
         } else if line.is_empty() && !data.is_empty() {
             match serde_json::from_str::<Snapshot>(&data) {
-                Ok(s) => {
-                    *backoff = 1;
-                    tx.send(Msg::Live(Box::new(s))).ok()?;
-                    ctx.request_repaint();
-                }
+                Ok(s) => on(Box::new(s))?,
                 Err(e) => eprintln!("bad snapshot: {e}"),
             }
             data.clear();
         }
     }
-    Some("Connection closed".into())
 }
 
 /// POST /api/action on a short-lived thread; the result comes back as Msg::Done.
@@ -384,6 +410,68 @@ mod tests {
         assert_eq!(s.events[0].message, "");
         let empty: Snapshot = serde_json::from_str("{}").unwrap();
         assert!(empty.runs.is_empty());
+    }
+
+    /// Runs `read_sse` over `bytes` fed `chunk` bytes at a time; returns the goals of the snapshots and the end reason.
+    fn sse(bytes: &[u8], chunk: usize) -> (Vec<String>, Option<String>) {
+        let mut goals = Vec::new();
+        let end = read_sse(std::io::BufReader::with_capacity(chunk, bytes), |s| {
+            goals.push(s.runs.first().map(|r| r.goal.clone()).unwrap_or_default());
+            Some(())
+        });
+        (goals, end)
+    }
+
+    #[test]
+    fn sse_reads_crlf_multi_line_data_comments_and_split_chunks() {
+        let stream = concat!(
+            ": ping\n\n",
+            "data: {\"runs\":[{\"goal\":\"one\"}]}\n\n",
+            "event: snapshot\r\nid: 7\r\ndata: {\"runs\":\r\ndata: [{\"goal\":\"two\"}]}\r\n\r\n",
+            "data:{\"runs\":[{\"goal\":\"three\"}]}\n\n",
+            "data: not json\n\n",
+            "data: {\"runs\":[{\"goal\":\"four\"}]}\n\n",
+            "data: {\"runs\":[{\"goal\":\"cut off\"}]}\n",
+        );
+        for chunk in [1, 3, 7, 8192] {
+            let (goals, end) = sse(stream.as_bytes(), chunk);
+            assert_eq!(goals, ["one", "two", "three", "four"], "chunk {chunk}");
+            assert_eq!(end.as_deref(), Some("Connection closed"));
+        }
+    }
+
+    #[test]
+    fn sse_stops_when_nobody_listens() {
+        let stream = "data: {}\n\ndata: {}\n\n";
+        let mut seen = 0;
+        let end = read_sse(stream.as_bytes(), |_| {
+            seen += 1;
+            None
+        });
+        assert_eq!((seen, end), (1, None));
+    }
+
+    #[test]
+    fn sse_gives_up_on_an_event_larger_than_the_cap_without_buffering_it_all() {
+        struct Counting<R>(R, usize);
+        impl<R: std::io::Read> std::io::Read for Counting<R> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.0.read(buf)?;
+                self.1 += n;
+                Ok(n)
+            }
+        }
+        use std::io::Read;
+        let huge: usize = 64 << 20;
+        // one endless line, then many lines that never end the event
+        let one_line = (&b"data: "[..]).chain(std::io::repeat(b'a').take(huge as u64));
+        let lines = b"data: aaaaaaaaaaaaaaaaaaaaaaaaa\n".repeat(huge / 32);
+        for reader in [Box::new(one_line) as Box<dyn Read>, Box::new(std::io::Cursor::new(lines))] {
+            let mut r = std::io::BufReader::new(Counting(reader, 0));
+            let end = read_sse(&mut r, |_| panic!("no snapshot expected"));
+            assert!(end.as_deref().is_some_and(|e| e.contains("too large")), "{end:?}");
+            assert!(r.get_ref().1 < 16 << 20, "read {} bytes before giving up", r.get_ref().1);
+        }
     }
 
     #[test]
