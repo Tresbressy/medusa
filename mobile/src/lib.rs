@@ -77,12 +77,20 @@ struct Toast {
     until: f64,
 }
 
-/// A drawer being dragged by hand: where it started (0 closed, 1 open) and where the finger went down.
+/// A drawer being dragged by hand: where it started (0 closed, 1 open), where the finger went down and where it
+/// was last seen.
 #[derive(Clone, Copy)]
 struct Swipe {
     from: f32,
     origin: Pos2,
+    last: Pos2,
 }
+
+/// Width of the strip at the left edge where a swipe right opens the drawer. Kept narrow: with gesture navigation
+/// Android claims swipes that start in its back-gesture strip (about 24 dp at each edge) and the app never sees
+/// them, so on those phones the drawer opens from the top bar's menu button; with button navigation the strip
+/// works as is. A wider strip would only take more sideways drags away from the screen's own content.
+const EDGE: f32 = 22.0;
 
 /// Pull-to-refresh: the finger's y when the list was at its top, the shown pull, whether a release refreshes,
 /// and since when the spinner holds while the refresh runs.
@@ -890,36 +898,35 @@ impl App {
         let id = Id::unique("drawer");
         let w = drawer_width(ctx.content_rect());
         let (down, origin, pos, vel) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.press_origin(), i.pointer.interact_pos(), i.pointer.velocity()));
-        let (Some(origin), Some(pos)) = (origin, pos) else {
-            self.swipe = None;
+        // A swipe under way comes first: egui forgets the press origin on the frame the finger lifts, so the
+        // release has to be handled from the swipe's own record (and the last position if the touch is gone).
+        if let Some(s) = &mut self.swipe {
+            if let Some(pos) = pos {
+                s.last = pos;
+            }
+            let progress = (s.from + (s.last.x - s.origin.x) / w).clamp(0.0, 1.0);
+            if down {
+                motion::spring_set(ctx, id, progress, time);
+                motion::busy();
+            } else {
+                self.drawer = settle(progress, vel.x / w);
+                if self.drawer {
+                    android::haptic(android::Haptic::Tap);
+                }
+                motion::spring_fling(ctx, id, progress, (vel.x / w).clamp(-6.0, 6.0), time);
+                self.swipe = None;
+            }
             return;
-        };
+        }
+        let (Some(origin), Some(pos)) = (origin, pos) else { return };
         let d = pos - origin;
-        match self.swipe {
-            None if down && self.sheet.is_none() && d.x.abs() > 10.0 && d.x.abs() > d.y.abs() * 1.4 => {
-                let left = ctx.content_rect().left();
-                if !self.drawer && origin.x < left + 22.0 && d.x > 0.0 {
-                    self.swipe = Some(Swipe { from: 0.0, origin });
-                    ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER)));
-                } else if self.drawer && d.x < 0.0 {
-                    self.swipe = Some(Swipe { from: 1.0, origin });
-                }
+        if down && self.sheet.is_none() && d.x.abs() > 10.0 && d.x.abs() > d.y.abs() * 1.4 {
+            if !self.drawer && origin.x < ctx.content_rect().left() + EDGE && d.x > 0.0 {
+                self.swipe = Some(Swipe { from: 0.0, origin, last: pos });
+                ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER)));
+            } else if self.drawer && d.x < 0.0 {
+                self.swipe = Some(Swipe { from: 1.0, origin, last: pos });
             }
-            Some(s) => {
-                let progress = (s.from + (pos.x - s.origin.x) / w).clamp(0.0, 1.0);
-                if down {
-                    motion::spring_set(ctx, id, progress, time);
-                    motion::busy();
-                } else {
-                    self.drawer = settle(progress, vel.x / w);
-                    if self.drawer {
-                        android::haptic(android::Haptic::Tap);
-                    }
-                    motion::spring_fling(ctx, id, progress, (vel.x / w).clamp(-6.0, 6.0), time);
-                    self.swipe = None;
-                }
-            }
-            None => {}
         }
     }
 

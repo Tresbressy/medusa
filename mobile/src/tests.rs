@@ -170,3 +170,74 @@ fn connection_lost_shows_wherever_no_offline_screen_does() {
     app.conn = Conn::Live;
     assert!(!app.shows_banner());
 }
+
+/// Drives the whole app through egui the way a phone does: real pointer events, one frame every 16 ms.
+struct Phone {
+    ctx: egui::Context,
+    app: App,
+    time: f64,
+}
+
+impl Phone {
+    fn paired() -> Self {
+        let mut app = App::blank();
+        (app.host, app.token, app.paired) = ("127.0.0.1".into(), "t".into(), true);
+        app.snap = Some(Snapshot::default());
+        app.conn = Conn::Live;
+        let mut phone = Phone { ctx: egui::Context::default(), app, time: 0.0 };
+        phone.idle(1.5); // past the splash and the first screen's entrance
+        phone
+    }
+
+    /// One frame; returns how soon the app asked to be painted again.
+    fn frame(&mut self, events: Vec<egui::Event>) -> Duration {
+        self.time += 1.0 / 60.0;
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+        out.drop_without_applying_deltas();
+        delay
+    }
+
+    fn idle(&mut self, secs: f64) {
+        let end = self.time + secs;
+        while self.time < end {
+            self.frame(vec![]);
+        }
+    }
+
+    fn button(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+    }
+
+    /// Finger down at `from`, moved in `steps` frames to `to`, lifted there.
+    fn swipe(&mut self, from: Pos2, to: Pos2, steps: usize) {
+        self.frame(vec![egui::Event::PointerMoved(from), Self::button(from, true)]);
+        for i in 1..=steps {
+            self.frame(vec![egui::Event::PointerMoved(from + (to - from) * (i as f32 / steps as f32))]);
+        }
+        self.frame(vec![Self::button(to, false)]);
+        self.frame(vec![egui::Event::PointerGone]);
+    }
+}
+
+#[test]
+fn an_edge_swipe_opens_the_drawer_and_a_swipe_left_closes_it() {
+    let mut phone = Phone::paired();
+    assert!(!phone.app.drawer);
+    phone.swipe(pos2(5.0, 400.0), pos2(300.0, 410.0), 12);
+    assert!(phone.app.drawer, "released past halfway, the drawer stays open");
+    phone.idle(1.0);
+    assert!(phone.app.drawer);
+    phone.swipe(pos2(300.0, 400.0), pos2(20.0, 405.0), 12);
+    assert!(!phone.app.drawer, "a swipe left on the open drawer closes it");
+    phone.idle(1.0);
+    assert!(!phone.app.drawer && phone.app.swipe.is_none());
+}
