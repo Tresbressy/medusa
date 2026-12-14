@@ -1,10 +1,30 @@
-import { useEffect, useState } from 'react'
-import { Copy, RefreshCw, ShieldCheck, ArrowUpRight } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Check, Copy, RefreshCw, ShieldCheck, ArrowUpRight } from 'lucide-react'
+import { pop, useChange } from './motion'
 import { type Team, type Member } from './team'
 type Info = { team?: Team; key: string; openai: boolean; anthropic: boolean }
 // Members can't edit shared settings, so their copy follows each sync; the owner keeps unsaved edits.
 export const reloadsSettings = (op: string, next: Info) =>
   ['get', 'join', 'create', 'policy'].includes(op) || (op === 'sync' && next.team?.owner !== next.key)
+function CopyKey({ text }: { text: string }) {
+  const [copied, mark] = useState(false)
+  const ref = useRef<HTMLButtonElement>(null)
+  useChange(copied, () => copied && pop(ref.current!.querySelector('svg')!))
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => mark(false), 1500)
+    return () => clearTimeout(timer)
+  }, [copied])
+  return (
+    <button
+      ref={ref}
+      aria-label={copied ? 'Copied' : 'Copy public key'}
+      onClick={() => navigator.clipboard.writeText(text).then(() => mark(true))}
+    >
+      {copied ? <Check /> : <Copy />}
+    </button>
+  )
+}
 export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: string) => void }) {
   const [info, set] = useState<Info>(),
     [error, warn] = useState(''),
@@ -52,9 +72,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
       <h3>Your public project key</h3>
       <div className="row">
         <code>{info.key}</code>
-        <button aria-label="Copy public key" onClick={() => navigator.clipboard.writeText(info.key)}>
-          <Copy />
-        </button>
+        <CopyKey text={info.key} />
       </div>
       <p>
         Exchange public keys with the owner over a trusted channel. Keep this project folder private.
