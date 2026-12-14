@@ -193,5 +193,5 @@ export async function verify(run: Run, signal: AbortSignal) {
   const [file, ...args] = name.split(' '),
     bin = locate(file)
   if (!bin) throw Error('Missing test tool: ' + file)
-  return command(bin.file, args, run.path, signal)
+  return command(bin.file, [...bin.args, ...args], run.path, signal)
 }
