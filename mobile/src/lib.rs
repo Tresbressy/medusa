@@ -1136,7 +1136,10 @@ impl App {
 
     fn toast_ui(&mut self, ctx: &egui::Context, top: f32, time: f64) {
         let Some(t) = &self.toast else { return };
-        let k = motion::tween(time, t.at, 0.32) * (1.0 - motion::tween(time, t.until, 0.25));
+        // the fade is only timed once it is due: a tween that has not started yet would still mark every frame busy
+        // and keep the app repainting for the toast's whole life (the frame loop wakes at `until` for it)
+        let fade = if time >= t.until { motion::tween(time, t.until, 0.25) } else { 0.0 };
+        let k = motion::tween(time, t.at, 0.32) * (1.0 - fade);
         let (msg, color) = (t.msg.clone(), t.color);
         let kind = if color == ERR { Icon::Alert } else if color == OK { Icon::Check } else { Icon::Info };
         egui::Area::new(Id::unique("toast"))

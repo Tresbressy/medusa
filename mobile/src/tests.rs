@@ -274,3 +274,20 @@ fn the_sheet_follows_the_finger_down_and_dismisses_past_a_distance_or_on_a_flick
     phone.swipe(pos2(200.0, 520.0), pos2(200.0, 580.0), 3);
     assert!(phone.app.sheet.is_none(), "a flick down dismisses");
 }
+
+#[test]
+fn a_toast_waiting_to_fade_does_not_keep_the_app_repainting() {
+    let mut phone = Phone::paired();
+    phone.app.tab = Tab::More; // a still screen: no ambient backdrop
+    phone.idle(1.5);
+    assert!(phone.frame(vec![]) > Duration::ZERO, "the still screen itself is idle");
+    let now = phone.time;
+    phone.app.say("Merged", OK, now, 5.0);
+    phone.idle(0.5); // past the toast's 0.32 s entrance
+    let delay = phone.frame(vec![]);
+    assert!(delay > Duration::from_secs(1), "a resting toast only needs a frame when it starts to fade, not {delay:?}");
+    phone.idle(4.6);
+    assert_eq!(phone.frame(vec![]), Duration::ZERO, "the fade itself animates");
+    phone.idle(1.0);
+    assert!(phone.app.toast.is_none());
+}
