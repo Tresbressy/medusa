@@ -121,7 +121,8 @@
   justify-content: center;
   align-items: flex-start;
   padding-top: 20vh;
-  background: color-mix(in srgb, var(--ink) 30%, transparent);
+  /* Ink is near-white in dark mode, so tinting with it washed the page out; dim with black instead. */
+  background: #0000004d;
 }
 .palette {
   width: min(560px, calc(100vw - 32px));
@@ -139,7 +140,12 @@
   border-bottom: 1px solid var(--line);
   color: var(--muted);
 }
-.palette-input {
+/* .palette-input beats the generic field style (border, margin, fixed height) that drew a box inside the box. */
+.palette .palette-input {
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
   flex: 1;
   min-width: 0;
   border: 0;
@@ -280,17 +286,23 @@
 .history-table tbody tr:last-child td {
   border-bottom: 0;
 }
-/* Narrow windows keep goal, duration, status and calls. */
-@media (max-width: 600px) {
+/* Narrow columns keep goal, duration, status and calls. The content column, not the window, decides:
+   with the sidebar open a 900 px window leaves the table about 600 px. */
+.history {
+  container-type: inline-size;
+}
+@container (max-width: 640px) {
   .history-table th:nth-child(2),
   .history-table td:nth-child(2),
   .history-table th:nth-child(6),
   .history-table td:nth-child(6) {
     display: none;
   }
-  .history-table {
-    table-layout: fixed;
-  }
+}
+.history-table td:nth-child(6) {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .history-row {
   cursor: pointer;
@@ -301,8 +313,13 @@
   background: var(--hover);
   outline: none;
 }
+.history-table td {
+  white-space: nowrap;
+}
+/* The goal takes the room the other columns leave and ends in an ellipsis instead of widening the table. */
 .history-goal {
-  max-width: 320px;
+  width: 100%;
+  max-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

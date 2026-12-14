@@ -295,6 +295,12 @@ input[type='checkbox'] {
   margin: 0;
   flex: none;
 }
+/* Chromium draws the datalist arrow as a large glyph; keep it the size of a select's chevron. */
+input::-webkit-calendar-picker-indicator {
+  width: 12px;
+  opacity: 0.55;
+  cursor: pointer;
+}
 textarea::placeholder,
 input::placeholder {
   color: var(--muted);
@@ -466,6 +472,14 @@ footer {
 footer .row {
   padding: var(--s2) var(--s3) 0;
   font-size: 14px;
+}
+footer .row > div:last-child {
+  min-width: 0;
+}
+footer small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .machine {
   display: grid;
