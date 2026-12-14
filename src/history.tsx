@@ -1,5 +1,7 @@
 import React, { useRef } from 'react'
-import type { Provider, Run, State } from './types'
+import { History as HistoryIcon } from 'lucide-react'
+import type { Limit, Provider, Run, State } from './types'
+import { percentLeft, remaining } from './types'
 import { elapsed } from './feed'
 import { roll, tiltIn, useMotion } from './motion'
 import './modules.css'
@@ -44,6 +46,9 @@ export const summarize = (state: State) => {
   }
 }
 
+// One reading's lowest known limit, or a plain "Usage unknown" (never "Unknown remaining").
+export const leftLabel = (limits: Limit[]) => (remaining(limits) === null ? 'Usage unknown' : percentLeft(limits) + ' left')
+
 // Digits sit in clipped 0-9 strips so they can roll; the rendered transform is the final value.
 function Ticker({ value }: { value: string }) {
   return (
@@ -81,7 +86,14 @@ export function History({ state, open }: { state: State; open: (runId: string) =
     },
     [],
   )
-  if (!s.rows.length) return <p className="history-empty">No runs yet. Start one and it will show up here.</p>
+  if (!s.rows.length)
+    return (
+      <div className="empty card history-empty">
+        <HistoryIcon />
+        <b>No runs yet</b>
+        <small>Start one and it will show up here, with its time and agent calls.</small>
+      </div>
+    )
   return (
     <div className="history">
       <div className="history-cards" ref={cards}>
@@ -106,10 +118,13 @@ export function History({ state, open }: { state: State; open: (runId: string) =
           {s.success.length ? (
             s.success.map((p) => (
               <small key={p.provider}>
-                {p.provider}:{' '}
+                {p.provider}
                 <b>
                   <Ticker value={pct(p.rate)} />
-                </b> ({p.accepted}/{p.attempted})
+                </b>
+                <span>
+                  {p.accepted}/{p.attempted}
+                </span>
               </small>
             ))
           ) : (
@@ -135,7 +150,11 @@ export function History({ state, open }: { state: State; open: (runId: string) =
               key={run.id}
               tabIndex={0}
               onClick={() => open(run.id)}
-              onKeyDown={(e) => e.key === 'Enter' && open(run.id)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return
+                e.preventDefault()
+                open(run.id)
+              }}
             >
               <td className="history-goal" title={run.goal}>
                 {run.goal}

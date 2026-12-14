@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, RefreshCw, ShieldCheck, ArrowUpRight } from 'lucide-react'
+import { Check, Copy, RefreshCw, ShieldCheck, ArrowUpRight, Users } from 'lucide-react'
 import { type Team, type Member } from './team'
 type Info = { team?: Team; key: string; openai: boolean; anthropic: boolean }
 // Members can't edit shared settings, so their copy follows each sync; the owner keeps unsaved edits.
@@ -83,7 +83,14 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
       </p>
     </section>
   )
-  if (!root) return <div className="card empty">Select a Git repository to connect a team.</div>
+  if (!root)
+    return (
+      <div className="card empty">
+        <Users />
+        <b>No repository selected</b>
+        <small>Select a Git repository to connect a team.</small>
+      </div>
+    )
   return (
     <fieldset disabled={busy} className="team">
       {busy && <p>Working…</p>}
