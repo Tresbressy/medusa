@@ -21,7 +21,9 @@ import {
   type Skill,
 } from './types'
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e).slice(-1600)
-const limited = (s: string) => /rate.limit|quota exceeded|usage limit|too many requests|429\b/i.test(s)
+// A bare 429 is only a rate limit as an HTTP status, not as the end of a line number such as cli.js:2429.
+const limited = (s: string) =>
+  /rate.limit|quota exceeded|usage limit|too many requests|\b(?:status|code|error|http)\W{0,3}429\b/i.test(s)
 export class Engine {
   state: State
   controller?: AbortController
