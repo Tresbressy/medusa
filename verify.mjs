@@ -39,6 +39,11 @@ step('desktop', 'Team service tests', 'cargo', ['test', '--locked', '--release',
 step('desktop', 'Desktop tests (vitest)', ...npx('vitest', 'run'))
 step('desktop', 'Desktop bundle (build.mjs)', process.execPath, ['build.mjs'])
 step('phone', 'Phone lint (clippy)', 'cargo', ['clippy', '--locked', '--manifest-path', phone, '--all-targets', '--', '-D', 'warnings'])
+// The Android glue (JNI, haptics, deep links) only compiles for Android. Type-check it when the target is
+// installed (`rustup target add aarch64-linux-android`); building the APK itself needs the Android SDK.
+const targets = spawnSync('rustup', ['target', 'list', '--installed'], { encoding: 'utf8' }).stdout || ''
+if (targets.includes('aarch64-linux-android'))
+  step('phone', 'Phone Android check', 'cargo', ['clippy', '--locked', '--manifest-path', phone, '--lib', '--target', 'aarch64-linux-android', '--', '-D', 'warnings'])
 step('phone', 'Phone tests', 'cargo', ['test', '--locked', '--manifest-path', phone])
 step('phone', 'Phone API contract (mock server)', process.execPath, ['mobile/contract.mjs'])
 step('phone', 'Phone release build', 'cargo', ['build', '--locked', '--release', '--manifest-path', phone], root, () => {

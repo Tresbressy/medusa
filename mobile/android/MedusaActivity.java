@@ -3,7 +3,10 @@ package dev.medusa.remote;
 import android.animation.ValueAnimator;
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
 
 /** NativeActivity plus deep links (medusa://pair?...) for cold and warm starts, and the system "remove animations" switch. */
 public class MedusaActivity extends NativeActivity {
@@ -32,6 +35,24 @@ public class MedusaActivity extends NativeActivity {
     protected void onResume() {
         super.onResume();
         onMotion(ValueAnimator.areAnimatorsEnabled());
+    }
+
+    /** Called from Rust (src/android.rs) on egui's thread: 0 tap, 1 select, 2 confirm, 3 reject. */
+    public void haptic(final int kind) {
+        runOnUiThread(() -> {
+            View view = getWindow().getDecorView();
+            int effect;
+            if (kind == 2) {
+                effect = Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.VIRTUAL_KEY;
+            } else if (kind == 3) {
+                effect = Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS;
+            } else if (kind == 1) {
+                effect = Build.VERSION.SDK_INT >= 27 ? HapticFeedbackConstants.KEYBOARD_RELEASE : HapticFeedbackConstants.VIRTUAL_KEY;
+            } else {
+                effect = HapticFeedbackConstants.VIRTUAL_KEY;
+            }
+            view.performHapticFeedback(effect); // follows the system "touch feedback" setting
+        });
     }
 
     private static void deliver(Intent intent) {

@@ -36,6 +36,7 @@ strip = true
 package = "dev.medusa.remote"
 apk_name = "medusa-remote"
 build_targets = ["aarch64-linux-android"]
+resources = "res" # adaptive launcher icon (vector, so no PNG sizes)
 
 [package.metadata.android.sdk]
 min_sdk_version = 26
@@ -46,6 +47,8 @@ name = "android.permission.INTERNET"
 
 [package.metadata.android.application]
 label = "Medusa Remote"
+icon = "@mipmap/ic_launcher"
+round_icon = "@mipmap/ic_launcher_round"
 uses_cleartext_traffic = true # plain http on the LAN
 has_code = true # android/MedusaActivity.java, added as classes.dex by android/build.ps1
 
@@ -53,6 +56,10 @@ has_code = true # android/MedusaActivity.java, added as classes.dex by android/b
 name = "dev.medusa.remote.MedusaActivity"
 orientation = "portrait"
 launch_mode = "singleTask" # links from the browser reuse the running app (onNewIntent)
+# The app draws everything itself and handles these changes live. Without this, Android destroys and recreates
+# the activity (dark mode, font size, rotation, keyboard, split screen), and winit's one event loop per process
+# cannot start again, so the app would freeze.
+config_changes = "orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|fontScale|density|locale|layoutDirection"
 exported = true
 
 # cargo-apk keeps adding its MAIN/LAUNCHER filter next to this one

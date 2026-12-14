@@ -278,6 +278,7 @@ impl App {
         self.await_new = Some(self.snap.as_ref().and_then(|s| s.runs.first()).map(|r| r.id.clone()).unwrap_or_default());
         self.clear_goal = true;
         let goal = self.goal.trim().to_string();
+        android::haptic(android::Haptic::Select);
         self.act(ctx, serde_json::json!({ "op": "start", "goal": goal }));
         ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER))); // closes the soft keyboard
     }
@@ -323,10 +324,12 @@ impl App {
                                 "refresh" => "Refreshing usage",
                                 _ => "Done",
                             };
+                            android::haptic(android::Haptic::Confirm);
                             (msg.into(), OK, now + 2.5)
                         }
                         Err(e) => {
                             self.await_new = None;
+                            android::haptic(android::Haptic::Reject);
                             (e, ERR, now + 6.0)
                         }
                     });
