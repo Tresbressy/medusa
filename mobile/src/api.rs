@@ -619,6 +619,28 @@ mod tests {
     }
 
     #[test]
+    fn pairing_posts_only_the_code_and_does_not_follow_a_redirect() {
+        use std::io::Write;
+        let (base, accept) = fake_desktop();
+        let port = base.rsplit(':').next().unwrap().to_string();
+        // pair_target only builds LAN targets; the exchange itself is tested against 127.0.0.1
+        let t = Target { host: "127.0.0.1".into(), port, code: "K7MW3P".into() };
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_pair(t, tx, Context::default());
+        let (mut sock, head) = accept();
+        let lower = head.to_ascii_lowercase();
+        assert!(head.starts_with("POST /api/pair HTTP/1.1\r\n"), "{head}");
+        assert!(!lower.contains("authorization"), "no bearer token on pairing: {head}");
+        assert!(lower.contains("content-type: application/json"), "{head}");
+        let mut body = [0u8; 17];
+        std::io::Read::read_exact(&mut sock, &mut body).unwrap();
+        assert_eq!(&body, br#"{"code":"K7MW3P"}"#);
+        sock.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nlocation: http://203.0.113.9/api/pair\r\ncontent-length: 0\r\n\r\n").unwrap();
+        let res = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(res.as_ref().is_err_and(|e| e.contains("HTTP 307")), "{res:?}");
+    }
+
+    #[test]
     fn lan_requests_never_go_through_an_environment_proxy() {
         // HTTP(S)_PROXY / ALL_PROXY on the PC would otherwise carry the bearer token and pairing to a proxy
         for agent in [stream_agent(), action_agent(), pair_agent()] {
