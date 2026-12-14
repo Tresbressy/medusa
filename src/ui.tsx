@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { useMotion, useChange, enter, leave, shake } from './motion'
+import { useMotion, useChange, enter, leave, shake, moving, stagger, tiltIn, reveal, typewrite } from './motion'
+import { gsap } from 'gsap'
 import { createRoot } from 'react-dom/client'
 import {
   MessageSquare,
@@ -255,6 +256,78 @@ function usePreference(key: string, fallback: string) {
   ] as const
 }
 
+// Launch intro: once per window, under 850 ms, pointer-transparent; reduced motion skips it.
+let introEnd = 0
+const introLeft = () => Math.max(0, introEnd - performance.now()) / 1000
+function Intro() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [on, setOn] = useState(() => !introEnd && moving() && !!(introEnd = performance.now() + 800))
+  React.useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const work = document.querySelectorAll('#root > aside, #root > main')
+    const tl = gsap
+      .timeline({ onComplete: () => setOn(false) })
+      .fromTo(el.querySelector('img'), { opacity: 0, scale: 0.8, y: 12 }, { opacity: 1, scale: 1, y: 0, duration: 0.4, ease: 'power3.out' })
+      .fromTo(el.querySelector('.intro-word'), { yPercent: 110 }, { yPercent: 0, duration: 0.4, ease: 'power3.out' }, 0.1)
+      .to(el.querySelector('.intro-mark'), { opacity: 0, scale: 1.04, y: -8, duration: 0.22 }, 0.46)
+      .to(el, { opacity: 0, duration: 0.3, ease: 'power2.out' }, 0.5)
+      // Sidebar and page scale about one shared point, so they move as one surface and never overflow.
+      .fromTo(
+        work,
+        { scale: 0.97, transformOrigin: (_: number, w: HTMLElement) => innerWidth / 2 - w.offsetLeft + 'px 45%' },
+        { scale: 1, duration: 0.3, ease: 'power3.out', clearProps: 'transform,transformOrigin' },
+        0.5,
+      )
+    return () => {
+      tl.kill()
+      gsap.set(work, { clearProps: 'transform,transformOrigin' })
+    }
+  }, [])
+  return on ? (
+    <div className="intro" ref={ref} aria-hidden>
+      <div className="intro-mark">
+        <img src="medusa.svg" width="72" height="72" alt="" />
+        <span className="intro-track">
+          <span className="intro-word">Medusa</span>
+        </span>
+      </div>
+    </div>
+  ) : null
+}
+// Headline words rise from muted to full ink; the text and spaces stay exactly as written.
+function Words({ text }: { text: string }) {
+  const ref = useRef<HTMLHeadingElement>(null)
+  useMotion(ref, (el) => void reveal(el.children, Math.max(0, introLeft() - 0.3)), [])
+  return <h1 ref={ref}>{text.split(/(\s+)/).map((w, i) => (i % 2 ? w : <span key={i}>{w}</span>))}</h1>
+}
+// Types the composer placeholder once per launch over the real one; focus or typing removes it at once.
+let typed = false
+function Ghost({ text, field }: { text: string; field: React.RefObject<HTMLTextAreaElement | null> }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [on, setOn] = useState(() => !typed && moving() && (typed = true))
+  React.useLayoutEffect(() => {
+    if (!on) return
+    const input = field.current
+    const off = () => setOn(false)
+    if (document.activeElement === input) return off()
+    let hold: ReturnType<typeof setTimeout> | undefined
+    input?.addEventListener('focus', off)
+    const stop = typewrite(ref.current!, text, () => (hold = setTimeout(off, 1600)), introLeft() * 1000)
+    return () => {
+      stop()
+      clearTimeout(hold)
+      input?.removeEventListener('focus', off)
+    }
+  }, [on])
+  return on ? (
+    <span className="ghost" aria-hidden>
+      <span ref={ref} />
+      <i />
+    </span>
+  ) : null
+}
+
 // Holds unsaved edits; they are dropped when the modal unmounts (Escape or click outside).
 function Draft<T>({
   initial,
@@ -344,6 +417,32 @@ function App() {
     const dialog = document.querySelector('.modal')
     if (error && dialog) shake(dialog)
   })
+  // Motion below is triggered by navigation only, never by engine state updates.
+  useChange(page + '|' + focus, () => {
+    if (feed.current)
+      gsap.fromTo(
+        feed.current,
+        { opacity: 0, y: 10 },
+        { opacity: 1, y: 0, duration: 0.2, overwrite: true, clearProps: 'opacity,transform' },
+      )
+  })
+  // The selected background slides between sidebar pages with a slight overshoot.
+  const pill = useRef<HTMLSpanElement>(null)
+  const pillPage = useRef('')
+  React.useLayoutEffect(() => {
+    const el = pill.current
+    const to = el?.parentElement?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!el) return void (pillPage.current = '')
+    const at = { y: to?.offsetTop || 0, opacity: to ? 1 : 0 }
+    if (to && pillPage.current && pillPage.current !== page && moving())
+      gsap.to(el, { ...at, duration: 0.24, ease: 'back.out(1.6)', overwrite: true })
+    else gsap.set(el, { ...at, overwrite: true })
+    pillPage.current = to ? page : ''
+  }, [page, panelMode, !!s])
+  const recentList = useRef<HTMLDivElement>(null)
+  useMotion(recentList, (el) => void stagger(el.children, introLeft()), [panelMode === 'nav', !!s])
+  const workerGrid = useRef<HTMLDivElement>(null)
+  useMotion(workerGrid, (el) => void tiltIn(el.children), [page, !!s])
   if (!s) return null
   const state = s
   async function send(op: string, data?: unknown) {
@@ -492,7 +591,7 @@ function App() {
   }
   function grid() {
     return (
-      <div className="workers">
+      <div className="workers" ref={workerGrid}>
         {workers.map((p) => {
           const q = state.probes[p.provider],
             t = current?.tasks.find((t) => t.worker === p.id && working(t))
@@ -647,6 +746,7 @@ function App() {
   const dock = (
     <div className="dock">
       <div className="composer">
+        {!goal && <Ghost text={current ? 'Draft your next task' : 'Ask Medusa'} field={input} />}
         <textarea
           ref={input}
           rows={1}
@@ -713,6 +813,7 @@ function App() {
   )
   return (
     <>
+      <Intro />
       {panelMode && (
         <aside ref={sidebar} tabIndex={-1} aria-label={panelMode === 'nav' ? 'Navigation' : 'Settings'}>
           {panelMode === 'nav' ? (
@@ -728,24 +829,27 @@ function App() {
                 <SquarePen />
                 New task
               </button>
-              {pages
-                .filter((p) => p.name !== 'Team workspace' || currentPlan().team)
-                .map(({ name, icon: Icon }) => (
-                  <button
-                    key={name}
-                    className={name === page ? 'chosen' : ''}
-                    aria-current={page === name ? 'page' : undefined}
-                    onClick={() => navigate(name)}
-                  >
-                    <Icon />
-                    {name}
-                    {name === 'Review' && all.some((r) => r.status === 'ready') && <i />}
-                  </button>
-                ))}
+              <div className="pages">
+                <span className="nav-pill" ref={pill} aria-hidden />
+                {pages
+                  .filter((p) => p.name !== 'Team workspace' || currentPlan().team)
+                  .map(({ name, icon: Icon }) => (
+                    <button
+                      key={name}
+                      className={name === page ? 'chosen' : ''}
+                      aria-current={page === name ? 'page' : undefined}
+                      onClick={() => navigate(name)}
+                    >
+                      <Icon />
+                      {name}
+                      {name === 'Review' && all.some((r) => r.status === 'ready') && <i />}
+                    </button>
+                  ))}
+              </div>
               {recent && (
                 <>
                   <div className="navtitle">Recent runs</div>
-                  <div className="recent">
+                  <div className="recent" ref={recentList}>
                     {all.length ? (
                       all.map((r) => (
                         <button
@@ -936,7 +1040,7 @@ function App() {
               <div className="welcome">
                 <div className="row greet">
                   <img src="medusa.svg" width="36" height="36" alt="" />
-                  <h1>What can I help with?</h1>
+                  <Words text="What can I help with?" />
                 </div>
                 {dock}
                 {prompts === 'show' && (

@@ -69,9 +69,55 @@ setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 15000
 function authed(req, url) {
   return req.headers.authorization === `Bearer ${TOKEN}` || url.searchParams.get('token') === TOKEN;
 }
-function send(res, code, body) {
-  res.writeHead(code, { 'Content-Type': 'application/json' });
+function send(res, code, body, headers = {}) {
+  res.writeHead(code, { 'Content-Type': 'application/json', ...headers });
   res.end(JSON.stringify(body));
+}
+
+// Pairing (API.md "Pairing"): one challenge, 300 s, single use, 5 wrong guesses kill it. Type "r" + Enter to regenerate.
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const TTL = Number(process.env.PAIR_TTL || 300) * 1000;
+let pair = null;
+function regen(code) {
+  code ||= Array.from({ length: 6 }, () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join('');
+  pair = { code, expires: now() + TTL, wrong: 0 };
+  console.log(`pairing code ${code} (valid ${TTL / 1000} s)  link: medusa://pair?host=<this PC's LAN IP>:${PORT}&code=${code}`);
+}
+regen(process.env.CODE);
+process.stdin.on('data', (d) => { if (String(d).trim() === 'r') regen(); });
+const validCode = (c) => typeof c === 'string' && c.length === 6 && [...c].every((x) => ALPHABET.includes(x));
+const noStore = { 'Cache-Control': 'no-store' };
+
+function pairPage(req, res, url) {
+  const code = url.searchParams.get('code');
+  if (!validCode(code)) { res.writeHead(400, { 'Content-Type': 'text/plain', ...noStore }); return res.end('bad code'); }
+  const host = `${req.socket.localAddress.replace(/^::ffff:/, '')}:${req.socket.localPort}`;
+  const intent = `intent://pair?host=${host}&code=${code}#Intent;scheme=medusa;package=dev.medusa.remote;end`;
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", ...noStore });
+  res.end(`<!doctype html><meta name=viewport content="width=device-width"><body style="font:18px sans-serif;background:#262624;color:#faf9f5;padding:24px">
+<h1>Pair Medusa Remote</h1><p>Desktop ${host}, code <b>${code}</b></p>
+<p><a href="${intent}" style="display:inline-block;background:#d97757;color:#262624;padding:14px 22px;border-radius:24px;text-decoration:none">Open Medusa</a></p>
+<p>Or type the IP, port and code in the app.</p></body>`);
+}
+
+function exchange(req, res) {
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' }, noStore);
+  let body = '';
+  req.on('data', (c) => { if (body.length <= 1024) body += c; });
+  req.on('end', () => {
+    if (body.length > 1024) return send(res, 413, { error: 'body_too_large' }, noStore);
+    let code;
+    try { code = JSON.parse(body).code; } catch { /* fall through */ }
+    if (!validCode(code)) return send(res, 400, { error: 'invalid_request' }, noStore);
+    if (!pair || now() >= pair.expires) return send(res, 410, { error: 'code_expired' }, noStore);
+    if (code !== pair.code) {
+      if (++pair.wrong >= 5) { pair = null; return send(res, 429, { error: 'too_many_attempts' }, noStore); }
+      return send(res, 401, { error: 'invalid_code' }, noStore);
+    }
+    pair = null; // single use
+    send(res, 200, { token: TOKEN }, noStore);
+  });
 }
 
 function act({ op, run: id, goal }) {
@@ -101,6 +147,8 @@ function act({ op, run: id, goal }) {
 
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
+  if (req.method === 'GET' && url.pathname === '/pair') return pairPage(req, res, url); // the only public routes
+  if (req.method === 'POST' && url.pathname === '/api/pair') return exchange(req, res);
   if (!authed(req, url)) return send(res, 401, { error: 'unauthorized' });
   if (req.method === 'GET' && url.pathname === '/api/state') return send(res, 200, state);
   if (req.method === 'GET' && url.pathname === '/api/events') {

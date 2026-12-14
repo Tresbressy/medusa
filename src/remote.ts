@@ -1,6 +1,6 @@
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import { networkInterfaces } from 'node:os'
-import { timingSafeEqual } from 'node:crypto'
+import { randomInt, timingSafeEqual } from 'node:crypto'
 import { reasonUnavailable, remaining, type State } from './types'
 
 // Phone remote over the local network. Contract: mobile/API.md.
@@ -56,22 +56,73 @@ export function snapshot(s: State) {
   }
 }
 
+const rank = (a: string) => (a.startsWith('192.168.') ? 0 : a.startsWith('10.') ? 1 : 2)
+
 export function addresses() {
   return Object.values(networkInterfaces())
     .flat()
     .filter((n) => n && n.family === 'IPv4' && !n.internal)
     .map((n) => n!.address + ':' + port)
+    // home Wi-Fi first: VPN adapters such as Cloudflare WARP (172.16.x) are unreachable from the phone
+    .sort((a, b) => rank(a) - rank(b))
 }
+
+// Pairing challenge, contract B in mobile/API.md.
+const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+export const codeShape = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/
+export const pairLife = 300_000
+let challenges = 0
+export type PairEvent = { id: number; status: 'paired' | 'locked' }
+type Reply = { status: number; body: Record<string, string> }
+
+// Validated inputs only: code matches codeShape and host comes from the socket.
+const landing = (host: string, code: string) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pair with Medusa</title><style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#faf9f5;color:#141413;font:16px/1.5 system-ui,sans-serif}
+main{width:min(360px,100% - 48px);text-align:center}h1{font:400 28px/1.2 Georgia,serif;margin:0 0 8px}p{color:#6b6961;margin:0 0 16px}
+code{display:block;margin:0 0 16px;font:600 32px/1.2 ui-monospace,monospace;letter-spacing:.2em}
+a{display:block;padding:14px;border-radius:12px;background:#d97757;color:#fff;font-weight:600;text-decoration:none}
+small{display:block;margin-top:16px;color:#6b6961}</style></head>
+<body><main><h1>Pair with Medusa</h1><p>Desktop ${host}</p><code>${code}</code>
+<a href="intent://pair?host=${host}&amp;code=${code}#Intent;scheme=medusa;package=dev.medusa.remote;end">Open Medusa</a>
+<small>No button? Open the Medusa app, choose Pair, and enter the address and code above.</small></main></body></html>`
 
 export class Remote {
   server?: Server
   clients = new Set<ServerResponse>()
   timer?: NodeJS.Timeout
+  challenge?: { id: number; code: string; expires: number; misses: number }
   constructor(
     public state: () => State,
     public act: (op: string, data: any) => Promise<unknown>,
     public token: string,
+    public onPair: (e: PairEvent) => void = () => {},
   ) {}
+  // A new code replaces the previous one at once.
+  issuePair() {
+    const code = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('')
+    this.challenge = { id: ++challenges, code, expires: Date.now() + pairLife, misses: 0 }
+    return { id: this.challenge.id, code, expires: this.challenge.expires }
+  }
+  // Synchronous from check to consume, so two exchanges can never both succeed.
+  consumePair(code: unknown): Reply {
+    if (typeof code !== 'string' || !codeShape.test(code)) return { status: 400, body: { error: 'invalid_request' } }
+    const c = this.challenge
+    if (!c || Date.now() >= c.expires) {
+      this.challenge = undefined
+      return { status: 410, body: { error: 'code_expired' } }
+    }
+    if (timingSafeEqual(Buffer.from(code), Buffer.from(c.code))) {
+      this.challenge = undefined
+      this.onPair({ id: c.id, status: 'paired' })
+      return { status: 200, body: { token: this.token } }
+    }
+    if (++c.misses < 5) return { status: 401, body: { error: 'invalid_code' } }
+    this.challenge = undefined
+    this.onPair({ id: c.id, status: 'locked' })
+    return { status: 429, body: { error: 'too_many_attempts' } }
+  }
   authorized(header: string | undefined, query: string | null) {
     const given = Buffer.from((header?.replace(/^Bearer /, '') || query || '').trim())
     const want = Buffer.from(this.token)
@@ -81,9 +132,49 @@ export class Remote {
     if (this.server) return Promise.resolve()
     this.server = createServer((req, res) => {
       const url = new URL(req.url || '/', 'http://x')
-      const send = (code: number, body: unknown) => {
-        res.writeHead(code, { 'content-type': 'application/json' })
+      const send = (code: number, body: unknown, headers = {}) => {
+        res.writeHead(code, { 'content-type': 'application/json', ...headers })
         res.end(JSON.stringify(body))
+      }
+      const fresh = { 'cache-control': 'no-store' }
+      // Public pairing routes. GET never checks the code, so link previews can't redeem or probe it.
+      if (req.method === 'GET' && url.pathname === '/pair') {
+        const codes = url.searchParams.getAll('code')
+        if (codes.length !== 1 || !codeShape.test(codes[0]))
+          return send(400, { error: 'invalid_request' }, fresh)
+        const host = req.socket.localAddress?.replace(/^::ffff:/, '') + ':' + req.socket.localPort
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'referrer-policy': 'no-referrer',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy':
+            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        })
+        return res.end(landing(host, codes[0]))
+      }
+      if (req.method === 'POST' && url.pathname === '/api/pair') {
+        if ((req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json')
+          return send(415, { error: 'unsupported_media_type' }, fresh)
+        if (Number(req.headers['content-length']) > 1024)
+          return send(413, { error: 'body_too_large' }, { ...fresh, connection: 'close' })
+        const chunks: Buffer[] = []
+        let size = 0
+        req.on('data', (d: Buffer) => {
+          size += d.length
+          if (size <= 1024) chunks.push(d)
+          else if (size > 65536) req.destroy()
+        })
+        req.on('end', () => {
+          if (size > 1024) return send(413, { error: 'body_too_large' }, fresh)
+          let code: unknown
+          try {
+            code = JSON.parse(Buffer.concat(chunks).toString('utf8'))?.code
+          } catch {}
+          const r = this.consumePair(code)
+          send(r.status, r.body, fresh)
+        })
+        return
       }
       if (!this.authorized(req.headers.authorization, url.searchParams.get('token')))
         return send(401, { error: 'Pair with the token shown in Medusa settings' })
@@ -134,6 +225,7 @@ export class Remote {
     })
   }
   stop() {
+    this.challenge = undefined
     for (const c of this.clients) c.end()
     this.clients.clear()
     this.server?.close()

@@ -194,6 +194,18 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 12px;
+  position: relative;
+  isolation: isolate;
+  perspective: 1000px;
+}
+/* Static accent glow, kept inside the box horizontally so it never adds sideways scroll. */
+.history-cards::before {
+  content: '';
+  position: absolute;
+  inset: -32px 0;
+  z-index: -1;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 14%, transparent), transparent);
+  pointer-events: none;
 }
 .history-card {
   display: flex;
@@ -215,6 +227,34 @@
 }
 .history-card small {
   color: var(--muted);
+}
+/* Odometer digits: one clip per number keeps its width and height fixed while strips roll. */
+.history-card .ticker,
+.ticker span {
+  font-size: inherit;
+  color: inherit;
+}
+.ticker {
+  display: inline-flex;
+  height: 1.2em;
+  line-height: 1.2em;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+.tick-strip {
+  display: block;
+}
+.tick-strip > span {
+  display: block;
+  height: 1.2em;
+}
+.ticker-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .history-table {
   width: 100%;

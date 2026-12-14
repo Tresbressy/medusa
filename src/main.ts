@@ -99,7 +99,10 @@ async function setRemote(on: boolean, reset = false) {
   remote?.stop()
   remote = undefined
   if (on) {
-    const next = new Remote(() => engine.state, phone, token)
+    // Pairing results go to the settings panel, which ignores events for a code it no longer shows.
+    const next = new Remote(() => engine.state, phone, token, (e) => {
+      if (!main.isDestroyed()) main.webContents.send('remote-pair', e)
+    })
     try {
       await next.start()
     } catch (e: any) {
@@ -212,6 +215,9 @@ async function action(op: string, data: any) {
       return s
     case 'remote':
       return data && typeof data.on === 'boolean' ? setRemote(data.on, !!data.reset) : remoteInfo()
+    case 'remotePair':
+      if (!remote) throw Error('Turn on the phone remote first')
+      return remote.issuePair()
     case 'show':
       show(data)
       return

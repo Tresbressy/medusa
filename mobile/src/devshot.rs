@@ -1,17 +1,26 @@
-//! Debug builds only: `MEDUSA_SHOT=<prefix>` saves `<prefix>_N.bmp` every 4 s (5 shots), then quits.
+//! Debug builds only: `MEDUSA_SHOT=<prefix>` saves `<prefix>_N.bmp` at 0.15, 0.4, 0.8, 1.6, 3 and 5 s after the
+//! first frame (or at the seconds in `MEDUSA_SHOT_AT=0.2,1,4`), then quits. The early ones catch animations mid-way.
 //! Lets a script check the layout even when the desktop is locked and screen capture is black.
 use eframe::egui::{Context, ViewportCommand};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static TAKEN: AtomicUsize = AtomicUsize::new(0);
+static START: OnceLock<f64> = OnceLock::new();
 
 pub fn tick(ctx: &Context) {
     let Ok(prefix) = std::env::var("MEDUSA_SHOT") else { return };
-    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    let at: Vec<f64> = std::env::var("MEDUSA_SHOT_AT")
+        .ok()
+        .map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect())
+        .unwrap_or_else(|| vec![0.15, 0.4, 0.8, 1.6, 3.0, 5.0]);
+    ctx.request_repaint(); // keep frames coming so each shot lands on time
+    let now = ctx.input(|i| i.time);
+    let start = *START.get_or_init(|| now);
     let n = TAKEN.load(Ordering::SeqCst);
-    if n >= 5 {
+    if n >= at.len() {
         ctx.send_viewport_cmd(ViewportCommand::Close);
-    } else if ctx.input(|i| i.time) > 3.0 + 4.0 * n as f64 {
+    } else if now - start >= at[n] {
         TAKEN.store(n + 1, Ordering::SeqCst);
         ctx.request_screenshot(move |img| {
             let [w, h] = img.resolution();

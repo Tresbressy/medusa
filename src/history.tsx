@@ -1,6 +1,7 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import type { Provider, Run, State } from './types'
 import { elapsed } from './feed'
+import { roll, tiltIn, useMotion } from './motion'
 import './modules.css'
 
 const norm = (p: string) => (p ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
@@ -43,22 +44,58 @@ export const summarize = (state: State) => {
   }
 }
 
+// Digits sit in clipped 0-9 strips so they can roll; the rendered transform is the final value.
+function Ticker({ value }: { value: string }) {
+  return (
+    <span className="ticker">
+      <span className="ticker-text">{value}</span>
+      {value.split('').map((c, i) =>
+        /\d/.test(c) ? (
+          <span className="tick" key={i} aria-hidden>
+            <span className="tick-strip" style={{ transform: `translateY(${-+c * 10}%)` }}>
+              {'0123456789'.split('').map((d) => (
+                <span key={d}>{d}</span>
+              ))}
+            </span>
+          </span>
+        ) : (
+          <span key={i} aria-hidden>
+            {c}
+          </span>
+        ),
+      )}
+    </span>
+  )
+}
 const pct = (rate: number | null) => (rate === null ? '—' : Math.round(rate * 100) + '%')
 const dur = (ms: number | null) => (ms === null ? '—' : elapsed(ms))
 
 export function History({ state, open }: { state: State; open: (runId: string) => void }) {
   const s = summarize(state)
+  const cards = useRef<HTMLDivElement>(null)
+  useMotion(
+    cards,
+    (el) => {
+      tiltIn(el.children)
+      return roll(el.querySelectorAll<HTMLElement>('.tick-strip'))
+    },
+    [],
+  )
   if (!s.rows.length) return <p className="history-empty">No runs yet. Start one and it will show up here.</p>
   return (
     <div className="history">
-      <div className="history-cards">
+      <div className="history-cards" ref={cards}>
         <div className="history-card">
           <span>Runs completed</span>
-          <b>{s.completed}</b>
+          <b>
+            <Ticker value={String(s.completed)} />
+          </b>
         </div>
         <div className="history-card">
           <span>Agent calls</span>
-          <b>{s.calls}</b>
+          <b>
+            <Ticker value={String(s.calls)} />
+          </b>
         </div>
         <div className="history-card">
           <span>Average duration</span>
@@ -69,7 +106,10 @@ export function History({ state, open }: { state: State; open: (runId: string) =
           {s.success.length ? (
             s.success.map((p) => (
               <small key={p.provider}>
-                {p.provider}: <b>{pct(p.rate)}</b> ({p.accepted}/{p.attempted})
+                {p.provider}:{' '}
+                <b>
+                  <Ticker value={pct(p.rate)} />
+                </b> ({p.accepted}/{p.attempted})
               </small>
             ))
           ) : (
