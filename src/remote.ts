@@ -130,11 +130,13 @@ export class Remote {
   }
   start(on = port) {
     if (this.server) return Promise.resolve()
-    this.server = createServer((req, res) => {
+    const server = createServer((req, res) => {
       const send = (code: number, body: unknown, headers = {}) => {
         res.writeHead(code, { 'content-type': 'application/json', ...headers })
         res.end(JSON.stringify(body))
       }
+      // A phone may still hold a keep-alive connection to a server that was switched off or got a new token.
+      if (this.server !== server) return send(503, { error: 'Phone remote is off' }, { connection: 'close' })
       let url: URL
       try {
         url = new URL(req.url || '/', 'http://x')
@@ -221,6 +223,7 @@ export class Remote {
       }
       send(404, { error: 'Not found' })
     })
+    this.server = server
     return new Promise<void>((ok, fail) => {
       this.server!.once('error', (e) => {
         this.server = undefined

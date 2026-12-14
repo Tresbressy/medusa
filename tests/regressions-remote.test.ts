@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { connect } from 'node:net'
+import { Agent, request } from 'node:http'
 import { Remote } from '../src/remote'
 import { defaults, type State } from '../src/types'
 
@@ -42,6 +43,39 @@ it('Q1: a request target that is not a valid URL gets 400 instead of throwing in
     expect(crashes).toEqual([])
   } finally {
     process.off('uncaughtException', onCrash)
+    r.stop()
+  }
+})
+
+it('Q2: turning the remote off (or a new token) also cuts phones that hold a keep-alive connection', async () => {
+  const acted: string[] = []
+  const { r, port } = await serve(async (op) => {
+    acted.push(op)
+    await new Promise((ok) => setTimeout(ok, 200))
+  })
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+  const post = (op: string) =>
+    new Promise<number>((ok) => {
+      const req = request(
+        { agent, port, host: '127.0.0.1', method: 'POST', path: '/api/action', headers: { authorization: 'Bearer ' + TOKEN } },
+        (res) => {
+          res.resume()
+          res.on('end', () => ok(res.statusCode!))
+        },
+      )
+      req.on('error', () => ok(0))
+      req.end(JSON.stringify({ op }))
+    })
+  try {
+    // The remote is switched off while the phone's request is in flight.
+    const first = post('pause')
+    await new Promise((ok) => setTimeout(ok, 50))
+    r.stop()
+    expect(await first).toBe(200)
+    expect(await post('cancel')).not.toBe(200)
+    expect(acted).toEqual(['pause'])
+  } finally {
+    agent.destroy()
     r.stop()
   }
 })
