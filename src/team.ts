@@ -41,6 +41,7 @@ type Private = {
   flip: Record<string, number>
   pending?: string
   manifest?: string
+  held?: Record<string, string>
 }
 type Call = (v: any) => Promise<any>
 const valid = (s: string) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
@@ -165,7 +166,13 @@ export class Workspace {
     if (t.owner !== key) {
       if (!['join', 'sync'].includes(op)) throw Error('Owner only')
       const remote = await this.read(t.dir, manifest, t.owner)
-      if (remote.owner !== t.owner || remote.revision < t.revision)
+      if (
+        remote.owner !== t.owner ||
+        !Number.isSafeInteger(remote.revision) ||
+        !Array.isArray(remote.members) ||
+        !Array.isArray(remote.jobs) ||
+        remote.revision < t.revision
+      )
         throw Error('Stale or unrelated project')
       data.team = { ...remote, key, dir: t.dir }
       if (
@@ -194,10 +201,14 @@ export class Workspace {
           Buffer.byteLength(req.goal) > 5000 ||
           typeof req.id !== 'string' ||
           !/^[a-f0-9-]{36}$/.test(req.id) ||
-          !Number.isSafeInteger(req.created) ||
-          Math.abs(Date.now() - req.created) > 7 * 86400000
+          !Number.isSafeInteger(req.created)
         )
           continue
+        if (Math.abs(Date.now() - req.created) > 7 * 86400000) {
+          seen.push(req.id)
+          m.received = req.id // expired: release the member's pending slot
+          continue
+        }
         if (t.jobs.length >= 40) throw Error('Archive finished tasks before syncing')
         seen.push(req.id)
         t.jobs.unshift({
@@ -239,11 +250,15 @@ export class Workspace {
         j.chosen = name
         delete j.options
         delete flip[j.id]
+        if (data!.held) delete data!.held[j.id]
       }
       if (op === 'archive' && ['Complete', 'Declined', 'Failed'].includes(j.stage))
         t.jobs = t.jobs.filter((x) => x.id !== j.id)
       if (op === 'decline' && j.stage !== 'Complete') j.stage = 'Declined'
-      if (op === 'baseline' && j.stage === 'Premium review') finish('Astra Low')
+      if (op === 'baseline' && j.stage === 'Premium review') {
+        j.answer = data.held?.[j.id] ?? j.answer
+        finish('Astra Low')
+      }
       if (op === 'vote' && j.stage === 'Compare' && [0, 1].includes(d.pick)) {
         const won = flip[j.id] === d.pick,
           record = (t.records[j.category!] ??= { wins: 0, total: 0 })
@@ -274,8 +289,11 @@ export class Workspace {
           })
           if (!premium) {
             Object.assign(j, result)
-            if (j.candidate) j.stage = 'Premium review'
-            else finish('Astra Low')
+            if (j.candidate) {
+              j.stage = 'Premium review'
+              ;(data.held ??= {})[j.id] = j.answer!
+              delete j.answer
+            } else finish('Astra Low')
           } else {
             j.tokens = (j.tokens || 0) + result.tokens
             if (promoted(t, j.category!)) {
@@ -283,7 +301,8 @@ export class Workspace {
               finish(j.candidate!)
             } else {
               const index = (flip[j.id] = randomInt(2))
-              j.options = index === 0 ? [result.answer, j.answer!] : [j.answer!, result.answer]
+              const baseline = data.held?.[j.id] ?? j.answer!
+              j.options = index === 0 ? [result.answer, baseline] : [baseline, result.answer]
               delete j.answer
               j.stage = 'Compare'
             }
