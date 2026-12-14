@@ -9,8 +9,8 @@ impl App {
 
     pub(crate) fn pair(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32, time: f64) {
         let at = self.enter_at();
-        ambient(ui.painter(), ui.max_rect().expand2(vec2(GUTTER, 0.0)), time, motion::tween(time, at - 0.3, 0.8));
-        self.ambient = true;
+        ambient(ui.painter(), ui.max_rect().expand2(vec2(GUTTER, 0.0)), self.drift, motion::tween(time, at - 0.3, 0.8));
+        self.ambient |= self.drift_on;
         let success = match self.pair {
             PairState::Success(t) => Some(t),
             _ => None,
@@ -26,7 +26,7 @@ impl App {
                 ui.set_max_width(w);
                 // a glowing pill opens into a phone, a scan line reads the QR on it; a green check on success
                 let (hero, _) = ui.allocate_exact_size(vec2(w, 236.0), Sense::hover());
-                phone_hero(ui.painter(), hero, time, at, success);
+                phone_hero(ui.painter(), hero, time, at, success, self.drift);
                 let title = match (success, self.paired) {
                     (Some(_), _) => "Paired",
                     (None, true) => "Pair a new desktop",
@@ -176,7 +176,7 @@ impl App {
                 // the mark, breathing softly over its own glow
                 let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
                 let k = motion::tween(time, self.enter_at(), 0.6);
-                let breathe = if motion::reduced() { 0.0 } else { ((time * 1.1).sin() as f32) * 0.5 + 0.5 };
+                let breathe = if motion::reduced() { 0.0 } else { ((self.drift * 1.1).sin() as f32) * 0.5 + 0.5 };
                 motion::orb(ui.painter(), r.center(), 70.0 + 8.0 * breathe, CORAL.gamma_multiply(0.22 * k));
                 paint::gradient_mark(ui.painter(), r.shrink(4.0), motion::ease_in_out(motion::linear(time, self.enter_at(), 0.8)), 1.4, k);
                 ui.add_space(10.0);
@@ -923,6 +923,7 @@ fn code_boxes(ui: &mut Ui, code: &mut String, error: bool, time: f64) {
         .scope_builder(UiBuilder::new().max_rect(field_rect), |ui| {
             let v = ui.visuals_mut();
             v.text_cursor.stroke = Stroke::NONE;
+            v.text_cursor.blink = false; // the boxes draw their own caret; egui's hidden one would still wake the app
             v.selection.bg_fill = Color32::TRANSPARENT;
             v.selection.stroke = Stroke::NONE;
             v.extreme_bg_color = Color32::TRANSPARENT;
@@ -942,17 +943,21 @@ fn code_boxes(ui: &mut Ui, code: &mut String, error: bool, time: f64) {
         p.rect(b, 12.0, RAISED, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
         if active {
             paint::gradient_ring(p, b, 12.0, 1.8, 0.9);
-            if chars.len() < 6 && (motion::reduced() || (time * 1.8).fract() < 0.6) {
+            let phase = (time * 1.8).fract();
+            if chars.len() < 6 && (motion::reduced() || phase < 0.6) {
                 let caret = Rect::from_center_size(b.center(), vec2(2.0, 24.0));
                 paint::gradient_rect(p, caret, 1.0, 1.0);
+            }
+            if chars.len() < 6 && !motion::reduced() {
+                // one frame when the caret next turns on or off, not a frame every 16 ms
+                // (a few ms late, so the frame lands past the change and does not ask again straight away)
+                let next = if phase < 0.6 { 0.6 - phase } else { 1.0 - phase } / 1.8;
+                ui.ctx().request_repaint_after(Duration::from_secs_f64(next + 0.004));
             }
         }
         if let Some(ch) = chars.get(i) {
             p.text(b.center(), Align2::CENTER_CENTER, ch.to_string(), display(24.0), TEXT);
         }
-    }
-    if focused && !motion::reduced() {
-        motion::busy();
     }
 }
 
@@ -990,7 +995,8 @@ fn pair_button(ui: &mut Ui, state: &PairState, time: f64, label: &str) -> egui::
 }
 
 /// Pairing hero: a glowing pill opens into a phone outline with a QR and a scan line; on success, a green check.
-fn phone_hero(p: &egui::Painter, rect: Rect, time: f64, at: f64, success: Option<f64>) {
+/// `drift` is the ambient clock: the scan line moves with the backdrop and holds still with it.
+fn phone_hero(p: &egui::Painter, rect: Rect, time: f64, at: f64, success: Option<f64>, drift: f64) {
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let m = motion::ease_in_out(motion::linear(time, at + 0.05, 0.6));
     let gone = success.map_or(0.0, |t| motion::tween(time, t, 0.3));
@@ -1030,7 +1036,7 @@ fn phone_hero(p: &egui::Painter, rect: Rect, time: f64, at: f64, success: Option
             }
         }
         // the scan line sweeps down and back (ambient rate)
-        let phase = if motion::reduced() { 0.5 } else { ((time - at) / 1.3).rem_euclid(2.0) as f32 };
+        let phase = if motion::reduced() { 0.5 } else { (drift / 1.3).rem_euclid(2.0) as f32 };
         let y = qr.top() - 6.0 + (qr.height() + 12.0) * motion::ease_in_out(if phase > 1.0 { 2.0 - phase } else { phase });
         let (x0, x1) = (phone.left() + 12.0, phone.right() - 12.0);
         let band = Rect::from_min_max(pos2(x0, y - 8.0), pos2(x1, y + 8.0));

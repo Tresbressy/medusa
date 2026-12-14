@@ -402,3 +402,48 @@ fn android_back_steps_back_one_layer_at_a_time() {
     phone.back();
     assert!(!phone.app.pair_open && phone.app.paired);
 }
+
+impl Phone {
+    fn unpaired() -> Self {
+        Phone { ctx: egui::Context::default(), app: App::blank(), time: 0.0 }
+    }
+
+    /// Lets the app sleep the way the phone does: the next frame comes when the app asked for it (or after 16 ms,
+    /// whichever is later). Returns how many frames were painted and the delay asked for last.
+    fn sleep(&mut self, secs: f64) -> (usize, Duration) {
+        let end = self.time + secs;
+        let tick = 1.0 / 60.0;
+        let (mut frames, mut delay) = (0, Duration::ZERO);
+        while self.time < end {
+            delay = self.frame(vec![]); // moves the clock on by one tick itself
+            frames += 1;
+            let wait = delay.as_secs_f64().clamp(tick, (end - self.time).max(0.0) + tick);
+            self.time += wait - tick;
+        }
+        (frames, delay)
+    }
+}
+
+#[test]
+fn an_idle_home_lets_the_phone_sleep() {
+    let mut phone = Phone::paired();
+    let (_, delay) = phone.sleep(6.0);
+    assert!(delay >= Duration::from_secs(1), "the backdrop settles a few seconds after Home opens, not {delay:?}");
+    // something working keeps it moving
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r1".into(), status: "active".into(), ..Default::default() }], ..Default::default() });
+    let (_, delay) = phone.sleep(6.0);
+    assert!(delay < Duration::from_millis(200), "{delay:?}");
+}
+
+#[test]
+fn the_pair_screen_lets_the_phone_sleep_even_with_the_code_field_focused() {
+    let mut phone = Phone::unpaired();
+    let (_, delay) = phone.sleep(6.0);
+    assert!(delay >= Duration::from_secs(1), "the pair screen settles too, not {delay:?}");
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique("pair-code")));
+    phone.frame(vec![]);
+    assert!(phone.ctx.memory(|m| m.has_focus(Id::unique("pair-code"))));
+    let (frames, _) = phone.sleep(5.0);
+    // the caret blinks about 3.6 times a second: a frame per change, not one every 16 ms
+    assert!(frames <= 24, "{frames} frames in 5 s while the caret blinks");
+}

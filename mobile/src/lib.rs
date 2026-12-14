@@ -157,6 +157,13 @@ struct App {
     drawer_at: f64,
     /// Slow ambient motion is on screen (about 11 fps).
     ambient: bool,
+    /// The ambient backdrop's own clock (seconds): it runs only while the backdrop moves, so the backdrop holds
+    /// still where it was, and picks up from there, instead of jumping on the next frame.
+    drift: f64,
+    /// Egui time of the last frame, to advance `drift`.
+    drift_last: f64,
+    /// The backdrop moves this frame: for a few seconds after a screen opens, and while something is working.
+    drift_on: bool,
     /// Live effects (shimmer, typing dots, progress glint) are on screen (about 30 fps).
     live_fx: bool,
     /// The current screen's scroll offset last frame: collapses the large title, gates pull-to-refresh.
@@ -216,6 +223,9 @@ impl App {
             greet_at: None,
             drawer_at: 0.0,
             ambient: false,
+            drift: 0.0,
+            drift_last: 0.0,
+            drift_on: false,
             live_fx: false,
             scroll: 0.0,
             swipe: None,
@@ -539,6 +549,15 @@ impl eframe::App for App {
             self.pull = Pull::default();
         }
 
+        // the backdrop drifts for a few seconds after a screen opens and while something works, then holds still
+        // so an idle phone can sleep (it would otherwise wake about 11 times a second for as long as it is open)
+        let working_now = self.live() && self.snap.as_ref().is_some_and(|s| s.runs.iter().any(|r| working(&r.status)));
+        self.drift_on = !motion::reduced() && (time < self.enter_at() + DRIFT_FOR || working_now || self.pair == PairState::Pairing);
+        if self.drift_on {
+            self.drift += (time - self.drift_last).clamp(0.0, 0.1);
+        }
+        self.drift_last = time;
+
         // Android's Back button arrives as BrowserBack (winit marks it handled, so the system never closes the app
         // on it); a desktop keyboard's Escape does the same, unless it only leaves a text field
         let typing = ctx.memory(|m| m.focused().is_some());
@@ -604,8 +623,8 @@ impl App {
         let bare = home && self.run.is_none();
         if bare {
             let k = motion::tween(time, self.enter_at(), 0.6) * 0.75;
-            ambient(ui.painter(), full, time, k);
-            self.ambient = true;
+            ambient(ui.painter(), full, self.drift, k);
+            self.ambient |= self.drift_on;
         } else {
             // a quiet warm light behind the title, the same on every screen
             motion::orb(ui.painter(), pos2(full.left() + full.width() * 0.2, full.top() - 40.0), full.width() * 0.75, APRICOT.gamma_multiply(0.05));
@@ -1277,6 +1296,8 @@ fn title_font() -> egui::FontId {
 }
 
 const SUGGEST_H: f32 = 76.0;
+/// How long the ambient backdrop drifts after a screen opens, when nothing is working.
+const DRIFT_FOR: f64 = 4.0;
 /// The composer grows to five lines of text.
 const COMPOSER_MAX: f32 = 5.0 * 20.0 + 32.0;
 
