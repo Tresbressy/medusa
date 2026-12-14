@@ -304,3 +304,34 @@ fn system_bar_insets_survive_odd_screen_sizes() {
         assert!(top.is_finite() && bottom.is_finite() && bottom >= 0.0, "{t} {b} {h} gave {top} {bottom}");
     }
 }
+
+#[derive(Default)]
+struct Store(std::collections::HashMap<String, String>);
+
+impl eframe::Storage for Store {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.into(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
+#[test]
+fn unpairing_forgets_the_desktop_so_the_next_launch_does_not_reconnect() {
+    let mut app = App::blank();
+    (app.host, app.port, app.token, app.paired) = ("192.168.1.5".into(), "47821".into(), "secret-token-1".into(), true);
+    (app.pair_host, app.pair_token) = (app.host.clone(), app.token.clone());
+    app.link = Some(channel());
+    app.unpair();
+    assert!(!app.paired && app.link.is_none(), "the live link stops");
+    let mut store = Store::default();
+    eframe::App::save(&mut app, &mut store);
+    let saved: Saved = eframe::get_value(&store, eframe::APP_KEY).expect("saved");
+    assert!(saved.host.is_empty() && saved.token.is_empty(), "App::new only reconnects with a saved host and token");
+    assert!(app.pair_token.is_empty(), "the token is not left in the pair screen's field either");
+}

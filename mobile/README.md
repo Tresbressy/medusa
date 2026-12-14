@@ -18,7 +18,7 @@ The window is phone-sized. Pair one of three ways:
 3. **Advanced:** the old way, IP plus the token from the same settings page.
 
 Host and token are saved, so the next start connects on its own. Settings has **Pair with a QR code** (keeps the
-current desktop until the new one says yes) and **Unpair**.
+current desktop until the new one says yes) and **Unpair** (stops the link and forgets the saved host and token).
 
 ## Test without the desktop app
 

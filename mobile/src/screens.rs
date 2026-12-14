@@ -602,12 +602,11 @@ impl App {
                             (self.pair_host, self.pair_port, self.pair_open, self.pair) = (self.host.clone(), self.port.clone(), true, PairState::Idle);
                         }
                         if tapped(&list_row(ui, Icon::Close, ERR, "Unpair this phone", "", false, true)) {
-                            (self.link, self.paired, self.page, self.run, self.tab) = (None, false, None, None, Tab::Home);
-                            self.cancel_pair();
+                            self.unpair();
                         }
                     });
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Pairing again keeps this desktop until the new one says yes. Unpair stops the live link.").font(caption()).color(FAINT));
+                    ui.label(RichText::new("Pairing again keeps this desktop until the new one says yes. Unpair stops the live link and forgets this desktop.").font(caption()).color(FAINT));
                 }
                 Page::About => {
                     ui.add_space(8.0);

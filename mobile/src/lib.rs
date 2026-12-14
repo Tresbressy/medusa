@@ -305,6 +305,18 @@ impl App {
         }
     }
 
+    /// Settings › Unpair this phone: stops the live link and forgets the desktop's host and token, so the
+    /// saved state (written on the next save, at the latest when Android suspends the app) no longer
+    /// reconnects on launch. The host stays typed into the pair screen for an easy re-pair; the token does not.
+    fn unpair(&mut self) {
+        (self.link, self.paired, self.page, self.run, self.tab) = (None, false, None, None, Tab::Home);
+        (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
+        self.host.clear();
+        self.token.clear();
+        self.pair_token.clear();
+        self.cancel_pair();
+    }
+
     fn cancel_pair(&mut self) {
         (self.pair_open, self.pair_to, self.pair_rx, self.pair) = (false, None, None, PairState::Idle);
     }
