@@ -84,7 +84,7 @@ it('BUG A: a rate limit hit during a long call is forgotten if usage refreshed m
 }, 30000)
 
 it('BUG B: a malformed review from the lead is scored against the worker and burns its attempts', async () => {
-  const { e } = await setup(
+  const { e, run } = await setup(
     () => async (p, path, prompt, read) => {
       if (read)
         return prompt.startsWith('Plan')
@@ -101,11 +101,15 @@ it('BUG B: a malformed review from the lead is scored against the worker and bur
   expect(
     leadReview.reduce((n, [, s]) => n + s.total, 0),
     'lead review failures recorded',
-  ).toBe(2)
+  ).toBe(1)
   expect(
     worker.reduce((n, [, s]) => n + s.total - s.passed, 0),
     'worker failures recorded',
   ).toBe(0)
+  // The run stops for the lead, and the worker keeps its attempt for the retry.
+  expect(run.status).toBe('blocked')
+  expect(run.note).toMatch(/lead could not review/)
+  expect(run.tasks[0]).toMatchObject({ status: 'queued', attempts: 0 })
 }, 30000)
 
 it('BUG C: pausing during the last batch is ignored and the run goes on to testing', async () => {
@@ -122,4 +126,38 @@ it('BUG C: pausing during the last batch is ignored and the run goes on to testi
     { enabled: ['Codex'], lead: 'Codex' },
   )
   expect(run.status, run.note).toBe('paused')
+}, 30000)
+
+it('O: a rate-limited lead is not scored as a failed review', async () => {
+  const { e } = await setup(
+    () => async (p, path, prompt, read) => {
+      if (read && prompt.startsWith('Plan')) return JSON.stringify({ tasks: [task(0)] })
+      if (read) throw Error('429 Too Many Requests')
+      write(path, prompt)
+      return 'ok'
+    },
+    { enabled: ['Codex', 'Claude Code'], lead: 'Codex', parallel: 1 },
+  )
+  const review = Object.entries(e.state.scores).filter(([k]) => k.endsWith('/ Review'))
+  expect(review.reduce((n, [, s]) => n + s.total, 0)).toBe(0)
+}, 30000)
+
+it('P: a run paused before verification can finish when no lead is free', async () => {
+  const { e, run } = await setup(
+    (e) => async (p, path, prompt, read) => {
+      if (read)
+        return prompt.startsWith('Plan')
+          ? JSON.stringify({ tasks: [task(0)] })
+          : '{"pass":true,"reason":"ok"}'
+      e.pause(e.current!)
+      write(path, prompt)
+      return 'ok'
+    },
+    { enabled: ['Codex'], lead: 'Codex' },
+  )
+  expect(run.status).toBe('paused')
+  Object.assign(e.state.probes.Codex!, { status: 'Usage limit reached', updated: Date.now() })
+  e.resume(run)
+  while (e.controller) await new Promise((r) => setTimeout(r, 20))
+  expect(run.status, run.note).toBe('ready')
 }, 30000)
