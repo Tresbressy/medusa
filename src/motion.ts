@@ -30,10 +30,23 @@ export const enter = (el: Element, from: gsap.TweenVars = {}) =>
   })
 
 export const shake = (el: Element) =>
-  gsap.fromTo(el, { x: 0 }, { keyframes: { x: [-7, 6, -4, 3, 0] }, duration: 0.32, ease: 'none' })
+  gsap.fromTo(
+    el,
+    { x: 0 },
+    {
+      keyframes: { x: [-7, 6, -4, 3, 0] },
+      duration: 0.32,
+      ease: 'none',
+      clearProps: 'transform',
+    },
+  )
 
 export const pop = (el: Element) =>
-  gsap.fromTo(el, { scale: 0.82 }, { scale: 1, duration: 0.34, ease: 'back.out(3)' })
+  gsap.fromTo(
+    el,
+    { scale: 0.82 },
+    { scale: 1, duration: 0.34, ease: 'back.out(3)', clearProps: 'transform' },
+  )
 
 // Plays a short exit before `done`, or calls it at once when motion is reduced.
 export function leave(el: Element | null, done: () => void) {

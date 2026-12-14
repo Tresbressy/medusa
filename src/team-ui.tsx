@@ -19,7 +19,12 @@ function CopyKey({ text }: { text: string }) {
     <button
       ref={ref}
       aria-label={copied ? 'Copied' : 'Copy public key'}
-      onClick={() => navigator.clipboard.writeText(text).then(() => mark(true))}
+      onClick={() =>
+        navigator.clipboard
+          .writeText(text)
+          .then(() => mark(true))
+          .catch(() => {}) // the window lost focus; the key simply isn't marked as copied
+      }
     >
       {copied ? <Check /> : <Copy />}
     </button>
