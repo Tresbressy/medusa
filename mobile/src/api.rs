@@ -192,6 +192,7 @@ fn reason(e: &ureq::Error) -> String {
         Io(io) => lost(io),
         Timeout(_) => "The desktop stopped answering".into(),
         BodyExceedsLimit(_) => "The desktop sent an update that is too large".into(),
+        Http(_) | BadUri(_) => "Check the address and token you entered".into(), // never sent
         _ => "Can't reach the desktop. Same Wi-Fi? Is Phone remote on in Medusa?".into(),
     }
 }
@@ -603,6 +604,18 @@ mod tests {
         let timed_out = lost(&std::io::Error::other(ureq::Error::Timeout(ureq::Timeout::PerRead)));
         assert_eq!(timed_out, "The desktop stopped answering");
         assert_eq!(lost(&std::io::ErrorKind::ConnectionReset.into()), "Connection lost");
+    }
+
+    #[test]
+    fn a_typed_token_or_address_that_cannot_be_sent_says_so() {
+        // Advanced pairing takes any text; a control character can't go in a header, a space can't go in a URL
+        for (base, token) in [("http://127.0.0.1:9", "bad\ntoken-123"), ("http://my desktop:47821", "token-12345")] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            spawn_stream(base.into(), token.into(), tx, Context::default());
+            let Ok(Msg::Down(why)) = rx.recv_timeout(Duration::from_secs(10)) else { panic!("no Down") };
+            assert_plain(&why);
+            assert!(why.contains("address and token"), "{base}: {why}");
+        }
     }
 
     #[test]
