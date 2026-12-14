@@ -14,8 +14,13 @@ export function locate(name: string): { file: string; args: string[] } | undefin
     if (/\.exe$/i.test(file)) return { file, args: [] as string[] }
     // Run npm shims as their own target so prompts never pass through cmd.exe.
     const shim = readFileSync(file, 'utf8')
-    const target = [...shim.matchAll(/"%~?dp0%?\\([^"]+\.(?:[cm]?js|exe))"/gi)].at(-1)?.[1]
-    if (!target) return
+    // The last %dp0% path is the target; node.exe is only the interpreter it may use.
+    const target = [...shim.matchAll(/"%~?dp0%?\\([^"]+)"/gi)]
+      .map((m) => m[1])
+      .filter((t) => !/(^|\\)node\.exe$/i.test(t))
+      .at(-1)
+    // Node scripts end in .js, .cjs or .mjs or have no extension; skip shell and other targets.
+    if (!target || !/\.(?:[cm]?js|exe)$|(^|\\)[^.\\]+$/i.test(target)) return
     const entry = join(dirname(file), target)
     if (!existsSync(entry)) return
     if (/\.exe$/i.test(entry)) return { file: entry, args: [] as string[] }

@@ -33,3 +33,26 @@ it('BUG G: finds Claude Code, Antigravity and Cursor installed as npm shims', ()
   expect(cli('Codex')).toEqual(js('codex.js'))
   expect(cli('Cursor')).toEqual({ file: join(bin, 'cursor-agent.exe'), args: [] })
 })
+
+it('M: a shim whose target has no extension runs that script, never node.exe itself', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'medusa-npm-'))
+  where.node = join(bin, 'node.exe') + '\r\n'
+  writeFileSync(join(bin, 'node.exe'), '')
+  writeFileSync(join(bin, 'agy'), '')
+  writeFileSync(
+    join(bin, 'agy.cmd'),
+    `@ECHO off\r\nIF EXIST "%dp0%\\node.exe" (SET "_prog=%dp0%\\node.exe")\r\n"%_prog%"  "%dp0%\\agy" %*\r\n`,
+  )
+  where.agy = join(bin, 'agy.cmd') + '\r\n'
+  expect(cli('Antigravity')).toEqual({
+    file: join(bin, 'node.exe'),
+    args: [join(bin, 'agy')],
+  })
+})
+it('M: a shim that runs a shell script is not treated as a node script', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'medusa-npm-'))
+  writeFileSync(join(bin, 'tool.sh'), '')
+  writeFileSync(join(bin, 'codex.cmd'), `@ECHO off\r\n"%_prog%"  "%dp0%\\tool.sh" %*\r\n`)
+  where.codex = join(bin, 'codex.cmd') + '\r\n'
+  expect(cli('Codex')).toBeUndefined()
+})
