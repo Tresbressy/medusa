@@ -1,6 +1,6 @@
 # Launch motion + QR pairing (2026-12-15)
 
-Astra plan (gpt-6.3-astra, high, read-only). Owners: Desktop half = Opus builder A, Phone half = Opus builder B. Status: in progress.
+Astra plan (gpt-6.3-astra, high, read-only). Desktop and phone halves built by Opus. Status: done, merged in PR 3 (62/62 vitest, 10/10 cargo, packaged smoke). Not yet run on a real phone.
 
 YouTube references: word-by-word headline reveal, self-typing composer placeholder, oversized kinetic text, 3D-tilted UI cards over soft glow, glowing arcs and a pill that morphs into a phone, device mockup floating in.
 
