@@ -139,8 +139,7 @@ fn read_stream(
         .call()
     {
         Ok(r) => r,
-        Err(ureq::Error::StatusCode(401)) => return Some("Wrong token".into()),
-        Err(e) => return Some(e.to_string()),
+        Err(e) => return Some(reason(&e)),
     };
     let mut last: Option<Box<Snapshot>> = None;
     read_sse(std::io::BufReader::new(resp.into_body().into_reader()), |event| match event {
@@ -155,6 +154,33 @@ fn read_stream(
         // unchanged snapshot. Without it an idle desktop keeps an abandoned thread and socket alive forever.
         None => last.as_ref().map_or(Some(()), |s| tx.send(Msg::Live(s.clone())).ok()),
     })
+}
+
+/// What to tell the user about a request that failed, in their words rather than the HTTP library's.
+fn reason(e: &ureq::Error) -> String {
+    use ureq::Error::*;
+    match e {
+        StatusCode(401) => "Wrong token".into(),
+        StatusCode(404) => "This desktop has no phone remote. Update Medusa".into(),
+        StatusCode(s) => format!("The desktop answered HTTP {s}"),
+        Io(io) => lost(io),
+        Timeout(_) => "The desktop stopped answering".into(),
+        BodyExceedsLimit(_) => "The desktop sent an update that is too large".into(),
+        _ => "Can't reach the desktop. Same Wi-Fi? Is Phone remote on in Medusa?".into(),
+    }
+}
+
+/// Same for an I/O error before or during the stream.
+fn lost(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    if let Some(inner) = e.get_ref().and_then(|x| x.downcast_ref::<ureq::Error>()) {
+        return reason(inner); // the body reader wraps its own errors, a read timeout among them
+    }
+    match e.kind() {
+        TimedOut | WouldBlock => "The desktop stopped answering".into(),
+        ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof => "Connection lost".into(),
+        _ => "Can't reach the desktop. Same Wi-Fi? Is Phone remote on in Medusa?".into(),
+    }
 }
 
 /// The largest event we keep in memory. A snapshot is at most 20 runs and 40 events, a few hundred KiB at worst.
@@ -174,7 +200,7 @@ fn read_sse(mut reader: impl BufRead, mut on: impl FnMut(Option<Box<Snapshot>>) 
             Ok(0) => return Some("Connection closed".into()),
             Ok(n) if n as u64 == room && raw.last() != Some(&b'\n') => return too_large(),
             Ok(_) => {}
-            Err(e) => return Some(e.to_string()),
+            Err(e) => return Some(lost(&e)),
         }
         let Some(line) = raw.strip_suffix(b"\n") else {
             return Some("Connection closed".into()); // cut off mid-line
@@ -228,7 +254,7 @@ pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Se
                     Err(v["error"].as_str().map(String::from).unwrap_or_else(|| format!("HTTP {}", r.status())))
                 }
             }
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(reason(&e)),
         };
         let _ = tx.send(Msg::Done(out));
         ctx.request_repaint();
@@ -519,6 +545,49 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "the old stream kept its connection open");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Every way the desktop can fail shows the user a plain sentence, never transport internals.
+    fn assert_plain(msg: &str) {
+        for internal in ["os error", "io:", "http status", "timeout:", "connection failed", "protocol:"] {
+            assert!(!msg.to_lowercase().contains(internal), "{msg:?} shows {internal:?}");
+        }
+    }
+
+    #[test]
+    fn unreachable_or_failing_desktop_gives_plain_messages() {
+        use std::io::Write;
+        let closed = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", l.local_addr().unwrap())
+        }; // nothing listens there any more
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(closed.clone(), "secret-token-1".into(), tx.clone(), Context::default());
+        let Ok(Msg::Down(why)) = rx.recv_timeout(Duration::from_secs(10)) else { panic!("no Down") };
+        assert_plain(&why);
+        assert!(why.contains("Can't reach"), "{why}");
+        spawn_action(closed, "secret-token-1".into(), serde_json::json!({"op": "refresh"}), tx, Context::default());
+        let why = loop {
+            if let Ok(Msg::Done(Err(e))) = rx.recv_timeout(Duration::from_secs(10)) {
+                break e;
+            }
+        };
+        assert_plain(&why);
+        assert!(why.contains("Can't reach"), "{why}");
+
+        // a desktop that answers 500 to the stream
+        let (base, accept) = fake_desktop();
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(base, "secret-token-1".into(), tx, Context::default());
+        let (mut sock, _) = accept();
+        sock.write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n").unwrap();
+        let Ok(Msg::Down(why)) = rx.recv_timeout(Duration::from_secs(10)) else { panic!("no Down") };
+        assert_plain(&why);
+        assert!(why.contains("500"), "{why}");
+        // errors that arrive mid-stream, wrapped by the body reader
+        let timed_out = lost(&std::io::Error::other(ureq::Error::Timeout(ureq::Timeout::PerRead)));
+        assert_eq!(timed_out, "The desktop stopped answering");
+        assert_eq!(lost(&std::io::ErrorKind::ConnectionReset.into()), "Connection lost");
     }
 
     #[test]
