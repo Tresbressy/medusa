@@ -1,0 +1,35 @@
+import { expect, it, vi } from 'vitest'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const where: Record<string, string> = {}
+vi.mock('node:child_process', async (actual) => ({
+  ...(await actual<typeof import('node:child_process')>()),
+  execFileSync: (_: string, [query]: string[]) => where[query.split(':').pop()!] ?? '',
+}))
+const { cli } = await import('../src/providers')
+
+it('BUG G: finds Claude Code, Antigravity and Cursor installed as npm shims', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'medusa-npm-'))
+  where.node = join(bin, 'node.exe') + '\r\n'
+  writeFileSync(join(bin, 'node.exe'), '')
+  const shim = (name: string, target: string) => {
+    mkdirSync(join(bin, target, '..'), { recursive: true })
+    writeFileSync(join(bin, target), '')
+    writeFileSync(
+      join(bin, name + '.cmd'),
+      `@ECHO off\r\nIF EXIST "%dp0%\\node.exe" (SET "_prog=%dp0%\\node.exe")\r\n"%_prog%"  "%dp0%\\${target}" %*\r\n`,
+    )
+    where[name] = join(bin, name) + '\r\n' + join(bin, name + '.cmd') + '\r\n'
+  }
+  shim('claude', 'claude-cli.js')
+  shim('agy', 'agy.mjs')
+  shim('cursor-agent', 'cursor-agent.exe')
+  shim('codex', 'codex.js')
+  const js = (file: string) => ({ file: join(bin, 'node.exe'), args: [join(bin, file)] })
+  expect(cli('Claude Code')).toEqual(js('claude-cli.js'))
+  expect(cli('Antigravity')).toEqual(js('agy.mjs'))
+  expect(cli('Codex')).toEqual(js('codex.js'))
+  expect(cli('Cursor')).toEqual({ file: join(bin, 'cursor-agent.exe'), args: [] })
+})

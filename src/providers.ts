@@ -2,7 +2,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { createHash } from 'node:crypto'
 import { join, dirname, isAbsolute } from 'node:path'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import type { Provider, Profile, Limit, Probe } from './types'
 
 export function locate(name: string): { file: string; args: string[] } | undefined {
@@ -12,12 +12,15 @@ export function locate(name: string): { file: string; args: string[] } | undefin
       .find((s) => /\.(exe|cmd)$/i.test(s))
     if (!file || !isAbsolute(file)) return
     if (/\.exe$/i.test(file)) return { file, args: [] as string[] }
-    // Resolve standard npm shims without passing prompts through a shell.
-    if (name === 'codex') {
-      const cli = join(dirname(file), 'node_modules/@openai/codex/bin/codex.js')
-      const node = locate('node')
-      if (node && existsSync(cli)) return { file: node.file, args: [cli] }
-    }
+    // Run npm shims as their own target so prompts never pass through cmd.exe.
+    const shim = readFileSync(file, 'utf8')
+    const target = [...shim.matchAll(/"%~?dp0%?\\([^"]+\.(?:[cm]?js|exe))"/gi)].at(-1)?.[1]
+    if (!target) return
+    const entry = join(dirname(file), target)
+    if (!existsSync(entry)) return
+    if (/\.exe$/i.test(entry)) return { file: entry, args: [] as string[] }
+    const node = locate('node')
+    if (node) return { file: node.file, args: [entry] }
   } catch {}
 }
 const binaries: Partial<Record<Provider, string>> = {
