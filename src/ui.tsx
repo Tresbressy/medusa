@@ -106,7 +106,10 @@ function Meter({ q }: { q?: Probe }) {
       </div>
       <div className={'track ' + (left === null ? 'unknown' : '')}>
         <i
-          style={{ width: (left || 0) + '%', background: left !== null && left <= 20 ? '#d38319' : '' }}
+          style={{
+            transform: `translateX(${(left || 0) - 100}%)`,
+            background: left !== null && left <= 20 ? '#d38319' : '',
+          }}
         />
       </div>
     </div>
@@ -151,7 +154,7 @@ function Limits({ q }: { q?: Probe }) {
               <span>{l.left !== null ? l.left + '% left' : l.detail || 'Unknown'}</span>
             </div>
             <div className="track">
-              <i style={{ width: (l.left || 0) + '%' }} />
+              <i style={{ transform: `translateX(${(l.left || 0) - 100}%)` }} />
             </div>
             {!!l.reset && <small>Resets {date(l.reset)}</small>}
           </div>
@@ -337,7 +340,7 @@ function App() {
             <button className="card worker" key={p.id} onClick={() => editProfile(p)}>
               <div className="line">
                 <Logo name={p.provider} />
-                <span className={'pill ' + (!why ? 'ok' : '')}>
+                <span className={'pill ' + (!why ? 'ok ' : '') + (t ? 'busy' : '')}>
                   <i />
                   {t ? 'Working' : !q ? 'Unchecked' : !q.installed ? 'Missing' : why ? 'Setup' : 'Ready'}
                 </span>
