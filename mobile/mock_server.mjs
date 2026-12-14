@@ -66,8 +66,10 @@ function changed() {
 }
 setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 15000);
 
+// Only the events stream takes the token in the URL (EventSource cannot set headers), like the desktop.
 function authed(req, url) {
-  return req.headers.authorization === `Bearer ${TOKEN}` || url.searchParams.get('token') === TOKEN;
+  const query = url.pathname === '/api/events' ? url.searchParams.get('token') : null;
+  return req.headers.authorization === `Bearer ${TOKEN}` || query === TOKEN;
 }
 function send(res, code, body, headers = {}) {
   res.writeHead(code, { 'Content-Type': 'application/json', ...headers });

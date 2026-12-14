@@ -29,6 +29,11 @@ test('every private route needs the token', async () => {
   assert.equal((await fetch(base + '/api/state', { headers: { Authorization: 'Bearer wrong' } })).status, 401)
 })
 
+test('only the events stream takes ?token=, like the desktop', async () => {
+  assert.equal((await fetch(`${base}/api/state?token=${token}`)).status, 401)
+  assert.equal((await fetch(`${base}/api/action?token=${token}`, { method: 'POST', body: '{"op":"refresh"}' })).status, 401)
+})
+
 test('the snapshot has the documented shape', async () => {
   const s = await (await fetch(base + '/api/state', { headers: auth })).json()
   assert.equal(s.app, 'Medusa')
