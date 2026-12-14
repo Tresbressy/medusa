@@ -24,6 +24,8 @@ use theme::*;
 use widgets::{Kind, elided, pill, tapped};
 
 const COMPOSER: &str = "composer";
+/// How long the green check stays up after a pairing succeeds, before Home.
+const PAIRED_HOLD: f64 = 1.3;
 /// Height of the floating tab bar.
 const TAB_H: f32 = 64.0;
 /// Height of the top bar under the status bar.
@@ -338,10 +340,17 @@ impl App {
     fn unpair(&mut self) {
         (self.link, self.paired, self.page, self.run, self.tab) = (None, false, None, None, Tab::Home);
         (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
+        (self.await_new, self.clear_goal) = (None, false); // a run started before unpairing must not open later
         self.host.clear();
         self.token.clear();
         self.pair_token.clear();
         self.cancel_pair();
+    }
+
+    /// The pair screen shows while unpaired, while "Pair a new desktop" is open, and for 1.3 s after a pairing
+    /// succeeds (the green check), then Home.
+    fn pairing_screen(&self, time: f64) -> bool {
+        !self.paired || self.pair_open || matches!(self.pair, PairState::Success(t) if time < t + PAIRED_HOLD)
     }
 
     fn cancel_pair(&mut self) {
@@ -569,7 +578,7 @@ impl eframe::App for App {
         let mut timer = false;
 
         // navigation clock: content slides in from the side it came from, lists stagger from here
-        let pairing = !self.paired || self.pair_open || matches!(self.pair, PairState::Success(t) if time < t + 1.3);
+        let pairing = self.pairing_screen(time);
         let key = (pairing, self.tab as u8, self.page.map_or(0, |p| p as u8 + 1), self.run.clone());
         if key != self.nav {
             let rank = |k: &(bool, u8, u8, Option<String>)| k.1 as i32 * 10 + k.2.min(1) as i32 + k.3.is_some() as i32;
@@ -628,6 +637,10 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(90));
         } else if timer {
             ctx.request_repaint_after(Duration::from_secs(1));
+        } else if let PairState::Success(t) = self.pair
+            && time < t + PAIRED_HOLD
+        {
+            ctx.request_repaint_after(Duration::from_secs_f64((t + PAIRED_HOLD - time).max(0.016))); // then Home
         } else if let Some(t) = &self.toast {
             ctx.request_repaint_after(Duration::from_secs_f64((t.until - time).max(0.05)));
         } else {
@@ -1116,8 +1129,8 @@ impl App {
                             android::haptic(android::Haptic::Tap);
                             self.open_run(&run.id);
                         }
-                        if working(&run.status) {
-                            self.ambient = true;
+                        if working(&run.status) && self.live() {
+                            self.ambient = true; // a stale "active" run from a sleeping desktop is not moving
                         }
                     }
                     ui.add_space(12.0);

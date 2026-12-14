@@ -211,8 +211,8 @@ impl App {
                         if tapped(&resp) {
                             self.open_run(&run.id);
                         }
-                        if working(&run.status) {
-                            self.ambient = true;
+                        if working(&run.status) && self.live() {
+                            self.ambient = true; // a stale "active" run from a sleeping desktop is not moving
                         }
                         ui.add_space(2.0);
                     }

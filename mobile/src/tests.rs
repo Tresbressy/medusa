@@ -524,3 +524,38 @@ fn settings_edits_wait_for_save_and_reconnect() {
     phone.app.save_settings(&ctx, phone.time);
     assert_eq!((phone.app.host.as_str(), phone.app.port.as_str(), phone.app.token.as_str()), ("192.168.1.9", "47821", "new-token"));
 }
+
+#[test]
+fn a_finished_pairing_moves_on_to_home_without_waiting_for_a_touch() {
+    let mut phone = Phone::unpaired();
+    phone.sleep(6.0); // the backdrop has settled, so nothing else asks for frames
+    let t = api::pair_target("192.168.1.20", "47821", "K7MW3P").unwrap();
+    phone.app.pair_to = Some(t);
+    let now = phone.time;
+    phone.app.on_pair(&phone.ctx.clone(), Ok("new-token".into()), now);
+    phone.app.link = None; // no real desktop here; keep the stream thread out of the test
+    phone.sleep(1.0); // the check mark draws and settles
+    let delay = phone.frame(vec![]);
+    assert!(phone.app.pairing_screen(phone.time));
+    assert!(delay <= Duration::from_millis(400), "Home is due in 0.3 s, but the next frame is in {delay:?}");
+}
+
+#[test]
+fn an_offline_run_on_home_or_in_the_drawer_lets_the_phone_sleep() {
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot { runs: vec![run_with("active", &["running"])], ..Default::default() });
+    phone.app.conn = Conn::Down("gone".into()); // the PC slept while the run was active
+    let (_, delay) = phone.sleep(6.0);
+    assert!(delay >= Duration::from_secs(1), "Home with a stale active run, not {delay:?}");
+    phone.app.drawer = true;
+    let (_, delay) = phone.sleep(6.0);
+    assert!(delay >= Duration::from_secs(1), "drawer with a stale active run, not {delay:?}");
+}
+
+#[test]
+fn unpairing_drops_a_pending_run_and_goal_clear() {
+    let mut phone = Phone::paired();
+    (phone.app.await_new, phone.app.clear_goal) = (Some("r1".into()), true);
+    phone.app.unpair();
+    assert!(phone.app.await_new.is_none() && !phone.app.clear_goal);
+}
