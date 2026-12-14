@@ -1,4 +1,6 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
+import { gsap } from 'gsap'
+import { useMotion, useChange, enter, leave, shake } from './motion'
 import { createRoot } from 'react-dom/client'
 import {
   LayoutDashboard,
@@ -124,6 +126,15 @@ function Modal({
   close: () => void
   children: React.ReactNode
 }) {
+  const ref = useRef<HTMLElement>(null)
+  useMotion(
+    ref,
+    (el) => {
+      gsap.from(el.parentElement, { opacity: 0, duration: 0.18 })
+      enter(el, { y: 12, scale: 0.98 })
+    },
+    [],
+  )
   return (
     <div
       className="overlay"
@@ -131,7 +142,7 @@ function Modal({
         if (e.target === e.currentTarget) close()
       }}
     >
-      <section role="dialog" aria-label={title} className="modal">
+      <section ref={ref} role="dialog" aria-label={title} className="modal">
         <div className="line">
           <h2>{title}</h2>
           <button aria-label="Close" onClick={close}>
@@ -141,6 +152,16 @@ function Modal({
         {children}
       </section>
     </div>
+  )
+}
+function Toast({ text, close }: { text: string; close: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null)
+  useMotion(ref, (el) => enter(el, { y: 16 }), [])
+  return (
+    <button ref={ref} className="error" onClick={() => leave(ref.current, close)}>
+      {text}
+      <X />
+    </button>
   )
 }
 function Limits({ q }: { q?: Probe }) {
@@ -186,6 +207,11 @@ function App() {
       }
     })
   }, [])
+  // A rejected form shakes, so the error reads as a wrong input rather than a crash.
+  useChange(error, () => {
+    const dialog = document.querySelector('.modal')
+    if (error && dialog) shake(dialog)
+  })
   if (!s) return null
   const state = s
   async function send(op: string, data?: unknown) {
@@ -230,10 +256,7 @@ function App() {
     open('profile')
   }
   const toast = error && (
-    <button className="error" onClick={() => warn('')}>
-      {error}
-      <X />
-    </button>
+    <Toast key={error} text={error} close={() => warn((e) => (e === error ? '' : e))} />
   )
   function accounts() {
     return state.profiles.map((p) => {
