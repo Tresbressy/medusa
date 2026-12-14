@@ -2,6 +2,9 @@ import React, { useEffect, useState } from 'react'
 import { Copy, RefreshCw, ShieldCheck, ArrowUpRight } from 'lucide-react'
 import { type Team, type Member } from './team'
 type Info = { team?: Team; key: string; openai: boolean; anthropic: boolean }
+// Members can't edit shared settings, so their copy follows each sync; the owner keeps unsaved edits.
+export const reloadsSettings = (op: string, next: Info) =>
+  ['get', 'join', 'create', 'policy'].includes(op) || (op === 'sync' && next.team?.owner !== next.key)
 export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: string) => void }) {
   const [info, set] = useState<Info>(),
     [error, warn] = useState(''),
@@ -26,7 +29,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
         keyB('')
         warn('Organization settings saved locally.')
       }
-      if (['get', 'join', 'create', 'policy'].includes(op) && next.team) {
+      if (next.team && reloadsSettings(op, next)) {
         write(next.team.context)
         budget(next.team.cap)
       }

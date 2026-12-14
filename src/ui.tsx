@@ -33,6 +33,7 @@ import {
 import {
   providers,
   remaining,
+  percentLeft,
   reasonUnavailable,
   modelKey,
   tests,
@@ -102,7 +103,7 @@ function Meter({ q }: { q?: Probe }) {
     <div className="meter">
       <div className="line small">
         <span>Quota left</span>
-        <b>{left === null ? 'Unknown' : left + '%'}</b>
+        <b>{percentLeft(q?.limits || [])}</b>
       </div>
       <div className={'track ' + (left === null ? 'unknown' : '')}>
         <i
@@ -682,7 +683,7 @@ function App() {
                       <span>{date(h.at)}</span>
                       <b>{h.provider}</b>
                       {h.identity}
-                      <span>{remaining(h.limits) ?? 'Unknown'}% remaining</span>
+                      <span>{percentLeft(h.limits)} remaining</span>
                     </div>
                   ))
                 ) : (
