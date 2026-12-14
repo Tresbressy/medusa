@@ -217,18 +217,20 @@ export class Engine {
     if (reason) throw Error(p.provider + ' · ' + reason)
     try {
       const result = await this.call(p, path, prompt, read, signal, (text, limit) => {
-        if (limit && q) {
-          q.updated = Date.now()
-          q.limits = [...q.limits.filter((l) => l.name !== limit.name), limit]
+        const live = this.state.probes[p.provider]
+        if (limit && live) {
+          live.updated = Date.now()
+          live.limits = [...live.limits.filter((l) => l.name !== limit.name), limit]
         }
         this.save(r, p.provider + ' · ' + text)
       })
       signal.throwIfAborted()
       return result
     } catch (e) {
-      if (limited(msg(e)) && q) {
-        q.status = 'Usage limit reached'
-        q.updated = Date.now()
+      const live = this.state.probes[p.provider]
+      if (limited(msg(e)) && live) {
+        live.status = 'Usage limit reached'
+        live.updated = Date.now()
       }
       throw e
     }
@@ -356,9 +358,11 @@ export class Engine {
         signal.throwIfAborted()
         for (const [i, { t, p }] of batch.entries()) {
           const result = results[i]
+          const reviewStart = Date.now()
+          let leadFault = false
           try {
             if (result.status === 'rejected') throw result.reason
-            const reviewStart = Date.now()
+            leadFault = true
             const raw = await this.ask(
               r,
               lead,
@@ -368,7 +372,9 @@ export class Engine {
               signal,
             )
             const review = parse(raw)
-            this.score(lead, 'Review', typeof review.pass === 'boolean', reviewStart)
+            if (typeof review.pass !== 'boolean') throw Error('Lead returned an invalid review')
+            leadFault = false
+            this.score(lead, 'Review', true, reviewStart)
             if (review.pass !== true) throw Error('Review: ' + String(review.reason || 'Rejected'))
             signal.throwIfAborted()
             t.commit = await commit(t, base)
@@ -376,7 +382,8 @@ export class Engine {
             signal.throwIfAborted()
             t.feedback = msg(e)
             t.status = t.attempts < 2 ? 'queued' : 'blocked'
-            if (!limited(t.feedback)) this.score(p, t.skill, false, t.started!)
+            if (leadFault) this.score(lead, 'Review', false, reviewStart)
+            else if (!limited(t.feedback)) this.score(p, t.skill, false, t.started!)
             this.save(r, t.title + ' · ' + t.feedback)
             continue
           }
@@ -392,6 +399,12 @@ export class Engine {
         await this.refresh()
       }
       signal.throwIfAborted()
+      if (this.waiting) {
+        r.status = 'paused'
+        r.note = 'Paused before verification'
+        this.save(r, r.note)
+        return
+      }
       r.status = 'testing'
       r.note = 'Verifying integration'
       this.save(r, r.note)
