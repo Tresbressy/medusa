@@ -142,20 +142,27 @@ fn read_stream(
         Err(ureq::Error::StatusCode(401)) => return Some("Wrong token".into()),
         Err(e) => return Some(e.to_string()),
     };
-    read_sse(std::io::BufReader::new(resp.into_body().into_reader()), |snap| {
-        *backoff = 1;
-        tx.send(Msg::Live(snap)).ok()?;
-        ctx.request_repaint();
-        Some(())
+    let mut last: Option<Box<Snapshot>> = None;
+    read_sse(std::io::BufReader::new(resp.into_body().into_reader()), |event| match event {
+        Some(snap) => {
+            *backoff = 1;
+            last = Some(snap.clone());
+            tx.send(Msg::Live(snap)).ok()?;
+            ctx.request_repaint();
+            Some(())
+        }
+        // A ping: sending is the only way to learn that the UI dropped this connection, so re-offer the
+        // unchanged snapshot. Without it an idle desktop keeps an abandoned thread and socket alive forever.
+        None => last.as_ref().map_or(Some(()), |s| tx.send(Msg::Live(s.clone())).ok()),
     })
 }
 
 /// The largest event we keep in memory. A snapshot is at most 20 runs and 40 events, a few hundred KiB at worst.
 const MAX_EVENT: usize = 4 << 20;
 
-/// Parses Server-Sent Events and hands each snapshot to `on`. Returns why the stream ended,
-/// or None as soon as `on` returns None (nobody listens any more).
-fn read_sse(mut reader: impl BufRead, mut on: impl FnMut(Box<Snapshot>) -> Option<()>) -> Option<String> {
+/// Parses Server-Sent Events and hands each snapshot to `on`, and None for each `:` keep-alive comment.
+/// Returns why the stream ended, or None as soon as `on` returns None (nobody listens any more).
+fn read_sse(mut reader: impl BufRead, mut on: impl FnMut(Option<Box<Snapshot>>) -> Option<()>) -> Option<String> {
     let too_large = || Some("The desktop sent an update that is too large".to_string());
     let mut data = String::new();
     let mut raw = Vec::new();
@@ -186,10 +193,12 @@ fn read_sse(mut reader: impl BufRead, mut on: impl FnMut(Box<Snapshot>) -> Optio
             }
         } else if line.is_empty() && !data.is_empty() {
             match serde_json::from_str::<Snapshot>(&data) {
-                Ok(s) => on(Box::new(s))?,
+                Ok(s) => on(Some(Box::new(s)))?,
                 Err(e) => eprintln!("bad snapshot: {e}"),
             }
             data.clear();
+        } else if line.starts_with(':') {
+            on(None)?;
         }
     }
 }
@@ -416,7 +425,10 @@ mod tests {
     fn sse(bytes: &[u8], chunk: usize) -> (Vec<String>, Option<String>) {
         let mut goals = Vec::new();
         let end = read_sse(std::io::BufReader::with_capacity(chunk, bytes), |s| {
-            goals.push(s.runs.first().map(|r| r.goal.clone()).unwrap_or_default());
+            match s {
+                Some(s) => goals.push(s.runs.first().map(|r| r.goal.clone()).unwrap_or_default()),
+                None => goals.push("ping".into()),
+            }
             Some(())
         });
         (goals, end)
@@ -435,7 +447,7 @@ mod tests {
         );
         for chunk in [1, 3, 7, 8192] {
             let (goals, end) = sse(stream.as_bytes(), chunk);
-            assert_eq!(goals, ["one", "two", "three", "four"], "chunk {chunk}");
+            assert_eq!(goals, ["ping", "one", "two", "three", "four"], "chunk {chunk}");
             assert_eq!(end.as_deref(), Some("Connection closed"));
         }
     }
@@ -468,9 +480,44 @@ mod tests {
         let lines = b"data: aaaaaaaaaaaaaaaaaaaaaaaaa\n".repeat(huge / 32);
         for reader in [Box::new(one_line) as Box<dyn Read>, Box::new(std::io::Cursor::new(lines))] {
             let mut r = std::io::BufReader::new(Counting(reader, 0));
-            let end = read_sse(&mut r, |_| panic!("no snapshot expected"));
+            let end = read_sse(&mut r, |_| panic!("no event expected"));
             assert!(end.as_deref().is_some_and(|e| e.contains("too large")), "{end:?}");
             assert!(r.get_ref().1 < 16 << 20, "read {} bytes before giving up", r.get_ref().1);
+        }
+    }
+
+    /// A one-connection desktop on 127.0.0.1: returns its base URL and the accepted socket with the request read.
+    fn fake_desktop() -> (String, impl FnOnce() -> (std::net::TcpStream, String)) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        (base, move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8];
+            while !head.ends_with(b"\r\n\r\n") {
+                std::io::Read::read_exact(&mut sock, &mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            (sock, String::from_utf8(head).unwrap())
+        })
+    }
+
+    #[test]
+    fn stream_hangs_up_on_an_idle_desktop_once_the_app_stops_listening() {
+        use std::io::Write;
+        let (base, accept) = fake_desktop();
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(base, "secret-token-1".into(), tx, Context::default());
+        let (mut sock, head) = accept();
+        assert!(head.starts_with("GET /api/events HTTP/1.1\r\n"), "token stays out of the URL: {head}");
+        assert!(head.to_ascii_lowercase().contains("authorization: bearer secret-token-1\r\n"));
+        sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {}\n\n").unwrap();
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::Live(_))));
+        drop(rx); // the app re-paired or unpaired; the desktop keeps pinging but has nothing new
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while sock.write_all(b": ping\n\n").and_then(|_| sock.flush()).is_ok() {
+            assert!(std::time::Instant::now() < deadline, "the old stream kept its connection open");
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 
