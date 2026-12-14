@@ -1,0 +1,118 @@
+import React from 'react'
+import type { Provider, Run, State } from './types'
+import { elapsed } from './feed'
+import './modules.css'
+
+const norm = (p: string) => (p ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+const done = (r: Run) => r.status === 'merged' || r.status === 'ready'
+
+// Legacy runs can lack tasks, profiles or attempts, so every read is defaulted.
+export const runInfo = (run: Run, state: State) => {
+  const tasks = run.tasks ?? []
+  const provider = (t: { worker?: string }) => (run.profiles ?? []).find((p) => p.id === t.worker)?.provider
+  const end =
+    (run as any).finished ??
+    state.events.reduce((m, e) => (e.run === run.id && e.at > m ? e.at : m), 0)
+  return {
+    duration: end && run.created && end >= run.created ? end - run.created : null,
+    calls: tasks.reduce((n, t) => n + (t.attempts || 0), 0),
+    providers: [...new Set(tasks.flatMap((t) => provider(t) ?? []))],
+    tasks: tasks.map((t) => ({ provider: provider(t), accepted: t.status === 'accepted' })),
+  }
+}
+
+export const summarize = (state: State) => {
+  const runs = (state.runs ?? []).filter((r) => norm(r.root) === norm(state.root)).sort((a, b) => b.created - a.created)
+  const infos = runs.map((r) => runInfo(r, state))
+  const tally = new Map<Provider, { accepted: number; attempted: number }>()
+  for (const i of infos)
+    for (const t of i.tasks) {
+      if (!t.provider) continue
+      const c = tally.get(t.provider) ?? { accepted: 0, attempted: 0 }
+      c.attempted++
+      if (t.accepted) c.accepted++
+      tally.set(t.provider, c)
+    }
+  const durations = infos.flatMap((i) => (i.duration === null ? [] : [i.duration]))
+  return {
+    rows: runs.map((run, i) => ({ run, ...infos[i] })),
+    completed: runs.filter(done).length,
+    calls: infos.reduce((n, i) => n + i.calls, 0),
+    avg: durations.length ? durations.reduce((a, b) => a + b, 0) / durations.length : null,
+    success: [...tally].map(([provider, c]) => ({ provider, ...c, rate: c.attempted ? c.accepted / c.attempted : null })),
+  }
+}
+
+const pct = (rate: number | null) => (rate === null ? '—' : Math.round(rate * 100) + '%')
+const dur = (ms: number | null) => (ms === null ? '—' : elapsed(ms))
+
+export function History({ state, open }: { state: State; open: (runId: string) => void }) {
+  const s = summarize(state)
+  if (!s.rows.length) return <p className="history-empty">No runs yet. Start one and it will show up here.</p>
+  return (
+    <div className="history">
+      <div className="history-cards">
+        <div className="history-card">
+          <span>Runs completed</span>
+          <b>{s.completed}</b>
+        </div>
+        <div className="history-card">
+          <span>Agent calls</span>
+          <b>{s.calls}</b>
+        </div>
+        <div className="history-card">
+          <span>Average duration</span>
+          <b>{dur(s.avg)}</b>
+        </div>
+        <div className="history-card">
+          <span>Success rate</span>
+          {s.success.length ? (
+            s.success.map((p) => (
+              <small key={p.provider}>
+                {p.provider}: <b>{pct(p.rate)}</b> ({p.accepted}/{p.attempted})
+              </small>
+            ))
+          ) : (
+            <b>—</b>
+          )}
+        </div>
+      </div>
+      <table className="history-table">
+        <thead>
+          <tr>
+            <th>Goal</th>
+            <th>Date</th>
+            <th>Duration</th>
+            <th>Status</th>
+            <th>Calls</th>
+            <th>Providers</th>
+          </tr>
+        </thead>
+        <tbody>
+          {s.rows.map(({ run, duration, calls, providers }) => (
+            <tr
+              className="history-row"
+              key={run.id}
+              tabIndex={0}
+              onClick={() => open(run.id)}
+              onKeyDown={(e) => e.key === 'Enter' && open(run.id)}
+            >
+              <td className="history-goal" title={run.goal}>
+                {run.goal}
+              </td>
+              <td>{run.created ? new Date(run.created).toLocaleDateString() : '—'}</td>
+              <td>{dur(duration)}</td>
+              <td>
+                <span className="history-chip" data-status={run.status}>
+                  {run.status}
+                </span>
+              </td>
+              <td>{calls}</td>
+              <td>{providers.join(', ') || '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}

@@ -56,6 +56,7 @@ export type Task = {
   diff?: string
   started?: number
   commit?: string
+  reviewPending?: string // worker summary of a patch the lead failed to review
 }
 export type Run = {
   id: string
@@ -75,6 +76,7 @@ export type Run = {
   head: string
   testLog?: string
   review?: string
+  pending?: { task: string; sha: string; base: string } // saved before each cherry-pick
 }
 export type State = {
   root: string

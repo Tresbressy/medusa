@@ -9,6 +9,7 @@ import {
   screen,
   clipboard,
   nativeImage,
+  Notification,
 } from 'electron'
 import { join, dirname } from 'node:path'
 import { existsSync } from 'node:fs'
@@ -17,6 +18,7 @@ import { Engine } from './engine'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Workspace } from './team'
+import { Remote, addresses, port } from './remote'
 const organization = {
   openai: process.env.MEDUSA_ORG_OPENAI_KEY ?? process.env.NEXUS_ORG_OPENAI_KEY,
   anthropic: process.env.MEDUSA_ORG_ANTHROPIC_KEY ?? process.env.NEXUS_ORG_ANTHROPIC_KEY,
@@ -26,6 +28,13 @@ delete process.env.NEXUS_ORG_ANTHROPIC_KEY
 delete process.env.MEDUSA_ORG_OPENAI_KEY
 delete process.env.MEDUSA_ORG_ANTHROPIC_KEY
 let workspace: Workspace
+let remote: Remote | undefined
+const seen = new Map<string, string>()
+const alerts: Record<string, string> = {
+  ready: 'Ready to review and merge',
+  blocked: 'Blocked and waiting for you',
+  merged: 'Merged',
+}
 import { Store } from './store'
 import type { Provider } from './types'
 const smoke = !app.isPackaged && process.env.MEDUSA_SMOKE
@@ -55,6 +64,69 @@ function show(page?: string) {
 }
 function broadcast() {
   for (const w of [main, popup]) if (w && !w.isDestroyed()) w.webContents.send('state', engine.state)
+  remote?.push()
+  // One Windows toast when a run reaches a state that needs the user.
+  for (const r of engine.state.runs) {
+    const was = seen.get(r.id)
+    seen.set(r.id, r.status)
+    if (was && was !== r.status && alerts[r.status] && Notification.isSupported() && !main?.isFocused())
+      new Notification({ title: r.goal.slice(0, 80), body: alerts[r.status], icon })
+        .on('click', () => show())
+        .show()
+  }
+}
+// Pairing token is kept encrypted with the Windows profile, like the organization keys.
+type RemoteSaved = { on: boolean; token: string }
+function remoteSaved(): { on: boolean; token: string } | undefined {
+  const saved = engine.store.get<RemoteSaved>('projects', 'remote')
+  if (!saved?.token) return
+  try {
+    return { on: saved.on, token: safeStorage.decryptString(Buffer.from(saved.token, 'base64')) }
+  } catch {
+    return
+  }
+}
+function remoteInfo() {
+  return { on: !!remote?.server, token: remoteSaved()?.token || '', addresses: addresses(), port }
+}
+async function setRemote(on: boolean, reset = false) {
+  let token = remoteSaved()?.token
+  if (!token || reset) token = randomBytes(24).toString('hex')
+  engine.store.put('projects', 'remote', {
+    on,
+    token: safeStorage.encryptString(token).toString('base64'),
+  })
+  remote?.stop()
+  remote = undefined
+  if (on) {
+    const next = new Remote(() => engine.state, phone, token)
+    try {
+      await next.start()
+    } catch (e: any) {
+      engine.store.put('projects', 'remote', { on: false, token: safeStorage.encryptString(token).toString('base64') })
+      throw Error(e?.code === 'EADDRINUSE' ? 'Port ' + port + ' is in use by another program' : e?.message)
+    }
+    remote = next
+  }
+  return remoteInfo()
+}
+// Phone actions, limited to the selected repository. The phone's own confirm step replaces the desktop dialogs.
+async function phone(op: string, data: any) {
+  const s = engine.state
+  if (op === 'refresh') return engine.refresh()
+  if (op === 'start') {
+    if (typeof data.goal !== 'string' || !data.goal.trim() || data.goal.length > 8000)
+      throw Error('Describe the task in under 8,000 characters')
+    if (!s.root) throw Error('Select a repository on the PC first')
+    return engine.start(data.goal.trim(), s.settings)
+  }
+  const r = s.runs.find((x) => x.id === data.run && x.root === s.root)
+  if (!r) throw Error('Run not found')
+  if (op === 'merge') {
+    if (r.status !== 'ready') throw Error('Run is not ready to merge')
+    return engine.merge(r)
+  }
+  return action(op, { run: r.id })
 }
 function openIDE(dir: string, provider?: Provider) {
   if (!existsSync(dir)) throw Error('Workspace missing')
@@ -138,6 +210,8 @@ async function action(op: string, data: any) {
     }
     case 'state':
       return s
+    case 'remote':
+      return data && typeof data.on === 'boolean' ? setRemote(data.on, !!data.reset) : remoteInfo()
     case 'show':
       show(data)
       return
@@ -150,7 +224,7 @@ async function action(op: string, data: any) {
         title: 'Select a trusted Git repository',
       })
       if (!picked.canceled) await engine.project(picked.filePaths[0])
-      return
+      return !picked.canceled
     }
     case 'account':
       return engine.account(data.profile, data.link)
@@ -181,7 +255,9 @@ async function action(op: string, data: any) {
     case 'cancel':
       return engine.cancel(r)
     case 'pin':
+      engine.mine(r)
       if (!t || !['queued', 'blocked'].includes(t.status)) throw Error('Task already started')
+      if (data.profile && !r.profiles.some((p) => p.id === data.profile)) throw Error('Unknown profile')
       t.pin = data.profile
       engine.save(r, 'Assignment updated')
       return
@@ -203,17 +279,17 @@ async function action(op: string, data: any) {
 }
 function windowFor(small: boolean) {
   const w = new BrowserWindow({
-    width: small ? 390 : 1320,
-    height: small ? 590 : 850,
-    minWidth: small ? 390 : 980,
-    minHeight: small ? 590 : 680,
+    width: small ? 390 : Math.min(1080, screen.getPrimaryDisplay().workArea.width - 32),
+    height: small ? 590 : Math.min(850, screen.getPrimaryDisplay().workArea.height - 36),
+    minWidth: small ? 390 : 340,
+    minHeight: small ? 590 : 480,
     frame: !small,
     show: false,
     alwaysOnTop: small,
     resizable: !small,
     skipTaskbar: small,
     icon,
-    backgroundColor: '#f8f9fc',
+    backgroundColor: '#fcf9f3',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
@@ -244,9 +320,11 @@ app.on('before-quit', (e) => {
     return
   }
   quitting = true
+  remote?.stop()
 })
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
+  app.setAppUserModelId('local.nexus.desktop') // toasts need the installer's app id
   const home = app.getPath('userData')
   const database = existsSync(join(home, 'nexus.sqlite')) ? 'nexus.sqlite' : 'medusa.sqlite'
   engine = new Engine(new Store(join(home, database)), home, broadcast)
@@ -302,6 +380,8 @@ app.whenReady().then(() => {
     popup.focus()
     if (!smoke) void engine.refresh()
   })
+  if (remoteSaved()?.on)
+    setRemote(true).catch((e) => console.error('Phone remote:', e.message))
   if (!smoke) {
     void engine.refresh()
     setInterval(() => {

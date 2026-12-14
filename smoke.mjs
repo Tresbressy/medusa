@@ -22,7 +22,11 @@ execFileSync(
 const app = await electron.launch({
   ...(process.argv.includes('--packaged')
     ? {
-        executablePath: join(process.cwd(), 'release/win-unpacked/Medusa.exe'),
+        executablePath: join(
+          process.cwd(),
+          process.env.MEDUSA_BUILD_DIR || 'release',
+          'win-unpacked/Medusa.exe',
+        ),
         args: ['--user-data-dir=' + temp],
       }
     : { args: ['.'] }),
@@ -39,20 +43,88 @@ try {
   await main.locator('h1').waitFor()
   assert.equal(await main.title(), 'Medusa')
   assert.equal(await main.locator('.repo').innerText(), 'repo')
-  assert.match(await main.locator('.brand').innerText(), /Medusa/)
-  assert.equal(await main.locator('.worker').count(), 4)
-  await main.screenshot({ path: 'dist/preview.png' })
-  for (const label of ['Agents', 'Review', 'Intelligence', 'Accounts', 'Command center']) {
+  assert.equal(await main.locator('link[rel="icon"]').getAttribute('href'), 'medusa.svg')
+  await main.locator('.welcome img').evaluate((img) => img.decode())
+  const button = (name) => main.getByRole('button', { name, exact: true })
+  const menu = async (label) => {
+    await button('Open menu').click()
     await main.locator('aside').getByText(label, { exact: true }).click()
-    assert.equal(await main.locator('h1').innerText(), label)
   }
-  await main.getByText('Run settings').click()
+  const fits = async () =>
+    assert.deepEqual(
+      await main.evaluate(() =>
+        [...document.querySelectorAll('main, .body, dialog[open], .modal, .panel, aside')]
+          .filter((n) => n.scrollWidth > n.clientWidth + 1)
+          .map((n) => n.className || n.tagName),
+      ),
+      [],
+    )
+  const snap = async (name) => {
+    // JS animations continue through Playwright's CSS animation suppression.
+    await main.waitForFunction(() =>
+      [...document.querySelectorAll('.suggestions button, .worker, .modal')].every(
+        (el) => getComputedStyle(el).opacity === '1',
+      ),
+    )
+    await main.screenshot({ path: 'dist/' + name + '.png', scale: 'css', animations: 'disabled' })
+  }
+  await main.setViewportSize({ width: 390, height: 810 })
+  await main.locator('aside').waitFor({ state: 'hidden' })
+  await snap('preview')
+  assert.equal(await main.locator('header').evaluate((el) => getComputedStyle(el).color), 'rgb(20, 20, 19)')
+  assert.equal(
+    await main
+      .locator('.suggestions button')
+      .first()
+      .evaluate((el) => getComputedStyle(el).opacity),
+    '1',
+  )
+  await button('Build a feature').click()
+  assert.match(await main.getByLabel('Objective').inputValue(), /Build a feature/)
+  await main.keyboard.press('Enter')
+  await main.getByRole('dialog', { name: 'Confirm run' }).waitFor()
+  await fits()
+  await main.keyboard.press('Escape')
+  await button('New task').click()
+  await button('More options').click()
+  await button('Dark mode').click()
+  await main.keyboard.press('Escape')
+  await snap('night')
+  await main.emulateMedia({ reducedMotion: 'reduce' })
+  await button('More options').click()
+  await button('Light mode').click()
+  await main.keyboard.press('Escape')
+  await main.setViewportSize({ width: 320, height: 540 })
+  await fits()
+  for (const label of ['Agents', 'Review', 'Intelligence', 'Accounts', 'Tasks']) {
+    await menu(label)
+    if (label === 'Agents') {
+      assert.equal(await main.locator('.worker').count(), 4)
+      assert.equal(await main.evaluate(() => document.getAnimations().length), 0)
+      await snap('agents-preview')
+    }
+    await fits()
+    assert.equal(await main.locator('h1').textContent(), label === 'Tasks' ? 'What can I help with?' : label)
+  }
+  await main.emulateMedia({ reducedMotion: 'no-preference' })
+  await button('Run settings').click()
   await main.getByLabel('Max workers').selectOption('2')
+  await fits()
   await main.getByText('Apply once').click()
+  await button('Task tools').click()
+  await main.getByText('2 workers').waitFor()
+  // Edits dismissed with Escape are dropped, not applied.
+  await main.keyboard.press('Escape')
+  await button('Run settings').click()
+  await main.getByLabel('Max workers').selectOption('1')
+  await main.keyboard.press('Escape')
+  await button('Task tools').click()
   await main.getByText('2 workers').waitFor()
   await main.getByText('Usage', { exact: true }).click()
+  await fits()
   assert.equal(await main.locator('.modal .account').count(), 5)
   const tray = app.windows().find((w) => w.url().endsWith('#tray'))
+  await tray.locator('.tray h2 img[src="medusa.svg"]').evaluate((img) => img.decode())
   assert.equal(await tray.locator('.account').count(), 5)
   await main.keyboard.press('Escape')
   await app.evaluate(
@@ -61,13 +133,55 @@ try {
     },
     [shared],
   )
-  await main.locator('aside').getByText('Team workspace').click()
+  await main.setViewportSize({ width: 1280, height: 800 })
+  await main.locator('aside').waitFor()
+  await main.locator('aside').getByText('Agents', { exact: true }).click()
+  await main.locator('.worker').first().waitFor()
+  assert.equal(await main.locator('dialog[open]').count(), 0)
+  await main.locator('aside').getByText('Tasks', { exact: true }).click()
+  await snap('desktop-preview')
+  await button('Settings').click()
+  await button('Dark').click()
+  await snap('warm-dark')
+  await button('Grove').click()
+  await snap('grove-dark')
+  assert.equal(
+    await button('Grove Active').evaluate((el) => getComputedStyle(el).backgroundColor),
+    'rgb(47, 64, 55)',
+  )
+  await main.getByLabel('Show task suggestions').uncheck()
+  await main.reload()
+  await main.locator('aside').waitFor()
+  assert.equal(await main.locator('html').getAttribute('data-palette'), 'grove')
+  assert.equal(await main.locator('.suggestions').count(), 0)
+  await button('Open settings').click()
+  await main.getByLabel('Show task suggestions').check()
+  assert.equal(await main.locator('html').getAttribute('data-theme'), 'dark')
+  assert.equal(await tray.locator('html').getAttribute('data-palette'), 'grove')
+  await button('Light').click()
+  await button('Warm').click()
+  await main.getByLabel('Enter to review task').uncheck()
+  await main.getByLabel('Objective').fill('Draft')
+  await main.getByLabel('Objective').press('Enter')
+  assert.equal(await main.getByLabel('Objective').inputValue(), 'Draft\n')
+  await main.getByLabel('Objective').press('Control+Enter')
+  await main.getByRole('dialog', { name: 'Confirm run' }).waitFor()
+  await main.keyboard.press('Escape')
+  await main.getByLabel('Enter to review task').check()
+  await snap('settings-preview')
+  await button('Back to menu').click()
+  await fits()
+  await main.setViewportSize({ width: 390, height: 810 })
+  await menu('Team workspace')
   await main.locator('.team code').first().waitFor()
   await main.getByText('Create workspace').click()
-  await main.getByText('Workspace owner').waitFor().catch(async err => {
-    console.error(await main.locator('.notice').allTextContents())
-    throw err
-  })
+  await main
+    .getByText('Workspace owner')
+    .waitFor()
+    .catch(async (err) => {
+      console.error(await main.locator('.notice').allTextContents())
+      throw err
+    })
   await main.getByText(/Organization keys/).click()
   await main.getByLabel('OpenAI API key').fill('dummy-key-for-storage-only')
   await main.getByText('Save on this PC').click()
@@ -79,7 +193,8 @@ try {
   await main.getByText('Sign & submit').click()
   await main.getByText('Sync workspace').click()
   await main.getByText('Assess with Astra Low').waitFor()
-  await main.screenshot({ path: 'dist/team-preview.png' })
+  await fits()
+  await snap('team-preview')
   console.log('Encrypted project key, signed task submission and owner queue passed')
   console.log('Desktop navigation, popup, four worker cards, run overrides and tray passed')
 } finally {

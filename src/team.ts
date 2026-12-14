@@ -104,12 +104,34 @@ export class Workspace {
     const key = (await this.rpc({ op: 'identity', seed: this.seed() })).public
     const id = 'team:' + root
     let data = this.store.get<Private>('projects', id)
+    const save = () => this.store.put('projects', id, data)
+    const publish = async () => {
+      const t = data!.team
+      t.revision++
+      save()
+      await this.write(t.dir, data!.manifest ?? 'nexus-team.json', { ...t, dir: '', key: t.owner })
+    }
     const view = () => ({
       team: data?.team,
       key,
       openai: !!this.keys.openai,
       anthropic: !!this.keys.anthropic,
     })
+    // Recover owner jobs a crash left in Processing. act() runs one operation at a time, so none is in flight here.
+    // The paid call may have completed, so keep the reservation and never retry it.
+    const stuck = data?.team.owner === key ? data!.team.jobs.filter((j) => j.stage === 'Processing') : []
+    if (stuck.length) {
+      for (const j of stuck) {
+        if (data!.held?.[j.id] !== undefined) {
+          j.answer = data!.held[j.id]
+          delete data!.held[j.id]
+        }
+        j.stage = 'Failed'
+        j.error =
+          'Interrupted: the call may or may not have completed. Check your provider dashboard before retrying.'
+      }
+      await publish()
+    }
     if (op === 'get') return view()
     if (op === 'join' || op === 'create') {
       if (data) throw Error('Repository already connected')
@@ -146,12 +168,6 @@ export class Workspace {
     if (!data) throw Error('Connect a shared folder first')
     const { team: t, seen, flip } = data
     const manifest = data.manifest ?? 'nexus-team.json'
-    const save = () => this.store.put('projects', id, data)
-    const publish = async () => {
-      t.revision++
-      save()
-      await this.write(t.dir, manifest, { ...t, dir: '', key: t.owner })
-    }
     const member = t.members.find((m) => m.key === key)
     if (op === 'submit') {
       if (data.pending && !t.jobs.some((j) => j.id === data!.pending))

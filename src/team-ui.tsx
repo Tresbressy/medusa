@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Copy, RefreshCw, ShieldCheck, ArrowUpRight } from 'lucide-react'
-import { pop, useChange } from './motion'
 import { type Team, type Member } from './team'
 type Info = { team?: Team; key: string; openai: boolean; anthropic: boolean }
 // Members can't edit shared settings, so their copy follows each sync; the owner keeps unsaved edits.
@@ -8,8 +7,6 @@ export const reloadsSettings = (op: string, next: Info) =>
   ['get', 'join', 'create', 'policy'].includes(op) || (op === 'sync' && next.team?.owner !== next.key)
 function CopyKey({ text }: { text: string }) {
   const [copied, mark] = useState(false)
-  const ref = useRef<HTMLButtonElement>(null)
-  useChange(copied, () => copied && pop(ref.current!.querySelector('svg')!))
   useEffect(() => {
     if (!copied) return
     const timer = setTimeout(() => mark(false), 1500)
@@ -17,13 +14,14 @@ function CopyKey({ text }: { text: string }) {
   }, [copied])
   return (
     <button
-      ref={ref}
+      className="round"
       aria-label={copied ? 'Copied' : 'Copy public key'}
-      onClick={() =>
-        navigator.clipboard
-          .writeText(text)
-          .then(() => mark(true))
-          .catch(() => {}) // the window lost focus; the key simply isn't marked as copied
+      onClick={
+        () =>
+          navigator.clipboard
+            .writeText(text)
+            .then(() => mark(true))
+            .catch(() => {}) // the window lost focus; the key simply isn't marked as copied
       }
     >
       {copied ? <Check /> : <Copy />}
@@ -75,13 +73,13 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
   const keyBox = info && (
     <section className="panel card">
       <h3>Your public project key</h3>
-      <div className="row">
+      <div className="row key">
         <code>{info.key}</code>
         <CopyKey text={info.key} />
       </div>
       <p>
-        Exchange public keys with the owner over a trusted channel. Keep this project folder private.
-        Everyone with folder access can read the shared files.
+        Exchange public keys with the owner over a trusted channel. Keep this project folder private. Everyone
+        with folder access can read the shared files.
       </p>
     </section>
   )
@@ -147,8 +145,8 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
                   {info.anthropic ? 'configured' : 'missing'}
                 </summary>
                 <p>
-                  Use dedicated organization API keys with provider spending limits. Keys stay encrypted
-                  on this Windows profile. Blank fields keep existing keys.
+                  Use dedicated organization API keys with provider spending limits. Keys stay encrypted on
+                  this Windows profile. Blank fields keep existing keys.
                 </p>
                 <div className="pair">
                   <label>
@@ -171,7 +169,9 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
                   </label>
                 </div>
                 <div className="line">
-                  <button onClick={() => act('credentials', { clear: true })}>Clear local keys</button>
+                  <button className="danger" onClick={() => act('credentials', { clear: true })}>
+                    Clear local keys
+                  </button>
                   <button
                     className="border"
                     disabled={!openai && !anthropic}
@@ -231,7 +231,9 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
             <section key={j.id} className="panel card section">
               <div className="line">
                 <b>{t.members.find((m) => m.key === j.author)?.name || 'Former member'}</b>
-                <span className="pill">{j.stage}</span>
+                <span key={j.stage} className="pill" data-status={j.stage}>
+                  {j.stage}
+                </span>
               </div>
               <p>{j.goal}</p>
               <details>
@@ -330,10 +332,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
                 <div className="pair">
                   <label>
                     Member name
-                    <input
-                      value={member.name}
-                      onChange={(e) => edit({ ...member, name: e.target.value })}
-                    />
+                    <input value={member.name} onChange={(e) => edit({ ...member, name: e.target.value })} />
                   </label>
                   <label>
                     Daily calls · 0 disables spending
@@ -362,8 +361,8 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
               <ShieldCheck /> Routing policy
             </h2>
             <p>
-              GPT-6.3 Astra Low evaluates every submission. Only tasks scoring at least 4/5 with three or
-              more work units qualify. The owner must approve each premium call.
+              GPT-6.3 Astra Low evaluates every submission. Only tasks scoring at least 4/5 with three or more
+              work units qualify. The owner must approve each premium call.
             </p>
             {['coding', 'visual'].map((c, i) => {
               const r = t.records[c]
@@ -375,9 +374,9 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
               )
             })}
             <p>
-              Arena snapshots · Dec 12 coding and Dec 13 frontend, 2026. Astra Max ranked ahead of Opus
-              Max in both. Opus is a coding challenger, not an assumed winner. A challenger becomes
-              preferred after winning at least two thirds of three or more comparisons.
+              Arena snapshots · Dec 12 coding and Dec 13 frontend, 2026. Astra Max ranked ahead of Opus Max in
+              both. Opus is a coding challenger, not an assumed winner. A challenger becomes preferred after
+              winning at least two thirds of three or more comparisons.
             </p>
           </section>
           {keyBox}
