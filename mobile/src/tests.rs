@@ -355,3 +355,50 @@ fn reconnecting_never_loses_an_action_in_flight() {
     assert!(!app.busy, "the action's result arrived after the reconnect");
     assert!(app.toast.as_ref().is_some_and(|t| t.color == ERR), "and its outcome still shows");
 }
+
+impl Phone {
+    fn key(key: Key) -> Vec<egui::Event> {
+        vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]
+    }
+
+    /// Android's Back button (winit reports it as BrowserBack), then a moment to settle.
+    fn back(&mut self) {
+        self.frame(Self::key(Key::BrowserBack));
+        self.frame(vec![]);
+    }
+}
+
+#[test]
+fn android_back_steps_back_one_layer_at_a_time() {
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r2".into(), ..Default::default() }], ..Default::default() });
+    phone.app.open_run("r2");
+    (phone.app.drawer, phone.app.sheet) = (true, Some(Sheet::Cancel("r2".into())));
+    phone.idle(0.2);
+    phone.back();
+    assert!(phone.app.sheet.is_none() && phone.app.drawer, "the sheet closes first");
+    phone.back();
+    assert!(!phone.app.drawer && phone.app.run.is_some(), "then the drawer");
+    phone.back();
+    assert!(phone.app.run.is_none() && phone.app.tab == Tab::Home, "then the open run");
+    phone.back();
+    assert!(phone.app.paired && phone.app.tab == Tab::Home, "Home with nothing open stays put");
+    // a page on More goes back to More, then to Home
+    (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+    phone.idle(0.2);
+    phone.back();
+    assert_eq!((phone.app.tab, phone.app.page), (Tab::More, None));
+    phone.back();
+    assert_eq!(phone.app.tab, Tab::Home);
+    // another tab goes to Home (not to a run left open behind it); Escape (a desktop keyboard) does the same
+    (phone.app.tab, phone.app.run) = (Tab::Agents, Some("r2".into()));
+    phone.idle(0.2);
+    phone.frame(Phone::key(Key::Escape));
+    assert_eq!((phone.app.tab, phone.app.run.as_deref()), (Tab::Home, Some("r2")));
+    phone.app.run = None;
+    // the pair screen opened over a paired app closes as its Cancel would
+    phone.app.pair_open = true;
+    phone.idle(0.2);
+    phone.back();
+    assert!(!phone.app.pair_open && phone.app.paired);
+}

@@ -395,6 +395,22 @@ impl App {
         self.act(ctx, serde_json::json!({ "op": op, "run": id }));
     }
 
+    /// One step back: the sheet, else the drawer, else a More page, else the open run, else to Home. On Home with
+    /// nothing open it does nothing.
+    fn back(&mut self) {
+        if self.sheet.is_some() {
+            self.sheet = None;
+        } else if self.drawer {
+            self.drawer = false;
+        } else if self.tab == Tab::More && self.page.is_some() {
+            self.page = None;
+        } else if self.tab == Tab::Home {
+            self.run = None;
+        } else {
+            self.tab = Tab::Home;
+        }
+    }
+
     fn say(&mut self, msg: &str, color: Color32, now: f64, secs: f64) {
         self.toast = Some(Toast { msg: msg.into(), color, at: now, until: now + secs });
     }
@@ -523,18 +539,21 @@ impl eframe::App for App {
             self.pull = Pull::default();
         }
 
+        // Android's Back button arrives as BrowserBack (winit marks it handled, so the system never closes the app
+        // on it); a desktop keyboard's Escape does the same, unless it only leaves a text field
+        let typing = ctx.memory(|m| m.focused().is_some());
+        let back = ctx.input(|i| (i.key_pressed(Key::Escape) && !typing) || i.key_pressed(Key::BrowserBack));
         if pairing {
+            if back && self.paired && self.pair_open {
+                self.cancel_pair(); // as the pair screen's Cancel
+            }
             self.sheet = None;
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(GUTTER as i8, 0)))
                 .show(ui, |ui| self.pair(ui, &ctx, top, time));
         } else {
-            if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                if self.sheet.is_some() {
-                    self.sheet = None;
-                } else {
-                    self.drawer = false;
-                }
+            if back {
+                self.back();
             }
             self.gestures(&ctx, time);
             egui::CentralPanel::default().frame(Frame::new().fill(BG)).show(ui, |ui| {
