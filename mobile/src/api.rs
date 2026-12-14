@@ -591,20 +591,24 @@ mod tests {
         let (mut sock, _) = accept();
         sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {}\n\n").unwrap();
         sock.write_all(b": ping\n\n: ping\n\n: ping\n\ndata: {\"root\":\"last\"}\n\n").unwrap();
-        let mut seen = Vec::new();
-        loop {
+        // Read the way the app does, at its own pace: whether the first snapshot was taken before the last one
+        // arrived decides if they share a notice, so only count what can't vary.
+        let (mut pings, mut notices, mut newest) = (0, 0, String::new());
+        while pings < 3 || newest != "last" {
             match rx.recv_timeout(Duration::from_secs(5)).expect("the stream went quiet") {
-                Msg::Fresh(slot) => match slot.lock().unwrap().take() {
-                    Some(s) if s.root == "last" => break,
-                    _ => seen.push("live"),
-                },
+                Msg::Fresh(slot) => {
+                    notices += 1;
+                    if let Some(s) = slot.lock().unwrap().take() {
+                        newest = s.root;
+                    }
+                }
+                Msg::Ping => pings += 1,
                 Msg::Live(_) => panic!("the stream sends snapshots through its slot"),
-                Msg::Ping => seen.push("ping"),
                 Msg::Down(why) => panic!("stream ended: {why}"),
                 Msg::Done(_) => panic!("no action was sent"),
             }
         }
-        assert_eq!(seen, ["live", "ping", "ping", "ping"], "a ping carries no snapshot");
+        assert!(notices <= 2, "two snapshots, so at most two notices; the three pings carried none ({notices})");
     }
 
     #[test]
