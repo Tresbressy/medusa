@@ -131,10 +131,15 @@ export class Remote {
   start(on = port) {
     if (this.server) return Promise.resolve()
     this.server = createServer((req, res) => {
-      const url = new URL(req.url || '/', 'http://x')
       const send = (code: number, body: unknown, headers = {}) => {
         res.writeHead(code, { 'content-type': 'application/json', ...headers })
         res.end(JSON.stringify(body))
+      }
+      let url: URL
+      try {
+        url = new URL(req.url || '/', 'http://x')
+      } catch {
+        return send(400, { error: 'Bad request' }, { connection: 'close' })
       }
       const fresh = { 'cache-control': 'no-store' }
       // Public pairing routes. GET never checks the code, so link previews can't redeem or probe it.
