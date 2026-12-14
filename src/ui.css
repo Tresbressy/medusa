@@ -108,7 +108,7 @@
   --muted: #536a5b;
   --apricot: #b6d98a;
   --rose: #4f9d72;
-  --violet: #2f7f8c;
+  --violet: #3794a3; /* 4.91:1 with --on-grad, like every other stop at 4.5:1 or more */
 }
 :root[data-palette='grove'][data-theme='dark'] {
   --bg: #121815;
@@ -721,7 +721,7 @@ footer small {
   background: linear-gradient(135deg, #faf9f6 45%, #f4a261 45%, #e5636f 72%, #9d6bf2);
 }
 .sample.grove {
-  background: linear-gradient(135deg, #f5f8f1 45%, #b6d98a 45%, #4f9d72 72%, #2f7f8c);
+  background: linear-gradient(135deg, #f5f8f1 45%, #b6d98a 45%, #4f9d72 72%, #3794a3);
 }
 [data-theme='dark'] .sample.warm {
   background: linear-gradient(135deg, #151413 45%, #f4a261 45%, #e5636f 72%, #9d6bf2);
