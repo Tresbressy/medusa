@@ -129,6 +129,8 @@ struct App {
     sheet: Option<Sheet>,
     /// The sheet last shown, kept while it slides away.
     sheet_last: Option<Sheet>,
+    /// How far a finger has pulled the sheet down, in points.
+    sheet_drag: f32,
     busy: bool,
     last_op: String,
     toast: Option<Toast>,
@@ -190,6 +192,7 @@ impl App {
             await_new: None,
             sheet: None,
             sheet_last: None,
+            sheet_drag: 0.0,
             busy: false,
             last_op: String::new(),
             toast: None,
@@ -1039,9 +1042,14 @@ impl App {
     /// Bottom sheet: slides up on a spring over a scrim; tap the scrim or swipe it down to dismiss.
     fn sheet_ui(&mut self, ctx: &egui::Context, bottom: f32, time: f64) {
         let id = Id::unique("sheet");
-        let t = motion::spring(ctx, id, if self.sheet.is_some() { 1.0 } else { 0.0 }, time).max(0.0);
+        let h = 304.0;
+        // the spring runs from 0 (hidden) to 1 (resting); a finger pulling it down takes it below that
+        let travel = h + 40.0;
+        let t = (motion::spring(ctx, id, if self.sheet.is_some() { 1.0 } else { 0.0 }, time) - self.sheet_drag / travel).max(0.0);
         if self.sheet.is_some() {
             self.sheet_last = self.sheet.clone();
+        } else {
+            self.sheet_drag = 0.0;
         }
         if t <= 0.001 {
             return;
@@ -1079,14 +1087,25 @@ impl App {
             ),
         };
         let w = (screen.width() - 16.0).min(520.0);
-        let h = 304.0;
         let rest = pos2(screen.center().x - w / 2.0, screen.bottom() - bottom.max(8.0) - 8.0 - h);
-        let pos = rest + vec2(0.0, (1.0 - t) * (h + 40.0));
+        let pos = rest + vec2(0.0, (1.0 - t) * travel);
         egui::Area::new(Id::unique("sheet-panel")).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
             let rect = Rect::from_min_size(pos, vec2(w, h));
             let drag = ui.allocate_rect(rect, Sense::click_and_drag());
-            if drag.drag_stopped() && drag.drag_delta().y.max(ctx.input(|i| i.pointer.velocity().y) * 0.1) > 40.0 {
-                self.sheet = None;
+            // the sheet follows the finger down (never up past its resting place); on release it goes away once
+            // pulled past a third of its height or flicked down, else it springs back from where it was let go
+            if drag.dragged() && self.sheet.is_some() {
+                self.sheet_drag = drag.total_drag_delta().map_or(self.sheet_drag, |d| d.y.max(0.0));
+                motion::busy();
+            }
+            if drag.drag_stopped() && self.sheet_drag > 0.0 {
+                let fling = ctx.input(|i| i.pointer.velocity().y);
+                let at = (1.0 - self.sheet_drag / travel).max(0.0);
+                motion::spring_fling(ctx, id, at, -(fling / travel).clamp(-6.0, 6.0), time);
+                if self.sheet_drag > h / 3.0 || fling > 600.0 {
+                    self.sheet = None;
+                }
+                self.sheet_drag = 0.0;
             }
             let p = ui.painter().clone();
             paint::shadow(&p, rect, 28.0, 30.0, 0.6);

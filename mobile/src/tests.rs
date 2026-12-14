@@ -217,14 +217,24 @@ impl Phone {
         egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
     }
 
-    /// Finger down at `from`, moved in `steps` frames to `to`, lifted there.
-    fn swipe(&mut self, from: Pos2, to: Pos2, steps: usize) {
+    /// Finger down at `from` and moved in `steps` frames to `to`, still down.
+    fn drag(&mut self, from: Pos2, to: Pos2, steps: usize) {
         self.frame(vec![egui::Event::PointerMoved(from), Self::button(from, true)]);
         for i in 1..=steps {
             self.frame(vec![egui::Event::PointerMoved(from + (to - from) * (i as f32 / steps as f32))]);
         }
-        self.frame(vec![Self::button(to, false)]);
+    }
+
+    /// The finger lifts at `at` and leaves the screen.
+    fn lift(&mut self, at: Pos2) {
+        self.frame(vec![Self::button(at, false)]);
         self.frame(vec![egui::Event::PointerGone]);
+    }
+
+    /// Finger down at `from`, moved in `steps` frames to `to`, lifted there.
+    fn swipe(&mut self, from: Pos2, to: Pos2, steps: usize) {
+        self.drag(from, to, steps);
+        self.lift(to);
     }
 }
 
@@ -240,4 +250,27 @@ fn an_edge_swipe_opens_the_drawer_and_a_swipe_left_closes_it() {
     assert!(!phone.app.drawer, "a swipe left on the open drawer closes it");
     phone.idle(1.0);
     assert!(!phone.app.drawer && phone.app.swipe.is_none());
+}
+
+#[test]
+fn the_sheet_follows_the_finger_down_and_dismisses_past_a_distance_or_on_a_flick() {
+    // a 400 x 800 screen: the 304 pt sheet rests between y 480 and 784
+    let mut phone = Phone::paired();
+    phone.app.open_sheet(Sheet::Cancel("r1".into()));
+    phone.idle(1.0);
+    // a short, slow drag follows the finger, then springs back
+    phone.drag(pos2(200.0, 520.0), pos2(200.0, 560.0), 30);
+    assert!((phone.app.sheet_drag - 40.0).abs() < 1.0, "the sheet moved with the finger: {}", phone.app.sheet_drag);
+    phone.lift(pos2(200.0, 560.0));
+    assert!(phone.app.sheet.is_some(), "40 pt, slowly, is not a dismissal");
+    phone.idle(1.0);
+    assert_eq!(phone.app.sheet_drag, 0.0);
+    // a slow drag well past a third of the sheet dismisses it, with no flick needed
+    phone.swipe(pos2(200.0, 520.0), pos2(200.0, 680.0), 60);
+    assert!(phone.app.sheet.is_none(), "dragged 160 pt down: dismissed");
+    // a quick flick dismisses after a short distance
+    phone.app.open_sheet(Sheet::Cancel("r1".into()));
+    phone.idle(1.0);
+    phone.swipe(pos2(200.0, 520.0), pos2(200.0, 580.0), 3);
+    assert!(phone.app.sheet.is_none(), "a flick down dismisses");
 }
