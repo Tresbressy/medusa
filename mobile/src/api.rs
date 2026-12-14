@@ -5,26 +5,44 @@ use std::io::BufRead;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
+/// Reads `null` as the field's empty value: the desktop is JavaScript, and one null must not drop a whole update.
+fn nullable<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Snapshot {
+    #[serde(deserialize_with = "nullable")]
     pub app: String,
+    #[serde(deserialize_with = "nullable")]
     pub version: u32,
+    #[serde(deserialize_with = "nullable")]
     pub root: String,
+    #[serde(deserialize_with = "nullable")]
     pub refreshing: bool,
+    #[serde(deserialize_with = "nullable")]
     pub agents: Vec<Agent>,
+    #[serde(deserialize_with = "nullable")]
     pub runs: Vec<Run>,
+    #[serde(deserialize_with = "nullable")]
     pub events: Vec<Event>,
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Agent {
+    #[serde(deserialize_with = "nullable")]
     pub id: String,
+    #[serde(deserialize_with = "nullable")]
     pub provider: String,
+    #[serde(deserialize_with = "nullable")]
     pub label: String,
+    #[serde(deserialize_with = "nullable")]
     pub model: String,
+    #[serde(deserialize_with = "nullable")]
     pub ready: bool,
+    #[serde(deserialize_with = "nullable")]
     pub status: String,
     pub left: Option<f32>,
 }
@@ -32,22 +50,34 @@ pub struct Agent {
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Run {
+    #[serde(deserialize_with = "nullable")]
     pub id: String,
+    #[serde(deserialize_with = "nullable")]
     pub goal: String,
+    #[serde(deserialize_with = "nullable")]
     pub status: String,
+    #[serde(deserialize_with = "nullable")]
     pub created: f64,
+    #[serde(deserialize_with = "nullable")]
     pub branch: String,
+    #[serde(deserialize_with = "nullable")]
     pub tasks: Vec<Task>,
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Task {
+    #[serde(deserialize_with = "nullable")]
     pub id: String,
+    #[serde(deserialize_with = "nullable")]
     pub title: String,
+    #[serde(deserialize_with = "nullable")]
     pub status: String,
+    #[serde(deserialize_with = "nullable")]
     pub worker: String,
+    #[serde(deserialize_with = "nullable")]
     pub skill: String,
+    #[serde(deserialize_with = "nullable")]
     pub attempts: u32,
     pub started: Option<f64>,
 }
@@ -55,7 +85,9 @@ pub struct Task {
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Event {
+    #[serde(deserialize_with = "nullable")]
     pub at: f64,
+    #[serde(deserialize_with = "nullable")]
     pub message: String,
     pub run: Option<String>,
 }
@@ -331,6 +363,27 @@ mod tests {
         assert!(valid_token("0123456789abcdef"));
         assert!(!valid_token("has space inside"));
         assert!(!valid_token("short"));
+    }
+
+    #[test]
+    fn snapshot_with_nulls_and_unknown_values_still_parses() {
+        // JavaScript writes null for anything it has no value for; one null must not drop the whole update.
+        let json = r#"{"app":"Medusa","version":1,"root":null,"refreshing":null,
+            "agents":[{"id":"a","provider":"Codex","label":null,"model":null,"ready":null,"status":null,"left":null}],
+            "runs":[{"id":"r1","goal":null,"status":"exploded","created":null,"branch":null,"extra":{"x":1},
+                "tasks":[{"id":"t1","title":null,"status":"teleporting","worker":null,"skill":null,"attempts":null,"started":null}]},
+                {"id":"r2","goal":"Ok","tasks":null}],
+            "events":[{"at":null,"message":null,"run":null}]}"#;
+        let s: Snapshot = serde_json::from_str(json).expect("nulls are read as empty values");
+        assert_eq!(s.root, "");
+        assert_eq!(s.runs[0].goal, "");
+        assert_eq!(s.runs[0].status, "exploded");
+        assert_eq!(s.runs[0].tasks[0].worker, "");
+        assert_eq!(s.runs[0].tasks[0].attempts, 0);
+        assert!(s.runs[1].tasks.is_empty());
+        assert_eq!(s.events[0].message, "");
+        let empty: Snapshot = serde_json::from_str("{}").unwrap();
+        assert!(empty.runs.is_empty());
     }
 
     #[test]
