@@ -47,6 +47,7 @@ import {
 } from './types'
 import './ui.css'
 import { TeamPage } from './team-ui'
+import { currentPlan } from './plan'
 declare global {
   interface Window {
     medusa: {
@@ -528,13 +529,15 @@ function App() {
           <span>M</span>Medusa
         </div>
         <div className="navtitle">WORKSPACE</div>
-        {pages.map(({ name, icon: Icon }) => (
-          <button key={name} className={name === page ? 'chosen' : ''} onClick={() => go(name)}>
-            <Icon />
-            {name}
-            {name === 'Review' && all.some((r) => r.status === 'ready') && <i />}
-          </button>
-        ))}
+        {pages
+          .filter((p) => p.name !== 'Team workspace' || currentPlan().team)
+          .map(({ name, icon: Icon }) => (
+            <button key={name} className={name === page ? 'chosen' : ''} onClick={() => go(name)}>
+              <Icon />
+              {name}
+              {name === 'Review' && all.some((r) => r.status === 'ready') && <i />}
+            </button>
+          ))}
         <div className="navtitle">RECENT RUNS</div>
         <div className="recent">
           {all.length ? (
@@ -561,7 +564,7 @@ function App() {
             </div>
             <div>
               <b>Local workspace</b>
-              <small>Windows · v1.0</small>
+              <small>Windows · v1.0 · {currentPlan().name}</small>
             </div>
           </div>
         </footer>
@@ -936,8 +939,8 @@ function App() {
             <label>
               Max workers
               <select value={cfg.parallel} onChange={(e) => update({ parallel: +e.target.value })}>
-                {[1, 2, 3, 4].map((n) => (
-                  <option key={n}>{n}</option>
+                {Array.from({ length: currentPlan().workers }, (_, i) => (
+                  <option key={i}>{i + 1}</option>
                 ))}
               </select>
             </label>

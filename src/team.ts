@@ -2,6 +2,7 @@ import { randomUUID, randomInt } from 'node:crypto'
 import { join } from 'node:path'
 import { lstat, readFile, writeFile, rename } from 'node:fs/promises'
 import { command } from './providers'
+import { currentPlan } from './plan'
 import type { Store } from './store'
 export type Member = { key: string; name: string; cap: number; used: number; received?: string }
 export type Job = {
@@ -89,6 +90,7 @@ export class Workspace {
     await rename(tmp, join(dir, file))
   }
   async act(root: string, op: string, d: any = {}) {
+    if (!currentPlan().team) throw Error('The team workspace is not in your plan')
     if (this.busy) throw Error('A team operation is still running')
     this.busy = true
     try {
@@ -210,7 +212,8 @@ export class Workspace {
           if (req.id === data.pending) delete data.pending
           continue
         }
-        if (t.jobs.length >= 40) throw Error('Archive finished tasks before syncing')
+        if (t.jobs.length >= currentPlan().teamTasks)
+          throw Error('Archive finished tasks before syncing')
         seen.push(req.id)
         t.jobs.unshift({
           id: req.id,
@@ -240,7 +243,7 @@ export class Workspace {
         old.cap = d.cap
         old.name = d.name.trim()
       } else {
-        if (t.members.length >= 25) throw Error('Member limit reached')
+        if (t.members.length >= currentPlan().teamMembers) throw Error('Member limit reached')
         t.members.push({ key: d.key, cap: d.cap, name: d.name.trim(), used: 0 })
       }
     }

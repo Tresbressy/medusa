@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { mkdirSync, existsSync } from 'node:fs'
 import { Store } from './store'
+import { currentPlan } from './plan'
 import { invoke, probe } from './providers'
 import { clean, commit, git, head, inspect, integrate, parse, plan, ranked, rules, verify } from './work'
 import {
@@ -126,7 +127,7 @@ export class Engine {
       !tests.includes(value.test) ||
       !Number.isInteger(value.parallel) ||
       value.parallel < 1 ||
-      value.parallel > 4 ||
+      value.parallel > currentPlan().workers ||
       ![0, 5, 10, 20].includes(value.reserve)
     )
       throw Error('Invalid settings')
