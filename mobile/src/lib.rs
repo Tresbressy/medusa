@@ -416,6 +416,7 @@ impl App {
                     self.conn = Conn::Live;
                 }
                 Msg::Down(why) => self.conn = Conn::Down(why),
+                Msg::Ping => {}
                 Msg::Done(r) => {
                     self.busy = false;
                     toast = Some(match r {

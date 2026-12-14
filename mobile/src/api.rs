@@ -94,6 +94,9 @@ pub struct Event {
 
 pub enum Msg {
     Live(Box<Snapshot>),
+    /// A keep-alive from the desktop, passed on only so the stream thread learns when the app stopped listening.
+    /// Carries nothing and changes nothing in the UI.
+    Ping,
     Down(String),
     Done(Result<(), String>),
 }
@@ -167,18 +170,17 @@ fn read_stream(
         Ok(r) => r,
         Err(e) => return Some(reason(&e)),
     };
-    let mut last: Option<Box<Snapshot>> = None;
     read_sse(std::io::BufReader::new(resp.into_body().into_reader()), |event| match event {
         Some(snap) => {
             *backoff = 1;
-            last = Some(snap.clone());
             tx.send(Msg::Live(snap)).ok()?;
             ctx.request_repaint();
             Some(())
         }
-        // A ping: sending is the only way to learn that the UI dropped this connection, so re-offer the
-        // unchanged snapshot. Without it an idle desktop keeps an abandoned thread and socket alive forever.
-        None => last.as_ref().map_or(Some(()), |s| tx.send(Msg::Live(s.clone())).ok()),
+        // A ping: sending is the only way to learn that the UI dropped this connection. Without it an idle
+        // desktop keeps an abandoned thread and socket alive forever. The message carries nothing, so the queue
+        // stays small while a backgrounded app drains nothing, and it needs no repaint.
+        None => tx.send(Msg::Ping).ok(),
     })
 }
 
@@ -561,6 +563,29 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "the old stream kept its connection open");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    #[test]
+    fn pings_do_not_queue_copies_of_the_snapshot() {
+        // while Android keeps the app in the background nothing drains the channel, so every ping must stay small
+        use std::io::Write;
+        let (base, accept) = fake_desktop();
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(base, "secret-token-1".into(), tx, Context::default());
+        let (mut sock, _) = accept();
+        sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {}\n\n").unwrap();
+        sock.write_all(b": ping\n\n: ping\n\n: ping\n\ndata: {\"root\":\"last\"}\n\n").unwrap();
+        let mut seen = Vec::new();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(5)).expect("the stream went quiet") {
+                Msg::Live(s) if s.root == "last" => break,
+                Msg::Live(_) => seen.push("live"),
+                Msg::Ping => seen.push("ping"),
+                Msg::Down(why) => panic!("stream ended: {why}"),
+                Msg::Done(_) => panic!("no action was sent"),
+            }
+        }
+        assert_eq!(seen, ["live", "ping", "ping", "ping"], "a ping carries no snapshot");
     }
 
     /// Every way the desktop can fail shows the user a plain sentence, never transport internals.
