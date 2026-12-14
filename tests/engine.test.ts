@@ -1,0 +1,103 @@
+import { it, expect } from 'vitest'
+import { mkdtempSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Store } from '../src/store'
+import { Engine } from '../src/engine'
+import { plan, git, head } from '../src/work'
+import { quota, type invoke, type probe } from '../src/providers'
+import { reasonUnavailable } from '../src/types'
+const tasks = Array.from({ length: 4 }, (_, i) => ({
+  id: 't' + (i + 1),
+  title: 'Write file ' + i,
+  files: ['file' + i + '.txt'],
+  minutes: 10,
+  skill: 'Backend',
+  depends: [],
+  check: 'Present',
+}))
+const fake: typeof probe = async (name) => ({
+  installed: true,
+  identity: name,
+  updated: Date.now(),
+  status: 'Connected',
+  limits: [{ name: 'test', left: 80 }],
+  models: [],
+})
+it('reports shared quota windows and enforces reserve', async () => {
+  const q = await fake('Codex', '')
+  q.limits = quota({
+    primary: { usedPercent: 22, windowDurationMins: 300 },
+    secondary: { usedPercent: 95, windowDurationMins: 10080 },
+  })
+  expect(q.limits.map((l) => l.left)).toEqual([78, 5])
+  const p = new Store(':memory:').load().profiles[0]
+  p.identity = 'Codex'
+  expect(reasonUnavailable(p, q, 10)).toBe('Quota reserve')
+  q.limits = []
+  expect(reasonUnavailable(p, q, 10)).toBe('Usage unknown')
+  p.allowUnknown = true
+  expect(reasonUnavailable(p, q, 10)).toBe('')
+  p.identity = 'Someone else'
+  expect(reasonUnavailable(p, q, 10)).toBe('Switch native account')
+})
+it('rejects overlapping paths and dependency cycles', () => {
+  for (const f of ['FILE0.txt', 'file0.txt/child', '../x', '.git/config', 'C:/x']) {
+    expect(() => plan(JSON.stringify({ tasks: [tasks[0], { ...tasks[1], files: [f] }] }))).toThrow()
+  }
+  expect(() => plan(JSON.stringify({ tasks: [{ ...tasks[0], depends: ['t1'] }] }))).toThrow()
+})
+async function setup(agent: typeof invoke) {
+  const home = mkdtempSync(join(tmpdir(), 'medusa-git-'))
+  const dir = join(home, 'repo')
+  await git(home, 'init', '-b', 'main', dir)
+  await git(
+    dir,
+    '-c',
+    'user.name=test',
+    '-c',
+    'user.email=test@localhost',
+    'commit',
+    '--allow-empty',
+    '-m',
+    'initial',
+  )
+  const e = new Engine(new Store(join(home, 'db')), home, () => {}, agent, fake)
+  await e.project(dir)
+  await e.refresh()
+  e.start('test', e.state.settings)
+  while (e.controller) await new Promise((r) => setTimeout(r, 30))
+  return { e, dir, run: e.state.runs[0] }
+}
+it('runs four isolated workers, retries a rejection and only merges on approval', async () => {
+  let reviews = 0
+  const { e, run, dir } = await setup(async (p, path, prompt, read) => {
+    if (read)
+      return prompt.startsWith('Plan')
+        ? JSON.stringify({ tasks })
+        : JSON.stringify({ pass: ++reviews !== 1, reason: 'try again' })
+    writeFileSync(join(path, JSON.parse(prompt.split('Allowed paths: ')[1].split('\n')[0])[0]), 'done\n')
+    return 'success'
+  })
+  expect(run.status, run.note + JSON.stringify(run.tasks.map((t) => t.feedback))).toBe('ready')
+  expect(
+    new Set(
+      e.state.events.filter((v) => v.message.includes(' → ')).map((v) => v.message.split(' → ')[0]),
+    ).size,
+  ).toBe(4)
+  expect(reviews).toBe(5)
+  expect(await head(dir)).toBe(run.base)
+  await e.merge(run)
+  expect(await head(dir)).toBe(run.head)
+  expect(existsSync(join(dir, 'file0.txt'))).toBe(true)
+}, 60000)
+it('blocks out-of-scope changes and preserves original branch', async () => {
+  const { dir, run } = await setup(async (p, path, prompt, read) => {
+    if (read) return JSON.stringify({ tasks: [tasks[0]] })
+    writeFileSync(join(path, 'unowned.txt'), 'bad')
+    return 'done'
+  })
+  expect(run.status).toBe('blocked')
+  expect(run.tasks[0]?.feedback).toContain('Outside task ownership')
+  expect(await head(dir)).toBe(run.base)
+}, 30000)

@@ -1,0 +1,198 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { command, locate } from './providers'
+import {
+  skills,
+  remaining,
+  reasonUnavailable,
+  scoreKey,
+  tests,
+  type Run,
+  type State,
+  type Profile,
+  type Task,
+  type Skill,
+} from './types'
+export const git = (cwd: string, ...args: string[]) =>
+  command(
+    'git.exe',
+    ['-c', 'core.hooksPath=NUL', '-c', 'core.quotePath=false', ...args],
+    cwd,
+    undefined,
+    '',
+    120000,
+  )
+export const head = async (path: string) => (await git(path, 'rev-parse', 'HEAD')).trim()
+export async function clean(path: string) {
+  if (await git(path, 'status', '--porcelain', '--untracked-files=normal'))
+    throw Error('Commit or stash pending changes in ' + path)
+}
+export function rules(root: string) {
+  return ['AGENTS.md', 'TASKS.md']
+    .map((name) => {
+      const path = join(root, name)
+      if (!existsSync(path)) return ''
+      const s = readFileSync(path, 'utf8')
+      if (s.length > 12000) throw Error(name + ' exceeds safe planning context')
+      return name + '\n' + s
+    })
+    .join('\n')
+}
+export const parse = (s: string) =>
+  JSON.parse(
+    s
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, ''),
+  )
+function owns(scope: string, f: string) {
+  return f.toLowerCase() === scope.toLowerCase() || f.toLowerCase().startsWith(scope.toLowerCase() + '/')
+}
+export function plan(text: string): Task[] {
+  const data = parse(text).tasks
+  if (!Array.isArray(data) || !data.length || data.length > 24) throw Error('Expected 1–24 tasks')
+  const seen = new Set<string>(),
+    paths: string[] = []
+  return data.map((d) => {
+    if (
+      typeof d.id !== 'string' ||
+      !/^t[1-9]\d?$/.test(d.id) ||
+      seen.has(d.id) ||
+      !Array.isArray(d.depends) ||
+      !d.depends.every((v: unknown) => typeof v === 'string' && seen.has(v))
+    )
+      throw Error('Invalid dependency order')
+    if (
+      !skills.includes(d.skill) ||
+      typeof d.title !== 'string' ||
+      !d.title.trim() ||
+      typeof d.check !== 'string' ||
+      !d.check.trim() ||
+      !Array.isArray(d.files) ||
+      !d.files.length
+    )
+      throw Error('Incomplete task ' + d.id)
+    seen.add(d.id)
+    for (const f of d.files) {
+      if (
+        typeof f !== 'string' ||
+        /[\\:*?"<>|\x00-\x1f]/.test(f) ||
+        f.split('/').some((x) => !x || /[. ]$/.test(x) || x.toLowerCase() === '.git') ||
+        paths.some((x) => owns(f, x) || owns(x, f))
+      )
+        throw Error('Unsafe or overlapping ownership: ' + f)
+      paths.push(f)
+    }
+    return {
+      id: d.id,
+      title: d.title,
+      files: d.files,
+      skill: d.skill,
+      check: d.check,
+      depends: d.depends,
+      minutes: Math.max(1, Math.min(480, Math.round(Number(d.minutes) || 20))),
+      status: 'queued',
+      attempts: 0,
+    }
+  })
+}
+export function ranked(state: State, run: Run, skill: Skill, busy: string[] = [], lead = false) {
+  const scores = state.scores
+  return run.profiles
+    .filter(
+      (p) =>
+        run.settings.enabled.includes(p.id) &&
+        !busy.includes(p.provider) &&
+        !reasonUnavailable(p, state.probes[p.provider], run.settings.reserve),
+    )
+    .map((p) => {
+      const score = scores[scoreKey(p, skill)]
+      const stats = skills.map((s) => scores[scoreKey(p, s)]).filter(Boolean)
+      const rate = (passed: number, total: number) => (passed + 2) / (total + 4)
+      const fit = rate(score?.passed || 0, score?.total || 0)
+      const reliability = rate(
+        stats.reduce((n, s) => n + s.passed, 0),
+        stats.reduce((n, s) => n + s.total, 0),
+      )
+      const load = run.tasks
+        .filter((t) => t.worker === p.id && t.status === 'accepted')
+        .reduce((n, t) => n + t.minutes, 0)
+      const left = remaining(state.probes[p.provider]!.limits)
+      const speed = score ? 1 / (1 + score.minutes / score.total / 20) : 0.5
+      const review = scores[scoreKey(p, 'Review')]
+      const points = lead
+        ? 50 * fit + 50 * rate(review?.passed || 0, review?.total || 0)
+        : 40 * fit + 20 * reliability + (15 * (left ?? 50)) / 100 + 15 / (1 + load / 30) + 10 * speed
+      return {
+        p,
+        points,
+        why:
+          skill +
+          ' fit ' +
+          Math.round(100 * fit) +
+          '% · ' +
+          (left === null ? 'quota unknown' : left + '% left') +
+          ' · ' +
+          load +
+          ' min assigned',
+      }
+    })
+    .sort((a, b) => b.points - a.points)
+}
+export async function inspect(task: Task, base: string) {
+  const path = task.path!
+  if ((await head(path)) !== base) throw Error('Worker changed Git history')
+  await git(path, 'add', '-A', '--', '.')
+  const files = (await git(path, 'diff', '--cached', '--no-renames', '--name-only', '-z'))
+    .split('\0')
+    .filter(Boolean)
+  if (!files.length) throw Error('No changes to review')
+  const outside = files.filter((f) => !task.files.some((scope) => owns(scope, f)))
+  if (outside.length) throw Error('Outside task ownership: ' + outside.join(', '))
+  const patch = await git(path, 'diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-renames')
+  if (patch.length > 60000 || /^(Binary files |new file mode (120000|160000))/m.test(patch))
+    throw Error('Large, binary or linked changes require manual inspection')
+  await git(path, 'diff', '--cached', '--check')
+  return patch
+}
+export async function commit(task: Task, base: string) {
+  if ((await inspect(task, base)) !== task.diff) throw Error('Changes differ from reviewed patch')
+  await git(
+    task.path!,
+    '-c',
+    'user.name=Medusa',
+    '-c',
+    'user.email=medusa@localhost',
+    'commit',
+    '--no-gpg-sign',
+    '-m',
+    task.title.slice(0, 160),
+  )
+  return head(task.path!)
+}
+export async function integrate(run: Run, sha: string) {
+  await clean(run.path)
+  if ((await head(run.path)) !== run.head) throw Error('Integration branch changed')
+  await git(
+    run.path,
+    '-c',
+    'user.name=Medusa',
+    '-c',
+    'user.email=medusa@localhost',
+    'cherry-pick',
+    '--no-gpg-sign',
+    sha,
+  )
+  run.head = await head(run.path)
+}
+export async function verify(run: Run, signal: AbortSignal) {
+  const name = run.settings.test
+  if (!tests.includes(name)) throw Error('Invalid check')
+  if (name === tests[0]) return 'Manual review selected. No project test command executed.'
+  if (name === 'npm test')
+    return command(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm test'], run.path, signal)
+  const [file, ...args] = name.split(' '),
+    bin = locate(file)
+  if (!bin) throw Error('Missing test tool: ' + file)
+  return command(bin.file, args, run.path, signal)
+}

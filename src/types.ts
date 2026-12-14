@@ -1,0 +1,127 @@
+export const providers = ['Codex', 'Claude Code', 'Antigravity', 'Cursor', 'ChatGPT'] as const
+export type Provider = (typeof providers)[number]
+export type Limit = { name: string; left: number | null; reset?: number; detail?: string }
+export type Probe = {
+  installed: boolean
+  identity?: string
+  limits: Limit[]
+  models: string[]
+  status: string
+  updated: number
+}
+export type Profile = {
+  id: string
+  provider: Provider
+  label: string
+  identity?: string
+  model: string
+  monitor: boolean
+  allowUnknown: boolean
+  confirmed?: boolean
+  effort?: string
+}
+export type Settings = {
+  enabled: string[]
+  lead: string
+  test: string
+  parallel: number
+  reserve: number
+}
+export const skills = [
+  'Architecture',
+  'Frontend',
+  'Backend',
+  'Debugging',
+  'Refactoring',
+  'Testing',
+  'Review',
+] as const
+export type Skill = (typeof skills)[number]
+export type Score = { passed: number; total: number; minutes: number }
+export type Task = {
+  id: string
+  title: string
+  files: string[]
+  depends: string[]
+  check: string
+  skill: Skill
+  minutes: number
+  status: 'queued' | 'running' | 'reviewing' | 'accepted' | 'blocked'
+  worker?: string
+  reason?: string
+  path?: string
+  attempts: number
+  feedback?: string
+  pin?: string
+  diff?: string
+  started?: number
+  commit?: string
+}
+export type Run = {
+  id: string
+  root: string
+  base: string
+  branch: string
+  branchBase?: string
+  path: string
+  goal: string
+  settings: Settings
+  profiles: Profile[]
+  lead: string
+  tasks: Task[]
+  created: number
+  status: 'planning' | 'active' | 'paused' | 'blocked' | 'testing' | 'ready' | 'cancelled' | 'merged'
+  note: string
+  head: string
+  testLog?: string
+  review?: string
+}
+export type State = {
+  root: string
+  profiles: Profile[]
+  probes: Partial<Record<Provider, Probe>>
+  settings: Settings
+  runs: Run[]
+  events: { at: number; message: string; run: string }[]
+  scores: Record<string, Score>
+  history: { provider: Provider; at: number; limits: Limit[]; identity?: string }[]
+  refreshing: boolean
+}
+export const defaults = (profiles: Profile[]): Settings => ({
+  enabled: profiles.filter((p) => !p.monitor).map((p) => p.id),
+  lead: '',
+  test: 'Manual review',
+  parallel: 4,
+  reserve: 10,
+})
+export const tests = [
+  'Manual review',
+  'npm test',
+  'node --test',
+  'python -m pytest',
+  'cargo test',
+  'go test ./...',
+]
+export const modelKey = (p: Profile) =>
+  [p.provider, p.model || 'Default', p.effort || ''].filter(Boolean).join(' · ')
+export const scoreKey = (p: Profile, s: Skill) => modelKey(p) + ' / ' + s
+export const remaining = (limits: Limit[]) => {
+  const known = limits.flatMap((l) => (l.left === null ? [] : [l.left]))
+  return known.length ? Math.min(...known) : null
+}
+export const reasonUnavailable = (p: Profile, q: Probe | undefined, reserve: number) => {
+  if (p.monitor || p.provider === 'ChatGPT') return 'Monitor only'
+  if (!q?.installed) return 'CLI unavailable'
+  if (!p.identity && !p.confirmed) return 'Confirm native profile'
+  if (p.identity && p.identity !== q.identity) return 'Switch native account'
+  if (!p.identity && q.identity) return 'Link detected account'
+  if (['Signed out', 'API billing', 'Usage limit reached'].includes(q.status)) return q.status
+  const left = remaining(q.limits)
+  if (left !== null && left <= reserve) return 'Quota reserve'
+  if (
+    (left === null || q.limits.some((l) => l.left === null) || Date.now() - q.updated > 300000) &&
+    !p.allowUnknown
+  )
+    return 'Usage unknown'
+  return ''
+}

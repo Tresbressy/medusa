@@ -1,0 +1,62 @@
+{
+  "name": "medusa-desktop",
+  "productName": "Medusa",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Local multi-agent workspace manager",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "test": "cargo build --locked --release --manifest-path team/Cargo.toml && cargo test --locked --release --manifest-path team/Cargo.toml && vitest run",
+    "build": "cargo build --locked --release --manifest-path team/Cargo.toml && tsc && node build.mjs",
+    "start": "npm run build && electron .",
+    "smoke": "npm run build && node smoke.mjs",
+    "package": "npm run build && electron-builder --win nsis --x64"
+  },
+  "keywords": [],
+  "author": "Medusa",
+  "license": "UNLICENSED",
+  "build": {
+    "appId": "local.nexus.desktop",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/*.cjs",
+      "dist/ui.js",
+      "dist/ui.css",
+      "dist/index.html",
+      "dist/icon.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "team/target/release/medusa-team.exe",
+        "to": "medusa-team.exe"
+      }
+    ],
+    "electronDist": "node_modules/electron/dist",
+    "win": {
+      "signExecutable": false,
+      "icon": "dist/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": false
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "lucide-react": "^1.91.0",
+    "playwright": "^1.66.0",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
