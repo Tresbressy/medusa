@@ -1,0 +1,172 @@
+use super::*;
+use api::Task;
+
+fn task(status: &str) -> Task {
+    Task { status: status.into(), title: format!("{status} task"), ..Default::default() }
+}
+
+fn run_with(status: &str, tasks: &[&str]) -> Run {
+    Run { id: "r9".into(), goal: "Add dark mode".into(), status: status.into(), tasks: tasks.iter().map(|s| task(s)).collect(), ..Default::default() }
+}
+
+#[test]
+fn failed_pairing_keeps_the_old_desktop() {
+    let ctx = egui::Context::default();
+    let mut app = App::blank();
+    (app.host, app.port, app.token, app.paired) = ("192.168.1.5".into(), "47821".into(), "old-token-123".into(), true);
+    let t = api::pair_target("192.168.1.20", "47821", "K7MW3P").unwrap();
+    app.pair_to = Some(t.clone());
+    app.on_pair(&ctx, Err("Wrong code".into()), 1.0);
+    assert_eq!((app.host.as_str(), app.token.as_str()), ("192.168.1.5", "old-token-123"));
+    assert!(matches!(app.pair, PairState::Error(..)));
+    // a result nobody waits for any more (cancelled or superseded) changes nothing
+    app.on_pair(&ctx, Ok("new-token-456".into()), 2.0);
+    assert_eq!(app.token, "old-token-123");
+    // success commits host, port and token together and forgets the code
+    (app.pair_to, app.code) = (Some(t), "K7MW3P".into());
+    app.on_pair(&ctx, Ok("new-token-456".into()), 3.0);
+    assert_eq!((app.host.as_str(), app.token.as_str(), app.code.as_str()), ("192.168.1.20", "new-token-456", ""));
+    assert_eq!(app.pair, PairState::Success(3.0));
+}
+
+#[test]
+fn links_ask_before_replacing_a_paired_desktop() {
+    let ctx = egui::Context::default();
+    let mut app = App::blank();
+    (app.paired, app.token) = (true, "old-token-123".into());
+    app.sheet = Some(Sheet::Cancel("r1".into()));
+    app.on_link(&ctx, "medusa://pair?host=192.168.1.20:47821&code=K7MW3P", 0.0);
+    assert!(app.pair_open && app.pair_to.is_none(), "waits for a tap, sends nothing yet");
+    assert!(app.sheet.is_none(), "a sheet over the old desktop's run closes");
+    assert_eq!((app.pair_host.as_str(), app.code.as_str()), ("192.168.1.20", "K7MW3P"));
+    app.on_link(&ctx, "medusa://pair?host=8.8.8.8:47821&code=K7MW3P", 0.0);
+    assert!(app.toast.is_some() && app.pair_host == "192.168.1.20", "a bad link only shows a toast");
+}
+
+#[test]
+fn greeting_and_local_hour() {
+    assert_eq!(greeting(9), "Good morning");
+    assert_eq!(greeting(13), "Good afternoon");
+    assert_eq!(greeting(22), "Good evening");
+    assert_eq!(greeting(2), "Good evening");
+    assert!(local_hour() < 24);
+}
+
+#[test]
+fn status_line_reads_naturally_without_tasks() {
+    // a run the desktop has not planned yet has no tasks: "0 of 0 tasks accepted" reads like a glitch
+    assert_eq!(status_line(&run_with("active", &[])), "Working on it.");
+    assert_eq!(status_line(&run_with("paused", &[])), "Paused.");
+    assert_eq!(status_line(&run_with("ready", &[])), "Ready to merge.");
+    assert_eq!(status_line(&run_with("active", &["accepted", "running"])), "Working on it. 1 of 2 tasks accepted.");
+    assert_eq!(status_line(&run_with("needs_review", &[])), "Needs review", "unknown statuses read as words");
+}
+
+#[test]
+fn task_counts_and_the_thinking_line() {
+    assert_eq!(task_count(&run_with("active", &[])), "No tasks yet");
+    assert_eq!(task_count(&run_with("active", &["accepted"])), "1 of 1 task");
+    assert_eq!(task_count(&run_with("active", &["accepted", "queued", "queued"])), "1 of 3 tasks");
+    assert_eq!(doing(&run_with("active", &["accepted", "running"])).as_deref(), Some("Working on running task"));
+    assert_eq!(doing(&run_with("active", &["running", "running", "running"])).as_deref(), Some("Working on running task and 2 more"));
+    assert_eq!(doing(&run_with("active", &["reviewing"])).as_deref(), Some("Reviewing the work"));
+    assert_eq!(doing(&run_with("planning", &[])).as_deref(), Some("Planning the tasks"));
+    assert_eq!(doing(&run_with("ready", &["accepted"])), None, "a finished run is not thinking");
+}
+
+#[test]
+fn drawer_settles_by_flick_then_halfway() {
+    assert!(settle(0.2, 1.5), "a quick flick right opens even from 20 %");
+    assert!(!settle(0.9, -1.5), "a quick flick left closes even from 90 %");
+    assert!(settle(0.6, 0.0) && !settle(0.4, 0.0), "a slow release goes to the nearer side");
+}
+
+#[test]
+fn navigation_closes_what_floats_over_it() {
+    let mut app = App::blank();
+    (app.tab, app.page, app.drawer) = (Tab::More, Some(Page::Runs), true);
+    app.sheet = Some(Sheet::Cancel("r1".into()));
+    app.open_run("r2");
+    assert_eq!((app.tab, app.run.as_deref(), app.page, app.drawer), (Tab::Home, Some("r2"), None, false));
+    assert!(app.sheet.is_none(), "a cancel sheet for one run never shows over another");
+    app.sheet = Some(Sheet::Merge("r2".into()));
+    app.new_run();
+    assert!(app.run.is_none() && app.focus && app.sheet.is_none());
+}
+
+#[test]
+fn confirming_a_sheet_closes_it() {
+    let ctx = egui::Context::default();
+    let mut app = App::blank();
+    app.open_sheet(Sheet::Cancel("r1".into()));
+    assert_eq!(app.sheet_last, Some(Sheet::Cancel("r1".into())), "kept for the slide-away");
+    app.confirm_sheet(&ctx); // no live link: nothing is sent, the sheet still closes
+    assert!(app.sheet.is_none() && !app.busy);
+    app.confirm_sheet(&ctx); // a second tap during the slide-away does nothing
+    assert!(app.sheet.is_none());
+}
+
+#[test]
+fn a_started_run_opens_when_it_arrives() {
+    let mut app = App::blank();
+    let (tx, rx) = channel();
+    app.link = Some((tx.clone(), rx));
+    let snap = |ids: &[&str]| Snapshot { runs: ids.iter().map(|id| Run { id: (*id).into(), ..Default::default() }).collect(), ..Default::default() };
+    tx.send(Msg::Live(Box::new(snap(&["r1"])))).unwrap();
+    app.drain(0.0);
+    (app.await_new, app.drawer) = (Some("r1".into()), true);
+    tx.send(Msg::Live(Box::new(snap(&["r1"])))).unwrap();
+    app.drain(1.0);
+    assert!(app.run.is_none(), "the old newest run does not count");
+    tx.send(Msg::Live(Box::new(snap(&["r3", "r1"])))).unwrap();
+    app.drain(2.0);
+    assert_eq!((app.run.as_deref(), app.await_new.as_ref(), app.drawer), (Some("r3"), None, false));
+    // an error toast lasts longer than a success
+    (app.last_op, app.busy) = ("merge".into(), true);
+    tx.send(Msg::Done(Err("Merge conflict".into()))).unwrap();
+    app.drain(3.0);
+    let t = app.toast.as_ref().unwrap();
+    assert_eq!((t.msg.as_str(), t.color, t.until), ("Merge conflict", ERR, 9.0));
+    assert!(!app.busy);
+}
+
+#[test]
+fn time_and_name_formatting() {
+    assert_eq!(clock(65_000.0), "01:05");
+    assert_eq!(clock(3_725_000.0), "1:02:05");
+    assert_eq!(clock(-5.0), "00:00", "clock skew never shows negative time");
+    assert_eq!(ago(5_000.0), "now");
+    assert_eq!(ago(90_000.0), "1m");
+    assert_eq!(ago(2.0 * 86_400_000.0), "2d");
+    let snap = |root: &str| Snapshot { root: root.into(), ..Default::default() };
+    assert_eq!(repo_name(Some(&snap("C:\\code\\medusa-demo\\"))), "medusa-demo");
+    assert_eq!(repo_name(Some(&snap("/home/me/app/"))), "app");
+    assert_eq!(repo_name(Some(&snap(""))), "Medusa");
+    assert_eq!(repo_name(None), "Medusa");
+}
+
+#[test]
+fn resume_cards_fit_the_space_left_by_the_greeting() {
+    use crate::screens::resume_cards;
+    assert_eq!(resume_cards(400.0, 5), 2, "a short phone shows two, not three cards under the suggestions");
+    assert_eq!(resume_cards(1000.0, 5), 3, "never more than three");
+    assert_eq!(resume_cards(1000.0, 2), 2);
+    assert_eq!(resume_cards(100.0, 2), 1, "an open run is never hidden");
+    assert_eq!(resume_cards(1000.0, 0), 0);
+}
+
+#[test]
+fn connection_lost_shows_wherever_no_offline_screen_does() {
+    let mut app = App::blank();
+    app.conn = Conn::Down("Can't reach the desktop.".into());
+    assert!(app.shows_banner(), "the empty Home greeting must say the desktop is offline");
+    app.tab = Tab::Agents;
+    assert!(!app.shows_banner(), "Agents shows its own offline screen");
+    app.tab = Tab::Home;
+    app.run = Some("r1".into());
+    assert!(!app.shows_banner(), "a run with nothing loaded shows the offline screen");
+    app.snap = Some(Snapshot::default());
+    assert!(app.shows_banner(), "with something loaded the banner sits over it");
+    app.conn = Conn::Live;
+    assert!(!app.shows_banner());
+}
