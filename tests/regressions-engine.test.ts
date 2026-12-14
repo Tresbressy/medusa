@@ -66,7 +66,7 @@ const write = (path: string, prompt: string) =>
 
 it('BUG A: a rate limit hit during a long call is forgotten if usage refreshed meanwhile', async () => {
   let workerCalls = 0
-  const { e, run } = await setup(
+  const { e } = await setup(
     (e) => async (p, path, prompt, read) => {
       if (read)
         return prompt.startsWith('Plan')
@@ -84,7 +84,7 @@ it('BUG A: a rate limit hit during a long call is forgotten if usage refreshed m
 }, 30000)
 
 it('BUG B: a malformed review from the lead is scored against the worker and burns its attempts', async () => {
-  const { e, run } = await setup(
+  const { e } = await setup(
     () => async (p, path, prompt, read) => {
       if (read)
         return prompt.startsWith('Plan')

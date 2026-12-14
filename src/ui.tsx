@@ -23,7 +23,6 @@ import {
   Monitor,
   Settings2,
   Layers,
-  Check,
   ExternalLink,
   ShieldCheck,
   Command,

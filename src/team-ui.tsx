@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Copy, RefreshCw, ShieldCheck, ArrowUpRight } from 'lucide-react'
 import { type Team, type Member } from './team'
 type Info = { team?: Team; key: string; openai: boolean; anthropic: boolean }

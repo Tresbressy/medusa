@@ -9,7 +9,6 @@ import {
   tests,
   type Run,
   type State,
-  type Profile,
   type Task,
   type Skill,
 } from './types'
