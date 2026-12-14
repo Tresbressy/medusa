@@ -98,15 +98,41 @@ pub enum Msg {
     Done(Result<(), String>),
 }
 
+// Every request goes straight to a LAN address. ureq would otherwise take HTTP_PROXY, HTTPS_PROXY or ALL_PROXY
+// from the environment (even HTTPS_PROXY for plain http), sending the bearer token and pairing via that proxy.
+fn stream_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_connect(Some(Duration::from_secs(5)))
+        // server pings every 15 s, so a silent minute means the link is dead
+        .timeout_per_read(Some(Duration::from_secs(40)))
+        .build()
+        .into()
+}
+
+fn action_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(15)))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+fn pair_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into()
+}
+
 /// Reads `/api/events` until the receiver is dropped, reconnecting with backoff.
 pub fn spawn_stream(base: String, token: String, tx: Sender<Msg>, ctx: Context) {
     std::thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(5)))
-            // server pings every 15 s, so a silent minute means the link is dead
-            .timeout_per_read(Some(Duration::from_secs(40)))
-            .build()
-            .into();
+        let agent = stream_agent();
         let mut backoff = 1;
         loop {
             let reason = match read_stream(&agent, &base, &token, &tx, &ctx, &mut backoff) {
@@ -232,12 +258,7 @@ fn read_sse(mut reader: impl BufRead, mut on: impl FnMut(Option<Box<Snapshot>>) 
 /// POST /api/action on a short-lived thread; the result comes back as Msg::Done.
 pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Sender<Msg>, ctx: Context) {
     std::thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(15)))
-            .http_status_as_error(false)
-            .build()
-            .into();
-        let res = agent
+        let res = action_agent()
             .post(format!("{base}/api/action"))
             .header("Authorization", format!("Bearer {token}"))
             .content_type("application/json")
@@ -331,13 +352,7 @@ pub fn pair_error(status: u16, error: &str) -> String {
 /// POST /api/pair with no bearer token and no redirects; the result is the desktop's token or a message to show.
 pub fn spawn_pair(t: Target, tx: Sender<Result<String, String>>, ctx: Context) {
     std::thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(10)))
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .build()
-            .into();
-        let res = agent
+        let res = pair_agent()
             .post(format!("http://{}:{}/api/pair", t.host, t.port))
             .content_type("application/json")
             .send(serde_json::json!({ "code": t.code }).to_string());
@@ -588,6 +603,15 @@ mod tests {
         let timed_out = lost(&std::io::Error::other(ureq::Error::Timeout(ureq::Timeout::PerRead)));
         assert_eq!(timed_out, "The desktop stopped answering");
         assert_eq!(lost(&std::io::ErrorKind::ConnectionReset.into()), "Connection lost");
+    }
+
+    #[test]
+    fn lan_requests_never_go_through_an_environment_proxy() {
+        // HTTP(S)_PROXY / ALL_PROXY on the PC would otherwise carry the bearer token and pairing to a proxy
+        for agent in [stream_agent(), action_agent(), pair_agent()] {
+            assert!(agent.config().proxy().is_none(), "{:?}", agent.config().proxy());
+        }
+        assert_eq!(pair_agent().config().max_redirects(), 0, "pairing follows no redirects");
     }
 
     #[test]
