@@ -4,7 +4,15 @@
     @media (max-width: 48px) { #outline { stroke-width: 18 } }
     @media (max-width: 24px) { #outline { stroke-width: 40 } }
   </style>
-  <path fill="#000" d="M603 136H1445C1604 136 1694 150 1799 252
+  <defs>
+    <!-- The signature gradient: apricot, coral rose, violet, top left to bottom right. -->
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F4A261"/>
+      <stop offset="0.52" stop-color="#E5636F"/>
+      <stop offset="1" stop-color="#9D6BF2"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tile)" d="M603 136H1445C1604 136 1694 150 1799 252
     C1894 345 1912 457 1912 603V1445C1912 1604 1898 1694 1796 1799
     C1703 1894 1591 1912 1445 1912H603C444 1912 354 1898 249 1796
     C154 1703 136 1591 136 1445V603C136 444 150 354 252 249

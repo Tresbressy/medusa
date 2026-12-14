@@ -1,4 +1,5 @@
 import React, { useRef } from 'react'
+import { History as HistoryIcon } from 'lucide-react'
 import type { Limit, Provider, Run, State } from './types'
 import { percentLeft, remaining } from './types'
 import { elapsed } from './feed'
@@ -85,7 +86,14 @@ export function History({ state, open }: { state: State; open: (runId: string) =
     },
     [],
   )
-  if (!s.rows.length) return <p className="history-empty">No runs yet. Start one and it will show up here.</p>
+  if (!s.rows.length)
+    return (
+      <div className="empty card history-empty">
+        <HistoryIcon />
+        <b>No runs yet</b>
+        <small>Start one and it will show up here, with its time and agent calls.</small>
+      </div>
+    )
   return (
     <div className="history">
       <div className="history-cards" ref={cards}>
@@ -110,10 +118,13 @@ export function History({ state, open }: { state: State; open: (runId: string) =
           {s.success.length ? (
             s.success.map((p) => (
               <small key={p.provider}>
-                {p.provider}:{' '}
+                {p.provider}
                 <b>
                   <Ticker value={pct(p.rate)} />
-                </b> ({p.accepted}/{p.attempted})
+                </b>
+                <span>
+                  {p.accepted}/{p.attempted}
+                </span>
               </small>
             ))
           ) : (

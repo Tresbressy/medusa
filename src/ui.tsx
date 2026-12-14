@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { useMotion, useChange, enter, leave, shake, moving, stagger, tiltIn, reveal, typewrite } from './motion'
+import { useMotion, useChange, enter, leave, shake, moving, stagger, tiltIn, reveal, typewrite, ease, ms } from './motion'
 import { gsap } from 'gsap'
 import { createRoot } from 'react-dom/client'
 import {
@@ -42,6 +42,8 @@ import {
   History as HistoryIcon,
   Smartphone,
   Search as SearchIcon,
+  CircleAlert,
+  Sparkles,
 } from 'lucide-react'
 import { Feed } from './feed'
 import { Palette, usePaletteHotkey, type Command as PaletteCommand } from './palette'
@@ -127,6 +129,21 @@ function Logo({ name }: { name: Provider }) {
     </span>
   )
 }
+// The signature gradient as an SVG paint server, so line icons can be stroked with it (url(#medusa-grad)).
+// User-space units: a straight icon stroke has a zero-height box and would vanish with bounding-box units.
+function GradientDefs() {
+  return (
+    <svg className="defs" width="0" height="0" aria-hidden focusable="false">
+      <defs>
+        <linearGradient id="medusa-grad" gradientUnits="userSpaceOnUse" x1="2" y1="2" x2="22" y2="22">
+          <stop offset="0" stopColor="var(--apricot)" />
+          <stop offset="0.5" stopColor="var(--rose)" />
+          <stop offset="1" stopColor="var(--violet)" />
+        </linearGradient>
+      </defs>
+    </svg>
+  )
+}
 function Meter({ q }: { q?: Probe }) {
   const left = remaining(q?.limits || [])
   return (
@@ -136,12 +153,7 @@ function Meter({ q }: { q?: Probe }) {
         <b>{percentLeft(q?.limits || [])}</b>
       </div>
       <div className={'track ' + (left === null ? 'unknown' : '')}>
-        <i
-          style={{
-            transform: `translateX(${(left || 0) - 100}%)`,
-            background: left !== null && left <= 20 ? 'var(--orange)' : '',
-          }}
-        />
+        <i className={left !== null && left <= 20 ? 'low' : ''} style={{ width: (left || 0) + '%' }} />
       </div>
     </div>
   )
@@ -185,7 +197,7 @@ const suggestions = [
 ]
 function Modal({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLElement>(null)
-  useMotion(ref, (el) => enter(el, { scale: 0.98 }), [])
+  useMotion(ref, (el) => enter(el, { scale: 0.97, y: 12, duration: ms.sheet }), [])
   return (
     <div
       className="overlay"
@@ -210,7 +222,8 @@ function Toast({ text, close }: { text: string; close: () => void }) {
   useMotion(ref, (el) => enter(el, { y: 16 }), [])
   return (
     <button ref={ref} aria-live="assertive" className="error" onClick={() => leave(ref.current, close)}>
-      {text}
+      <CircleAlert className="error-icon" />
+      <span>{text}</span>
       <X />
     </button>
   )
@@ -225,8 +238,8 @@ function Limits({ q }: { q?: Probe }) {
               <b>{l.name}</b>
               <span>{l.left !== null ? l.left + '% left' : l.detail || 'Unknown'}</span>
             </div>
-            <div className="track">
-              <i style={{ transform: `translateX(${(l.left || 0) - 100}%)` }} />
+            <div className={'track ' + (l.left === null ? 'unknown' : '')}>
+              <i className={l.left !== null && l.left <= 20 ? 'low' : ''} style={{ width: (l.left || 0) + '%' }} />
             </div>
             {!!l.reset && <small>Resets {date(l.reset)}</small>}
           </div>
@@ -423,7 +436,7 @@ function App() {
       gsap.fromTo(
         feed.current,
         { opacity: 0, y: 10 },
-        { opacity: 1, y: 0, duration: 0.2, overwrite: true, clearProps: 'opacity,transform' },
+        { opacity: 1, y: 0, duration: ms.enter, ease, overwrite: true, clearProps: 'opacity,transform' },
       )
   })
   // The selected background slides between sidebar pages with a slight overshoot.
@@ -435,7 +448,7 @@ function App() {
     if (!el) return void (pillPage.current = '')
     const at = { y: to?.offsetTop || 0, opacity: to ? 1 : 0 }
     if (to && pillPage.current && pillPage.current !== page && moving())
-      gsap.to(el, { ...at, duration: 0.24, ease: 'back.out(1.6)', overwrite: true })
+      gsap.to(el, { ...at, duration: ms.enter, ease, overwrite: true })
     else gsap.set(el, { ...at, overwrite: true })
     pillPage.current = to ? page : ''
   }, [page, panelMode, !!s])
@@ -538,6 +551,7 @@ function App() {
   if (tray)
     return (
       <div className="tray">
+        <GradientDefs />
         <div className="line">
           <h2 className="row">
             <img src="medusa.svg" width="30" height="30" alt="" />
@@ -625,8 +639,11 @@ function App() {
         <div>
           <h3>{home ? 'Run details' : run.goal}</h3>
           <p>
-            {run.status}
-            {!home && ' · ' + run.note}
+            <span className="pill" data-status={run.status}>
+              <i />
+              {run.status}
+            </span>
+            {!home && ' ' + run.note}
           </p>
         </div>
         {controls(run)}
@@ -813,14 +830,15 @@ function App() {
   )
   return (
     <>
+      <GradientDefs />
       <Intro />
       {panelMode && (
         <aside ref={sidebar} tabIndex={-1} aria-label={panelMode === 'nav' ? 'Navigation' : 'Settings'}>
           {panelMode === 'nav' ? (
             <>
               <div className="brand">
-                <img src="medusa.svg" width="28" height="28" alt="" />
-                Medusa
+                <img src="medusa.svg" width="26" height="26" alt="" />
+                <span className="wordmark">Medusa</span>
                 <button className="round" aria-label="Close menu" onClick={closePanel}>
                   <X />
                 </button>
@@ -859,7 +877,7 @@ function App() {
                             navigate(pages[0].name)
                           }}
                         >
-                          <GitBranch />
+                          <i className="dot" data-status={r.status} aria-hidden />
                           <span title={r.goal}>{r.goal}</span>
                         </button>
                       ))
@@ -1038,6 +1056,11 @@ function App() {
               </>
             ) : (
               <div className="welcome">
+                <div className="orbs" aria-hidden>
+                  <i />
+                  <i />
+                  <i />
+                </div>
                 <div className="row greet">
                   <img src="medusa.svg" width="36" height="36" alt="" />
                   <Words text="What can I help with?" />
@@ -1130,7 +1153,8 @@ function App() {
                 (panel || (
                   <div className="empty card">
                     <GitPullRequest />
-                    No runs in this repository
+                    <b>Nothing to review yet</b>
+                    <small>Finished runs land here with their changes and test results.</small>
                   </div>
                 ))}
               {page === 'History' && (
@@ -1161,7 +1185,11 @@ function App() {
                         </div>
                       ))
                     ) : (
-                      <p>No measured runs yet. Unmeasured models start equally ranked.</p>
+                      <div className="empty">
+                        <Sparkles />
+                        <b>No measured runs yet</b>
+                        <small>Unmeasured models start equally ranked.</small>
+                      </div>
                     )}
                   </section>
                   <section className="panel card section">
@@ -1176,7 +1204,11 @@ function App() {
                         </div>
                       ))
                     ) : (
-                      <p>No quota readings yet.</p>
+                      <div className="empty">
+                        <Activity />
+                        <b>No quota readings yet</b>
+                        <small>Refresh on the Agents page to take one.</small>
+                      </div>
                     )}
                   </section>
                 </>
@@ -1495,4 +1527,7 @@ function App() {
     </>
   )
 }
+// Apply the saved look before React's first commit, so a dark window never flashes the light theme.
+document.documentElement.dataset.theme = localStorage.getItem('theme') ?? 'light'
+document.documentElement.dataset.palette = localStorage.getItem('palette') ?? 'warm'
 createRoot(document.getElementById('root')!).render(<App />)

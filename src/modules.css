@@ -1,18 +1,21 @@
-/* Feed, command palette and history. Only theme variables; no shadows or gradients. */
+/* Feed, command palette and history. Theme tokens from ui.css only. */
 .feed,
 .history {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  color: var(--ink);
+  color: var(--text);
 }
-.feed-empty,
-.history-empty {
+.feed {
+  margin-top: 16px;
+}
+.feed-empty {
   margin: 0;
-  padding: 24px;
-  border: 1px dashed var(--line);
-  border-radius: 12px;
+  padding: 18px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r2);
   color: var(--muted);
+  font-size: 14px;
   text-align: center;
 }
 .feed-workers {
@@ -28,14 +31,17 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 4px 16px;
   align-items: center;
-  padding: 12px 16px;
-  background: var(--bg);
+  padding: 14px 18px;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r2);
+  box-shadow: var(--shadow);
 }
 .feed-provider {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
 }
 .feed-title {
   overflow: hidden;
@@ -44,28 +50,50 @@
   font-weight: 600;
 }
 .feed-phase {
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--soft);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--pill);
+  background: var(--raised);
+  color: var(--muted);
   font-size: 12px;
+  font-weight: 550;
+  text-transform: capitalize;
+}
+.feed-phase::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 .feed-phase[data-phase='running'] {
-  border-color: var(--accent);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--rose) 13%, transparent);
+  color: var(--accent-ink);
+}
+.feed-phase[data-phase='running']::before {
+  background: var(--grad);
+}
+.feed-phase[data-phase='reviewing'] {
+  background: color-mix(in srgb, var(--violet) 13%, transparent);
+  color: var(--violet-ink);
 }
 .feed-elapsed {
   min-width: 56px;
   text-align: right;
+  font: 500 14px/1 var(--mono);
   font-variant-numeric: tabular-nums;
 }
 .feed-quota {
   grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+  margin-top: 6px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 .feed-quota-head {
   display: flex;
@@ -73,19 +101,22 @@
   gap: 8px;
 }
 .feed-track {
-  height: 4px;
+  height: 5px;
   overflow: hidden;
-  border-radius: 8px;
-  background: var(--soft);
+  border-radius: var(--pill);
+  background: var(--raised);
 }
 .feed-track > i {
   display: block;
   height: 100%;
-  background: var(--green);
-  transition: width 150ms;
+  border-radius: inherit;
+  background: var(--grad);
 }
 .feed-track[data-low='true'] > i {
-  background: var(--red);
+  background: var(--err);
+}
+.feed-track[data-unknown='true'] {
+  background: repeating-linear-gradient(-45deg, var(--raised) 0 4px, var(--line) 4px 6px);
 }
 .feed-track[data-unknown='true'] > i {
   width: 0;
@@ -93,26 +124,29 @@
 .feed-log {
   max-height: 280px;
   margin: 0;
-  padding: 8px 0;
+  padding: 10px 0;
   overflow-y: auto;
+  scrollbar-width: thin;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg);
+  border-radius: var(--r2);
+  background: var(--surface);
   list-style: none;
 }
 .feed-line {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 12px;
-  padding: 4px 16px;
-  font-size: 13px;
+  gap: 14px;
+  padding: 5px 18px;
+  font-size: 13.5px;
 }
 .feed-line time {
   color: var(--muted);
   white-space: nowrap;
+  font: 12.5px/1.6 var(--mono);
   font-variant-numeric: tabular-nums;
 }
 
+/* Command palette: a sheet near the top, dimmed and blurred behind. */
 .palette-backdrop {
   position: fixed;
   inset: 0;
@@ -120,25 +154,41 @@
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: 20vh;
+  padding-top: 18vh;
   /* Ink is near-white in dark mode, so tinting with it washed the page out; dim with black instead. */
-  background: #0000004d;
+  background: var(--scrim, #0000004d);
+  backdrop-filter: blur(3px);
 }
 .palette {
-  width: min(560px, calc(100vw - 32px));
+  width: min(580px, calc(100vw - 32px));
   overflow: hidden;
-  background: var(--bg);
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  color: var(--ink);
+  border-radius: var(--r3);
+  color: var(--text);
+  box-shadow: var(--shadow-sheet);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .palette {
+    animation: sheet-in 240ms var(--ease);
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
 }
 .palette-field {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
+  gap: 10px;
+  padding: 16px 20px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
+}
+.palette-field svg {
+  stroke: url(#medusa-grad);
 }
 /* .palette-input beats the generic field style (border, margin, fixed height) that drew a box inside the box. */
 .palette .palette-input {
@@ -151,28 +201,43 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: var(--ink);
+  color: var(--text);
   font: inherit;
+  font-size: 16px;
+  box-shadow: none;
+}
+.palette .palette-input:focus {
+  background: transparent;
+  box-shadow: none;
 }
 .palette-list {
-  max-height: 320px;
+  max-height: 340px;
   margin: 0;
   padding: 8px;
   overflow-y: auto;
+  scrollbar-width: thin;
   list-style: none;
 }
 .palette-item {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 12px;
-  border-radius: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--r1);
   cursor: pointer;
-  transition: background 150ms;
+  transition: background 160ms var(--ease);
+}
+.palette-item svg {
+  color: var(--muted);
 }
 .palette-item[aria-selected='true'] {
-  background: var(--hover);
-  outline: 1px solid var(--focus);
+  background: var(--press);
+  box-shadow: inset 2px 0 0 var(--rose);
+}
+.palette-item[aria-selected='true'] svg {
+  color: var(--text);
+  stroke: url(#medusa-grad);
 }
 .palette-item[aria-disabled='true'] {
   color: var(--muted);
@@ -187,52 +252,79 @@
   white-space: nowrap;
 }
 .palette-hint {
+  max-width: 40%;
+  overflow: hidden;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .palette-none {
-  padding: 16px;
+  padding: 24px 16px;
   color: var(--muted);
   text-align: center;
 }
 
 .history-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 12px;
   position: relative;
   isolation: isolate;
   perspective: 1000px;
 }
-/* Static accent glow, kept inside the box horizontally so it never adds sideways scroll. */
+/* Static gradient glow, kept inside the box horizontally so it never adds sideways scroll. */
 .history-cards::before {
   content: '';
   position: absolute;
   inset: -32px 0;
   z-index: -1;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 14%, transparent), transparent);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--rose) 10%, transparent), transparent);
   pointer-events: none;
 }
 .history-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 16px;
-  background: var(--bg);
+  gap: 6px;
+  padding: 18px;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r2);
+  box-shadow: var(--shadow);
 }
-.history-card span {
+.history-card > span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
 }
-.history-card b {
-  font-family: var(--display);
-  font-size: 24px;
-  font-weight: 600;
+.history-card > b {
+  font: 650 30px/1.15 var(--display);
+  letter-spacing: -0.02em;
+}
+/* Success rate spans the row; providers sit in columns, each name then its rate and count. */
+.history-card:last-child {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px 28px;
+}
+.history-card:last-child > span {
+  grid-column: 1 / -1;
 }
 .history-card small {
+  white-space: nowrap;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   color: var(--muted);
+  font-size: 13px;
+}
+.history-card small b {
+  margin-left: auto;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
 }
 /* Odometer digits: one clip per number keeps its width and height fixed while strips roll. */
 .history-card .ticker,
@@ -267,21 +359,24 @@
   border-collapse: separate;
   border-spacing: 0;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  font-size: 13px;
+  border-radius: var(--r2);
+  box-shadow: var(--shadow);
+  font-size: 13.5px;
 }
 .history-table th,
 .history-table td {
-  padding: 8px 12px;
+  padding: 11px 14px;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: middle;
 }
 .history-table th {
   color: var(--muted);
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 .history-table tbody tr:last-child td {
   border-bottom: 0;
@@ -299,22 +394,23 @@
     display: none;
   }
 }
+.history-table td {
+  white-space: nowrap;
+}
 .history-table td:nth-child(6) {
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--muted);
 }
 .history-row {
   cursor: pointer;
-  transition: background 150ms;
+  transition: background 160ms var(--ease);
 }
 .history-row:hover,
 .history-row:focus-visible {
   background: var(--hover);
   outline: none;
-}
-.history-table td {
-  white-space: nowrap;
 }
 /* The goal takes the room the other columns leave and ends in an ellipsis instead of widening the table. */
 .history-goal {
@@ -326,21 +422,32 @@
   font-weight: 600;
 }
 .history-chip {
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--soft);
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--pill);
+  background: var(--raised);
+  color: var(--muted);
   font-size: 12px;
+  font-weight: 550;
+  text-transform: capitalize;
+}
+.history-chip[data-status='active'],
+.history-chip[data-status='planning'],
+.history-chip[data-status='testing'] {
+  background: color-mix(in srgb, var(--rose) 13%, transparent);
+  color: var(--accent-ink);
 }
 .history-chip[data-status='merged'],
 .history-chip[data-status='ready'] {
-  border-color: var(--green);
-  color: var(--green);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok-ink);
 }
 .history-chip[data-status='blocked'],
 .history-chip[data-status='cancelled'] {
-  border-color: var(--red);
-  color: var(--red);
+  background: color-mix(in srgb, var(--err) 12%, transparent);
+  color: var(--err-ink);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -353,6 +460,4 @@
 aside kbd {
   margin-left: auto;
   white-space: nowrap;
-  font: 12px/1 ui-monospace, Consolas, monospace;
-  color: var(--muted);
 }

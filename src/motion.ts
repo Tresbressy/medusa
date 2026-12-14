@@ -2,7 +2,11 @@ import { useLayoutEffect, useRef, type DependencyList, type RefObject } from 're
 import { gsap } from 'gsap'
 
 const calm = '(prefers-reduced-motion: no-preference)'
-gsap.defaults({ ease: 'power2.out', duration: 0.15 })
+// DESIGN.md motion: ease out cubic-bezier(.22,1,.36,1), which is GSAP's power4.out (quint out);
+// 160 ms for presses, 240 ms for enters, 320 ms for sheets.
+export const ease = 'power4.out'
+export const ms = { press: 0.16, enter: 0.24, sheet: 0.32 }
+gsap.defaults({ ease, duration: ms.press })
 export const moving = () => matchMedia(calm).matches
 
 // Runs a GSAP effect only when motion is allowed; with reduced motion, or on cleanup, the element keeps its static look.
@@ -23,7 +27,7 @@ export function useMotion(
 // One short fade for things that open occasionally (modals, toasts). It clears its inline styles at the end:
 // a leftover transform: translate(0, 0) made the modal a containing block and kept it on its own layer.
 export const enter = (el: Element, from: gsap.TweenVars = {}) =>
-  gsap.from(el, { opacity: 0, y: 6, clearProps: 'opacity,transform', ...from })
+  gsap.from(el, { opacity: 0, y: 8, duration: ms.enter, clearProps: 'opacity,transform', ...from })
 
 export const shake = (el: Element) =>
   gsap.fromTo(
@@ -35,7 +39,7 @@ export const shake = (el: Element) =>
 // Plays a short exit before `done`, or calls it at once when motion is reduced.
 export function leave(el: Element | null, done: () => void) {
   if (!el || !matchMedia(calm).matches) return done()
-  gsap.to(el, { opacity: 0, y: 6, duration: 0.12, onComplete: done })
+  gsap.to(el, { opacity: 0, y: 6, duration: ms.press, ease: 'power2.in', onComplete: done })
 }
 
 // Fires `effect` when `value` changes after the first render, so values already on screen don't animate on load.
@@ -49,11 +53,11 @@ export function useChange<T>(value: T, effect: () => void) {
 
 // Entrances use fromTo with explicit end values, so a retrigger mid-flight never leaves an item half faded.
 const first8 = (els: ArrayLike<Element>) => Array.from(els).slice(0, 8)
-const settle = { opacity: 1, y: 0, ease: 'power3.out', stagger: 0.035, overwrite: true, clearProps: 'opacity,transform' }
+const settle = { opacity: 1, y: 0, ease, stagger: 0.035, overwrite: true, clearProps: 'opacity,transform' }
 
 // List items fade up one after another.
 export const stagger = (els: ArrayLike<Element>, delay = 0) =>
-  gsap.fromTo(first8(els), { opacity: 0, y: 8 }, { ...settle, duration: 0.3, delay })
+  gsap.fromTo(first8(els), { opacity: 0, y: 8 }, { ...settle, duration: ms.enter, delay })
 
 // Larger cards settle flat from a slight 3D tilt; the container sets the perspective.
 export const tiltIn = (els: ArrayLike<Element>, delay = 0) =>
@@ -89,7 +93,7 @@ export function roll(strips: Iterable<HTMLElement>) {
     s.animate([{ transform: 'translateY(0)' }, { transform: s.style.transform }], {
       duration: 650,
       delay: i * 40,
-      easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
       fill: 'backwards',
     }),
   )
