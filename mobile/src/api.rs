@@ -143,9 +143,10 @@ fn pair_agent() -> ureq::Agent {
 pub fn spawn_stream(base: String, token: String, tx: Sender<Msg>, ctx: Context) {
     std::thread::spawn(move || {
         let agent = stream_agent();
-        let slot = Slot::default();
         let mut backoff = 1;
         loop {
+            // a fresh slot per connection: a notice queued before a drop must not hand out a later snapshot
+            let slot = Slot::default();
             let reason = match read_stream(&agent, &base, &token, &tx, &slot, &ctx, &mut backoff) {
                 Some(r) => r,
                 None => return, // UI dropped this connection
@@ -644,6 +645,52 @@ mod tests {
             })
             .collect();
         assert_eq!(holding, ["update 199"], "one waiting snapshot, the newest");
+    }
+
+    #[test]
+    fn a_reconnect_in_the_background_ends_live_not_offline() {
+        // backgrounded: a snapshot waits, the Wi-Fi drops, the stream reconnects and sends a newer one,
+        // all before the app reads anything. Replayed in order, the queue must leave the app connected.
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(base, "secret-token-1".into(), tx, Context::default());
+        let ok = b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+        let (mut first, _) = listener.accept().unwrap();
+        first.write_all(ok).unwrap();
+        first.write_all(b"data: {\"root\":\"first\"}\n\n").unwrap();
+        first.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        drop(first); // the connection drops; the stream retries after its backoff
+        let (mut second, _) = listener.accept().unwrap();
+        second.write_all(ok).unwrap();
+        second.write_all(b"data: {\"root\":\"second\"}\n\n: ping\n\n").unwrap();
+        second.flush().unwrap();
+        let mut queued = Vec::new();
+        loop {
+            let msg = rx.recv_timeout(Duration::from_secs(10)).expect("the stream went quiet");
+            let ping = matches!(msg, Msg::Ping);
+            queued.push(msg);
+            if ping {
+                break;
+            }
+        }
+        // what the app shows after reading the queue the way drain does
+        let mut shown = Vec::new();
+        for msg in queued {
+            match msg {
+                Msg::Fresh(slot) => {
+                    if let Some(s) = slot.lock().unwrap().take() {
+                        shown.push(format!("live {}", s.root));
+                    }
+                }
+                Msg::Live(s) => shown.push(format!("live {}", s.root)),
+                Msg::Down(_) => shown.push("offline".into()),
+                _ => {}
+            }
+        }
+        assert_eq!(shown.last().map(String::as_str), Some("live second"), "{shown:?}");
     }
 
     /// Every way the desktop can fail shows the user a plain sentence, never transport internals.
