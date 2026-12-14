@@ -896,14 +896,15 @@ fn agent_card(ui: &mut Ui, a: &Agent, time: f64) {
     });
 }
 
-/// Address and port side by side: the address takes two thirds.
+/// Address and port side by side: the address takes two thirds, the port at least 84 pt, and in a very narrow
+/// window (split screen) they share what is left, never asking for a negative width.
 fn host_port(ui: &mut Ui, (label, host): (&str, &mut String), port: &mut String) {
     let w = ui.available_width();
     let gap = 10.0;
-    let pw = ((w - gap) / 3.0).max(84.0);
+    let pw = ((w - gap) / 3.0).max(84.0).min(((w - gap) / 2.0).max(0.0));
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        ui.allocate_ui_with_layout(vec2(w - pw - gap, 90.0), Layout::top_down(Align::Min), |ui| {
+        ui.allocate_ui_with_layout(vec2((w - pw - gap).max(0.0), 90.0), Layout::top_down(Align::Min), |ui| {
             widgets::field(ui, label, host, "192.168.1.20", false);
         });
         ui.allocate_ui_with_layout(vec2(pw, 90.0), Layout::top_down(Align::Min), |ui| {

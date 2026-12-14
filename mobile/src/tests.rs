@@ -176,6 +176,8 @@ struct Phone {
     ctx: egui::Context,
     app: App,
     time: f64,
+    /// The window, in points.
+    size: egui::Vec2,
 }
 
 impl Phone {
@@ -184,7 +186,7 @@ impl Phone {
         (app.host, app.token, app.paired) = ("127.0.0.1".into(), "t".into(), true);
         app.snap = Some(Snapshot::default());
         app.conn = Conn::Live;
-        let mut phone = Phone { ctx: egui::Context::default(), app, time: 0.0 };
+        let mut phone = Phone { ctx: egui::Context::default(), app, time: 0.0, size: vec2(400.0, 800.0) };
         phone.idle(1.5); // past the splash and the first screen's entrance
         phone
     }
@@ -193,7 +195,7 @@ impl Phone {
     fn frame(&mut self, events: Vec<egui::Event>) -> Duration {
         self.time += 1.0 / 60.0;
         let raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             events,
             ..Default::default()
@@ -405,7 +407,7 @@ fn android_back_steps_back_one_layer_at_a_time() {
 
 impl Phone {
     fn unpaired() -> Self {
-        Phone { ctx: egui::Context::default(), app: App::blank(), time: 0.0 }
+        Phone { ctx: egui::Context::default(), app: App::blank(), time: 0.0, size: vec2(400.0, 800.0) }
     }
 
     /// Lets the app sleep the way the phone does: the next frame comes when the app asked for it (or after 16 ms,
@@ -459,4 +461,18 @@ fn a_working_run_on_the_runs_page_keeps_its_progress_glint_moving() {
     phone.app.conn = Conn::Down("gone".into());
     let (_, delay) = phone.sleep(3.0);
     assert!(delay >= Duration::from_secs(1), "{delay:?}");
+}
+
+#[test]
+fn the_address_and_port_fields_fit_a_very_narrow_window() {
+    // a split-screen sliver: the address field used to ask egui for a negative width (a debug assertion)
+    for w in [120.0, 150.0, 170.0] {
+        let mut phone = Phone::unpaired();
+        phone.size = vec2(w, 700.0);
+        phone.idle(1.5);
+        let mut phone = Phone::paired();
+        phone.size = vec2(w, 700.0);
+        (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+        phone.idle(1.0);
+    }
 }
