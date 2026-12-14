@@ -471,7 +471,15 @@ impl App {
         let mut toast = None;
         let mut open = None;
         for msg in msgs {
+            let msg = match msg {
+                Msg::Fresh(slot) => match slot.lock().ok().and_then(|mut s| s.take()) {
+                    Some(s) => Msg::Live(s),
+                    None => continue,
+                },
+                other => other,
+            };
             match msg {
+                Msg::Fresh(_) => {}
                 Msg::Live(s) => {
                     if let (Some(prev), Some(first)) = (&self.await_new, s.runs.first())
                         && &first.id != prev

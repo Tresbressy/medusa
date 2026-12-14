@@ -92,8 +92,15 @@ pub struct Event {
     pub run: Option<String>,
 }
 
+/// The newest snapshot from the stream, not yet shown. The stream thread overwrites it, so however long Android
+/// keeps the app in the background, at most one snapshot waits in memory.
+pub type Slot = std::sync::Arc<std::sync::Mutex<Option<Box<Snapshot>>>>;
+
 pub enum Msg {
     Live(Box<Snapshot>),
+    /// The stream has a new snapshot in this slot. Sent only when the slot was empty, so the queue never fills
+    /// with snapshots nobody reads.
+    Fresh(Slot),
     /// A keep-alive from the desktop, passed on only so the stream thread learns when the app stopped listening.
     /// Carries nothing and changes nothing in the UI.
     Ping,
@@ -136,9 +143,10 @@ fn pair_agent() -> ureq::Agent {
 pub fn spawn_stream(base: String, token: String, tx: Sender<Msg>, ctx: Context) {
     std::thread::spawn(move || {
         let agent = stream_agent();
+        let slot = Slot::default();
         let mut backoff = 1;
         loop {
-            let reason = match read_stream(&agent, &base, &token, &tx, &ctx, &mut backoff) {
+            let reason = match read_stream(&agent, &base, &token, &tx, &slot, &ctx, &mut backoff) {
                 Some(r) => r,
                 None => return, // UI dropped this connection
             };
@@ -158,6 +166,7 @@ fn read_stream(
     base: &str,
     token: &str,
     tx: &Sender<Msg>,
+    slot: &Slot,
     ctx: &Context,
     backoff: &mut u64,
 ) -> Option<String> {
@@ -173,7 +182,14 @@ fn read_stream(
     read_sse(std::io::BufReader::new(resp.into_body().into_reader()), |event| match event {
         Some(snap) => {
             *backoff = 1;
-            tx.send(Msg::Live(snap)).ok()?;
+            let waiting = slot.lock().ok()?.replace(snap).is_some();
+            if !waiting {
+                tx.send(Msg::Fresh(slot.clone())).ok()?;
+            } else if std::sync::Arc::strong_count(slot) == 1 {
+                // A full slot always has its notice queued; when the receiver is dropped the queue is discarded with
+                // it, so a lone reference means the app stopped listening.
+                return None;
+            }
             ctx.request_repaint();
             Some(())
         }
@@ -556,7 +572,7 @@ mod tests {
         assert!(head.starts_with("GET /api/events HTTP/1.1\r\n"), "token stays out of the URL: {head}");
         assert!(head.to_ascii_lowercase().contains("authorization: bearer secret-token-1\r\n"));
         sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {}\n\n").unwrap();
-        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::Live(_))));
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::Fresh(_))));
         drop(rx); // the app re-paired or unpaired; the desktop keeps pinging but has nothing new
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         while sock.write_all(b": ping\n\n").and_then(|_| sock.flush()).is_ok() {
@@ -578,14 +594,52 @@ mod tests {
         let mut seen = Vec::new();
         loop {
             match rx.recv_timeout(Duration::from_secs(5)).expect("the stream went quiet") {
-                Msg::Live(s) if s.root == "last" => break,
-                Msg::Live(_) => seen.push("live"),
+                Msg::Fresh(slot) => match slot.lock().unwrap().take() {
+                    Some(s) if s.root == "last" => break,
+                    _ => seen.push("live"),
+                },
+                Msg::Live(_) => panic!("the stream sends snapshots through its slot"),
                 Msg::Ping => seen.push("ping"),
                 Msg::Down(why) => panic!("stream ended: {why}"),
                 Msg::Done(_) => panic!("no action was sent"),
             }
         }
         assert_eq!(seen, ["live", "ping", "ping", "ping"], "a ping carries no snapshot");
+    }
+
+    #[test]
+    fn a_backgrounded_app_keeps_only_the_newest_snapshot_waiting() {
+        // Android stops drawing a backgrounded app, so nothing drains the channel while a run streams updates
+        use std::io::Write;
+        let (base, accept) = fake_desktop();
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(base, "secret-token-1".into(), tx, Context::default());
+        let (mut sock, _) = accept();
+        sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").unwrap();
+        for i in 0..200 {
+            write!(sock, "data: {{\"root\":\"update {i}\"}}\n\n").unwrap();
+        }
+        sock.write_all(b": ping\n\n").unwrap();
+        sock.flush().unwrap();
+        // the ping comes after every update, so once it is queued the reader has handled them all
+        let mut queued = Vec::new();
+        loop {
+            let msg = rx.recv_timeout(Duration::from_secs(5)).expect("the stream went quiet");
+            let ping = matches!(msg, Msg::Ping);
+            queued.push(msg);
+            if ping {
+                break;
+            }
+        }
+        let holding: Vec<String> = queued
+            .iter()
+            .filter_map(|m| match m {
+                Msg::Fresh(slot) => slot.lock().unwrap().as_ref().map(|s| s.root.clone()),
+                Msg::Live(s) => Some(s.root.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(holding, ["update 199"], "one waiting snapshot, the newest");
     }
 
     /// Every way the desktop can fail shows the user a plain sentence, never transport internals.
