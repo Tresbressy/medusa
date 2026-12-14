@@ -183,7 +183,9 @@ export class Remote {
         })
         return
       }
-      if (!this.authorized(req.headers.authorization, url.searchParams.get('token')))
+      // Only the events stream takes the token in the URL (EventSource cannot set headers).
+      const query = url.pathname === '/api/events' ? url.searchParams.get('token') : null
+      if (!this.authorized(req.headers.authorization, query))
         return send(401, { error: 'Pair with the token shown in Medusa settings' })
       if (req.method === 'GET' && url.pathname === '/api/state')
         return send(200, snapshot(this.state()))

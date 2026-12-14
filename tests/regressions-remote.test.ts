@@ -79,3 +79,18 @@ it('Q2: turning the remote off (or a new token) also cuts phones that hold a kee
     r.stop()
   }
 })
+
+it('Q3: the token is only accepted in the URL for the events stream, as API.md says', async () => {
+  const { r, port } = await serve()
+  const base = 'http://127.0.0.1:' + port
+  try {
+    expect((await fetch(base + '/api/state?token=' + TOKEN)).status).toBe(401)
+    const action = await fetch(base + '/api/action?token=' + TOKEN, { method: 'POST', body: '{"op":"refresh"}' })
+    expect(action.status).toBe(401)
+    const events = await fetch(base + '/api/events?token=' + TOKEN)
+    expect(events.status).toBe(200)
+    await events.body?.cancel()
+  } finally {
+    r.stop()
+  }
+})
