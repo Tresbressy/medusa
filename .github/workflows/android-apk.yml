@@ -4,13 +4,13 @@
 name: android-apk
 on:
   push:
-    branches: [main]
+    branches: [main, claude/apk-fetch]
     paths: ['mobile/**', '.github/workflows/android-apk.yml']
   pull_request:
     paths: ['mobile/**', '.github/workflows/android-apk.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -37,3 +37,10 @@ jobs:
         with:
           name: medusa-remote-apk
           path: mobile/target/release/apk/medusa-remote.apk
+      - name: Keep the APK on a scratch branch for download
+        if: github.ref == 'refs/heads/claude/apk-fetch'
+        run: |
+          mkdir out && cp mobile/target/release/apk/medusa-remote.apk out/
+          cd out && git init -q -b apk && git add medusa-remote.apk
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "APK from ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" apk:claude/android-apk-output
