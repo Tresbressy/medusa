@@ -59,6 +59,7 @@ export const suggestions = [
   },
 ]
 // The navigation panel's contents; App owns the <aside> around them.
+let listed = false
 export function Sidebar({
   page,
   runs,
@@ -95,7 +96,11 @@ export function Sidebar({
     pillPage.current = to ? place : ''
   }, [place])
   const recentList = useRef<HTMLDivElement>(null)
-  useMotion(recentList, (el) => void stagger(el.children), [])
+  // Only as the app opens: later the whole sidebar slides in, and rows still fading would leave holes in it.
+  useMotion(recentList, (el) => {
+    if (!listed) stagger(el.children)
+    listed = true
+  }, [])
   return (
     <>
       <div className="brand">

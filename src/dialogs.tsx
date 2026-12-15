@@ -5,7 +5,7 @@ import {
   ShieldCheck,
   CircleAlert,
 } from 'lucide-react'
-import { useMotion, enter, leave, ms } from './motion'
+import { useMotion, enter, leave } from './motion'
 import {
   providers,
   reasonUnavailable,
@@ -29,7 +29,11 @@ export function Layer({ children, close }: { children: React.ReactNode; close: (
     <dialog
       ref={ref}
       aria-labelledby="sheet-title"
-      onCancel={close}
+      // The browser would drop it at once; closing it ourselves lets it shrink away.
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close()
       }}
@@ -51,19 +55,6 @@ export function Modal({
   side?: boolean
   children: React.ReactNode
 }) {
-  const ref = useRef<HTMLElement>(null)
-  useMotion(
-    ref,
-    // Side sheets slide in from the right; below 681 px they are bottom sheets and rise like the others.
-    (el) =>
-      enter(
-        el,
-        side && matchMedia('(min-width: 681px)').matches
-          ? { x: 24, y: 0, duration: ms.sheet }
-          : { scale: 0.97, y: 12, duration: ms.sheet },
-      ),
-    [],
-  )
   return (
     <div
       className={'overlay' + (side ? ' side' : '')}
@@ -71,7 +62,7 @@ export function Modal({
         if (e.target === e.currentTarget) close()
       }}
     >
-      <section ref={ref} className="modal">
+      <section className="modal">
         <div className="line">
           <h2 id="sheet-title">{title}</h2>
           <button aria-label="Close" onClick={close}>

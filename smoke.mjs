@@ -38,6 +38,7 @@ const app = await electron.launch({
 })
 const errors = []
 let main
+let raw = false
 const step = async (name, fn) => {
   try {
     await fn()
@@ -53,6 +54,19 @@ try {
   if (app.windows().length < 2) await app.waitForEvent('window', { timeout: 10000 })
   await Promise.all(app.windows().map((w) => w.waitForURL(/index\.html/, { timeout: 10000 })))
   main = app.windows().find((w) => !w.url().endsWith('#tray'))
+  // A click or key lands, then its movement ends, before the next line looks. `raw` steps interrupt on purpose.
+  const still = () => raw || main.waitForFunction(() => !document.documentElement.dataset.look)
+  const proto = Object.getPrototypeOf(main.locator('body'))
+  const { click } = proto
+  proto.click = async function (...a) {
+    await click.apply(this, a)
+    if (this.page() === main) await still()
+  }
+  const press = main.keyboard.press.bind(main.keyboard)
+  main.keyboard.press = async (...a) => {
+    await press(...a)
+    await still()
+  }
   const tray = app.windows().find((w) => w.url().endsWith('#tray'))
   for (const w of [main, tray]) w.on('pageerror', (e) => errors.push(e.message))
   main.setDefaultTimeout(10000)
@@ -109,10 +123,15 @@ try {
       leftover: [...document.querySelectorAll('[style*="transform"], [style*="opacity"], [style*="clip-path"], [style*="will-change"]')].filter((n) => !n.matches('.nav-pill')).map((n) => n.className + ':' + n.getAttribute('style')).join('|'),
       inertMain: document.querySelector('main').inert,
     }))
+  const running = () =>
+    main.evaluate(() =>
+      document.getAnimations().map((a) => [a.constructor.name, a.animationName ?? a.transitionProperty, a.playState, a.effect?.target?.outerHTML.slice(0, 90), a.effect?.pseudoElement, a.effect?.getTiming().duration].join(' ')),
+    )
   const rest = async () => {
     await main.waitForTimeout(60)
     await main.waitForFunction(
       () =>
+        !document.documentElement.dataset.look &&
         document.querySelectorAll('.body').length <= 1 &&
         [...document.querySelectorAll('.stage > *')].every((n) => !n.getAttribute('style')),
     )
@@ -196,7 +215,7 @@ try {
       await main.getByRole('heading', { level: 1, name: heading, exact: true }).waitFor()
       if (item === 'Agents') {
         assert.equal(await main.locator('.worker').count(), 4)
-        assert.equal(await main.evaluate(() => document.getAnimations().length), 0)
+        assert.deepEqual(await running(), [])
         await snap('agents-preview')
       }
       await fits()
@@ -415,9 +434,13 @@ try {
     ],
   }
   const withTasks = (id, map) => ({ ...fixture, runs: fixture.runs.map((r) => (r.id === id ? { ...r, tasks: r.tasks.map(map) } : r)) })
+  // The engine sends its own (empty) state whenever an agent check finishes; it would replace the runs shown here.
   const push = (s) =>
     app.evaluate(({ BrowserWindow }, f) => {
-      BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().endsWith('#tray')).webContents.send('state', f)
+      const page = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().endsWith('#tray')).webContents
+      page.fake ??= page.send.bind(page)
+      page.send = (key, ...rest) => key === 'state' || page.fake(key, ...rest)
+      page.fake('state', f)
     }, s)
   const reloadWith = async () => {
     await main.reload()
@@ -468,7 +491,71 @@ try {
     assert.equal(await focusIs(), id)
     await main.locator('.search input').fill('')
   })
+  await step('shapes turn into each other: row and run, button and sheet, both ways', async () => {
+    // The moving shape needs a face at both ends and has to change size; a plain fade has neither.
+    const turns = async (name, act) => {
+      await main.evaluate(() => {
+        const start = document.startViewTransition
+        document.startViewTransition = function (f) {
+          document.startViewTransition = start
+          const run = start.call(document, f)
+          window.turned = run.ready.then(() => {
+            const size = (end) => getComputedStyle(document.documentElement, `::view-transition-${end}(morph)`).width
+            const at = document.getAnimations().filter((a) => a.effect.pseudoElement === '::view-transition-group(morph)')
+            const box = (t) => {
+              at.forEach((a) => { a.pause(); a.currentTime = t })
+              const s = getComputedStyle(document.documentElement, '::view-transition-group(morph)')
+              return [s.width, s.height].map(parseFloat)
+            }
+            const r = { old: size('old'), new: size('new'), from: box(0), mid: box(150), to: box(1e4) }
+            at.forEach((a) => a.play())
+            return r
+          })
+          return run
+        }
+      })
+      await act()
+      const r = await main.evaluate(() => window.turned)
+      const [from, mid, to] = [r.from, r.mid, r.to].map(([w, h]) => w * h)
+      assert.ok(mid > Math.min(from, to) * 1.05 && mid < Math.max(from, to) * 0.98, name + ' ' + JSON.stringify(r))
+      await rest()
+    }
+    await turns('open a run', () => main.locator('.body [data-run-id="r3"]').first().click())
+    await turns('back to its row', () => button('Back').click())
+    await turns('open a sheet', () => button('Run settings').click())
+    await turns('close a sheet', () => main.keyboard.press('Escape'))
+    await turns('open More', () => button('More options').click())
+    await turns('close More', () => main.keyboard.press('Escape'))
+  })
+  await step('a real mouse click during a movement still reaches its button', async () => {
+    const centre = async (l) => { const b = await l.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
+    const tasks = await centre(side('Tasks')), outputs = await centre(side('Outputs')), desktop = await centre(side('Desktop'))
+    for (const [first, second, title] of [[outputs, desktop, 'Desktop'], [tasks, outputs, 'Outputs'], [desktop, tasks, 'Tasks']]) {
+      await main.mouse.click(...first)
+      await main.waitForTimeout(90)
+      assert.ok(await main.evaluate(() => document.documentElement.dataset.look), 'still moving')
+      await main.mouse.click(...second)
+      await main.waitForFunction((t) => document.querySelector('h1')?.innerText === t, title)
+      await rest()
+    }
+  })
+  await step('a click on a button icon during a movement counts too', async () => {
+    await main.locator('.body [data-run-id="r3"]').first().click()
+    await rest()
+    const b = await button('Back').locator('svg').boundingBox()
+    await side('Outputs').click()
+    await rest()
+    await side('Tasks').click()
+    await main.locator('.body [data-run-id="r3"]').first().waitFor()
+    const r = await main.locator('.body [data-run-id="r3"]').first().boundingBox()
+    await main.mouse.click(r.x + 100, r.y + r.height / 2)
+    await main.waitForTimeout(90)
+    await main.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+    await main.waitForFunction(() => document.querySelector('h1')?.innerText === 'Tasks' && !document.querySelector('.run-view'))
+    await rest()
+  })
   await step('run animation reverses mid-flight, reopens while closing, then yields to a new destination', async () => {
+    raw = true
     await main.locator('.body').evaluate((b) => b.scrollTo(0, 0))
     await main.locator('.body [data-run-id="r3"]').first().click()
     await main.waitForTimeout(80)
@@ -482,6 +569,7 @@ try {
     await side('Outputs').click()
     await side('Desktop').click()
     await rest()
+    raw = false
     const c = await rested()
     assert.deepEqual([c.layers, c.bodies, c.styled, c.leftover], [0, 1, '', ''])
     assert.equal(await main.locator('h1').innerText(), 'Desktop')
@@ -742,7 +830,7 @@ try {
     await main.locator('.body [data-run-id="r3"]').first().click()
     let c = await rested()
     assert.deepEqual([c.layers, c.bodies, c.styled, c.leftover], [1, 1, '', ''])
-    assert.equal(await main.evaluate(() => document.getAnimations().length), 0)
+    assert.deepEqual(await running(), [])
     await button('Back').click()
     c = await rested()
     assert.deepEqual([c.layers, c.bodies, c.styled, c.leftover], [0, 1, '', ''])
@@ -755,7 +843,7 @@ try {
     await side('Desktop').click()
     c = await rested()
     assert.deepEqual([c.layers, c.bodies, c.styled, c.leftover], [0, 1, '', ''])
-    assert.equal(await main.evaluate(() => document.getAnimations().length), 0)
+    assert.deepEqual(await running(), [])
     await main.emulateMedia({ reducedMotion: 'no-preference' })
   })
   await step('320 px stress: long text, expanded steps and a tall draft stay inside the window', async () => {

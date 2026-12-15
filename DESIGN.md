@@ -187,12 +187,17 @@ Press: scale to 0.97. Lists: 35 ms stagger, capped at 8 items, once per visit. L
 blinking. Everything snaps to its end state when the system asks for reduced motion.
 
 Desktop: the pulse on live status (a working run or agent, a running checklist step's dot) is the only loop, and it
-stops when the work does. Transitions take 240 to 320 ms and the next click can interrupt them. A run card grows into
-the run (a rounded clip from the card to the content area, 300 ms) and Back shrinks it, even halfway through opening.
+stops when the work does. **Shape-shifting:** what is pressed turns into what it opens, and Back or Close turns it back
+(`src/morph.ts`, the browser's view transitions): a run's card or row into the run, a Desktop row into its page, a button
+into its sheet or menu, the confirm dialog into the run it starts. The shape stays a solid card with round corners and a
+hairline edge on the way (360 to 420 ms, `cubic-bezier(.3,0,.1,1)`); its old face fades before the new one shows. From the
+sidebar it comes out from behind the panel. The four places slide up or down the way they sit in the sidebar, the sidebar
+slides in and out, and light or dark spreads from the button. The next click takes over at once. Judge motion by its
+frames, not by whether it ran.
 The selected-tab pill slides in the sidebar (240 ms). A step that is ticked off while it is on screen pops its mark from
 0.4 to full size and fades its result line in (240 ms, ease out); steps already done when the list appears hold still.
-Quota fills move over 240 ms. With reduced motion everything snaps to its end state. GSAP drives it; there is no
-other motion dependency.
+Quota fills move over 240 ms. With reduced motion everything snaps to its end state. GSAP drives the small
+parts; there is no other motion dependency.
 No launch splash, typed placeholder, word reveal, 3D tilt or rolling numbers. Loaders wait 300 ms, so a fast load
 shows none; past that the window shows its shape in flat blocks (no shimmer, no spinner), and progress is written
 as what is happening ("Refreshing usage", "Starting the phone remote", "Syncing the workspace"), never "Loading".

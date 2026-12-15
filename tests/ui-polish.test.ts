@@ -193,8 +193,8 @@ describe('layout', () => {
       /var\(--press\)/,
     )
   })
-  it('a side sheet slides sideways only when it is shown at the side', () => {
-    expect(read('dialogs.tsx')).toMatch(/side && matchMedia\('\(min-width: 681px\)'\)\.matches/)
+  it('closing a dialog waits for its exit', () => {
+    expect(read('dialogs.tsx')).toMatch(/onCancel=\{\(e\) => \{\s*e\.preventDefault\(\)/)
     expect(read('ui.css')).toMatch(/@media \(min-width: 681px\)/)
   })
 })

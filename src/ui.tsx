@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { useChange, useAfter, shake, ease, ms } from './motion'
-import { gsap } from 'gsap'
+import { useChange, useAfter, shake } from './motion'
 import { createRoot } from 'react-dom/client'
 import {
   SquarePen,
@@ -40,7 +39,7 @@ import {
   type PanelMode,
   type RunOrigin,
 } from './navigation'
-import { runTransition, type RunTransition } from './run-motion'
+import { tapped, transit } from './morph'
 import { currentPlan } from './plan'
 import type { State, Settings, Profile } from './types'
 import { TeamPage } from './team-ui'
@@ -57,11 +56,6 @@ declare global {
 const api = window.medusa
 const tray = location.hash === '#tray'
 const wide = matchMedia('(min-width: 760px)')
-// The colour a row is seen on: its own background, or the nearest opaque one behind it.
-function ground(el: HTMLElement): string {
-  const color = getComputedStyle(el).backgroundColor
-  return /rgba|\//.test(color) && el.parentElement ? ground(el.parentElement) : color
-}
 const rowsOf = (list: HTMLElement | null, id: string) =>
   Array.from(list?.querySelectorAll<HTMLElement>(`[data-run-id="${CSS.escape(id)}"]`) ?? [])
 function usePreference(key: string, fallback: string) {
@@ -107,45 +101,78 @@ function App() {
     [page, go] = useState<Page>('Chat'),
     [goal, write] = useState(''),
     [settings, configure] = useState<Settings>(),
-    [modal, open] = useState<ModalName>(''),
+    [modal, setModal] = useState<ModalName>(''),
     [error, warn] = useState(''),
     [editing, edit] = useState<Profile>(),
     // The run open in Chat, by ID: broadcasts replace the Run objects.
     [runId, select] = useState(''),
     // Where that run was opened from, `nth` being its row among that page's `of` rows for the run.
     [origin, setOrigin] = useState<RunOrigin & { nth: number; of: number }>(),
-    // While a run grows out of its row or shrinks back, the run and its origin page are both on screen.
-    [morph, setMorph] = useState<{ id: string; back: boolean; fresh?: boolean }>(),
     [reviewId, review] = useState(''),
     [query, setQuery] = useState(''),
     [important, setImportant] = useState(true),
     [isWide, setWide] = useState(wide.matches),
-    [mode, setTheme] = usePreference('theme', 'dark'),
+    [mode, setMode] = usePreference('theme', 'dark'),
     [history, setHistory] = usePreference('recent', 'show'),
     [prompts, setPrompts] = usePreference('suggestions', 'show'),
     [submitKey, setSubmitKey] = usePreference('submitKey', 'Enter'),
     [pinned, setPinned] = usePreference('sidebar', 'open'),
-    [panelMode, setPanel] = useState<PanelMode>(() => (wide.matches && pinned === 'open' ? 'nav' : '')),
-    [commanding, command] = useState(false),
-    [menu, openMenu] = useState<MenuName>(''),
+    [panelMode, putPanel] = useState<PanelMode>(() => (wide.matches && pinned === 'open' ? 'nav' : '')),
+    [commanding, setCommanding] = useState(false),
+    [menu, setMenu] = useState<MenuName>(''),
     [pending, setPending] = useState('')
   const moreButton = useRef<HTMLButtonElement>(null)
   const toolsButton = useRef<HTMLButtonElement>(null)
   const slow = useAfter(!s)
-  usePaletteHotkey(() => command((v) => !v && !document.querySelector('dialog[open]')))
+  // Dialogs, menus and the palette turn out of the button that opened them, and back into it.
+  const shownLayer = useRef({ modal: '' as ModalName, menu: '' as MenuName, palette: false })
+  const opener = useRef<Element>(undefined)
+  const layer = (selector: string, show: boolean, was: boolean, change: () => void) => {
+    if (show && !was) opener.current = tapped()
+    const home = opener.current
+    transit(change, {
+      look: 'sheet',
+      from: was ? document.querySelector(selector) : home,
+      to: () => (show ? document.querySelector(selector) : home),
+    })
+  }
+  const open = (next: ModalName) => {
+    const was = shownLayer.current.modal
+    if (was === next) return
+    shownLayer.current.modal = next
+    layer('.modal', !!next, !!was, () => setModal(next))
+  }
+  const openMenu = (next: MenuName) => {
+    const was = shownLayer.current.menu
+    if (was === next) return
+    shownLayer.current.menu = next
+    layer('.menu', !!next, !!was, () => setMenu(next))
+  }
+  const command = (show: boolean) => {
+    if (shownLayer.current.palette === show) return
+    shownLayer.current.palette = show
+    layer('.palette', show, !show, () => setCommanding(show))
+  }
+  const setPanel = (next: PanelMode) => transit(() => putPanel(next), { look: 'panel' })
+  const setTheme = (next: string) => transit(() => setMode(next), { look: 'theme' })
+  usePaletteHotkey(() => command(!shownLayer.current.palette && !document.querySelector('dialog[open]')))
   const dark = mode !== 'light'
   const recent = history === 'show'
   const sidebar = useRef<HTMLElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const closePanel = () => {
-    setPanel('')
-    if (wide.matches) setPinned('closed')
-    requestAnimationFrame(() => toggle.current?.focus())
+    transit(
+      () => {
+        putPanel('')
+        if (wide.matches) setPinned('closed')
+      },
+      { look: 'panel', then: () => toggle.current?.focus() },
+    )
   }
   useEffect(() => {
     const resize = () => {
       setWide(wide.matches)
-      setPanel(wide.matches && pinned === 'open' ? 'nav' : '')
+      putPanel(wide.matches && pinned === 'open' ? 'nav' : '')
     }
     wide.addEventListener('change', resize)
     return () => wide.removeEventListener('change', resize)
@@ -162,14 +189,11 @@ function App() {
   // The page's scrolling region and the open run's, which lies over it.
   const under = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
-  const transition = useRef<RunTransition>(undefined)
-  const source = useRef<{ source: DOMRect; radius: number; color: string; height?: number }>(undefined)
   const scroll = useRef(0)
   const all = s ? s.runs.filter((r) => r.root === s.root) : []
   const opened = all.find((r) => r.id === runId)
   const shown = page === 'Chat' ? opened : undefined
-  const layered = shown ?? all.find((r) => r.id === morph?.id)
-  const below: Page | '' = !shown ? page : morph ? (origin?.page ?? 'Chat') : ''
+  const below: Page | '' = shown ? '' : page
   const current = all.find(isWorking)
   const outputs = outputRuns(all)
   // The run under review stays until another is picked, even once cancelled, so its buttons never change runs.
@@ -177,28 +201,34 @@ function App() {
   useEffect(() => {
     if (page === 'Outputs' && reviewed) review(reviewed.id)
   }, [page, reviewed?.id, reviewId])
-  // Ends a transition where it stands; whatever the state says next is drawn at rest.
-  const settle = () => {
-    transition.current?.kill()
-    transition.current = source.current = undefined
-    setMorph(undefined)
-  }
   const navigate = (to: Page) => {
-    settle()
-    open('')
-    if (!wide.matches) setPanel('')
-    // Chat again, on an open run, goes Home as on the phone.
-    if (to === 'Chat' && page === 'Chat') select('')
-    // Each visit starts at the first ready run, unless the one picked earlier is still waiting.
-    if (to === 'Outputs' && reviewed?.status !== 'ready') review('')
-    go(to)
+    // A Desktop row turns into its page; the four places slide the way they sit in the sidebar.
+    const row = tapped()?.closest('[data-go]')
+    const at = (p: Page) => places.findIndex((x) => x.name === placeFor(p))
+    transit(
+      () => {
+        open('')
+        if (!wide.matches) putPanel('')
+        // Chat again, on an open run, goes Home as on the phone.
+        if (to === 'Chat' && page === 'Chat') select('')
+        // Each visit starts at the first ready run, unless the one picked earlier is still waiting.
+        if (to === 'Outputs' && reviewed?.status !== 'ready') review('')
+        go(to)
+      },
+      {
+        look: 'page',
+        from: row,
+        to: row ? () => under.current : undefined,
+        way: at(to) > at(page) ? 'down' : at(to) < at(page) || shown ? 'up' : undefined,
+      },
+    )
   }
-  const focusRow = () => {
-    if (document.activeElement?.matches('input, textarea') || !origin) return
+  // The row a run was opened from. One gone from its group (a merged run leaves Important) has no stand-in: its twin
+  // further down is another place.
+  const originRow = () => {
+    if (!origin || origin.source?.isConnected) return origin?.source
     const rows = rowsOf(under.current, origin.id)
-    // A row gone from its group (a merged run leaves Important) must not hand focus to its twin further down.
-    const row = origin.source?.isConnected ? origin.source : rows.length === origin.of ? rows[origin.nth] : under.current
-    row?.focus({ preventScroll: true })
+    return rows.length === origin.of ? rows[origin.nth] : undefined
   }
   React.useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
@@ -214,42 +244,6 @@ function App() {
     if (s && !tray && (!at || at === document.body || at.closest('[inert]')))
       (shown ? surface : under).current?.focus({ preventScroll: true })
   }, [page, shown?.id])
-  React.useLayoutEffect(() => {
-    if (!morph) return
-    if (!surface.current || !under.current) return settle()
-    if (!transition.current) {
-      if (!source.current) return settle()
-      source.current.height = surface.current.clientHeight
-      transition.current = runTransition({
-        ...source.current,
-        surface: surface.current,
-        underlay: under.current,
-        opened: () => setMorph(undefined),
-        closed: () => {
-          settle()
-          focusRow()
-        },
-      })
-    }
-    if (!morph.back) return transition.current.open()
-    // The row must still be where the run grew from; otherwise close at once rather than fly to another card.
-    if (morph.fresh) {
-      const now = (
-        origin?.source?.isConnected ? origin.source : rowsOf(under.current, morph.id)[origin?.nth ?? -1]
-      )?.getBoundingClientRect()
-      const { source: was, height } = source.current!
-      const near = (a: number, b: number) => Math.abs(a - b) <= 12
-      if (
-        !now ||
-        !near(now.top, was.top) ||
-        !near(now.left, was.left) ||
-        !near(now.width, was.width) ||
-        !near(surface.current.clientHeight, height!)
-      )
-        return transition.current.finish(false)
-    }
-    transition.current.back()
-  }, [morph])
   useEffect(() => {
     const stop = [api.listen('state', set), api.listen('page', navigate)]
     api.send('state').then(set)
@@ -257,8 +251,9 @@ function App() {
       // The palette and the menus take their own Escape.
       if (e.key === 'Escape' && !e.defaultPrevented) {
         if (!document.querySelector('dialog[open]')) {
-          if (wide.matches) setPanel((current) => (current === 'settings' ? 'nav' : current))
-          else if (sidebar.current) closePanel()
+          if (wide.matches) {
+            if (sidebar.current?.ariaLabel === 'Settings') setPanel('nav')
+          } else if (sidebar.current) closePanel()
         }
         open('')
         warn('')
@@ -274,15 +269,6 @@ function App() {
   useChange(error, () => {
     const dialog = document.querySelector('.modal')
     if (error && dialog) shake(dialog)
-  })
-  // Motion below is triggered by navigation only, never by engine state updates.
-  useChange(below, () => {
-    if (under.current && below && !morph)
-      gsap.fromTo(
-        under.current,
-        { opacity: 0, y: 10 },
-        { opacity: 1, y: 0, duration: ms.enter, ease, overwrite: true, clearProps: 'opacity,transform' },
-      )
   })
   if (!s) return slow ? <Opening /> : null
   const state = s
@@ -323,12 +309,16 @@ function App() {
   async function choose() {
     try {
       if (!(await api.send('select'))) return false
-      settle()
-      configure(undefined)
-      select('')
-      setOrigin(undefined)
-      review('')
-      setQuery('')
+      transit(
+        () => {
+          configure(undefined)
+          select('')
+          setOrigin(undefined)
+          review('')
+          setQuery('')
+        },
+        { look: 'page' },
+      )
       return true
     } catch (e) {
       warn((e as Error).message)
@@ -343,9 +333,15 @@ function App() {
       const id: string = await api.send('start', { goal, settings })
       write((now) => (now === goal ? '' : now))
       configure(undefined)
-      setOrigin(undefined)
-      navigate('Chat')
-      select(id)
+      // The confirm dialog turns into the run it started.
+      transit(
+        () => {
+          setOrigin(undefined)
+          navigate('Chat')
+          select(id)
+        },
+        { look: 'sheet', from: document.querySelector('.modal'), to: () => surface.current },
+      )
     } catch (e) {
       configure(settings)
       warn((e as Error).message)
@@ -361,41 +357,45 @@ function App() {
         root ? 'This run belongs to ' + root + '. Select that repository to open it.' : 'This run is no longer available.',
       )
     }
-    if (!wide.matches) setPanel('')
-    open('')
-    if (shown?.id === id) return
-    go('Chat')
-    select(id)
-    // Picked again while it was closing: the same transition turns round.
-    if (morph?.back && morph.id === id) return setMorph({ id, back: false })
-    settle()
-    setOrigin({
+    if (shown?.id === id) return open('')
+    const opened = {
       page,
       id,
       scrollTop: shown ? 0 : (under.current?.scrollTop ?? 0),
       source: from,
       nth: from ? rowsOf(under.current, id).indexOf(from) : -1,
       of: rowsOf(under.current, id).length,
-    })
-    if (!from || shown) return
-    // A page still fading in is put at rest first, so the row is measured where it stays.
-    gsap.killTweensOf(under.current)
-    gsap.set(under.current, { clearProps: 'opacity,transform' })
-    source.current = {
-      source: from.getBoundingClientRect(),
-      radius: parseFloat(getComputedStyle(from).borderTopLeftRadius),
-      color: ground(from),
     }
-    setMorph({ id, back: false })
+    transit(
+      () => {
+        if (!wide.matches) putPanel('')
+        open('')
+        setOrigin(opened)
+        go('Chat')
+        select(id)
+      },
+      { look: 'page', from: from ?? tapped(), to: () => surface.current },
+    )
   }
   const back = () => {
-    if (!shown) return navigate('Desktop')
-    open('')
-    if (!morph) scroll.current = origin?.scrollTop ?? 0
-    go(origin?.page ?? 'Chat')
-    select('')
-    if (transition.current) setMorph({ id: shown.id, back: true, fresh: !morph })
-    else requestAnimationFrame(focusRow)
+    const leaving = page
+    transit(
+      () => {
+        open('')
+        if (shown) scroll.current = origin?.scrollTop ?? 0
+        go(shown ? (origin?.page ?? 'Chat') : 'Desktop')
+        select('')
+      },
+      {
+        look: 'page',
+        from: (shown ? surface : under).current,
+        to: () => (shown ? originRow() : under.current?.querySelector(`[data-go="${leaving}"]`)),
+        then: () => {
+          if (!shown || document.activeElement?.matches('input, textarea')) return
+          ;(originRow() ?? under.current)?.focus({ preventScroll: true })
+        },
+      },
+    )
   }
   const requestRun = async () => {
     if (current || !goal.trim()) return
@@ -403,10 +403,14 @@ function App() {
     open('start')
   }
   function draft(text = '') {
-    navigate('Chat')
-    select('')
-    write(text)
-    requestAnimationFrame(() => input.current?.focus())
+    transit(
+      () => {
+        navigate('Chat')
+        select('')
+        write(text)
+      },
+      { look: 'page', way: page === 'Chat' && !shown ? undefined : 'up', then: () => input.current?.focus() },
+    )
   }
   function append(prompt: string) {
     const next = goal ? goal + '\n' + prompt : prompt
@@ -485,6 +489,10 @@ function App() {
       { id: 'config', label: 'Run settings', icon: SlidersHorizontal, run: () => open('config') },
     ],
   }
+  const pickReview = (id: string) => {
+    if (id !== reviewed?.id)
+      transit(() => review(id), { look: 'sheet', from: tapped(), to: () => document.querySelector('.review') })
+  }
   const pageBody = (
     <>
       {below === 'Chat' && (
@@ -496,12 +504,12 @@ function App() {
           query={query}
           setQuery={setQuery}
           expanded={important}
-          setExpanded={setImportant}
+          setExpanded={(show) => transit(() => setImportant(show), { look: 'sheet' })}
           openRun={openRun}
         />
       )}
       {below === 'Outputs' && (
-        <Outputs runs={outputs} selected={reviewed} select={review} openRun={openRun} panel={panel} />
+        <Outputs runs={outputs} selected={reviewed} select={pickReview} openRun={openRun} panel={panel} />
       )}
       {below === 'Desktop' && (
         <Desktop team={team} navigate={navigate} phone={() => open('phone')} settings={() => setPanel('settings')} />
@@ -578,27 +586,24 @@ function App() {
           settings={() => setPanel('settings')}
           moreRef={moreButton}
           moreOpen={menu === 'more'}
-          toggleMore={() => openMenu(menu === 'more' ? '' : 'more')}
+          toggleMore={() => openMenu(shownLayer.current.menu === 'more' ? '' : 'more')}
         />
         <div className="stage">
-          {/* Kept mounted but empty behind an open run: the transition reverses onto this same element. */}
           <div
             ref={under}
             tabIndex={-1}
             hidden={!below}
-            inert={!!shown}
             className={below ? 'body' + (below === 'Chat' ? ' home' : '') : undefined}
           >
             {pageBody}
           </div>
-          {layered && (
-            <div key={layered.id} ref={surface} tabIndex={-1} inert={!shown} className="body run-layer">
-              <RunView run={layered} {...runProps} />
+          {shown && (
+            <div key={shown.id} ref={surface} tabIndex={-1} className="body run-layer">
+              <RunView run={shown} {...runProps} />
             </div>
           )}
         </div>
-        {/* Stays through a transition, so the stage keeps the size the run was measured at. */}
-        {(page === 'Chat' || page === 'Tasks' || morph) && (
+        {(page === 'Chat' || page === 'Tasks') && (
           <Composer
             root={s.root}
             goal={goal}
@@ -610,7 +615,7 @@ function App() {
             input={input}
             toolsRef={toolsButton}
             toolsOpen={menu === 'tools'}
-            toggleTools={() => openMenu(menu === 'tools' ? '' : 'tools')}
+            toggleTools={() => openMenu(shownLayer.current.menu === 'tools' ? '' : 'tools')}
             configure={() => open('config')}
             agents={() => navigate('Agents')}
             requestRun={requestRun}

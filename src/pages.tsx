@@ -425,7 +425,7 @@ export function Outputs({ runs, selected, select, openRun, panel }: OutputsProps
 export function Desktop({ team, navigate, phone, settings }: DesktopProps) {
   const pagesOn = desktopPages(team)
   const row = (name: string, icon: React.ReactNode, blurb: string, go: () => void) => (
-    <button key={name} className="row-link" onClick={go}>
+    <button key={name} data-go={name} className="row-link" onClick={go}>
       {icon}
       <span className="grow">
         <span className="goal">{name}</span>

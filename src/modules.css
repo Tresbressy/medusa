@@ -167,17 +167,6 @@
   color: var(--text);
   box-shadow: var(--shadow-sheet);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .palette {
-    animation: sheet-in 240ms var(--ease);
-  }
-}
-@keyframes sheet-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.98);
-  }
-}
 .palette-field {
   display: flex;
   align-items: center;
