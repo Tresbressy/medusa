@@ -1,5 +1,5 @@
-//! The app's controls: pill buttons (gradient primary), icon buttons, cards, grouped list rows, chips, fields,
-//! progress bars, large titles, empty states, and the small text animations (rise, reveal, typed, pulse).
+//! The app's controls: pill buttons (a flat accent primary), icon buttons, cards, grouped list rows, chips, fields,
+//! progress bars, large titles, empty states, and the small motions (rise, the live pulse).
 use crate::icons::{Icon, icon};
 use crate::theme::*;
 use crate::{android, ime, motion, paint};
@@ -29,7 +29,7 @@ pub fn press(resp: &Response, rect: Rect) -> Rect {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
-    /// Signature gradient: the one main action of a screen.
+    /// Flat accent fill: the one main action of a screen.
     Primary,
     /// Surface with a hairline.
     Secondary,
@@ -65,11 +65,7 @@ pub fn pill_h(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f3
         let rad = r.height() / 2.0;
         match kind {
             Kind::Primary => {
-                paint::gradient_glow(&p, r.shrink(4.0), rad, 14.0, if down { 0.18 } else { 0.28 });
-                paint::gradient_rect(&p, r, rad, 1.0);
-                if down {
-                    p.rect_filled(r, rad, SCRIM.gamma_multiply(0.12));
-                }
+                p.rect_filled(r, rad, if down { ACCENT_DOWN } else { ACCENT });
             }
             Kind::Danger => {
                 p.rect_filled(r, rad, if down { ERR.gamma_multiply(0.85) } else { ERR });
@@ -143,6 +139,12 @@ pub fn tap_card<R>(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, add:
 
 /// Status chip: tinted capsule with the status in its colour, first letter capitalised.
 pub fn chip(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    status_chip(ui, text, color, None)
+}
+
+/// A status chip whose dot pulses while the thing it is about works (`live`: the time). Callers keep the slow
+/// live repaint on while it shows.
+pub fn status_chip(ui: &mut Ui, text: &str, color: Color32, live: Option<f64>) -> Response {
     Frame::new()
         .fill(color.gamma_multiply(0.14))
         .corner_radius(10)
@@ -151,7 +153,12 @@ pub fn chip(ui: &mut Ui, text: &str, color: Color32) -> Response {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(6.0, 14.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 3.0, color);
+                match live {
+                    Some(time) => status_dot(ui.painter(), r.center(), color, true, time),
+                    None => {
+                        ui.painter().circle_filled(r.center(), 3.0, color);
+                    }
+                }
                 ui.label(RichText::new(sentence(text)).font(caption()).color(color));
             });
         })
@@ -192,29 +199,39 @@ pub fn big_title(ui: &mut Ui, text: &str, sub: Option<(&str, Color32)>) {
     ui.add_space(8.0);
 }
 
-/// One row of an inset grouped list: tinted icon badge, title, value, chevron. Rows share one card.
-pub fn list_row(ui: &mut Ui, kind: Icon, tint: Color32, title: &str, value: &str, chevron: bool, last: bool) -> Response {
+/// One row of an inset grouped list: icon (in `tint`: muted, or red for a destructive row), title, value,
+/// chevron. Rows share one card, split by hairlines; a pressed row's fill follows the card's corners where it
+/// touches them (`first`, `last`).
+#[allow(clippy::too_many_arguments)]
+pub fn list_row(ui: &mut Ui, kind: Icon, tint: Color32, title: &str, value: &str, chevron: bool, first: bool, last: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
     let p = ui.painter();
     if resp.is_pointer_button_down_on() {
-        p.rect_filled(rect, 0.0, RAISED);
+        p.rect_filled(rect, row_corners(first, last), RAISED);
     }
-    let badge = Rect::from_center_size(pos2(rect.left() + 30.0, rect.center().y), vec2(30.0, 30.0));
-    p.rect_filled(badge, 9.0, tint.gamma_multiply(0.16));
-    icon(p, kind, badge.center(), 18.0, tint);
+    let ic = pos2(rect.left() + 28.0, rect.center().y);
+    icon(p, kind, ic, 20.0, tint);
+    let text_x = rect.left() + 54.0;
     let right = rect.right() - if chevron { 36.0 } else { 16.0 };
     let vg = elided(ui, value, body(), MUTED, (rect.width() * 0.4).max(20.0));
     let vw = vg.size().x;
     p.galley(pos2(right - vw, rect.center().y - vg.size().y / 2.0), vg, MUTED);
-    let tg = elided(ui, title, medium(16.0), TEXT, (right - vw - 12.0 - (badge.right() + 14.0)).max(20.0));
-    p.galley(pos2(badge.right() + 14.0, rect.center().y - tg.size().y / 2.0), tg, TEXT);
+    let color = if tint == ERR { ERR } else { TEXT };
+    let tg = elided(ui, title, medium(16.0), color, (right - vw - 12.0 - text_x).max(20.0));
+    p.galley(pos2(text_x, rect.center().y - tg.size().y / 2.0), tg, color);
     if chevron {
         icon(p, Icon::Chevron, pos2(rect.right() - 20.0, rect.center().y), 16.0, FAINT);
     }
     if !last {
-        p.hline((badge.right() + 14.0)..=rect.right(), rect.bottom(), Stroke::new(1.0, LINE));
+        p.hline(text_x..=rect.right(), rect.bottom(), Stroke::new(1.0, LINE));
     }
     resp
+}
+
+/// The corners of a row inside a card with no inner margin: the card's radius where the row meets its corners.
+pub fn row_corners(first: bool, last: bool) -> egui::CornerRadius {
+    let (t, b) = (if first { R_CARD as u8 } else { 0 }, if last { R_CARD as u8 } else { 0 });
+    egui::CornerRadius { nw: t, ne: t, sw: b, se: b }
 }
 
 /// A segmented toggle: a raised track with a thumb that slides (on a spring) to the chosen option. Returns the
@@ -247,7 +264,7 @@ pub fn segmented(ui: &mut Ui, id: Id, options: &[&str], selected: usize, time: f
     picked
 }
 
-/// Labelled text field: caption label, raised fill, a gradient ring while focused. `kind` picks the phone's
+/// Labelled text field: caption label, raised fill, a flat accent ring while focused. `kind` picks the phone's
 /// keyboard for it (an address, a number, a token, which is also shown masked).
 pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, kind: ime::Field) -> Response {
     field_inner(ui, None, label, value, hint, kind)
@@ -279,63 +296,42 @@ fn field_inner(ui: &mut Ui, id: Option<Id>, label: &str, value: &mut String, hin
         resp.surrender_focus();
     }
     if resp.has_focus() {
-        paint::gradient_ring(ui.painter(), resp.rect.expand(2.5), R_CONTROL + 4.5, 2.0, 0.45);
+        focus_ring(ui.painter(), resp.rect.expand(2.5), R_CONTROL + 4.5);
     }
     ui.add_space(2.0);
     resp
 }
 
-/// Thin progress bar. `gradient` fills with the signature gradient (and a soft glow while `live`).
-pub fn bar(ui: &mut Ui, frac: f32, color: Option<Color32>, h: f32, live: bool, time: f64) {
+/// Thin progress bar: a raised track and a flat fill in `color` (lime while a run works, `ok` once it is ready,
+/// `faint` once it is over). It never glows or glints: the progress itself is the news.
+pub fn bar(ui: &mut Ui, frac: f32, color: Color32, h: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-    bar_in(ui.painter(), rect, frac, color, live, time);
+    bar_in(ui.painter(), rect, frac, color);
 }
 
-pub fn bar_in(p: &Painter, rect: Rect, frac: f32, color: Option<Color32>, live: bool, time: f64) {
+pub fn bar_in(p: &Painter, rect: Rect, frac: f32, color: Color32) {
     let h = rect.height();
     p.rect_filled(rect, h / 2.0, RAISED);
     let w = rect.width() * frac.clamp(0.0, 1.0);
     if w <= 0.5 {
         return;
     }
-    let fill = Rect::from_min_size(rect.min, vec2(w.max(h), h));
-    match color {
-        Some(c) => {
-            p.rect_filled(fill, h / 2.0, c);
-        }
-        None => {
-            if live {
-                let breathe = if motion::reduced() { 0.5 } else { 0.5 + 0.5 * ((time * 2.2).sin() as f32) };
-                paint::gradient_glow(p, fill, h / 2.0, 7.0 + 3.0 * breathe, 0.16 + 0.12 * breathe);
-            }
-            // gradient spans the whole track so colours stay put as it fills
-            let pts = paint::rounded_outline(fill, [h / 2.0; 4]);
-            paint::fill_outline(p, &pts, |q| paint::medusa(paint::along(rect, 90.0, q)));
-            if live && !motion::reduced() {
-                // a light glint travels along the fill
-                let x = fill.left() + (fill.width() + 40.0) * ((time * 0.6).fract() as f32) - 20.0;
-                let glint = Rect::from_center_size(pos2(x, fill.center().y), vec2(28.0, h));
-                let clip = glint.intersect(fill);
-                let pts = paint::rounded_outline(clip, [h / 2.0; 4]);
-                let c = glint.center().x;
-                if clip.width() > 0.5 {
-                    paint::fill_outline(p, &pts, |q| SHEEN.gamma_multiply(0.27 * (1.0 - ((q.x - c).abs() / 14.0).min(1.0))));
-                }
-            }
-        }
-    }
+    p.rect_filled(Rect::from_min_size(rect.min, vec2(w.max(h), h)), h / 2.0, color);
 }
 
-/// Centred empty state: a tinted disc with a large icon, a headline and one line of help.
+/// The focus ring of a field: a flat accent outline.
+pub fn focus_ring(p: &Painter, rect: Rect, radius: f32) {
+    p.rect_stroke(rect, radius, Stroke::new(2.0, ACCENT.gamma_multiply(0.7)), StrokeKind::Middle);
+}
+
+/// Centred empty state: a large icon on a raised disc, a headline and one line of help.
 pub fn empty_state(ui: &mut Ui, kind: Icon, title: &str, body_text: &str) {
     ui.add_space(28.0);
     ui.vertical_centered(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::hover());
         let p = ui.painter();
-        motion::orb(p, r.center(), 70.0, ACCENT.gamma_multiply(0.18));
-        paint::gradient_circle(p, r.center(), 32.0, 0.16);
-        paint::gradient_ring(p, Rect::from_center_size(r.center(), vec2(64.0, 64.0)), 32.0, 1.2, 0.5);
-        icon(p, kind, r.center(), 28.0, TEXT);
+        p.circle_filled(r.center(), 32.0, RAISED);
+        icon(p, kind, r.center(), 28.0, MUTED);
         ui.add_space(8.0);
         ui.label(RichText::new(title).font(title_font()).color(TEXT));
         ui.label(RichText::new(body_text).font(body()).color(MUTED));
@@ -392,65 +388,6 @@ pub fn rise<R>(ui: &mut Ui, k: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
         let _ = ui.interact(laid.union(tf * laid), out.response.id.with("rising"), Sense::click_and_drag());
     }
     out.inner
-}
-
-/// A one-line heading revealed word by word: each word rises 6 pt and fades in, 55 ms apart. Centred.
-pub fn reveal(ui: &mut Ui, text: &str, font: FontId, color: Color32, time: f64, start: f64) {
-    let p = ui.painter().clone();
-    let max = ui.available_width();
-    // too long for one line (small phones, large text): fall back to a wrapped fade
-    let full = p.layout_no_wrap(text.into(), font.clone(), color);
-    if full.size().x > max {
-        let k = motion::tween(time, start, 0.35);
-        let g = wrapped(ui, text, font, color, max, 3);
-        let (rect, _) = ui.allocate_exact_size(vec2(max, g.size().y), Sense::hover());
-        let mut wp = p.clone();
-        wp.multiply_opacity(k);
-        let x = rect.center().x - g.size().x / 2.0;
-        wp.galley(pos2(x, rect.top() + (1.0 - k) * 6.0), g, color);
-        return;
-    }
-    let words: Vec<_> = text.split(' ').map(|w| p.layout_no_wrap(w.into(), font.clone(), color)).collect();
-    let space = p.layout_no_wrap("a a".into(), font.clone(), color).size().x - p.layout_no_wrap("aa".into(), font, color).size().x;
-    let w = words.iter().map(|g| g.size().x).sum::<f32>() + space * (words.len().saturating_sub(1)) as f32;
-    let h = words.iter().map(|g| g.size().y).fold(0.0, f32::max);
-    let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-    let mut x = rect.left();
-    for (i, g) in words.into_iter().enumerate() {
-        let k = motion::tween(time, start + i as f64 * 0.055, 0.3);
-        let mut wp = p.clone();
-        wp.multiply_opacity(k);
-        let gw = g.size().x;
-        wp.galley(pos2(x, rect.top() + (1.0 - k) * 6.0), g, color);
-        x += gw + space;
-    }
-}
-
-pub const TYPE_STEP: f64 = 0.045;
-
-/// Types `text` once from `start` with a gradient caret that goes once the line is typed, in the space of the finished text.
-pub fn typed(ui: &mut Ui, text: &str, font: FontId, time: f64, start: f64) {
-    let p = ui.painter().clone();
-    let full = p.layout_job(job(text, font.clone(), TEXT, -0.02, f32::INFINITY));
-    let (rect, _) = ui.allocate_exact_size(full.size() + vec2(8.0, 0.0), Sense::hover());
-    let count = text.chars().count();
-    let n = if motion::reduced() { count } else { (((time - start) / TYPE_STEP).max(0.0) as usize).min(count) };
-    let shown_text: String = text.chars().take(n).collect();
-    let shown = p.layout_job(job(&shown_text, font, TEXT, -0.02, f32::INFINITY));
-    let caret_x = rect.left() + shown.size().x + 3.0;
-    p.galley(rect.min, shown, TEXT);
-    let caret = caret_shows(time, start, count);
-    if caret {
-        motion::busy();
-        let r = Rect::from_min_size(pos2(caret_x, rect.top() + 6.0), vec2(3.0, rect.height() - 12.0));
-        paint::gradient_rect(&p, r, 1.5, 1.0);
-    }
-}
-
-/// Whether the typing caret shows: only while the letters are still coming (never under reduced motion). Once
-/// the line is typed it goes, rather than blinking on after the text is complete.
-pub fn caret_shows(time: f64, start: f64, count: usize) -> bool {
-    !motion::reduced() && time < start + TYPE_STEP * count as f64
 }
 
 /// A soft ring that swells out of a live dot. Callers keep the live repaint on while it shows.

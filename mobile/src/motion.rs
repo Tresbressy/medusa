@@ -1,6 +1,6 @@
 //! Small motion kit: easing, time-based tweens and stagger, a damped spring, and the ambient art
 //! (soft orbs, thin arcs, the Medusa mark drawn in). Everything reads egui's clock, so it runs at any frame rate.
-use eframe::egui::{Color32, Context, Id, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
+use eframe::egui::{Color32, Context, Id, Mesh, Painter, Pos2, Rect, Shape, Vec2, pos2};
 use std::cell::Cell;
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
@@ -212,13 +212,6 @@ pub fn orb(p: &Painter, c: Pos2, r: f32, color: Color32) {
         m.add_triangle(b, a + 1, b + 1);
     }
     p.add(Shape::mesh(m));
-}
-
-/// Thin glowing arc: a wide faint stroke under a fine bright one.
-pub fn arc(p: &Painter, c: Pos2, r: f32, from: f32, sweep: f32, color: Color32) {
-    let pts: Vec<Pos2> = (0..=48).map(|i| c + Vec2::angled(from + sweep * i as f32 / 48.0) * r).collect();
-    p.line(pts.clone(), Stroke::new(5.0, color.gamma_multiply(0.12)));
-    p.line(pts, Stroke::new(1.2, color));
 }
 
 // The Medusa mark from src/medusa.svg (desktop app icon), snakes only, as outlines.

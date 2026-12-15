@@ -26,7 +26,6 @@ pub enum Icon {
     Play,
     Merge,
     Branch,
-    Cancel,
     WifiOff,
     Link,
     Scan,
@@ -42,7 +41,6 @@ pub enum Icon {
     Doc,
     Flask,
     Alert,
-    Dot,
 }
 
 /// Draws `kind` centred on `c`, `size` points tall, as lines.
@@ -170,11 +168,6 @@ pub fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
             let pts = quad(at(5.5, -1.7), at(5.5, 3.0), at(-4.5, 4.4));
             round_line(p, &pts, s);
         }
-        Icon::Cancel => {
-            ring(0.0, 0.0, 9.0);
-            line(&[(-3.2, -3.2), (3.2, 3.2)]);
-            line(&[(3.2, -3.2), (-3.2, 3.2)]);
-        }
         Icon::WifiOff => {
             arc(0.0, 6.0, 15.0, -PI * 0.78, PI * 0.56);
             arc(0.0, 6.0, 9.5, -PI * 0.76, PI * 0.52);
@@ -251,7 +244,6 @@ pub fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
             line(&[(0.0, -2.5), (0.0, 2.5)]);
             dot(0.0, 5.3, 1.2);
         }
-        Icon::Dot => dot(0.0, 0.0, 4.0),
     }
 }
 
@@ -334,7 +326,7 @@ fn rrect_rot(p: &Painter, c: Pos2, len: f32, w: f32, s: Stroke) {
 
 /// Every icon, for the icon test.
 #[cfg(test)]
-const ALL: [Icon; 37] = [
+const ALL: [Icon; 35] = [
     Icon::Menu,
     Icon::Compose,
     Icon::Home,
@@ -355,7 +347,6 @@ const ALL: [Icon; 37] = [
     Icon::Play,
     Icon::Merge,
     Icon::Branch,
-    Icon::Cancel,
     Icon::WifiOff,
     Icon::Link,
     Icon::Scan,
@@ -371,7 +362,6 @@ const ALL: [Icon; 37] = [
     Icon::Doc,
     Icon::Flask,
     Icon::Alert,
-    Icon::Dot,
 ];
 
 #[cfg(test)]

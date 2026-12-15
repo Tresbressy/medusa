@@ -572,7 +572,6 @@ impl App {
                             CamState::NoCamera | CamState::Failed => (Icon::Alert, WARN),
                         };
                         let ip = p.with_clip_rect(iris.rect.intersect(screen));
-                        motion::orb(&ip, iris.rect.center(), iris.rect.width() * 0.45, tint.gamma_multiply(0.10));
                         icon(&ip, ic, iris.rect.center(), 40.0 * b, tint);
                     }
                 }
@@ -625,7 +624,7 @@ impl App {
                 CamState::Denied => ("Camera access is off", "Medusa uses the camera only to read the pairing code. Allow it, or enter the code instead."),
                 CamState::DeniedForever => ("Camera access is off", "Turn on Camera for Medusa in Android settings, or enter the code instead."),
                 CamState::NoCamera => ("No camera available", "This device has no camera Medusa can use. Enter the code shown under the QR code instead."),
-                CamState::Failed => ("The camera stopped", "Another app may be using it. Try again, or enter the code instead."),
+                CamState::Failed => ("The camera stopped", "Another app may be using it. Restart the camera, or enter the code instead."),
             };
             let text_w = (screen.width() - 2.0 * GUTTER).min(400.0);
             let mut y = vf.bottom() + 28.0;
@@ -672,7 +671,7 @@ impl App {
             let main = match state {
                 CamState::Denied => Some(("Allow camera", Act::Retry)),
                 CamState::DeniedForever => Some(("Open settings", Act::Settings)),
-                CamState::Failed => Some(("Try again", Act::Retry)),
+                CamState::Failed => Some(("Restart camera", Act::Retry)),
                 _ => None,
             };
             let w = (screen.width() - 2.0 * GUTTER).min(400.0);
@@ -752,7 +751,8 @@ fn upright_uv(x: f32, y: f32, rotation: u32) -> Pos2 {
     }
 }
 
-/// A gradient line sweeping down and up through the viewfinder, with a soft trail on the side it came from.
+/// A flat accent line sweeping down and up through the viewfinder while the camera runs (the scanner is working),
+/// with a soft trail on the side it came from.
 fn scan_line(p: &Painter, vf: Rect, time: f64) {
     let period = 2.6;
     let phase = (time % period) / period * 2.0;
@@ -765,12 +765,12 @@ fn scan_line(p: &Painter, vf: Rect, time: f64) {
     paint::fill_outline(p, &outline, |q| {
         let near = 1.0 - ((q.y - y).abs() / trail).clamp(0.0, 1.0);
         let edge = 1.0 - (((q.x - vf.center().x).abs() / (vf.width() / 2.0 - 22.0)).clamp(0.0, 1.0)).powi(3);
-        paint::medusa((q.x - l) / (r - l)).gamma_multiply(0.22 * near * near * edge)
+        ACCENT.gamma_multiply(0.22 * near * near * edge)
     });
     let pts: Vec<Pos2> = (0..=16).map(|i| pos2(l + (r - l) * i as f32 / 16.0, y)).collect();
     paint::color_line(p, &pts, 2.0, |q| {
         let edge = 1.0 - (((q.x - vf.center().x).abs() / (vf.width() / 2.0 - 22.0)).clamp(0.0, 1.0)).powi(4);
-        paint::medusa((q.x - l) / (r - l)).gamma_multiply(edge)
+        ACCENT.gamma_multiply(edge)
     });
 }
 

@@ -159,7 +159,8 @@ struct App {
     snap: Option<Snapshot>,
     goal: String,
     focus: bool,
-    clear_goal: bool,
+    /// A goal just sent: it shows at once as the user's message (Home turns into its run) until the run arrives.
+    pending: Option<String>,
     /// After a start: the newest run id before it, so the new run opens once it shows up.
     await_new: Option<String>,
     sheet: Option<Sheet>,
@@ -169,6 +170,11 @@ struct App {
     sheet_drag: f32,
     busy: bool,
     last_op: String,
+    /// The run the last action was for (its button says what is happening while it runs).
+    last_run: String,
+    /// When the link last started connecting: the "Connecting to your desktop" line waits 300 ms, so a fast
+    /// connection shows nothing at all.
+    conn_at: f64,
     toast: Option<Toast>,
     // Pairing inputs stay apart from host/port/token until an exchange succeeds, so a failure keeps the old link.
     pair_host: String,
@@ -227,18 +233,10 @@ struct App {
     /// The connection-lost banner growing out of its icon, and the reason it shows (kept while it shrinks away).
     banner_m: motion::Drive,
     banner_why: String,
-    greet_at: Option<f64>,
     drawer_at: f64,
-    /// Slow ambient motion is on screen (about 11 fps).
+    /// A live status dot pulses on screen (about 11 fps).
     ambient: bool,
-    /// The ambient backdrop's own clock (seconds): it runs only while the backdrop moves, so the backdrop holds
-    /// still where it was, and picks up from there, instead of jumping on the next frame.
-    drift: f64,
-    /// Egui time of the last frame, to advance `drift`.
-    drift_last: f64,
-    /// The backdrop moves this frame: for a few seconds after a screen opens, and while something is working.
-    drift_on: bool,
-    /// Live effects (shimmer, typing dots, progress glint) are on screen (about 30 fps).
+    /// Live status that moves faster (typing dots, a running task's arc) is on screen (about 30 fps).
     live_fx: bool,
     /// The current screen's scroll offset last frame: collapses the large title, gates pull-to-refresh.
     scroll: f32,
@@ -266,8 +264,6 @@ struct App {
     toast_floor: Option<f32>,
     /// Zoom the UI so the screen is about [`DESIGN_W`] points wide (off in tests, which pick their own sizes).
     fit_zoom: bool,
-    /// The Agents refresh arrow's angle and when it was last drawn.
-    spin: (f32, f64),
     /// How far a closing sheet's content has blended into it, and when.
     sheet_hide: (f32, f64),
 }
@@ -346,8 +342,6 @@ enum Anchor {
     Run(String),
     Page(Page),
     Tab(Tab),
-    /// A row in the drawer that switches tabs.
-    DrawerTab(Tab),
     /// Settings' pairing rows and the offline screen's "Pair again".
     PairRow,
     Composer,
@@ -478,13 +472,15 @@ impl App {
             snap: None,
             goal: String::new(),
             focus: false,
-            clear_goal: false,
+            pending: None,
             await_new: None,
             sheet: None,
             sheet_last: None,
             sheet_drag: 0.0,
             busy: false,
             last_op: String::new(),
+            last_run: String::new(),
+            conn_at: 0.0,
             toast: None,
             pair_host: String::new(),
             pair_port: "47821".into(),
@@ -519,12 +515,8 @@ impl App {
             sheet_m: motion::Drive::brisk(0.0),
             banner_m: motion::Drive::at(0.0),
             banner_why: String::new(),
-            greet_at: None,
             drawer_at: 0.0,
             ambient: false,
-            drift: 0.0,
-            drift_last: 0.0,
-            drift_on: false,
             live_fx: false,
             scroll: 0.0,
             swipe: None,
@@ -539,7 +531,6 @@ impl App {
             camera: scanner::platform_camera(),
             toast_floor: None,
             fit_zoom: false,
-            spin: (0.0, 0.0),
             sheet_hide: (0.0, 0.0),
         }
     }
@@ -647,7 +638,7 @@ impl App {
     fn unpair(&mut self) {
         (self.link, self.paired, self.page, self.run, self.tab) = (None, false, None, None, Tab::Home);
         (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
-        (self.await_new, self.clear_goal) = (None, false); // a run started before unpairing must not open later
+        (self.await_new, self.pending) = (None, None); // a run started before unpairing must not open later
         self.host.clear();
         self.token.clear();
         self.pair_token.clear();
@@ -827,9 +818,7 @@ impl App {
             _ => 0.0,
         };
         let pair = B::PAIR.lerp(&B::PAIRED, ok).lerp(&B::SCAN, self.scan.value());
-        let d = self.drift as f32;
-        let drift = [vec2((d * 0.21).sin() * 0.08, (d * 0.17).cos() * 0.045), vec2((d * 0.15).cos() * 0.09, (d * 0.19).sin() * 0.05)];
-        let of = |s: &Screen| if *s == Screen::Home { s.backdrop().drifted(drift) } else { s.backdrop() };
+        let of = |s: &Screen| s.backdrop();
         let main = match &self.nav {
             Some(n) => of(&n.base).lerp(&of(&n.top), n.eased()),
             None => of(&self.shown),
@@ -850,8 +839,23 @@ impl App {
         api::spawn_stream(self.base(), self.token.trim().into(), tx.clone(), ctx.clone());
         self.link = Some((tx, rx)); // dropping the old receiver stops the old stream thread
         self.conn = Conn::Connecting;
+        self.conn_at = ctx.input(|i| i.time);
         self.snap = None;
         self.paired = true;
+    }
+
+    /// What the screen says while the first snapshot is on its way: nothing for the first 300 ms (a fast
+    /// connection never shows it), then what is happening.
+    fn connecting_line(&self, ctx: &egui::Context, time: f64) -> Option<&'static str> {
+        if self.snap.is_some() || !matches!(self.conn, Conn::Connecting) || !self.paired {
+            return None;
+        }
+        let at = self.conn_at + CONNECTING_AFTER;
+        if time < at {
+            ctx.request_repaint_after(Duration::from_secs_f64((at - time).max(0.016)));
+            return None;
+        }
+        Some("Connecting to your desktop…")
     }
 
     /// Settings › Save and reconnect: the edited address, port and token become the desktop in use.
@@ -859,13 +863,14 @@ impl App {
         (self.host, self.port, self.token) = (self.edit_host.trim().into(), self.edit_port.trim().into(), self.edit_token.trim().into());
         (self.edit_host, self.edit_port, self.edit_token) = (self.host.clone(), self.port.clone(), self.token.clone());
         self.connect(ctx);
-        self.say("Reconnecting", WARN, time, 2.5);
+        self.say("Connecting to the new address", WARN, time, 2.5);
     }
 
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
         if self.link.is_some() {
             self.busy = true;
             self.last_op = body["op"].as_str().unwrap_or_default().into();
+            self.last_run = body["run"].as_str().unwrap_or_default().into();
             api::spawn_action(self.base(), self.token.trim().into(), body, self.actions.0.clone(), ctx.clone());
         }
     }
@@ -881,8 +886,10 @@ impl App {
 
     fn start(&mut self, ctx: &egui::Context) {
         self.await_new = Some(self.snap.as_ref().and_then(|s| s.runs.first()).map(|r| r.id.clone()).unwrap_or_default());
-        self.clear_goal = true;
         let goal = self.goal.trim().to_string();
+        // optimistic: the goal is the user's message at once, and the composer is free again
+        self.pending = Some(goal.clone());
+        self.goal.clear();
         android::haptic(android::Haptic::Select);
         self.act(ctx, serde_json::json!({ "op": "start", "goal": goal }));
         ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER))); // closes the soft keyboard
@@ -896,6 +903,7 @@ impl App {
     /// A fresh Home with the composer focused.
     fn new_run(&mut self) {
         (self.tab, self.run, self.page, self.sheet, self.drawer, self.focus) = (Tab::Home, None, None, None, false, true);
+        self.pending = None; // a goal on its way still opens its run once it arrives
     }
 
     fn open_sheet(&mut self, sheet: Sheet) {
@@ -985,28 +993,39 @@ impl App {
                 Msg::Ping => {}
                 Msg::Done(r) => {
                     self.busy = false;
-                    toast = Some(match r {
+                    match r {
                         Ok(()) => {
-                            if self.clear_goal {
-                                self.goal.clear();
-                            }
                             android::haptic(android::Haptic::Confirm);
-                            (done_message(&self.last_op).to_string(), OK, 2.5)
+                            // a started run says so by opening; the others say what was done
+                            if self.last_op != "start" {
+                                toast = Some((done_message(&self.last_op).to_string(), OK, 2.5));
+                            }
                         }
                         Err(e) => {
+                            // a goal that did not start comes back into the composer, unless something new is there
+                            if let Some(goal) = self.pending.take()
+                                && self.goal.trim().is_empty()
+                            {
+                                self.goal = goal;
+                            }
                             self.await_new = None;
                             android::haptic(android::Haptic::Reject);
-                            (e, ERR, 6.0)
+                            toast = Some((e, ERR, 6.0));
                         }
-                    });
-                    self.clear_goal = false;
+                    }
                 }
             }
         }
         if let Some(id) = open {
             self.await_new = None;
-            self.nav_hint = Some(Anchor::Composer);
-            self.open_run(&id);
+            let here = self.pending.take().is_some() && self.nav.is_none() && self.shown == Screen::Home && self.screen() == Screen::Home;
+            if here {
+                // Home already shows the goal as the run's first message: it simply becomes the run
+                (self.run, self.shown) = (Some(id.clone()), Screen::Run(id));
+            } else {
+                self.nav_hint = Some(Anchor::Composer);
+                self.open_run(&id);
+            }
         }
         if let Some((msg, color, secs)) = toast {
             self.say(&msg, color, now, secs);
@@ -1113,15 +1132,6 @@ impl eframe::App for App {
             self.follow_nav(time);
         }
 
-        // the backdrop drifts for a few seconds after a screen opens and while something works, then holds still
-        // so an idle phone can sleep (it would otherwise wake about 11 times a second for as long as it is open)
-        let working_now = self.live() && self.snap.as_ref().is_some_and(|s| s.runs.iter().any(|r| working(&r.status)));
-        self.drift_on = !motion::reduced() && (time < self.nav_at.max(splash + 0.55) + DRIFT_FOR || working_now);
-        if self.drift_on {
-            self.drift += (time - self.drift_last).clamp(0.0, 0.1);
-        }
-        self.drift_last = time;
-
         // once the scanner covers the screen, the screen under it is not drawn (or swiped) at all
         let covered = self.scanner.is_some() && self.scan.settled_at(1.0);
         let ground = self.backdrop(time, pairing);
@@ -1142,10 +1152,15 @@ impl eframe::App for App {
         }
         self.toast_ui(&ctx, top, time);
 
-        // repaint only for new data (the stream thread wakes us), timers, toasts and animations;
-        // live effects tick at ~30 fps, the pair screen's halo at ~24 fps, the ambient backdrop and live dots at ~11 fps
+        // repaint only for new data (the stream thread wakes us), timers, toasts and animations; live status ticks
+        // at ~30 fps (typing dots, a running task's arc) or ~11 fps (pulsing dots), the pair screen's field at
+        // ~24 fps. A window nobody can see (minimised, covered, or on Android in the background) draws nothing
+        // that moves: it only wakes for new data, and every loop picks up where it is once it shows again.
         let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
-        if motion::take_busy() {
+        let busy = motion::take_busy();
+        if hidden(&ctx) {
+            ctx.request_repaint_after(Duration::from_secs(30));
+        } else if busy {
             ctx.request_repaint();
         } else if (refreshing || self.live_fx) && !motion::reduced() {
             ctx.request_repaint_after(Duration::from_millis(33));
@@ -1249,7 +1264,7 @@ impl App {
         let bar_bottom = full.top() + top + BAR_H;
         let tabs_top = if keyboard { full.bottom() - bottom } else { full.bottom() - bottom.max(10.0) - 10.0 - TAB_H };
         let composer_bottom = if keyboard { full.bottom() - bottom - 8.0 } else { tabs_top - 10.0 };
-        let suggest = *s == Screen::Home && self.goal.is_empty() && !keyboard && full.height() > 560.0;
+        let suggest = *s == Screen::Home && self.goal.is_empty() && self.pending.is_none() && !keyboard && full.height() > 560.0;
         let composer_top = composer_bottom - if home { self.composer_h } else { 0.0 };
         let content_bottom = composer_top - if suggest { SUGGEST_H + 10.0 } else { 0.0 };
         Lay {
@@ -1416,10 +1431,6 @@ impl App {
         let content = Rect::from_min_max(pos2(full.left() + GUTTER, full.top()), pos2(full.right() - GUTTER, full.bottom()));
         let mut timer = false;
         layer(ui, ("screen", format!("{s:?}")), full, mask, |ui| {
-            if *s == Screen::Home {
-                arcs(ui.painter(), full, self.drift);
-                self.ambient |= self.drift_on;
-            }
             ui.scope_builder(UiBuilder::new().max_rect(content).id_salt("content"), |ui| {
                 timer = match self.tab {
                     Tab::Home => self.home(ui, ctx, now, time, lay.pad),
@@ -1480,11 +1491,7 @@ impl App {
         // which button each side shows: a button both bars have stays whole; one that changes shrinks away and
         // the new one grows in (a small piece, so a short fade goes with it)
         let left_of = |s: &Screen| matches!(s, Screen::Page(_));
-        let right_of = |s: &Screen| match s {
-            Screen::Home | Screen::Run(_) => 1,
-            Screen::Agents => 2,
-            _ => 0,
-        };
+        let right_of = |s: &Screen| matches!(s, Screen::Run(_));
         let lk = if other.is_some_and(|o| left_of(o) != left_of(shown)) { k } else { 1.0 };
         let rk = if other.is_some_and(|o| right_of(o) != right_of(shown)) { k } else { 1.0 };
         let leaving = |ui: &mut Ui, at: Rect, kk: f32, add: &mut dyn FnMut(&mut Ui, Rect)| {
@@ -1565,20 +1572,11 @@ impl App {
             #[cfg(test)]
             FLEW.with(|f| f.set(true));
         }
-        if bare || matches!(shown, Screen::Run(_)) {
+        // a run has New run in the corner; Home is already a new run, and Agents refreshes with a pull
+        if matches!(shown, Screen::Run(_)) {
             leaving(ui, right, rk, &mut |ui, r| {
                 if tapped(&widgets::icon_button(ui, r, "compose", Icon::Compose, TEXT)) {
                     self.new_run();
-                }
-            });
-        } else if *shown == Screen::Agents {
-            let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
-            let (spin, lit) = self.refresh_spin(ctx, refreshing, time);
-            leaving(ui, right, rk, &mut |ui, r| {
-                let resp = widgets::icon_button(ui, r, "refresh", Icon::Dot, Color32::TRANSPARENT);
-                icons::refresh(ui.painter(), r.center(), 22.0 * r.width() / TAP, TEXT.lerp_to_gamma(LIME, lit), spin);
-                if tapped(&resp) {
-                    self.refresh_usage(ctx);
                 }
             });
         }
@@ -1645,28 +1643,6 @@ impl App {
         p.galley(pos2(sx + 10.0, sy), sg, MUTED);
     }
 
-    /// The Agents refresh arrow: it spins while usage refreshes and, once the desktop answers, carries on to the
-    /// end of its turn and settles there (it never jumps back), its colour easing back from lime. The angle and
-    /// how lit it is.
-    fn refresh_spin(&mut self, ctx: &egui::Context, refreshing: bool, time: f64) -> (f32, f32) {
-        use std::f32::consts::TAU;
-        let lit = if motion::reduced() { refreshing as u8 as f32 } else { ctx.animate_bool_with_time(Id::unique("refresh-lit"), refreshing, 0.25) };
-        let (mut a, last) = self.spin;
-        let dt = ((time - last) as f32).clamp(0.0, 0.1);
-        if motion::reduced() {
-            a = 0.0;
-        } else if refreshing {
-            a = (a + dt * 6.0).rem_euclid(TAU);
-        } else if a > 0.0 {
-            let rest = TAU - a;
-            let step = (rest * 8.0).clamp(1.5, 6.0) * dt;
-            a = if step >= rest { 0.0 } else { a + step };
-            motion::busy();
-        }
-        self.spin = (a, time);
-        (a, lit)
-    }
-
     /// Connection state for the bar: label and dot colour.
     fn conn_label(&self) -> (&'static str, Color32) {
         match self.conn {
@@ -1676,7 +1652,7 @@ impl App {
         }
     }
 
-    /// Connection lost: a banner under the bar with the reason and Retry. It grows out of its own icon (a dot
+    /// Connection lost: a banner under the bar with the reason and Reconnect. It grows out of its own icon (a dot
     /// that swells to a circle, then stretches into the banner) and shrinks back into it once the link is back.
     fn banner(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, k: f32) {
         let why = self.banner_why.clone();
@@ -1692,7 +1668,7 @@ impl App {
         paint::stroke_outline(&p, &shape.outline(), 1.0, |_| ERR.gamma_multiply(0.35));
         let p = p.with_clip_rect(r.shrink(1.0).intersect(p.clip_rect()));
         icon(&p, Icon::WifiOff, ic, 20.0 * a, ERR);
-        let btn = Rect::from_min_size(pos2(rect.right() - 84.0, rect.top() + 8.0), vec2(76.0, rect.height() - 16.0));
+        let btn = Rect::from_min_size(pos2(rect.right() - 112.0, rect.top() + 8.0), vec2(104.0, rect.height() - 16.0));
         let tw = btn.left() - rect.left() - 58.0;
         let t1 = elided(ui, "Connection lost", semibold(14.0), TEXT, tw);
         let t2 = elided(ui, &format!("Reconnecting · {why}"), caption(), MUTED, tw);
@@ -1702,12 +1678,13 @@ impl App {
         p.galley(pos2(rect.left() + 48.0, y + h1), t2, MUTED);
         let _ = ui.interact(r, Id::unique("banner-blocker"), Sense::click());
         if k < 0.9 {
-            return; // Retry takes taps once the banner is out
+            return; // Reconnect takes taps once the banner is out
         }
         let resp = ui.interact(btn, Id::unique("banner-retry"), Sense::click());
         let bt = widgets::press(&resp, btn);
-        p.rect_filled(bt, bt.height() / 2.0, if resp.is_pointer_button_down_on() { HIGH } else { RAISED });
-        p.text(bt.center(), Align2::CENTER_CENTER, "Retry", semibold(14.0), TEXT);
+        // the banner's corners (16) less the button's inset (8)
+        p.rect_filled(bt, 8.0, if resp.is_pointer_button_down_on() { HIGH } else { RAISED });
+        p.text(bt.center(), Align2::CENTER_CENTER, "Reconnect", semibold(14.0), TEXT);
         if tapped(&resp) {
             self.connect(ctx);
         }
@@ -1726,7 +1703,6 @@ impl App {
         let x = motion::spring(ui.ctx(), Id::unique("tab-pill"), self.tab as usize as f32, time);
         let pill_rect = Rect::from_center_size(pos2(inner.left() + cw * (x + 0.5), inner.center().y), vec2(cw - 4.0, inner.height()));
         p.rect_filled(pill_rect, pill_rect.height() / 2.0, RAISED);
-        paint::gradient_ring(&p, pill_rect, pill_rect.height() / 2.0, 1.0, 0.35);
         for (i, (tab, kind, label)) in [(Tab::Home, Icon::Home, "Home"), (Tab::Agents, Icon::Agents, "Agents"), (Tab::More, Icon::More, "More")].into_iter().enumerate() {
             let cell = Rect::from_min_size(pos2(inner.left() + cw * i as f32, inner.top()), vec2(cw, inner.height()));
             // each tab's screen grows out of its cell, shaped like the indicator
@@ -1758,18 +1734,20 @@ impl App {
         }
     }
 
-    /// Rounded multi-line composer: + (ways to start a goal), the text, and a gradient send button that morphs
-    /// between disabled, ready and sending. Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line.
+    /// Rounded multi-line composer: + (ways to start a goal), the text, and a send button that turns accent
+    /// once there is something to send. A sent goal leaves at once (it shows as the run's first message). Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line.
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
         let id = Id::unique(COMPOSER);
-        self.anchor(Anchor::Composer, rect, R_SHEET, SURFACE, None, time); // a run it starts grows out of it
+        self.anchor(Anchor::Composer, rect, COMPOSER_R, SURFACE, None, time); // a run it starts grows out of it
         let focused = ctx.memory(|m| m.has_focus(id));
         let p = ui.painter().clone();
         let fk = ctx.animate_bool_with_time(id.with("focus"), focused, 0.2);
-        paint::shadow(&p, rect, R_SHEET, 18.0, 0.45);
-        p.rect(rect, R_SHEET, SURFACE, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+        paint::shadow(&p, rect, COMPOSER_R, 18.0, 0.45);
+        p.rect(rect, COMPOSER_R, SURFACE, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
         if fk > 0.0 {
-            paint::gradient_ring(&p, rect.expand(1.0), R_SHEET + 1.0, 1.5, 0.55 * fk);
+            let mut fp = p.clone();
+            fp.multiply_opacity(fk);
+            widgets::focus_ring(&fp, rect, COMPOSER_R);
         }
         let _ = ui.interact(rect, Id::unique("composer-blocker"), Sense::click());
         let base_y = rect.bottom() - 26.0;
@@ -1783,37 +1761,16 @@ impl App {
             self.open_sheet(Sheet::Prompts);
         }
 
-        let sending = self.busy && self.last_op == "start";
         let can = !self.goal.trim().is_empty() && !self.busy && self.live();
         let send = Rect::from_center_size(pos2(rect.right() - 26.0, base_y), vec2(TAP, TAP));
         screens::spot("send", send);
         screens::spot("composer", rect);
         let send_resp = ui.interact(send, Id::unique("send"), if can { Sense::click() } else { Sense::hover() });
-        let ke = ctx.animate_bool_with_time_and_easing(id.with("can"), can || sending, 0.2, motion::ease_out);
-        let ks = ctx.animate_bool_with_time_and_easing(id.with("sending"), sending, 0.24, motion::ease_out);
-        let r = 17.0 * if send_resp.is_pointer_button_down_on() { 0.92 } else { 1.0 };
-        if ke < 1.0 {
-            p.circle_filled(send.center(), r, RAISED.gamma_multiply(1.0 - ke));
-        }
-        if ke > 0.0 {
-            paint::gradient_glow(&p, Rect::from_center_size(send.center(), vec2(r, r) * 1.6), r, 10.0, 0.25 * ke);
-            paint::gradient_circle(&p, send.center(), r * (0.8 + 0.2 * ke), ke);
-        }
-        if ks < 1.0 {
-            let c = FAINT.lerp_to_gamma(ON_ACCENT, ke);
-            let mut ip = p.clone();
-            ip.multiply_opacity(1.0 - ks);
-            icon(&ip, Icon::Send, send.center() - vec2(0.0, 2.0 * ks), 18.0, c);
-        }
-        if ks > 0.0 {
-            // sending: the arrow lifts away and a spinner arc turns in its place
-            let a = if motion::reduced() { 0.0 } else { time as f32 * 7.0 };
-            let pts = paint::arc_points(send.center(), 7.5, a, 4.4);
-            let mut sp = p.clone();
-            sp.multiply_opacity(ks);
-            paint::round_line(&sp, &pts, Stroke::new(2.0, ON_ACCENT));
-            motion::busy();
-        }
+        let ke = ctx.animate_bool_with_time_and_easing(id.with("can"), can, 0.2, motion::ease_out);
+        let down = send_resp.is_pointer_button_down_on();
+        let r = 17.0 * if down { 0.92 } else { 1.0 };
+        p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { ACCENT_DOWN } else { ACCENT }, ke));
+        icon(&p, Icon::Send, send.center(), 18.0, FAINT.lerp_to_gamma(ON_ACCENT, ke));
 
         // the text: grows to five lines, then scrolls
         let text_rect = Rect::from_min_max(pos2(plus.right() - 2.0, rect.top()), pos2(send.left() - 2.0, rect.bottom()));
@@ -2003,7 +1960,6 @@ impl App {
             let panel = rect.with_min_x(rect.left() - 48.0);
             paint::shadow(&p, panel, 0.0, 30.0, 0.6 * t.clamp(0.0, 1.0));
             p.rect_filled(panel, egui::CornerRadius { nw: 0, sw: 0, ne: 26, se: 26 }, PANEL);
-            motion::orb(&p, pos2(rect.left() + 40.0, rect.top() + top + 30.0), 180.0, ACCENT.gamma_multiply(0.07));
 
             // header: the mark, the name, the repo
             let head = Rect::from_min_size(pos2(rect.left() + 20.0, rect.top() + top + 18.0), vec2(w - 40.0, 40.0));
@@ -2026,19 +1982,8 @@ impl App {
                         self.new_run();
                     }
                 });
-                ui.add_space(10.0);
-                for (tab, kind, label) in [(Tab::Home, Icon::Home, "Home"), (Tab::Agents, Icon::Agents, "Agents"), (Tab::More, Icon::More, "More")] {
-                    let resp = nav_row(ui, kind, label, self.tab == tab && self.page.is_none() && (tab != Tab::Home || self.run.is_none()));
-                    self.anchor(Anchor::DrawerTab(tab), resp.rect, 14.0, RAISED, None, time);
-                    if tapped(&resp) {
-                        self.nav_hint = Some(Anchor::DrawerTab(tab));
-                        (self.tab, self.page, self.drawer) = (tab, None, false);
-                        if tab == Tab::Home {
-                            self.run = None;
-                        }
-                    }
-                }
-                ui.add_space(14.0);
+                // Home, Agents and More are the tab bar's: the drawer holds what the tabs do not (the runs)
+                ui.add_space(18.0);
                 ui.horizontal(|ui| {
                     ui.add_space(14.0);
                     ui.label(RichText::new("Recent runs").font(caption()).color(FAINT));
@@ -2048,7 +1993,7 @@ impl App {
                 if runs.is_empty() {
                     ui.horizontal(|ui| {
                         ui.add_space(14.0);
-                        let text = if self.snap.is_none() { "Waiting for the desktop…" } else { "No runs yet. Start one above." };
+                        let text = if self.snap.is_none() { "Connecting to your desktop…" } else { "No runs yet. Start one above." };
                         ui.label(RichText::new(text).font(body()).color(MUTED));
                     });
                 }
@@ -2093,7 +2038,7 @@ impl App {
     /// It follows a finger pulling it down; let go past a third of its height or with a flick, it goes.
     fn sheet_ui(&mut self, ctx: &egui::Context, bottom: f32, time: f64) {
         let prompts = matches!(self.sheet.as_ref().or(self.sheet_last.as_ref()), Some(Sheet::Prompts));
-        let h = if prompts { 76.0 + STARTER_H * STARTERS.len() as f32 + 12.0 } else { 304.0 };
+        let h = if prompts { 76.0 + STARTER_H * STARTERS.len() as f32 + 12.0 } else { CONFIRM_H };
         self.sheet_m.set(self.sheet.is_some() as u8 as f32);
         let m = self.sheet_m.step(time);
         // the finger's pull: followed exactly while dragging, springing back once let go, held while it goes away
@@ -2127,11 +2072,9 @@ impl App {
         let run = self.snap.as_ref().and_then(|s| s.runs.iter().find(|r| Some(&r.id) == sheet_run(&sheet)).cloned());
         let goal = run.as_ref().map_or("This run".to_string(), |r| format!("“{}”", r.goal));
         let branch = run.as_ref().map(|r| r.branch.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| "its branch".into());
-        let (kind, tint, title, text, yes, no, yes_kind) = match sheet {
-            Sheet::Prompts => (Icon::Plus, ACCENT, "Start from", String::new(), "", "", Kind::Primary),
+        let (title, text, yes, no, yes_kind) = match sheet {
+            Sheet::Prompts => ("Start from", String::new(), "", "", Kind::Primary),
             Sheet::Cancel(_) => (
-                Icon::Cancel,
-                ERR,
                 "Cancel this run?",
                 format!("{goal} stops now. Finished work stays on {branch}; nothing is merged."),
                 "Cancel run",
@@ -2139,11 +2082,9 @@ impl App {
                 Kind::Danger,
             ),
             Sheet::Merge(_) => (
-                Icon::Merge,
-                OK,
                 "Merge this run?",
                 format!("{branch} merges into your working branch on the desktop. Review it there first if you like."),
-                "Merge",
+                "Merge run",
                 "Not now",
                 Kind::Primary,
             ),
@@ -2206,11 +2147,9 @@ impl App {
                     });
                     return;
                 }
-                let c = pos2(rest.center().x, rest.top() + 56.0);
-                p.circle_filled(c, 26.0, tint.gamma_multiply(0.14));
-                icon(&p, kind, c, 26.0, tint);
-                widgets::text_at(&p, pos2(rest.center().x, c.y + 40.0), Align2::CENTER_TOP, title, title_font(), TEXT, -0.01);
-                let inner = Rect::from_min_max(pos2(rest.left() + 24.0, c.y + 74.0), rest.max - vec2(24.0, 20.0));
+                // the question, what it does, and the two answers: no icon (the title says it)
+                widgets::text_at(&p, pos2(rest.center().x, rest.top() + 34.0), Align2::CENTER_TOP, title, title_font(), TEXT, -0.01);
+                let inner = Rect::from_min_max(pos2(rest.left() + 24.0, rest.top() + 72.0), rest.max - vec2(24.0, 20.0));
                 ui.scope_builder(UiBuilder::new().max_rect(inner).id_salt("sheet-body"), |ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
                     widgets::centered(ui, r, &text, body(), MUTED, 3);
@@ -2389,7 +2328,7 @@ impl App {
         ip.circle_filled(c, 18.0, RAISED);
         let spin = if self.pull.hold.is_some() && !motion::reduced() { time as f32 * 7.0 } else { k * std::f32::consts::TAU * 0.8 };
         let arc = paint::arc_points(c, 18.0, -std::f32::consts::FRAC_PI_2, std::f32::consts::TAU * k * 0.999);
-        paint::color_line(&ip, &arc, 2.0, |q| paint::medusa(paint::along(disc, 135.0, q)));
+        paint::round_line(&ip, &arc, Stroke::new(2.0, ACCENT));
         icons::refresh(&ip, c, 18.0, if k >= 1.0 { TEXT } else { MUTED }, spin);
     }
 }
@@ -2403,6 +2342,8 @@ fn sheet_run(s: &Sheet) -> Option<&String> {
 
 /// Height of one row in the + sheet.
 const STARTER_H: f32 = 56.0;
+/// A pressed starter row's corners: the sheet's (28) less the list's inset (12).
+const STARTER_R: f32 = 16.0;
 
 /// One row of the + sheet: icon, name and the words it starts the goal with.
 fn starter_row(ui: &mut Ui, kind: Icon, title: &str, start: &str) -> egui::Response {
@@ -2410,11 +2351,10 @@ fn starter_row(ui: &mut Ui, kind: Icon, title: &str, start: &str) -> egui::Respo
     let r = widgets::press(&resp, rect);
     let p = ui.painter();
     if resp.is_pointer_button_down_on() {
-        p.rect_filled(r, R_CONTROL, RAISED);
+        p.rect_filled(r, STARTER_R, RAISED);
     }
     let ic = pos2(r.left() + 22.0, r.center().y);
-    p.circle_filled(ic, 16.0, ACCENT.gamma_multiply(0.12));
-    icon(p, kind, ic, 18.0, LIME);
+    icon(p, kind, ic, 20.0, MUTED);
     let w = r.width() - 60.0;
     let t = elided(ui, title, semibold(15.0), TEXT, w);
     let g = elided(ui, start.trim_end(), caption(), MUTED, w);
@@ -2430,10 +2370,15 @@ fn title_font() -> egui::FontId {
 }
 
 const SUGGEST_H: f32 = 76.0;
+/// A confirming sheet's height: handle, title, two lines of text and the two buttons.
+const CONFIRM_H: f32 = 216.0;
+/// The composer's corners: the send button's radius (17) plus its inset from the edge (9), so the two curves run
+/// side by side.
+const COMPOSER_R: f32 = 26.0;
 /// The pair screen's idle halo repaints at about 24 fps: slow motion, half the frames of the live effects.
 const HALO_MS: u64 = 42;
-/// How long the ambient backdrop drifts after a screen opens, when nothing is working.
-const DRIFT_FOR: f64 = 4.0;
+/// A connection that answers within this long (seconds) shows no "Connecting" line at all.
+const CONNECTING_AFTER: f64 = 0.3;
 /// The composer grows to five lines of text.
 const COMPOSER_MAX: f32 = 5.0 * 20.0 + 32.0;
 
@@ -2442,11 +2387,10 @@ fn suggestion_card(ui: &mut Ui, kind: Icon, title: &str, goal: &str) -> egui::Re
     let r = widgets::press(&resp, rect);
     let p = ui.painter();
     p.rect(r, R_CARD, if resp.is_pointer_button_down_on() { RAISED } else { SURFACE.gamma_multiply(0.94) }, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
-    let ic = pos2(r.left() + 26.0, r.top() + 26.0);
-    p.circle_filled(ic, 14.0, ACCENT.gamma_multiply(0.12));
-    icon(p, kind, ic, 16.0, LIME);
-    let t = elided(ui, title, semibold(14.0), TEXT, r.width() - 60.0);
-    p.galley(pos2(r.left() + 48.0, ic.y - t.size().y / 2.0), t, TEXT);
+    let ic = pos2(r.left() + 22.0, r.top() + 24.0);
+    icon(p, kind, ic, 17.0, MUTED);
+    let t = elided(ui, title, semibold(14.0), TEXT, r.width() - 56.0);
+    p.galley(pos2(r.left() + 40.0, ic.y - t.size().y / 2.0), t, TEXT);
     let g = elided(ui, goal, caption(), MUTED, r.width() - 32.0);
     p.galley(pos2(r.left() + 14.0, r.bottom() - 14.0 - g.size().y), g, MUTED);
     resp
@@ -2454,22 +2398,6 @@ fn suggestion_card(ui: &mut Ui, kind: Icon, title: &str, goal: &str) -> egui::Re
 
 fn drawer_width(screen: Rect) -> f32 {
     (screen.width() * 0.84).min(330.0)
-}
-
-fn nav_row(ui: &mut Ui, kind: Icon, label: &str, selected: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
-    let p = ui.painter();
-    if selected || resp.is_pointer_button_down_on() {
-        p.rect_filled(rect, 14.0, RAISED);
-    }
-    let c = pos2(rect.left() + 26.0, rect.center().y);
-    if selected {
-        icon_filled(p, kind, c, 20.0, TEXT, RAISED);
-    } else {
-        icon(p, kind, c, 20.0, MUTED);
-    }
-    p.text(pos2(rect.left() + 50.0, rect.center().y), Align2::LEFT_CENTER, label, medium(16.0), if selected { TEXT } else { TEXT.gamma_multiply(0.85) });
-    resp
 }
 
 fn run_row(ui: &mut Ui, run: &Run, open: bool, time: f64) -> egui::Response {
@@ -2622,14 +2550,13 @@ thread_local! {
     static FLEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Home's slowly turning arcs (the backdrop under them is the shared one).
-fn arcs(p: &egui::Painter, rect: Rect, drift: f64) {
-    let t = if motion::reduced() { 0.0 } else { drift as f32 };
-    let s = rect.width().min(rect.height());
-    let c = rect.center() - vec2(0.0, rect.height() * 0.06);
-    motion::arc(p, c, s * 0.46, t * 0.12, 1.9, ACCENT.gamma_multiply(0.26));
-    motion::arc(p, c, s * 0.62, -t * 0.08 + 2.4, 1.3, TEAL.gamma_multiply(0.21));
-    motion::arc(p, c, s * 0.78, t * 0.05 + 4.0, 0.9, ACCENT.gamma_multiply(0.14));
+/// Nobody can see the window: minimised, covered, or (on Android, and in tests) not in front. Nothing that
+/// moves is drawn then.
+fn hidden(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        let v = i.viewport();
+        v.minimized == Some(true) || v.occluded == Some(true) || (cfg!(any(target_os = "android", test)) && v.focused == Some(false))
+    })
 }
 
 /// The width, in points, the layout is designed for: the UI is zoomed so the screen is about this wide, so it keeps

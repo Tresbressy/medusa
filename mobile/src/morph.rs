@@ -10,7 +10,7 @@
 //! from the tile behind a gradient wavefront.
 use crate::motion;
 use crate::paint::{self, along, medusa};
-use crate::theme::{MARK, OK, SURFACE};
+use crate::theme::{ACCENT, MARK, OK, SURFACE};
 use eframe::egui::epaint::{Vertex, WHITE_UV};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape as EShape, TextureId, Vec2, emath::TSTransform, pos2, vec2};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -324,7 +324,7 @@ pub fn wavefront(p: &Painter, c: Pos2, r: f32, trail: f32, screen: Rect, strengt
     p.add(EShape::mesh(m));
 }
 
-/// Four rounded corners of `rect`, each with legs `leg` long, as gradient strokes. With legs reaching the middle
+/// Four rounded corners of `rect`, each with legs `leg` long, as strokes coloured per point. With legs reaching the middle
 /// of each side the corners join into the whole rounded outline: that is how the tile's outline splits into the
 /// viewfinder's brackets.
 pub fn corners(p: &Painter, rect: Rect, radius: f32, leg: f32, width: f32, color: impl Fn(Pos2) -> Color32) {
@@ -432,8 +432,9 @@ impl ScanMorph {
         // the outline, splitting into the brackets
         let width = 1.3 + (4.0 - 1.3) * motion::ease_in_out(t);
         let strength = 0.6 + 0.4 * t;
-        let ring = f.rect;
-        corners(p, f.rect, f.radius, self.leg(t), width, |q| medusa(along(ring, 135.0, q)).lerp_to_gamma(OK, look.ok).gamma_multiply(strength));
+        // one flat accent, at rest and in motion (the tile, the brackets): no gradient on the outline
+        let color = ACCENT.lerp_to_gamma(OK, look.ok).gamma_multiply(strength);
+        corners(p, f.rect, f.radius, self.leg(t), width, |_| color);
         self.paint_mark(p, t, look);
     }
 

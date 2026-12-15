@@ -1,14 +1,17 @@
-//! Painting helpers egui does not have: real linear gradients on rounded shapes (mesh vertex colours, with an
-//! anti-aliased feather), gradient strokes, soft shadows and glows, round-capped polylines, the text shimmer,
-//! typing dots and ring gauges. The signature gradient lives here too.
+//! Painting helpers egui does not have: fills and strokes with a colour per point (mesh vertex colours, with an
+//! anti-aliased feather), soft shadows, round-capped polylines, typing dots and ring gauges. The signature
+//! gradient lives here too, for the transitions and the pair screen's dash field.
 use crate::motion;
 use crate::theme::{JADE, LIME, MARK, MARK_GROUND, SCRIM, TEAL};
-use eframe::egui::{Color32, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
-use std::sync::Arc;
 
-/// The signature gradient at `t` (0 lime, 0.5 jade, 1 teal), interpolated like CSS (gamma space).
+/// The signature gradient at `t` (0 lime, 0.5 jade, 1 teal), interpolated like CSS (gamma space). Only motion
+/// paints it (a tab sweep's front, the scanner's wavefront) and the pair screen's dash field; resting controls
+/// are flat Grove colours (tests count its uses per frame).
 pub fn medusa(t: f32) -> Color32 {
+    #[cfg(test)]
+    GRADIENT.with(|g| g.set(g.get() + 1));
     let t = t.clamp(0.0, 1.0);
     if t < 0.5 { LIME.lerp_to_gamma(JADE, t * 2.0) } else { JADE.lerp_to_gamma(TEAL, t * 2.0 - 1.0) }
 }
@@ -110,22 +113,6 @@ pub fn fill_outline(p: &Painter, pts: &[Pos2], color: impl Fn(Pos2) -> Color32) 
     p.add(Shape::mesh(m));
 }
 
-/// A rounded rectangle filled with the signature gradient at 135 degrees, scaled by `alpha`.
-pub fn gradient_rect(p: &Painter, rect: Rect, radius: f32, alpha: f32) {
-    gradient_rect_corners(p, rect, [radius; 4], alpha);
-}
-
-pub fn gradient_rect_corners(p: &Painter, rect: Rect, radii: [f32; 4], alpha: f32) {
-    let pts = rounded_outline(rect, radii);
-    fill_outline(p, &pts, |q| medusa(along(rect, 135.0, q)).gamma_multiply(alpha));
-}
-
-/// A circle filled with the signature gradient.
-pub fn gradient_circle(p: &Painter, c: Pos2, r: f32, alpha: f32) {
-    let rect = Rect::from_center_size(c, Vec2::splat(r * 2.0));
-    gradient_rect(p, rect, r, alpha);
-}
-
 /// A gradient stroke along a closed convex outline: focus rings, the active-run border.
 pub fn stroke_outline(p: &Painter, pts: &[Pos2], width: f32, color: impl Fn(Pos2) -> Color32) {
     if pts.len() < 3 {
@@ -152,12 +139,6 @@ pub fn stroke_outline(p: &Painter, pts: &[Pos2], width: f32, color: impl Fn(Pos2
         }
     }
     p.add(Shape::mesh(m));
-}
-
-/// Gradient ring around a rounded rect (focus ring, live border).
-pub fn gradient_ring(p: &Painter, rect: Rect, radius: f32, width: f32, alpha: f32) {
-    let pts = rounded_outline(rect, [radius; 4]);
-    stroke_outline(p, &pts, width, |q| medusa(along(rect, 135.0, q)).gamma_multiply(alpha));
 }
 
 /// A soft glow or shadow around a rounded rect: `color` at the edge fading out over `spread` points.
@@ -193,11 +174,6 @@ pub fn glow(p: &Painter, rect: Rect, radius: f32, spread: f32, offset: Vec2, col
 pub fn shadow(p: &Painter, rect: Rect, radius: f32, spread: f32, alpha: f32) {
     let c = SCRIM.gamma_multiply(alpha);
     glow(p, rect.shrink(2.0), radius, spread, vec2(0.0, spread * 0.25), |_| c);
-}
-
-/// Signature-gradient glow, for the primary action and the live progress fill.
-pub fn gradient_glow(p: &Painter, rect: Rect, radius: f32, spread: f32, alpha: f32) {
-    glow(p, rect, radius, spread, Vec2::ZERO, |q| medusa(along(rect, 135.0, q)).gamma_multiply(alpha));
 }
 
 /// A polyline with round caps and joins (dots at the ends and sharp corners), the way the icon set is drawn.
@@ -271,21 +247,6 @@ pub fn ring_gauge(p: &Painter, c: Pos2, r: f32, width: f32, frac: f32, track: Co
     color_line(p, &pts, width, |q| color(idx(q)));
 }
 
-/// Text with a soft highlight sweeping across it ("thinking"): the base text, then brighter copies clipped to
-/// three nested bands so the band has a soft edge. `phase` 0..1 moves the band across and a little past.
-pub fn shimmer(p: &Painter, pos: Pos2, galley: &Arc<Galley>, base: Color32, highlight: Color32, phase: f32) {
-    p.galley_with_override_text_color(pos, galley.clone(), base);
-    if motion::reduced() {
-        return;
-    }
-    let rect = Rect::from_min_size(pos, galley.size());
-    let x = rect.left() - 60.0 + (rect.width() + 120.0) * phase;
-    for (half, a) in [(46.0, 0.35), (28.0, 0.45), (12.0, 0.6)] {
-        let band = Rect::from_min_max(pos2(x - half, rect.top() - 2.0), pos2(x + half, rect.bottom() + 2.0));
-        p.with_clip_rect(band.intersect(p.clip_rect())).galley_with_override_text_color(pos, galley.clone(), highlight.gamma_multiply(a));
-    }
-}
-
 /// Three dots that rise and fall one after another (Medusa is working).
 pub fn typing_dots(p: &Painter, left_center: Pos2, time: f64, color: Color32) {
     for i in 0..3 {
@@ -350,6 +311,12 @@ pub fn sweep_front(p: &Painter, xs: eframe::egui::Rangef, y: f32, focus: f32, e:
         }
     }
     p.add(Shape::mesh(m));
+}
+
+// How many times the signature gradient was asked for since the counter was last reset (tests only).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static GRADIENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

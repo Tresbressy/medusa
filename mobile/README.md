@@ -11,7 +11,7 @@ cargo run --release
 
 The window is phone-sized. Pair one of three ways:
 
-1. **QR (phone):** on the pair screen pick **Scan QR**, tap **Scan code** and point the phone at the QR code in **Medusa > Settings >
+1. **QR (phone):** on the pair screen pick **Scan QR**, tap **Scan QR code** and point the phone at the QR code in **Medusa > Settings >
    Phone remote**. The in-app scanner (`src/scanner.rs`) reads it and pairs right away; it asks for the camera the
    first time. Scanning with the phone's own camera app still works: open the page and tap **Open Medusa**. The app gets `medusa://pair?host=IP:PORT&code=XXXXXX` and trades the code for the token
    (`POST /api/pair`, see [API.md](API.md#pairing)). If the phone is already paired it asks before replacing.
@@ -58,18 +58,20 @@ Debug builds only (not in release):
 `src/motion.rs` holds the kit: ease-out/in-out curves, time-based tweens and a 35 ms stagger (capped at 8 items), a
 damped spring (small overshoot, interruptible, and one that carries a finger's flick), the `Drive` every screen
 transition runs on (a brisk, clamped spring for grows and sheets, an even glide for tab sweeps; it turns around mid-way
-from where it is), and the ambient art (soft orbs, thin arcs, the Medusa mark traced from the desktop's `medusa.svg`); `src/morph.rs` is the shape-morph geometry both sides of a
+from where it is), soft orbs (only under the pair screen's drops) and the Medusa mark traced from the desktop's `medusa.svg`; `src/morph.rs` is the shape-morph geometry both sides of a
 transition draw from (container transform, iris and reveal masks, the tile-to-viewfinder morph);
 `src/backdrop.rs` is the one gradient background, blended between each screen's target; `src/halo.rs` is the pair screen's dash halo and
 its reversed drops. Timings follow DESIGN.md: 160 ms presses, 240 ms
 entrances, 320 ms sheets. Everything reads egui's clock.
 
 The app repaints only as fast as what is on screen needs: every frame while something moves (a press, a sheet, a
-spring, a typed greeting); about 30 fps for live effects (the thinking shimmer, typing dots, the progress glint,
-skeletons, pull-to-refresh); about 24 fps for the pair screen's halo while it shows (it holds still while you type);
-about 11 fps for the ambient backdrop; once a second while a timer shows; otherwise it
-sleeps until data or a toast. With Android's **Remove animations** on, everything snaps to its final state and the
-shimmer, glint, breathing, the halo and its drops stop.
+spring, a transition); about 30 fps for live status that moves fast (typing dots, a running task's turning arc,
+pull-to-refresh while usage refreshes); about 24 fps for the pair screen's halo while it shows (it holds still while you
+type); about 11 fps while a working run's status dot pulses; once a second while a timer shows; otherwise it sleeps
+until data or a toast. Nothing loops for decoration: only live status (a run that is working) and the pair screen's
+field move on a screen at rest. A window nobody can see (minimised, covered, or the app in Android's background) draws
+nothing that moves and only wakes for data. With Android's **Remove animations** on, everything snaps to its final state
+and the pulses, dots, the halo and its drops stop.
 
 | Where | What moves |
 |---|---|
@@ -77,14 +79,15 @@ shimmer, glint, breathing, the halo and its drops stop.
 | Pair screen | fine dashes on rings around the Medusa tile turn and breathe; a tap anywhere sends a drop in reverse (rings close in on the finger, lighting and pulling the dashes, and end in a bead); the Scan QR / Enter code toggle slides on a spring and the halo folds down for the code entry; the token way opens with a turning chevron |
 | Pair button | morphs into a narrower "Pairing" pill with orbiting dots; error: the code boxes shake; success: the tile's outline turns green, its mark undraws as a check draws in, then Home grows out of the tile with the check riding it |
 | Scanner | the pairing tile morphs into the viewfinder: its outline grows and splits into four brackets, the mark undraws while the three QR finder squares draw in along their own outlines (no bent in-between shapes), the camera opens through an iris, and the dimmed camera around it is uncovered behind a gradient wavefront that sweeps the halo's dashes away; the title, steps and buttons are uncovered by the same front and sit on dark scrims over the camera. Close, Back, "Enter the code instead" and a good scan run it backwards from where it is (a good scan drops the last camera frame first) |
-| Home | the white mark breathes (its stroke swells a little), the greeting types itself with a gradient caret that goes once the line is typed, the question reveals word by word, open runs and suggestion cards rise in (the bottom fade sits under the cards, never over them) |
-| Run (chat) | the goal rises in as your message, then Medusa's reply; while agents work, three dots bounce and the current step shimmers; the gradient progress bar glows and a glint travels along it |
-| Composer | grows with the text up to five lines; the focus ring fades in as a gradient; the send button morphs from grey to gradient, and to a spinner while sending |
+| Home | the white mark traces itself once as Home enters, then holds still; the greeting and question are simply there; open runs and suggestion cards rise in (the bottom fade sits under the cards, never over them). Nothing else moves |
+| Run (chat) | the goal rises in as your message, then Medusa's reply; while agents work, three dots bounce beside the current step and the running task's arc turns (live status, nothing else); the progress bar is a flat lime fill (green once ready) |
+| Composer | grows with the text up to five lines; a flat accent focus ring fades in; the send button turns from grey to accent once there is something to send. A sent goal leaves the composer at once and shows as your message, with "Starting the run on your desktop…" under it; when the run arrives Home simply becomes it (no transition), and a refused start puts the goal back in the composer |
 | Tab bar | a floating capsule; the selected tab's pill slides on a spring and its icon cross-fades to the filled one; the new tab's screen is uncovered whole and in place by a gradient front that rises from the tab bar to the top (brightest over the tapped tab) while the background blends to its palette, and the bar's title changes as the front reaches it. Tapping the old tab mid-way sends the front back down |
 | Drawer | follows a swipe from the left edge (just inside Android's back-gesture strip, see below; or the menu button) and settles by flick speed, else by halfway; swipe left or tap the scrim to close |
 | Sheets | Cancel and Merge confirmations, and the composer's + (goals to start from), grow out of the button that asked, over a dimmed screen, and shrink back into it (their words blend into the sheet and its hairline thins out before it lands on the button); drag down to dismiss |
-| Pull to refresh | on Agents, pull down past the threshold to refresh usage (on Runs, Activity and History it reconnects when offline); the arrow turns with the pull, then spins until the desktop answers |
-| Navigation | no fades or slides: a run grows out of its card (the container stands in for the card, the goal riding its top edge up into the bar), a More page out of its row with its first rows in view from the first frame, the pair screen out of the row that opened it; tabs switch by the front above. The container is opaque with no outline, its colour turns from the card's into the background, and the content shows through an opening that spreads from the card's middle; Back reverses it from wherever it is. The screen left behind blends into the background as the container grows; going back, the outgoing screen blends into its container before the container cuts it, so nothing of the old screen shows past about 65 % of the way and nothing pops out at the end. The bar shows one screen's title at a time; its old title and buttons fade out over a few frames. The background is one gradient that blends to each screen's palette. Banner and toasts grow out of their own icon; toasts float just above the composer or the tab bar |
+| Pull to refresh | on Agents, pull down past the threshold to refresh usage (the only way: no refresh button); on Runs, Activity and History it reconnects when offline; the arrow turns with the pull, then spins until the desktop answers |
+| Loading | a fast connection shows nothing; after 300 ms the screen shows its shape in still blocks (no shimmer, no spinner) and says "Connecting to your desktop…"; offline it says it can't reach the desktop, with **Reconnect** |
+| Navigation | no fades or slides: a run grows out of its card (the container stands in for the card, the goal riding its top edge up into the bar), a More page out of its row with its first rows in view from the first frame, the pair screen out of the row that opened it; tabs switch by the front above. The container is opaque with no outline, its colour turns from the card's into the background, and the content shows through an opening that spreads from the card's middle; Back reverses it from wherever it is. The screen left behind blends into the background as the container grows; going back, the outgoing screen blends into its container before the container cuts it, so nothing of the old screen shows past about 65 % of the way and nothing pops out at the end. The bar shows one screen's title at a time; its old title and buttons fade out over a few frames. The background is one gradient that blends to each screen's palette as the screen changes, and holds still at rest. Banner and toasts grow out of their own icon; toasts float just above the composer or the tab bar |
 | Buttons and cards | ease down to 97% while pressed, with a light haptic tick; toggles and picks use the selection tick |
 | Size | the whole UI is zoomed so the screen is about 392 points wide (zoom held between 0.9 and 1.3), so a small and a large phone show the same layout in proportion |
 
@@ -146,7 +149,10 @@ cargo test     # API.md Snapshot example, deep-link and code validation, pairing
                # root, the drawer staying out of Android's back-gesture strip and undoing a cancelled swipe, the +
                # sheet filling the composer, the composer and Send over the keyboard, and the keyboard bridge
                # (Android's edits replace the field's, stale ones are dropped, Send sends and clears, the focus
-               # moving between fields, UTF-16 offsets)
+               # moving between fields, UTF-16 offsets), and the polish rules: resting screens paint no gradient,
+               # buttons say what they do (and what is happening while their action runs), no loader for a fast
+               # connection and a still skeleton for a slow one, a sent goal showing at once and becoming its run,
+               # nothing moving in the background, idle Home sleeping
 ```
 
 ## Build the Android APK
@@ -207,11 +213,11 @@ Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound 
   window is unknown) and when each resets ("resets in 2h 10m", "resets Mon").
 - `src/theme.rs`: DESIGN.md's tokens (the desktop's Grove palette, dark; radii, the 44 pt target) and type scale. Inter is bundled
   (`assets/fonts`, SIL Open Font License in `OFL.txt`) with egui's fonts as fallback for other scripts and emoji.
-- `src/paint.rs`: gradient fills and rings drawn as egui meshes with per-vertex colours (the 135 degree
-  lime, jade, teal signature), soft shadows and glows, round-capped lines, the text shimmer and typing dots.
+- `src/paint.rs`: meshes with per-vertex colours (the 135 degree lime, jade, teal signature, used only by
+  transitions and the pair screen's field), soft shadows, round-capped lines, the traced mark and typing dots.
 - `src/icons.rs`: Medusa's own line icons (1.75 pt strokes at 24 pt, round caps) and filled variants for the selected tab.
-- `src/widgets.rs`: pills, icon buttons, cards, list rows, chips, fields, bars, empty states and text helpers.
-- `src/motion.rs`: easing, tweens, stagger, springs, the transition `Drive`, ambient art and the traced Medusa mark.
+- `src/widgets.rs`: pills, icon buttons, cards, grouped list rows, status chips, fields, flat bars, empty states and text helpers.
+- `src/motion.rs`: easing, tweens, stagger, springs, the transition `Drive`, orbs and the traced Medusa mark.
 - `src/morph.rs`: shape-morph geometry (container transform, masks, the tile-to-viewfinder morph). `src/backdrop.rs`: the blended gradient background.
 - `src/scanner.rs`: the in-app QR scanner: camera seam, YUV frames to an upright preview texture, a decode thread
   (`rqrr`) fed only the newest frame, the viewfinder UI, and what a scanned code does (`api::parse_scanned`).

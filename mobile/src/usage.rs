@@ -99,7 +99,7 @@ pub fn others(a: &Agent, now: f64) -> String {
 pub const HEIGHT: f32 = 48.0;
 
 /// The 5-hour and weekly windows side by side: label and percent left, a thin bar, when it resets.
-pub fn windows(ui: &mut Ui, a: &Agent, now: f64, time: f64) {
+pub fn windows(ui: &mut Ui, a: &Agent, now: f64) {
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, HEIGHT), Sense::hover());
     let gap = 16.0;
@@ -118,7 +118,7 @@ pub fn windows(ui: &mut Ui, a: &Agent, now: f64, time: f64) {
         let left = win.and_then(|w| w.left);
         let frac = ui.ctx().animate_value_with_time(Id::unique(("window", &a.id, *kind)), left.unwrap_or(0.0) / 100.0, 0.7);
         let track = Rect::from_min_size(pos2(cell.left(), cell.top() + 21.0), vec2(col, 5.0));
-        bar_in(p, track, if left.is_some() { frac } else { 0.0 }, left.map(level), false, time);
+        bar_in(p, track, if left.is_some() { frac } else { 0.0 }, left.map_or(FAINT, level));
         if let Some(reset) = win.and_then(|w| w.reset) {
             let g = elided(ui, &resets(reset, now), caption(), FAINT, col);
             ui.painter().galley(pos2(cell.left(), cell.top() + 31.0), g, FAINT);

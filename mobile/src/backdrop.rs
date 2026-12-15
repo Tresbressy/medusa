@@ -59,13 +59,6 @@ impl Backdrop {
         }
     }
 
-    /// Moves the pools by `by` (screen fractions): the Home backdrop drifts this way.
-    pub fn drifted(mut self, by: [Vec2; 2]) -> Backdrop {
-        self.pools[0].at += by[0];
-        self.pools[1].at += by[1];
-        self
-    }
-
     /// The colour at `q` on a screen `rect`. Always opaque.
     pub fn at(&self, rect: Rect, q: Pos2) -> Color32 {
         let w = rect.width().max(1.0);

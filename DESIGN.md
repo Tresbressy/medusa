@@ -52,17 +52,32 @@ The phone app uses the desktop's **Grove** palette in its dark theme (`src/ui.cs
 | `muted` | `#A5B9AB` | secondary text (8.7:1) |
 | `faint` | `#7B8E81` | hints, meta (5.2:1 on bg, 4.7:1 on surface) |
 | `ok` / `warn` / `err` | `#7CC39A` / `#E9B25E` / `#EF7A6B` | as on the desktop |
-| `on-accent` | `#0E1A13` | ink on the gradient and status fills (6:1 or more on every stop) |
+| `accent` / `accent-down` | `#6CBF90` / `#5AA87C` | primary buttons, send, focus ring, pull arc / pressed |
+| `on-accent` | `#0E1A13` | ink on accent and status fills (6:1 or more) |
 
-**Signature gradient** (Grove): `#B6D98A → #6CBF90 → #4AA3B0` (lime, jade, teal), 135°. Jade is the single accent
-for glows and focus. A working run reads lime, a ready one `ok`. The Medusa mark itself is monochrome: a white
+**Signature gradient** (Grove): `#B6D98A → #6CBF90 → #4AA3B0` (lime, jade, teal), 135°. On the phone it belongs to
+moments of change only: the tab sweep's front, the scanner's wavefront, the background blending between screens, and
+the pair screen's dash field. A screen at rest is flat Grove colour: buttons, the send button, focus rings, the
+selected tab, progress bars and the pairing tile are flat jade (`accent`) or a status colour, with no glow, shimmer or
+glint, and a test holds every resting screen to it. A working run reads lime, a ready one `ok`. The Medusa mark itself is monochrome: a white
 mark on a black squircle for the launcher icon (it stands out on light wallpapers and stays legible on dark ones), and
 near-white `mark` (`#F2F2F2`) strokes with no gradient and no glow wherever the app draws it (splash, pairing tile,
 Home, About, the drawer's avatar on a near-black disc). `theme.rs` tests the text and ink pairs above for 4.5:1 and the teal, sky and faint marks for 3:1.
 
 The pair screen: a field of short dashes on rings around the mark's tile (tangential, brighter at the centre,
 dissolving at the edges) turns and breathes slowly; a tap sends a drop in reverse, its rings closing in on the
-finger over 0.9 s. Under reduced motion it holds still and taps start nothing.
+finger over 0.9 s. Under reduced motion it holds still and taps start nothing, and while the app is in the background
+(or the window is hidden) it draws nothing at all.
+
+Phone structure: one icon set (Medusa's line icons, plain, no tinted tiles or emoji), lists are grouped cards of rows
+split by hairlines (More: Workspace and Desktop; Agents: one list of agents; Settings: Desktop and Pairing), never
+cards inside cards. Inner corners follow the outer ones: inner radius = outer radius − padding (the composer is 26 =
+the send button's 17 + its 9 inset; the banner's button 8 = 16 − 8; a pressed row in a sheet 16 = 28 − 12). Each thing
+has one way in: Home, Agents and More live in the tab bar (the drawer holds the runs and Settings), New run sits in a
+run's bar (Home is already a new run), and usage refreshes by pulling Agents down. Confirmations are bottom sheets with
+a title, one line on what happens and two answers named for the act ("Cancel run" / "Keep running", "Merge run" /
+"Not now"). Button labels say what pressing does: "Scan QR code", "Pair again", "Keep the current desktop",
+"Reconnect", "Restart camera", "Pause run".
 
 ## Type
 
@@ -103,6 +118,13 @@ No launch splash, typed placeholder, word reveal, 3D tilt or rolling numbers. Lo
 shows none; past that the window shows its shape in flat blocks (no shimmer, no spinner), and progress is written
 as what is happening ("Refreshing usage", "Starting the phone remote", "Syncing the workspace"), never "Loading".
 A button that waits on the app says so in its label until it is done ("Pausing run", "Starting run").
+
+The phone follows the same loading rules: 300 ms before anything says it is loading, then the screen's shape in
+still blocks and "Connecting to your desktop…"; an action's button reads "Pausing run", "Cancelling run" and so on
+until the desktop answers. A sent goal is optimistic: it leaves the composer at once and shows as the user's message
+with "Starting the run on your desktop…", and Home becomes the run in place once the desktop has it (a refusal puts the
+goal back). Live status is the only loop on a resting screen (a working run's pulsing dot, typing dots and turning
+task arc), apart from the pair screen's field; Home holds still.
 
 On the phone, screens never fade or slide into each other: they **morph**. A screen grows out of the shape that
 opened it (a card, a row, the pairing tile, a button) as an opaque container with no outline, whose rectangle, corner

@@ -171,6 +171,11 @@ fn connection_lost_shows_wherever_no_offline_screen_does() {
     assert!(!app.shows_banner());
 }
 
+thread_local! {
+    /// The test window is not in front (the app is in the background).
+    static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Drives the whole app through egui the way a phone does: real pointer events, one frame every 16 ms.
 struct Phone {
     ctx: egui::Context,
@@ -194,12 +199,16 @@ impl Phone {
     /// One frame; returns how soon the app asked to be painted again.
     fn frame(&mut self, events: Vec<egui::Event>) -> Duration {
         self.time += 1.0 / 60.0;
-        let raw = egui::RawInput {
+        let mut raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             events,
             ..Default::default()
         };
+        if HIDDEN.with(|h| h.get()) {
+            // Android's app in the background: the window is there but not in front
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().focused = Some(false);
+        }
         let mut frame = eframe::Frame::_new_kittest();
         let app = &mut self.app;
         let out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
@@ -256,24 +265,24 @@ fn an_edge_swipe_opens_the_drawer_and_a_swipe_left_closes_it() {
 
 #[test]
 fn the_sheet_follows_the_finger_down_and_dismisses_past_a_distance_or_on_a_flick() {
-    // a 400 x 800 screen: the 304 pt sheet rests between y 480 and 784
+    // a 400 x 800 screen: the 216 pt sheet rests between y 568 and 784
     let mut phone = Phone::paired();
     phone.app.open_sheet(Sheet::Cancel("r1".into()));
     phone.idle(1.0);
     // a short, slow drag follows the finger, then springs back
-    phone.drag(pos2(200.0, 520.0), pos2(200.0, 560.0), 30);
-    assert!((phone.app.sheet_drag - 40.0).abs() < 1.0, "the sheet moved with the finger: {}", phone.app.sheet_drag);
-    phone.lift(pos2(200.0, 560.0));
-    assert!(phone.app.sheet.is_some(), "40 pt, slowly, is not a dismissal");
+    phone.drag(pos2(200.0, 600.0), pos2(200.0, 630.0), 30);
+    assert!((phone.app.sheet_drag - 30.0).abs() < 1.0, "the sheet moved with the finger: {}", phone.app.sheet_drag);
+    phone.lift(pos2(200.0, 630.0));
+    assert!(phone.app.sheet.is_some(), "30 pt, slowly, is not a dismissal");
     phone.idle(1.0);
     assert_eq!(phone.app.sheet_drag, 0.0);
     // a slow drag well past a third of the sheet dismisses it, with no flick needed
-    phone.swipe(pos2(200.0, 520.0), pos2(200.0, 680.0), 60);
-    assert!(phone.app.sheet.is_none(), "dragged 160 pt down: dismissed");
+    phone.swipe(pos2(200.0, 600.0), pos2(200.0, 720.0), 60);
+    assert!(phone.app.sheet.is_none(), "dragged 120 pt down: dismissed");
     // a quick flick dismisses after a short distance
     phone.app.open_sheet(Sheet::Cancel("r1".into()));
     phone.idle(1.0);
-    phone.swipe(pos2(200.0, 520.0), pos2(200.0, 580.0), 3);
+    phone.swipe(pos2(200.0, 600.0), pos2(200.0, 650.0), 3);
     assert!(phone.app.sheet.is_none(), "a flick down dismisses");
 }
 
@@ -604,10 +613,12 @@ fn the_keyboard_types_into_the_composer_through_androids_text_field_and_send_cle
     ime::deliver(&phone.ctx, None, vec![(serial, ime::Action::Send)]);
     phone.frame(vec![]);
     phone.frame(vec![]);
-    assert!(phone.app.clear_goal && phone.app.await_new.is_some(), "Send started the run");
+    // optimistic: the goal is the user's message at once, and the composer is already empty
+    assert!(phone.app.pending.as_deref() == Some("Fix the flaky test 😀!") && phone.app.await_new.is_some(), "Send started the run");
+    assert_eq!(phone.app.goal, "", "the composer empties as the goal is sent");
     assert!(!phone.ctx.memory(|m| m.has_focus(Id::unique(COMPOSER))));
     assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { .. })), "{:?}", phone.ime().last());
-    // once the desktop says yes, the composer is empty for the next goal, and a new focus opens the keyboard on it
+    // once the desktop says yes, the composer is still empty for the next goal, and a new focus opens the keyboard on it
     phone.app.actions.0.send(Msg::Done(Ok(()))).unwrap();
     phone.idle(0.2);
     assert_eq!(phone.app.goal, "");
@@ -675,8 +686,10 @@ impl Phone {
 #[test]
 fn an_idle_home_lets_the_phone_sleep() {
     let mut phone = Phone::paired();
-    let (_, delay) = phone.sleep(6.0);
-    assert!(delay >= Duration::from_secs(1), "the backdrop settles a few seconds after Home opens, not {delay:?}");
+    let (frames, delay) = phone.sleep(3.0);
+    // nothing decorative moves on Home (no drifting backdrop, no turning arcs): it is still once it has entered
+    assert!(delay >= Duration::from_secs(1), "an idle Home sleeps, not {delay:?}");
+    assert!(frames <= 3, "{frames} frames in 3 s on an idle Home");
     // something working keeps it moving
     phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r1".into(), status: "active".into(), ..Default::default() }], ..Default::default() });
     let (_, delay) = phone.sleep(6.0);
@@ -821,13 +834,14 @@ fn typing_the_code_still_pairs() {
 }
 
 #[test]
-fn a_working_run_on_the_runs_page_keeps_its_progress_glint_moving() {
+fn a_working_run_on_the_runs_page_pulses_its_status_and_nothing_else() {
     let mut phone = Phone::paired();
     let snap = Snapshot { runs: vec![run_with("active", &["accepted", "running"])], ..Default::default() };
     (phone.app.snap, phone.app.tab, phone.app.page) = (Some(snap), Tab::More, Some(Page::Runs));
     let (_, delay) = phone.sleep(3.0);
-    assert!(delay <= Duration::from_millis(40), "the glint runs at the live rate, not {delay:?}");
-    // offline, the run is not moving: the glint stops and the page sleeps
+    // the live status dot pulses at the slow rate; no glint sweeps the progress bar (it was decoration)
+    assert!(delay > Duration::from_millis(40) && delay <= Duration::from_millis(100), "the status pulses at about 11 fps, not {delay:?}");
+    // offline, the run is not moving: the pulse stops and the page sleeps
     phone.app.conn = Conn::Down("gone".into());
     let (_, delay) = phone.sleep(3.0);
     assert!(delay >= Duration::from_secs(1), "{delay:?}");
@@ -923,11 +937,11 @@ fn an_offline_run_on_home_or_in_the_drawer_lets_the_phone_sleep() {
 }
 
 #[test]
-fn unpairing_drops_a_pending_run_and_goal_clear() {
+fn unpairing_drops_a_pending_run_and_its_sent_goal() {
     let mut phone = Phone::paired();
-    (phone.app.await_new, phone.app.clear_goal) = (Some("r1".into()), true);
+    (phone.app.await_new, phone.app.pending) = (Some("r1".into()), Some("Fix it".into()));
     phone.app.unpair();
-    assert!(phone.app.await_new.is_none() && !phone.app.clear_goal);
+    assert!(phone.app.await_new.is_none() && phone.app.pending.is_none());
 }
 
 // ---------------------------------------------------------------- the in-app QR scanner
@@ -1573,17 +1587,6 @@ fn the_suggestion_cards_sit_above_the_bottom_fade() {
 }
 
 #[test]
-fn the_greeting_caret_goes_once_the_line_is_typed() {
-    use widgets::{TYPE_STEP, caret_shows};
-    let done = 10.0 + TYPE_STEP * 14.0;
-    assert!(caret_shows(10.0, 10.0, 14) && caret_shows(done - 0.01, 10.0, 14), "it leads the letters while they come");
-    assert!(!caret_shows(done + 0.01, 10.0, 14) && !caret_shows(done + 0.5, 10.0, 14) && !caret_shows(done + 1.0, 10.0, 14), "and goes with the last one, no blinking on");
-    motion::reduce_here(true);
-    assert!(!caret_shows(10.0, 10.0, 14), "never under reduced motion");
-    motion::reduce_here(false);
-}
-
-#[test]
 fn the_ui_zooms_so_any_phone_is_about_the_design_width() {
     assert!((design_zoom(DESIGN_W) - 1.0).abs() < 1e-6);
     assert!((design_zoom(411.0) * DESIGN_W - 411.0).abs() < 0.01, "a 411 pt phone lays out at the design width");
@@ -1777,8 +1780,8 @@ fn agent_cards_keep_their_contents_while_usage_refreshes() {
         for want in ["Codex", "Claude Code", "Cursor", "Usage unknown", "CLI unavailable", "64% left", "81% left", "64"] {
             assert!(text.lines().any(|l| l == want || l.contains(want)), "{want:?} vanished mid-refresh:\n{text}");
         }
-        // every line a card showed before still shows (the refresh only changes the subtitle and the button)
-        for line in settled.lines().filter(|l| !l.contains("ready ·") && !l.contains("Refresh") && !l.starts_with("resets")) {
+        // every line a row showed before still shows (the refresh only changes the subtitle, "1 of 3 ready")
+        for line in settled.lines().filter(|l| !l.ends_with(" ready") && !l.starts_with("resets")) {
             assert!(text.lines().any(|l| l == line), "{line:?} vanished mid-refresh:\n{text}");
         }
     }
@@ -1809,9 +1812,9 @@ fn a_blocked_run_shows_the_desktops_reason_as_its_main_line() {
     let text = phone.shown();
     assert!(!text.contains("Check the desktop app"), "{text}");
     assert_eq!(text.lines().filter(|l| l.contains("No eligible lead")).count(), 1, "said once, not again in the activity:\n{text}");
-    assert!(text.contains("Fix this on the desktop, then tap Resume to try again."), "{text}");
+    assert!(text.contains("Fix this on the desktop, then tap Resume run to try again."), "{text}");
     assert!(text.contains("Preparing run"), "the rest of the activity stays:\n{text}");
-    assert!(text.contains("Resume") && text.contains("Cancel run"), "{text}");
+    assert!(text.contains("Resume run") && text.contains("Cancel run"), "{text}");
     // the reason reads as a sentence; a desktop that sends no note still says something useful
     run.note = "codex · quota reserve".into();
     assert_eq!(screens::run_line(&run), "Codex · quota reserve.");
@@ -1897,7 +1900,7 @@ impl Phone {
                 egui::Shape::Text(t) => out.push(Item::Text(t.galley.text().to_string(), t.visual_bounding_rect(), text_alpha(t), clip)),
                 egui::Shape::Mesh(m) if m.texture_id == egui::TextureId::default() => {
                     let v = &m.vertices;
-                    let tris = m.indices.chunks_exact(3).map(|i| [0, 1, 2].map(|k| (v[i[k] as usize].pos, v[i[k] as usize].color.a() as f32 / 255.0))).collect();
+                    let tris = m.indices.as_chunks::<3>().0.iter().map(|i| [0, 1, 2].map(|k| (v[i[k] as usize].pos, v[i[k] as usize].color.a() as f32 / 255.0))).collect();
                     out.push(Item::Cover(Cover::Tris(tris, m.calc_bounds()), clip));
                 }
                 egui::Shape::Rect(r) if r.fill.a() > 0 => out.push(Item::Cover(Cover::Rect(r.rect, r.fill.a() as f32 / 255.0), clip)),
@@ -2137,4 +2140,191 @@ fn the_medusa_mark_paints_in_neutral_colours_only() {
         }
     }
     assert!(vertices > 100, "it painted the marks: {vertices} vertices");
+}
+
+// ---------------------------------------------------------------- UX polish: flat colour, plain words, feel fast
+
+/// Every resting screen of the paired app, set up directly (no taps), with what makes each one look its fullest.
+fn resting_screens() -> Vec<(&'static str, Phone)> {
+    let snap = || Snapshot {
+        runs: vec![
+            Run { id: "r1".into(), goal: "Add dark mode".into(), status: "active".into(), tasks: vec![task("accepted"), task("running"), task("reviewing"), task("queued")], ..Default::default() },
+            Run { id: "r2".into(), goal: "Fix login".into(), status: "ready".into(), tasks: vec![task("accepted")], ..Default::default() },
+        ],
+        agents: vec![agent("codex", "Codex", "Ready", vec![window("5h", "5-hour", Some(64.0), Some(H)), window("week", "Weekly", Some(8.0), Some(30.0 * H))])],
+        events: vec![api::Event { at: now_ms(), message: "Codex started".into(), run: Some("r1".into()) }],
+        ..Default::default()
+    };
+    let mut out = vec![];
+    let mut add = |name: &'static str, set: &dyn Fn(&mut App)| {
+        let mut phone = Phone::paired();
+        phone.app.snap = Some(snap());
+        set(&mut phone.app);
+        phone.idle(1.5);
+        out.push((name, phone));
+    };
+    add("home", &|_| {});
+    add("home typing", &|a| (a.goal, a.focus) = ("Add a dark theme".into(), true));
+    add("home sending", &|a| a.pending = Some("Add a dark theme".into()));
+    add("run working", &|a| a.run = Some("r1".into()));
+    add("run ready", &|a| a.run = Some("r2".into()));
+    add("agents", &|a| a.tab = Tab::Agents);
+    add("more", &|a| a.tab = Tab::More);
+    for p in [Page::Runs, Page::Activity, Page::History, Page::Settings, Page::About] {
+        add("page", &move |a| (a.tab, a.page) = (Tab::More, Some(p)));
+    }
+    add("drawer", &|a| a.drawer = true);
+    add("cancel sheet", &|a| (a.run, a.sheet) = (Some("r1".into()), Some(Sheet::Cancel("r1".into()))));
+    add("merge sheet", &|a| (a.run, a.sheet) = (Some("r2".into()), Some(Sheet::Merge("r2".into()))));
+    add("starters sheet", &|a| a.sheet = Some(Sheet::Prompts));
+    add("connecting", &|a| (a.snap, a.conn, a.tab) = (None, Conn::Connecting, Tab::Agents));
+    add("offline", &|a| (a.snap, a.conn, a.tab) = (None, Conn::Down("gone".into()), Tab::Agents));
+    add("connection lost", &|a| a.conn = Conn::Down("gone".into()));
+    out
+}
+
+#[test]
+fn resting_screens_paint_in_flat_grove_colours() {
+    // the Medusa gradient belongs to moments of change (the tab sweep, the pairing tile's wavefront) and to the
+    // pair screen's field; a screen at rest paints none of it: no gradient buttons, rings, glows or shimmer
+    for (name, mut phone) in resting_screens() {
+        paint::GRADIENT.with(|g| g.set(0));
+        phone.idle(0.5);
+        let n = paint::GRADIENT.with(|g| g.get());
+        assert_eq!(n, 0, "{name}: {n} gradient colours painted at rest");
+    }
+}
+
+#[test]
+fn buttons_say_what_pressing_them_does() {
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r2".into(), goal: "Fix login".into(), status: "ready".into(), ..Default::default() }], ..Default::default() });
+    phone.app.run = Some("r2".into());
+    phone.idle(1.5);
+    let text = phone.shown();
+    assert!(text.contains("Merge run") && text.contains("Cancel run"), "{text}");
+    phone.app.sheet = Some(Sheet::Merge("r2".into()));
+    phone.idle(1.0);
+    let text = phone.shown();
+    assert!(text.contains("Merge run") && text.contains("Not now"), "the sheet's answer names the act:\n{text}");
+    phone.app.sheet = None;
+    // while an action is on its way, its own button says what is happening, and only for its own run
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r1".into(), goal: "Add dark mode".into(), status: "active".into(), ..Default::default() }], ..Default::default() });
+    phone.app.run = Some("r1".into());
+    phone.idle(1.5);
+    let text = phone.shown();
+    assert!(text.contains("Pause run") && !text.contains("Pausing run"), "{text}");
+    (phone.app.busy, phone.app.last_op, phone.app.last_run) = (true, "pause".into(), "r1".into());
+    let text = phone.shown();
+    assert!(text.contains("Pausing run") && !text.contains("Pause run\n"), "{text}");
+    phone.app.last_run = "r7".into();
+    assert!(!phone.shown().contains("Pausing run"), "another run's action does not relabel this run's button");
+    // offline: Reconnect, not Retry or Try again
+    phone.app.busy = false;
+    (phone.app.snap, phone.app.conn, phone.app.tab) = (None, Conn::Down("gone".into()), Tab::Agents);
+    phone.idle(1.0);
+    let text = phone.shown();
+    assert!(text.contains("Reconnect") && !text.contains("Retry") && !text.contains("Try again"), "{text}");
+    // the pair screen's main button names what it opens
+    let mut phone = Phone::unpaired();
+    phone.idle(1.5);
+    assert!(phone.shown().contains("Scan QR code"));
+}
+
+#[test]
+fn a_fast_connection_shows_no_loading_and_a_slow_one_a_still_skeleton() {
+    let mut phone = Phone::paired();
+    phone.app.tab = Tab::Agents;
+    phone.idle(1.0);
+    // the link starts over (Settings saved a new address, say): for 300 ms nothing says loading
+    let ctx = phone.ctx.clone();
+    phone.app.connect(&ctx);
+    phone.app.link = None; // no real desktop here
+    phone.app.conn_at = phone.time;
+    phone.frame(vec![]);
+    let text = phone.shown();
+    assert!(!text.contains("Connecting to your desktop"), "nothing for a fast load:\n{text}");
+    // a snapshot that comes in time: the screen simply fills in, never having shown a loader
+    phone.idle(0.1);
+    assert!(!phone.shown().contains("Connecting"), "still nothing at 100 ms");
+    phone.idle(0.3);
+    let text = phone.shown();
+    assert!(text.contains("Agents") && text.contains("Connecting to your desktop…"), "then it says what is happening:\n{text}");
+    // the skeleton stands still (no shimmer, no spinner), so a slow desktop does not keep the phone awake
+    let (frames, delay) = phone.sleep(3.0);
+    assert!(delay >= Duration::from_secs(1) && frames <= 3, "{frames} frames, then {delay:?}");
+}
+
+#[test]
+fn a_sent_goal_shows_at_once_as_the_users_message_and_becomes_its_run() {
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r1".into(), goal: "Older".into(), status: "merged".into(), ..Default::default() }], ..Default::default() });
+    phone.app.goal = "Add a dark theme".into();
+    phone.idle(0.5);
+    // (no link: nothing goes out over the network, and results come in as the action's would)
+    let ctx = phone.ctx.clone();
+    phone.app.start(&ctx);
+    let text = phone.shown();
+    // before the desktop says anything: the goal is the user's message, and the composer is free
+    assert!(text.contains("Add a dark theme") && text.contains("Starting the run on your desktop…"), "{text}");
+    assert_eq!(phone.app.goal, "");
+    let bubble = Phone::spot("goal-bubble");
+    // the run arrives: Home becomes it where it stands, the message staying put (no transition)
+    let mut snap = phone.app.snap.clone().unwrap();
+    snap.runs.insert(0, Run { id: "r2".into(), goal: "Add a dark theme".into(), status: "active".into(), ..Default::default() });
+    phone.app.actions.0.send(Msg::Live(Box::new(snap))).unwrap();
+    phone.frame(vec![]);
+    assert_eq!(phone.app.run.as_deref(), Some("r2"));
+    assert!(phone.app.nav.is_none() && phone.app.pending.is_none(), "no screen change plays");
+    phone.frame(vec![]);
+    let moved = Phone::spot("goal-bubble").center() - bubble.center();
+    assert!(moved.length() < 2.0, "the goal stays where it was: moved {moved:?}");
+    // a start the desktop refuses gives the goal back to the composer
+    let mut phone = Phone::paired();
+    phone.app.goal = "Add a dark theme".into();
+    phone.app.last_op = "start".into();
+    let ctx = phone.ctx.clone();
+    phone.app.start(&ctx);
+    phone.frame(vec![]);
+    phone.app.actions.0.send(Msg::Done(Err("The desktop said no".into()))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.goal, "Add a dark theme");
+    assert!(phone.app.pending.is_none() && phone.app.await_new.is_none());
+    assert!(phone.shown().contains("The desktop said no"));
+}
+
+#[test]
+fn nothing_moves_while_the_app_is_in_the_background() {
+    // the pair screen's field is the one loop that runs on a resting screen: not while nobody can see it
+    let mut phone = Phone::unpaired();
+    phone.idle(2.0);
+    let (_, delay) = phone.sleep(2.0);
+    assert!(delay <= Duration::from_millis(60), "in front, the field turns: {delay:?}");
+    HIDDEN.with(|h| h.set(true));
+    let (frames, delay) = phone.sleep(10.0);
+    HIDDEN.with(|h| h.set(false));
+    assert!(delay >= Duration::from_secs(10) && frames <= 2, "{frames} frames in 10 s in the background, then {delay:?}");
+    // and a working run's live status rests too
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r1".into(), status: "active".into(), tasks: vec![task("running")], ..Default::default() }], ..Default::default() });
+    phone.app.run = Some("r1".into());
+    phone.idle(1.5);
+    HIDDEN.with(|h| h.set(true));
+    let (frames, _) = phone.sleep(10.0);
+    HIDDEN.with(|h| h.set(false));
+    assert!(frames <= 2, "{frames} frames in 10 s");
+    // back in front, it carries on
+    let (_, delay) = phone.sleep(1.0);
+    assert!(delay <= Duration::from_millis(100), "{delay:?}");
+}
+
+#[test]
+fn reduced_motion_holds_the_pair_field_still() {
+    let mut phone = Phone::unpaired();
+    phone.idle(2.0);
+    motion::reduce_here(true);
+    let (frames, delay) = phone.sleep(4.0);
+    motion::reduce_here(false);
+    assert!(delay >= Duration::from_secs(1) && frames <= 4, "{frames} frames, then {delay:?}");
 }

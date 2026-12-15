@@ -83,7 +83,6 @@ impl App {
             if let Some(t) = success {
                 let ring = motion::tween(time, t, 0.45);
                 let r = tile * 0.56;
-                motion::orb(p, c, tile * 1.4, OK.gamma_multiply(0.3 * ring));
                 let pts = paint::arc_points(c, r, -std::f32::consts::FRAC_PI_2, ring * std::f32::consts::TAU);
                 paint::round_line(p, &pts, Stroke::new(3.0, OK));
                 check(p, c, r, motion::ease_out(motion::linear(time, t + 0.2, 0.3)), OK);
@@ -98,7 +97,7 @@ impl App {
                         (None, true) => "Connect a new desktop",
                         (None, false) => "Connect to your desktop",
                     };
-                    widgets::reveal(ui, title, display(27.0), TEXT, time, at + 0.25);
+                    rise(ui, motion::tween(time, at + 0.2, 0.35), |ui| heading(ui, title, display(27.0), TEXT));
                     if success.is_some() {
                         ui.add_space(2.0);
                         rise(ui, motion::tween(time, at + 0.4, 0.4), |ui| {
@@ -149,27 +148,23 @@ impl App {
                     // a link or a scanned code is being traded for the token
                     pair_button(ui, &self.pair, time, "Pair");
                 } else {
-                    let resp = widgets::pill_h(ui, "Scan code", Some(Icon::Qr), Kind::Primary, ui.available_width(), 52.0);
+                    let resp = widgets::pill_h(ui, "Scan QR code", Some(Icon::Qr), Kind::Primary, ui.available_width(), 52.0);
                     spot("scan", resp.rect);
                     if tapped(&resp) {
                         self.open_scanner();
                     }
                 }
-                ui.add_space(2.0);
-                if tapped(&pill(ui, "Enter the code instead", None, Kind::Quiet, ui.available_width())) {
-                    self.pair_mode = PairMode::Code;
-                }
             } else {
                 self.code_entry(ui, ctx, time, error, shake);
             }
-            if self.paired && tapped(&pill(ui, "Cancel", None, Kind::Quiet, ui.available_width())) {
+            if self.paired && tapped(&pill(ui, "Keep the current desktop", None, Kind::Quiet, ui.available_width())) {
                 self.cancel_pair();
             }
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
                 icon(ui.painter(), Icon::Lock, r.center(), 14.0, FAINT);
-                ui.label(RichText::new("Both devices must be on the same Wi-Fi. Plain HTTP on your local network only.").font(caption()).color(FAINT));
+                ui.label(RichText::new("Your phone and desktop must be on the same Wi-Fi.").font(caption()).color(FAINT));
             });
         });
     }
@@ -242,13 +237,51 @@ impl App {
     // ------------------------------------------------------------ Home
 
     pub(crate) fn home(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, time: f64, pad: Pad) -> bool {
-        match self.run.clone() {
-            Some(id) => self.run_view(ui, ctx, now, &id, time, pad),
-            None => {
+        match (self.run.clone(), self.pending.clone()) {
+            (Some(id), _) => self.run_view(ui, ctx, now, &id, time, pad),
+            (None, Some(goal)) => {
+                self.pending_view(ui, &goal, time, pad);
+                false
+            }
+            (None, None) => {
                 self.greeting(ui, time, pad);
                 false
             }
         }
+    }
+
+    /// A goal just sent, before its run exists: already the user's message, laid out as the run will show it
+    /// (the run takes its place without a move), with what is happening under it.
+    fn pending_view(&mut self, ui: &mut Ui, goal: &str, time: f64, pad: Pad) {
+        let live = !motion::reduced();
+        self.live_fx |= live;
+        ScrollArea::vertical().auto_shrink(false).id_salt("pending").show(ui, |ui| {
+            ui.add_space(pad.top + 6.0);
+            let w = ui.available_width();
+            let max = (w * 0.82).min(460.0);
+            let g = widgets::wrapped(ui, goal, body_large(), ON_LIGHT, max - 32.0, 12);
+            let size = g.size() + vec2(32.0, 24.0);
+            let (row, _) = ui.allocate_exact_size(vec2(w, size.y), Sense::hover());
+            let bubble = Rect::from_min_size(pos2(row.right() - size.x, row.top()), size);
+            spot("goal-bubble", bubble);
+            let p = ui.painter();
+            p.rect_filled(bubble, egui::CornerRadius { nw: 22, ne: 22, sw: 22, se: 6 }, RAISED);
+            p.galley(bubble.min + vec2(16.0, 12.0), g, TEXT);
+            let (r, _) = ui.allocate_exact_size(vec2(w, 16.0), Sense::hover());
+            let g = elided(ui, "Sent", caption(), FAINT, w - 8.0);
+            ui.painter().galley(pos2(r.right() - g.size().x - 4.0, r.top()), g, FAINT);
+            ui.add_space(14.0);
+            let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
+            let c = pos2(r.left() + 16.0, r.center().y);
+            paint::avatar(ui.painter(), c, 16.0);
+            widgets::text_at(ui.painter(), pos2(r.left() + 42.0, c.y), Align2::LEFT_CENTER, "Medusa", headline(), TEXT, 0.0);
+            ui.add_space(6.0);
+            let (r, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
+            paint::typing_dots(ui.painter(), pos2(r.left() + 46.0, r.center().y), time, LIME);
+            let g = elided(ui, "Starting the run on your desktop…", medium(14.0), MUTED, w - 80.0);
+            ui.painter().galley(pos2(r.left() + 74.0, r.center().y - g.size().y / 2.0), g, MUTED);
+        });
+        self.scroll = 0.0;
     }
 
     fn greeting(&mut self, ui: &mut Ui, time: f64, pad: Pad) {
@@ -263,10 +296,7 @@ impl App {
         let (greet_h, head_h, row_h) = ui.ctx().data(|d| d.get_temp::<(f32, f32, f32)>(mid)).unwrap_or((GREETING_H, RESUME_HEAD, RESUME_ROW));
         let open = &open[..resume_cards_with(view_h - pad.top - pad.bottom, open.len(), greet_h, head_h, row_h)];
         let hello = greeting(local_hour());
-        // typed once the launch cover has closed onto the mark, so the cover never cuts through half a line
-        let at = *self.greet_at.get_or_insert(self.enter_at().max(self.splash.map_or(0.0, |s| s + crate::SPLASH - 0.1)));
-        let typed_end = at + widgets::TYPE_STEP * hello.len() as f64;
-        let enter = self.enter_at().max(typed_end);
+        let enter = self.enter_at();
         let out = ScrollArea::vertical().auto_shrink(false).id_salt("home").show(ui, |ui| {
             ui.add_space(pad.top);
             let block = greet_h + if open.is_empty() { 0.0 } else { head_h + open.len() as f32 * row_h };
@@ -274,29 +304,23 @@ impl App {
             let top = ui.cursor().top();
             let mut measured = (greet_h, head_h, row_h);
             ui.vertical_centered(|ui| {
-                // the mark, breathing softly over its own glow
-                // (the splash lands here when the app opens on Home, already drawn)
+                // the mark, still and monochrome (the splash lands here when the app opens on Home, already drawn)
                 let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
                 self.anchor(Anchor::Mark, r.shrink(4.0), r.width() / 2.0, Color32::TRANSPARENT, None, time); // the launch iris closes on it as a circle of background
-                let breathe = if motion::reduced() { 0.0 } else { ((self.drift * 1.1).sin() as f32) * 0.5 + 0.5 };
                 let fresh = self.splash.is_some_and(|sp| self.enter_at() <= sp + 0.56);
                 let trace = if fresh { 1.0 } else { motion::ease_in_out(motion::linear(time, self.enter_at(), 0.8)) };
-                // monochrome, with no glow under it: it breathes in its stroke instead
-                paint::mark(ui.painter(), r.shrink(4.0), trace, 1.4 + 0.25 * breathe, 1.0);
+                paint::mark(ui.painter(), r.shrink(4.0), trace, 1.4, 1.0);
                 ui.add_space(10.0);
-                widgets::typed(ui, hello, display(30.0), time, at);
+                heading(ui, hello, display(30.0), TEXT);
                 ui.add_space(-2.0);
-                widgets::reveal(ui, "What should your agents build?", medium(17.0), MUTED, time, typed_end + 0.05);
-                if let Conn::Connecting = self.conn {
+                heading(ui, "What should your agents build?", medium(17.0), MUTED);
+                if let Some(line) = self.connecting_line(ui.ctx(), time) {
                     ui.add_space(10.0);
-                    let (r, _) = ui.allocate_exact_size(vec2(170.0, 20.0), Sense::hover());
-                    paint::typing_dots(ui.painter(), pos2(r.left() + 6.0, r.center().y), time, MUTED);
-                    ui.painter().text(pos2(r.left() + 30.0, r.center().y), Align2::LEFT_CENTER, "Connecting to the desktop", caption(), MUTED);
-                    self.live_fx = true;
+                    ui.label(RichText::new(line).font(caption()).color(MUTED));
                 }
             });
             // the connecting line comes and goes, so it is left out of the measure
-            if !matches!(self.conn, Conn::Connecting) {
+            if self.connecting_line(ui.ctx(), time).is_none() {
                 measured.0 = ui.cursor().top() - top;
             }
             if !open.is_empty() {
@@ -336,7 +360,7 @@ impl App {
 
     fn run_view(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, id: &str, time: f64, pad: Pad) -> bool {
         let Some(snap) = self.snap.clone() else {
-            self.waiting(ui, ctx, time, pad);
+            self.waiting(ui, ctx, time, pad, Skeleton::Run);
             return false;
         };
         let Some(run) = snap.runs.iter().find(|r| r.id == id).cloned() else {
@@ -386,21 +410,15 @@ impl App {
             rise(ui, step(1), |ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
                 let c = pos2(r.left() + 16.0, r.center().y);
-                if live && !motion::reduced() {
-                    let s = 0.5 + 0.5 * (time * 2.0).sin() as f32;
-                    paint::gradient_glow(ui.painter(), Rect::from_center_size(c, vec2(32.0, 32.0)), 16.0, 8.0 + 4.0 * s, 0.22 + 0.12 * s);
-                }
                 paint::avatar(ui.painter(), c, 16.0);
-                let name = widgets::text_at(ui.painter(), pos2(r.left() + 42.0, c.y), Align2::LEFT_CENTER, "Medusa", headline(), TEXT, 0.0);
+                // the status is in the bar and in the line under the name, so no chip repeats it here
+                widgets::text_at(ui.painter(), pos2(r.left() + 42.0, c.y), Align2::LEFT_CENTER, "Medusa", headline(), TEXT, 0.0);
                 if let Some(started) = running_since(&run) {
                     timer = true;
                     let t = clock(now - started);
                     let tr = widgets::text_at(ui.painter(), pos2(r.right() - 4.0, c.y), Align2::RIGHT_CENTER, &t, mono(13.0), MUTED, 0.0);
                     icon(ui.painter(), Icon::Clock, pos2(tr.left() - 10.0, c.y), 13.0, FAINT);
                 }
-                ui.scope_builder(UiBuilder::new().max_rect(Rect::from_min_max(pos2(name.right() + 10.0, r.top() + 5.0), r.max)), |ui| {
-                    chip(ui, &run.status, run_color(&run.status));
-                });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_space(42.0);
@@ -418,14 +436,12 @@ impl App {
                     });
                 }
                 if let Some(doing) = doing(&run).filter(|_| self.live()) {
-                    // the "thinking" line: typing dots and a highlight sweeping across the words
+                    // what it is doing now: the typing dots are the live status, the words stay still
                     ui.add_space(2.0);
                     let (r, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
                     paint::typing_dots(ui.painter(), pos2(r.left() + 46.0, r.center().y), time, LIME);
                     let g = elided(ui, &format!("{doing}…"), medium(14.0), MUTED, w - 80.0);
-                    let phase = ((time * 0.55).fract()) as f32;
-                    let pos = pos2(r.left() + 74.0, r.center().y - g.size().y / 2.0);
-                    paint::shimmer(ui.painter(), pos, &g, MUTED, TEXT, phase);
+                    ui.painter().galley(pos2(r.left() + 74.0, r.center().y - g.size().y / 2.0), g, MUTED);
                 }
             });
             ui.add_space(10.0);
@@ -447,8 +463,7 @@ impl App {
                                 });
                             });
                             ui.add_space(-4.0);
-                            let color = if run.status == "ready" || run.status == "merged" { Some(OK) } else if finished(&run.status) { Some(FAINT) } else { None };
-                            bar(ui, shown, color, 6.0, live, time);
+                            bar(ui, shown, progress_color(&run.status), 6.0);
                         });
                     });
                 });
@@ -496,6 +511,9 @@ impl App {
             // actions, nearest the thumb
             let st = run.status.as_str();
             let op = |op: &str| serde_json::json!({ "op": op, "run": run.id });
+            // a button whose action is on its way says so until the desktop answers ("Pausing run")
+            let in_flight = (self.busy && self.last_run == run.id).then(|| self.last_op.clone());
+            let doing = |op: &str, label: &'static str| if in_flight.as_deref() == Some(op) { busy_label(op) } else { label };
             rise(ui, step(5), |ui| {
                 ui.add_enabled_ui(!self.busy && self.live(), |ui| {
                     let bw = ((ui.available_width() - 8.0) / 2.0).min(220.0);
@@ -506,20 +524,20 @@ impl App {
                         }
                         let can_cancel = !finished(st);
                         if st == "ready" {
-                            let b = pill(ui, "Merge", Some(Icon::Merge), Kind::Primary, bw);
+                            let b = pill(ui, doing("merge", "Merge run"), Some(Icon::Merge), Kind::Primary, bw);
                             if tapped(&b) {
                                 self.hint(Anchor::Sheet, b.rect, b.rect.height() / 2.0, ACCENT, time);
                                 self.open_sheet(Sheet::Merge(run.id.clone()));
                             }
                         }
-                        if working(st) && tapped(&pill(ui, "Pause", Some(Icon::Pause), Kind::Secondary, bw)) {
+                        if working(st) && tapped(&pill(ui, doing("pause", "Pause run"), Some(Icon::Pause), Kind::Secondary, bw)) {
                             self.act(ctx, op("pause"));
                         }
-                        if matches!(st, "paused" | "blocked") && tapped(&pill(ui, "Resume", Some(Icon::Play), Kind::Primary, bw)) {
+                        if matches!(st, "paused" | "blocked") && tapped(&pill(ui, doing("resume", "Resume run"), Some(Icon::Play), Kind::Primary, bw)) {
                             self.act(ctx, op("resume"));
                         }
                         if can_cancel {
-                            let b = pill(ui, "Cancel run", Some(Icon::Close), Kind::Secondary, bw);
+                            let b = pill(ui, doing("cancel", "Cancel run"), Some(Icon::Close), Kind::Secondary, bw);
                             if self.sheet.is_none() {
                                 self.anchor(Anchor::Sheet, b.rect, b.rect.height() / 2.0, RAISED, None, time);
                             }
@@ -541,7 +559,7 @@ impl App {
 
     pub(crate) fn agents(&mut self, ui: &mut Ui, ctx: &egui::Context, time: f64, pad: Pad) {
         let Some(snap) = self.snap.clone() else {
-            self.waiting(ui, ctx, time, pad);
+            self.waiting(ui, ctx, time, pad, Skeleton::Agents);
             return;
         };
         let at = self.enter_at();
@@ -552,26 +570,24 @@ impl App {
             ui.add_space(pad.top);
             self.pull_space(ui, time);
             let ready = snap.agents.iter().filter(|a| a.ready).count();
-            let sub = if snap.refreshing { "Refreshing usage…".to_string() } else { format!("{ready} of {} ready · usage left per window", snap.agents.len()) };
+            let sub = if snap.refreshing { "Refreshing usage…".to_string() } else { format!("{ready} of {} ready", snap.agents.len()) };
             big_title(ui, "Agents", Some((&sub, MUTED)));
             if snap.agents.is_empty() {
                 empty_state(ui, Icon::Agents, "No agents yet", "Sign in to a provider in the desktop app.");
-            }
-            let now = now_ms();
-            for (i, a) in snap.agents.iter().enumerate() {
-                let a = steady(ui.ctx(), a, snap.refreshing);
-                rise(ui, motion::stagger(time, at, i, 0.35), |ui| agent_card(ui, &a, now, time));
-                ui.add_space(2.0);
-            }
-            ui.add_space(8.0);
-            ui.vertical_centered(|ui| {
-                let label = if snap.refreshing { "Refreshing…" } else { "Refresh usage" };
-                ui.add_enabled_ui(!snap.refreshing && !self.busy && self.live(), |ui| {
-                    if tapped(&pill(ui, label, Some(Icon::Refresh), Kind::Secondary, 200.0)) {
-                        self.refresh_usage(ctx);
-                    }
+            } else {
+                // one grouped list, an agent per row split by hairlines; pull down to refresh the usage
+                let now = now_ms();
+                rise(ui, motion::tween(time, at, 0.35), |ui| {
+                    card_with(ui, Margin { left: 16, right: 16, top: 4, bottom: 4 }, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let n = snap.agents.len();
+                        for (i, a) in snap.agents.iter().enumerate() {
+                            let a = steady(ui.ctx(), a, snap.refreshing);
+                            agent_row(ui, &a, now, i + 1 == n);
+                        }
+                    });
                 });
-            });
+            }
             ui.add_space(pad.bottom);
         });
         self.scroll = out.state.clamped_offset().y;
@@ -591,62 +607,34 @@ impl App {
         let out = ScrollArea::vertical().auto_shrink(false).id_salt("more").show(ui, |ui| {
             ui.add_space(pad.top);
             big_title(ui, "More", None);
-            // the desktop this phone drives
-            rise(ui, motion::stagger(time, at, 0, 0.35), |ui| {
-                card(ui, |ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
-                    let c = pos2(r.left() + 26.0, r.center().y);
-                    let p = ui.painter();
-                    motion::orb(p, c, 60.0, ACCENT.gamma_multiply(0.16));
-                    paint::gradient_circle(p, c, 24.0, 0.18);
-                    paint::gradient_ring(p, Rect::from_center_size(c, vec2(48.0, 48.0)), 24.0, 1.2, 0.55);
-                    icon(p, Icon::Desktop, c, 22.0, TEXT);
-                    let name = if snap.app.is_empty() { "Desktop".to_string() } else { format!("{} on your desktop", snap.app) };
-                    let tw = r.width() - 70.0;
-                    let g = elided(ui, &name, headline(), TEXT, tw);
-                    let h = g.size().y;
-                    p.galley(pos2(r.left() + 62.0, r.center().y - h), g, TEXT);
-                    let sub = if snap.root.is_empty() { self.base() } else { snap.root.clone() };
-                    p.circle_filled(pos2(r.left() + 65.0, r.center().y + 9.0), 3.0, color);
-                    let g = elided(ui, &format!("{state} · {sub}"), caption(), MUTED, tw - 10.0);
-                    p.galley(pos2(r.left() + 72.0, r.center().y + 9.0 - g.size().y / 2.0), g, MUTED);
-                });
-            });
-            ui.add_space(6.0);
-            let groups: [(&str, Vec<MoreRow>); 3] = [
-                (
-                    "Workspace",
-                    vec![
-                        (Icon::Runs, JADE, "Runs", if active > 0 { format!("{active} active") } else { snap.runs.len().to_string() }, Some(Page::Runs)),
-                        (Icon::Activity, SKY, "Activity", snap.events.len().to_string(), Some(Page::Activity)),
-                        (Icon::History, LIME, "History", format!("{done} done"), Some(Page::History)),
-                    ],
-                ),
-                ("Usage", vec![(Icon::Refresh, WARN, "Refresh usage", if snap.refreshing { "Refreshing…".into() } else { String::new() }, None)]),
-                (
-                    "App",
-                    vec![
-                        (Icon::Gear, TEAL, "Settings", String::new(), Some(Page::Settings)),
-                        (Icon::Info, MUTED, "About", format!("v{}", env!("CARGO_PKG_VERSION")), Some(Page::About)),
-                    ],
-                ),
+            // two grouped lists: what the agents did, and the desktop this phone drives (its link, settings, about)
+            let workspace: Vec<MoreRow> = vec![
+                (Icon::Runs, "Runs", if active > 0 { format!("{active} active") } else { snap.runs.len().to_string() }, Page::Runs),
+                (Icon::Activity, "Activity", String::new(), Page::Activity),
+                (Icon::History, "History", format!("{done} done"), Page::History),
             ];
-            for (gi, (title, rows)) in groups.into_iter().enumerate() {
-                rise(ui, motion::stagger(time, at, gi + 1, 0.35), |ui| {
+            let app: Vec<MoreRow> = vec![
+                (Icon::Gear, "Settings", String::new(), Page::Settings),
+                (Icon::Info, "About", format!("v{}", env!("CARGO_PKG_VERSION")), Page::About),
+            ];
+            for (gi, (title, rows)) in [("Workspace", workspace), ("Desktop", app)].into_iter().enumerate() {
+                rise(ui, motion::stagger(time, at, gi, 0.35), |ui| {
                     section(ui, title);
                     card_with(ui, Margin::ZERO, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
+                        let desktop = gi == 1;
+                        if desktop {
+                            // the desktop this phone drives and how the link is, as the group's first row
+                            let name = if snap.app.is_empty() { "Desktop".to_string() } else { format!("{} on your desktop", snap.app) };
+                            let sub = if snap.root.is_empty() { self.base() } else { snap.root.clone() };
+                            info_row(ui, Icon::Desktop, &name, &format!("{state} · {sub}"), color);
+                        }
                         let n = rows.len();
-                        for (i, (kind, tint, label, value, page)) in rows.into_iter().enumerate() {
-                            let row = list_row(ui, kind, tint, label, &value, page.is_some(), i + 1 == n);
-                            if let Some(p) = page {
-                                self.anchor(Anchor::Page(p), row.rect, 0.0, SURFACE, None, time);
-                            }
+                        for (i, (kind, label, value, page)) in rows.into_iter().enumerate() {
+                            let row = list_row(ui, kind, MUTED, label, &value, true, i == 0 && !desktop, i + 1 == n);
+                            self.anchor(Anchor::Page(page), row.rect, 0.0, SURFACE, None, time);
                             if tapped(&row) {
-                                match page {
-                                    Some(p) => self.page = Some(p),
-                                    None => self.refresh_usage(ctx),
-                                }
+                                self.page = Some(page);
                             }
                         }
                     });
@@ -681,7 +669,7 @@ impl App {
                 Page::Runs | Page::History => {
                     let runs: Vec<&Run> = snap.runs.iter().filter(|r| page == Page::Runs || finished(&r.status)).collect();
                     let sub = match page {
-                        Page::Runs => format!("{} runs · newest first", runs.len()),
+                        Page::Runs => format!("{} runs", runs.len()),
                         _ => format!("{} finished", runs.len()),
                     };
                     big_title(ui, page_title(page), Some((&sub, MUTED)));
@@ -697,8 +685,8 @@ impl App {
                     for (i, run) in runs.into_iter().enumerate() {
                         let resp = rise(ui, motion::stagger(time, at, i, 0.35), |ui| tap_card(ui, ("run-card", &run.id), |ui| run_card(ui, run, now, time, live, &mut timer)));
                         self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, Some((resp.rect.min + vec2(17.0, 45.0), 16.0)), time);
-                        // the progress bar's glint and glow move while the run works
-                        self.live_fx |= live && working(&run.status) && !run.tasks.is_empty();
+                        // a working run's status dot pulses (the only loop on the page), at the slow live rate
+                        self.ambient |= live && working(&run.status);
                         if tapped(&resp) {
                             self.open_run(&run.id);
                         }
@@ -739,20 +727,18 @@ impl App {
                     section(ui, "Pairing");
                     card_with(ui, Margin::ZERO, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        let row = list_row(ui, Icon::Scan, JADE, "Pair with a QR code", "", true, false);
+                        let row = list_row(ui, Icon::Scan, MUTED, "Pair again", "", true, true, false);
                         self.anchor(Anchor::PairRow, row.rect, 0.0, SURFACE, None, time);
                         if tapped(&row) {
                             (self.pair_host, self.pair_port, self.pair_open, self.pair) = (self.host.clone(), self.port.clone(), true, PairState::Idle);
                         }
-                        let unpair = list_row(ui, Icon::Close, ERR, "Unpair this phone", "", false, true);
+                        let unpair = list_row(ui, Icon::Close, ERR, "Unpair this phone", "", false, false, true);
                         spot("unpair", unpair.rect);
                         if tapped(&unpair) {
                             self.hint(Anchor::PairRow, unpair.rect, 0.0, SURFACE, time); // the pair screen grows out of it
                             self.unpair();
                         }
                     });
-                    ui.add_space(4.0);
-                    ui.label(RichText::new("Pairing again keeps this desktop until the new one says yes. Unpair stops the live link and forgets this desktop.").font(caption()).color(FAINT));
                 }
                 Page::About => {
                     ui.add_space(8.0);
@@ -773,15 +759,15 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let desktop = format!("{} · API v{}", if snap.app.is_empty() { "-" } else { &snap.app }, snap.version);
                         let repo = if snap.root.is_empty() { "-".to_string() } else { snap.root.clone() };
-                        let _ = list_row(ui, Icon::Desktop, JADE, "Desktop", &desktop, false, false);
-                        let _ = list_row(ui, Icon::Folder, SKY, "Repo", &repo, false, false);
-                        let _ = list_row(ui, Icon::Link, TEAL, "Address", &self.base(), false, true);
+                        let _ = list_row(ui, Icon::Desktop, MUTED, "Desktop", &desktop, false, true, false);
+                        let _ = list_row(ui, Icon::Folder, MUTED, "Repo", &repo, false, false, false);
+                        let _ = list_row(ui, Icon::Link, MUTED, "Address", &self.base(), false, false, true);
                     });
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
                         icon(ui.painter(), Icon::Lock, r.center(), 14.0, FAINT);
-                        ui.label(RichText::new("Plain HTTP on your local network only. Inter is used under the SIL Open Font License.").font(caption()).color(FAINT));
+                        ui.label(RichText::new("Talks to your desktop over your local network only. Inter is used under the SIL Open Font License.").font(caption()).color(FAINT));
                     });
                 }
             }
@@ -793,20 +779,24 @@ impl App {
 
     // ------------------------------------------------------------ loading and offline
 
-    /// Before the first snapshot: skeleton cards with a soft highlight sweeping across. Offline instead: a calm
-    /// "can't reach the desktop" state with Retry.
-    fn waiting(&mut self, ui: &mut Ui, ctx: &egui::Context, time: f64, pad: Pad) {
+    /// Before the first snapshot: after 300 ms (a fast load shows nothing at all), the screen's shape in flat
+    /// blocks, still (no shimmer, no spinner), with what is happening in words. Offline instead: a calm "can't
+    /// reach the desktop" state with Reconnect.
+    fn waiting(&mut self, ui: &mut Ui, ctx: &egui::Context, time: f64, pad: Pad, shape: Skeleton) {
         ui.add_space(pad.top);
         if let Some(why) = self.down().map(str::to_string) {
             empty_state(ui, Icon::WifiOff, "Can't reach the desktop", "Check that Medusa is open and on the same Wi-Fi.");
             ui.vertical_centered(|ui| {
-                // the reason can be long; it wraps (centred, three lines at most) instead of being cut
-                let w = ui.available_width().min(420.0) - 32.0;
-                let probe = widgets::wrapped(ui, &why, caption(), FAINT, w, 3);
-                let (r, _) = ui.allocate_exact_size(vec2(w, probe.size().y), Sense::hover());
-                widgets::centered(ui, r, &why, caption(), FAINT, 3);
+                // the reason can be long; it wraps (centred, three lines at most) instead of being cut. One that only
+                // says the title again is left out.
+                if !why.starts_with("Can't reach the desktop") {
+                    let w = ui.available_width().min(420.0) - 32.0;
+                    let probe = widgets::wrapped(ui, &why, caption(), FAINT, w, 3);
+                    let (r, _) = ui.allocate_exact_size(vec2(w, probe.size().y), Sense::hover());
+                    widgets::centered(ui, r, &why, caption(), FAINT, 3);
+                }
                 ui.add_space(12.0);
-                if tapped(&pill(ui, "Try again", Some(Icon::Refresh), Kind::Primary, 180.0)) {
+                if tapped(&pill(ui, "Reconnect", Some(Icon::Refresh), Kind::Primary, 180.0)) {
                     self.connect(ctx);
                 }
                 ui.add_space(4.0);
@@ -818,40 +808,56 @@ impl App {
             });
             return;
         }
-        let sweep = !motion::reduced();
-        let phase = if sweep { (time / 1.4).fract() as f32 } else { -1.0 };
-        for (i, h) in [64.0, 112.0, 84.0, 128.0].into_iter().enumerate() {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-            let p = ui.painter();
-            p.rect(r, R_CARD, SURFACE, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
-            let lines = [(0.42, 16.0), (0.82, 11.0), (0.64, 11.0)];
-            let count = ((h - 24.0) / 30.0).floor().clamp(1.0, 3.0) as usize;
-            for (j, (frac, lh)) in lines.into_iter().enumerate().take(count) {
-                let line = Rect::from_min_size(r.min + vec2(18.0, 20.0 + j as f32 * 28.0), vec2((r.width() - 36.0) * frac, lh));
-                p.rect_filled(line, lh / 2.0, RAISED);
-                if phase >= 0.0 {
-                    // a soft band crossing every line at the same x, cards one after another
-                    let x = r.left() - 120.0 + (r.width() + 240.0) * ((phase * 1.3 - i as f32 * 0.1).rem_euclid(1.3)).min(1.0);
-                    let clip = line.intersect(p.clip_rect());
-                    let band = Rect::from_min_max(pos2(x - 70.0, line.top()), pos2(x + 70.0, line.bottom())).intersect(clip);
-                    if band.width() > 1.0 {
-                        let pts = paint::rounded_outline(band, [lh / 2.0; 4]);
-                        paint::fill_outline(p, &pts, |q| SHEEN.gamma_multiply(0.063 * (1.0 - ((q.x - x).abs() / 70.0).min(1.0))));
+        let line = self.connecting_line(ctx, time);
+        if let Skeleton::Agents = shape {
+            // the title is known before anything arrives; what is happening sits where its count will be
+            big_title(ui, "Agents", line.map(|l| (l, MUTED)));
+        }
+        let Some(line) = line else { return };
+        let p = ui.painter().clone();
+        let w = ui.available_width();
+        let block = |ui: &mut Ui, h: f32| ui.allocate_exact_size(vec2(w, h), Sense::hover()).0;
+        let bar = |r: Rect, x: f32, y: f32, frac: f32, lh: f32| p.rect_filled(Rect::from_min_size(r.min + vec2(x, y), vec2((r.width() - x - 18.0) * frac, lh)), lh / 2.0, RAISED);
+        match shape {
+            Skeleton::Run => {
+                // the goal on the right, Medusa's reply under it
+                let r = block(ui, 46.0);
+                p.rect_filled(Rect::from_min_max(pos2(r.right() - w * 0.62, r.top()), r.max), R_SHEET, SURFACE);
+                ui.add_space(16.0);
+                let r = block(ui, 96.0);
+                p.circle_filled(pos2(r.left() + 16.0, r.top() + 16.0), 16.0, SURFACE);
+                for (j, frac) in [0.3, 0.9, 0.7].into_iter().enumerate() {
+                    bar(r, 42.0, 10.0 + j as f32 * 28.0, frac, if j == 0 { 14.0 } else { 11.0 });
+                }
+            }
+            Skeleton::Agents => {
+                // one grouped list of agent rows
+                let r = block(ui, 3.0 * 132.0);
+                p.rect(r, R_CARD, SURFACE, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+                for i in 0..3 {
+                    let row = Rect::from_min_size(r.min + vec2(0.0, i as f32 * 132.0), vec2(w, 132.0));
+                    p.circle_stroke(pos2(row.left() + 50.0, row.top() + 46.0), 29.0, Stroke::new(5.0, RAISED));
+                    bar(row, 96.0, 26.0, 0.45, 15.0);
+                    bar(row, 96.0, 50.0, 0.3, 11.0);
+                    bar(row, 16.0, 98.0, 0.9, 5.0);
+                    if i < 2 {
+                        p.hline((row.left() + 16.0)..=row.right(), row.bottom(), Stroke::new(1.0, LINE));
                     }
                 }
             }
-            ui.add_space(2.0);
         }
-        if sweep {
-            self.live_fx = true;
+        if let Skeleton::Run = shape {
+            ui.add_space(14.0);
+            ui.vertical_centered(|ui| ui.label(RichText::new(line).font(caption()).color(MUTED)));
         }
-        ui.add_space(8.0);
-        ui.vertical_centered(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(200.0, 20.0), Sense::hover());
-            paint::typing_dots(ui.painter(), pos2(r.left() + 4.0, r.center().y), time, MUTED);
-            ui.painter().text(pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, "Waiting for the desktop", caption(), MUTED);
-        });
     }
+}
+
+/// The shape the screen shows while its first snapshot is on its way.
+#[derive(Clone, Copy)]
+pub(crate) enum Skeleton {
+    Run,
+    Agents,
 }
 
 // ---------------------------------------------------------------- screen parts
@@ -893,13 +899,15 @@ fn open_run_row(ui: &mut Ui, run: &Run, goal: bool, time: f64) {
 /// A run in the Runs and History lists. `live`: the desktop is connected, so a working run's bar moves.
 fn run_card(ui: &mut Ui, run: &Run, now: f64, time: f64, live: bool, timer: &mut bool) {
     ui.horizontal(|ui| {
-        chip(ui, &run.status, run_color(&run.status));
+        widgets::status_chip(ui, &run.status, run_color(&run.status), (live && working(&run.status)).then_some(time));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if let Some(started) = running_since(run) {
                 *timer = true;
                 ui.label(RichText::new(clock(now - started)).font(mono(13.0)).color(MUTED));
             } else if run.created > 0.0 {
-                ui.label(RichText::new(format!("{} ago", ago(now - run.created))).font(caption()).color(FAINT));
+                let a = ago(now - run.created);
+                let when = if a == "now" { "just now".to_string() } else { format!("{a} ago") }; // never "now ago"
+                ui.label(RichText::new(when).font(caption()).color(FAINT));
             }
         });
     });
@@ -911,9 +919,8 @@ fn run_card(ui: &mut Ui, run: &Run, now: f64, time: f64, live: bool, timer: &mut
     if total > 0 {
         let frac = accepted(run) as f32 / total as f32;
         let shown = ui.ctx().animate_value_with_time(Id::unique(("card-progress", &run.id)), frac, 0.6);
-        let color = if run.status == "ready" || run.status == "merged" { Some(OK) } else if finished(&run.status) { Some(FAINT) } else { None };
         ui.add_space(2.0);
-        bar(ui, shown, color, 4.0, live && working(&run.status), time);
+        bar(ui, shown, progress_color(&run.status), 4.0);
     }
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
@@ -964,18 +971,15 @@ fn task_row(ui: &mut Ui, t: &Task, i: usize, n: usize, now: f64, time: f64, live
             icon(p, Icon::Close, c, 11.0, ON_ACCENT);
         }
         "running" | "reviewing" => {
-            let box_ = Rect::from_center_size(c, vec2(20.0, 20.0));
             if running && !motion::reduced() {
-                // a gradient arc chases round the node
+                // live status: a lime arc turns round the node while the task runs
                 let a = time as f32 * 4.0;
-                let pts = paint::arc_points(c, 9.5, a, 4.2);
-                paint::color_line(p, &pts, 2.0, |q| paint::medusa(paint::along(box_, 135.0, q)));
-                p.circle_stroke(c, 9.5, Stroke::new(2.0, ACCENT.gamma_multiply(0.18)));
+                p.circle_stroke(c, 9.5, Stroke::new(2.0, LIME.gamma_multiply(0.18)));
+                paint::round_line(p, &paint::arc_points(c, 9.5, a, 4.2), Stroke::new(2.0, LIME));
             } else {
-                paint::gradient_ring(p, box_, 10.0, 2.0, 1.0);
+                p.circle_stroke(c, 9.5, Stroke::new(2.0, LIME));
             }
-            let s = if motion::reduced() { 1.0 } else { 0.8 + 0.2 * (time * 3.0).sin() as f32 };
-            paint::gradient_circle(p, c, 3.8 * s, 1.0);
+            p.circle_filled(c, 3.8, LIME);
         }
         _ => {
             p.circle_stroke(c, 8.5, Stroke::new(1.5, FAINT));
@@ -1023,7 +1027,7 @@ pub(crate) fn run_line(run: &Run) -> String {
 
 /// What to do about a blocked run, under its reason; Resume and Cancel stay below.
 pub(crate) fn blocked_hint(run: &Run) -> Option<&'static str> {
-    (run.status == "blocked").then_some("Fix this on the desktop, then tap Resume to try again.")
+    (run.status == "blocked").then_some("Fix this on the desktop, then tap Resume run to try again.")
 }
 
 /// The agent as last known: while the desktop refreshes usage, a reading that went missing (a probe still running)
@@ -1043,10 +1047,11 @@ fn steady(ctx: &egui::Context, a: &Agent, refreshing: bool) -> Agent {
     a
 }
 
-/// An agent: a ring gauge with the tightest window's percent left, the provider and model, its status, and under
-/// them the 5-hour and weekly windows with when each resets.
-fn agent_card(ui: &mut Ui, a: &Agent, now: f64, time: f64) {
-    card(ui, |ui| {
+/// An agent, one row of the Agents list: a ring gauge with the tightest window's percent left, the provider and
+/// model, its status, and under them the 5-hour and weekly windows with when each resets.
+fn agent_row(ui: &mut Ui, a: &Agent, now: f64, last: bool) {
+    ui.add_space(12.0);
+    {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::hover());
         let c = pos2(r.left() + 34.0, r.center().y);
         let shown = ui.ctx().animate_value_with_time(Id::unique(("left", &a.id)), a.left.unwrap_or(0.0) / 100.0, 0.7);
@@ -1075,7 +1080,7 @@ fn agent_card(ui: &mut Ui, a: &Agent, now: f64, time: f64) {
             chip(ui, &status, color);
         });
         ui.add_space(14.0);
-        usage::windows(ui, a, now, time);
+        usage::windows(ui, a, now);
         let more = usage::others(a, now);
         if !more.is_empty() {
             ui.add_space(4.0);
@@ -1083,7 +1088,12 @@ fn agent_card(ui: &mut Ui, a: &Agent, now: f64, time: f64) {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
             ui.painter().galley(r.min, g, FAINT);
         }
-    });
+    }
+    ui.add_space(12.0);
+    if !last {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, LINE));
+    }
 }
 
 /// Address and port side by side: the address takes two thirds, the port at least 84 pt, and in a very narrow
@@ -1104,7 +1114,7 @@ fn host_port(ui: &mut Ui, form: &str, (label, host): (&str, &mut String), port: 
     });
 }
 
-/// The six-box code entry: one hidden text field under six boxes; the next box to fill glows.
+/// The six-box code entry: one hidden text field under six boxes; the next box to fill has the focus ring.
 fn code_boxes(ui: &mut Ui, code: &mut String, error: bool, time: f64) {
     let w = ui.available_width();
     let gap = 8.0;
@@ -1141,11 +1151,11 @@ fn code_boxes(ui: &mut Ui, code: &mut String, error: bool, time: f64) {
         let stroke = if error { ERR.gamma_multiply(0.7) } else { LINE };
         p.rect(b, 12.0, RAISED, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
         if active {
-            paint::gradient_ring(p, b, 12.0, 1.8, 0.9);
+            widgets::focus_ring(p, b, 12.0);
             let phase = (time * 1.8).fract();
             if chars.len() < 6 && (motion::reduced() || phase < 0.6) {
                 let caret = Rect::from_center_size(b.center(), vec2(2.0, 24.0));
-                paint::gradient_rect(p, caret, 1.0, 1.0);
+                p.rect_filled(caret, 1.0, ACCENT);
             }
             if chars.len() < 6 && !motion::reduced() {
                 // one frame when the caret next turns on or off, not a frame every 16 ms
@@ -1160,7 +1170,7 @@ fn code_boxes(ui: &mut Ui, code: &mut String, error: bool, time: f64) {
     }
 }
 
-/// The pair button morphs: a full-width gradient "Pair", a narrower "Pairing" pill with orbiting dots, then green.
+/// The pair button morphs: a full-width accent "Pair", a narrower "Pairing" pill with orbiting dots, then green.
 fn pair_button(ui: &mut Ui, state: &PairState, time: f64, label: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     let busy = *state == PairState::Pairing;
@@ -1168,12 +1178,12 @@ fn pair_button(ui: &mut Ui, state: &PairState, time: f64, label: &str) -> egui::
     let w = rect.width() + (176.0f32.min(rect.width()) - rect.width()) * k;
     let r = widgets::press(&resp, Rect::from_center_size(rect.center(), vec2(w, rect.height())));
     let p = ui.painter();
-    if let PairState::Success(_) = state {
-        p.rect_filled(r, r.height() / 2.0, OK);
-    } else {
-        paint::gradient_glow(p, r.shrink(4.0), r.height() / 2.0, 14.0, 0.28);
-        paint::gradient_rect(p, r, r.height() / 2.0, 1.0);
-    }
+    let fill = match state {
+        PairState::Success(_) => OK,
+        _ if resp.is_pointer_button_down_on() => ACCENT_DOWN,
+        _ => ACCENT,
+    };
+    p.rect_filled(r, r.height() / 2.0, fill);
     if busy {
         let g = p.layout_no_wrap("Pairing".into(), semibold(16.0), ON_ACCENT);
         let x = r.center().x - (g.size().x + 26.0) / 2.0;
@@ -1194,7 +1204,7 @@ fn pair_button(ui: &mut Ui, state: &PairState, time: f64, label: &str) -> egui::
 }
 
 /// The pair screen's steps, one list per half of the toggle. Words between `**` are the ones to look for.
-const SCAN_STEPS: [&str; 3] = ["Open **Medusa** on your desktop", "Go to **Settings › Phone remote**", "Tap **Scan code** and aim at the QR"];
+const SCAN_STEPS: [&str; 3] = ["Open **Medusa** on your desktop", "Go to **Settings › Phone remote**", "Tap **Scan QR code** and aim at the QR"];
 const CODE_STEPS: [&str; 3] = ["Open **Medusa** on your desktop", "Go to **Settings › Phone remote**", "Type the **IP** and **code** it shows"];
 
 /// A numbered step: the number in a small disc, the words muted and the key words bright.
@@ -1276,5 +1286,52 @@ fn resume_cards_with(avail: f32, open: usize, greet_h: f32, head_h: f32, row_h: 
     open.min(3).min(fit)
 }
 
-/// A row on the More tab: badge icon and tint, label, trailing value, and the page it opens.
-type MoreRow = (Icon, Color32, &'static str, String, Option<Page>);
+/// A row on the More tab: icon, label, trailing value, and the page it opens.
+type MoreRow = (Icon, &'static str, String, Page);
+
+/// A row that only informs (no chevron, no tap): icon, title, and a line under it led by a status dot.
+fn info_row(ui: &mut Ui, kind: Icon, title: &str, sub: &str, dot: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
+    let p = ui.painter();
+    icon(p, kind, pos2(rect.left() + 28.0, rect.center().y), 20.0, MUTED);
+    let x = rect.left() + 54.0;
+    let w = rect.right() - 16.0 - x;
+    let t = elided(ui, title, headline(), TEXT, w);
+    let th = t.size().y;
+    p.galley(pos2(x, rect.center().y - th + 1.0), t, TEXT);
+    let y = rect.center().y + 10.0;
+    p.circle_filled(pos2(x + 3.0, y), 3.0, dot);
+    let g = elided(ui, sub, caption(), MUTED, w - 12.0);
+    p.galley(pos2(x + 11.0, y - g.size().y / 2.0), g, MUTED);
+    p.hline(x..=rect.right(), rect.bottom(), Stroke::new(1.0, LINE));
+}
+
+/// What a button says while its action is on its way to the desktop.
+fn busy_label(op: &str) -> &'static str {
+    match op {
+        "pause" => "Pausing run",
+        "resume" => "Resuming run",
+        "cancel" => "Cancelling run",
+        "merge" => "Merging run",
+        _ => "Sending",
+    }
+}
+
+/// A run's progress colour: lime while it works, `ok` once it is ready or merged, faint once it is over.
+fn progress_color(status: &str) -> Color32 {
+    if status == "ready" || status == "merged" {
+        OK
+    } else if finished(status) {
+        FAINT
+    } else {
+        LIME
+    }
+}
+
+/// One line of text, centred, wrapping onto a second or third line where it does not fit.
+fn heading(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) {
+    let w = ui.available_width();
+    let probe = widgets::wrapped(ui, text, font.clone(), color, w, 3);
+    let (r, _) = ui.allocate_exact_size(vec2(w, probe.size().y), Sense::hover());
+    widgets::centered(ui, r, text, font, color, 3);
+}

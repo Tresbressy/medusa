@@ -31,8 +31,10 @@ pub const ERR_SURFACE: Color32 = Color32::from_rgb(0x2b, 0x1e, 0x1c);
 pub const LIME: Color32 = Color32::from_rgb(0xb6, 0xd9, 0x8a);
 pub const JADE: Color32 = Color32::from_rgb(0x6c, 0xbf, 0x90);
 pub const TEAL: Color32 = Color32::from_rgb(0x4a, 0xa3, 0xb0);
-/// The accent for single-colour marks (glows, the live dot, focus): the gradient's middle stop.
+/// The accent: the primary button, the send button, focus rings and single-colour marks (the gradient's middle stop).
 pub const ACCENT: Color32 = JADE;
+/// The accent while pressed (the primary button held down): ink still reads on it.
+pub const ACCENT_DOWN: Color32 = Color32::from_rgb(0x5a, 0xa8, 0x7c);
 /// Quiet accents for icon badges (never for text blocks).
 pub const SKY: Color32 = Color32::from_rgb(0x7f, 0xb2, 0xd9);
 
@@ -240,7 +242,7 @@ mod tests {
         }
         assert!(contrast(TEXT, HIGH) >= 4.5 && contrast(ERR, ERR_SURFACE) >= 4.5);
         // ink on the gradient, every stop, and on the solid status fills
-        for fill in [LIME, JADE, TEAL, OK, ERR] {
+        for fill in [LIME, JADE, TEAL, OK, ERR, ACCENT_DOWN] {
             assert!(contrast(ON_ACCENT, fill) >= 4.5, "ink on {fill:?}: {:.2}", contrast(ON_ACCENT, fill));
         }
         // UI marks (rings, icons, the teal end of a gradient stroke): 3:1 against the background

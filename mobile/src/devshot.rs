@@ -4,7 +4,8 @@
 //! `MEDUSA_TAP=x,y@s` (or several, `;`-separated) acts like a finger landing at x,y (points) s seconds after the
 //! first frame, on the pair screen's halo only, so a shot can catch a reversed drop mid-way.
 //! `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;agents@5;home@6;settings@7` changes the screen at those seconds as the
-//! matching tap would (`run` opens the first run from its card), so shots can catch transitions mid-way.
+//! matching tap would (`run` opens the first run from its card, `send` sends a goal from Home), so shots can catch
+//! transitions mid-way.
 use eframe::egui::{Context, Pos2, ViewportCommand, pos2};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -101,6 +102,11 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
             if let Some(id) = app.run.clone() {
                 app.open_sheet(crate::Sheet::Cancel(id));
             }
+        }
+        "send" => {
+            // a goal sent from Home: the optimistic message, then the run it becomes
+            app.goal = "Add an offline mode to the sync service".into();
+            app.start(ctx);
         }
         "home" => tab(app, Tab::Home),
         "agents" => tab(app, Tab::Agents),
