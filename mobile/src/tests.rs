@@ -371,20 +371,22 @@ impl Phone {
 }
 
 #[test]
-fn android_back_steps_back_one_layer_at_a_time() {
+fn android_back_steps_back_one_layer_at_a_time_then_leaves_the_app() {
     let mut phone = Phone::paired();
     phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r2".into(), ..Default::default() }], ..Default::default() });
     phone.app.open_run("r2");
     (phone.app.drawer, phone.app.sheet) = (true, Some(Sheet::Cancel("r2".into())));
     phone.idle(0.2);
     phone.back();
-    assert!(phone.app.sheet.is_none() && phone.app.drawer, "the sheet closes first");
+    assert!(!phone.app.drawer && phone.app.sheet.is_some(), "the drawer closes first");
     phone.back();
-    assert!(!phone.app.drawer && phone.app.run.is_some(), "then the drawer");
+    assert!(phone.app.sheet.is_none() && phone.app.run.is_some(), "then the sheet");
     phone.back();
     assert!(phone.app.run.is_none() && phone.app.tab == Tab::Home, "then the open run");
+    assert_eq!(phone.app.went_background, 0, "the app has not been left yet");
     phone.back();
-    assert!(phone.app.paired && phone.app.tab == Tab::Home, "Home with nothing open stays put");
+    assert!(phone.app.paired && phone.app.tab == Tab::Home, "Home with nothing open stays as it is");
+    assert_eq!(phone.app.went_background, 1, "and Back there hands the app to Android");
     // a page on More goes back to More, then to Home
     (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
     phone.idle(0.2);
@@ -398,11 +400,255 @@ fn android_back_steps_back_one_layer_at_a_time() {
     phone.frame(Phone::key(Key::Escape));
     assert_eq!((phone.app.tab, phone.app.run.as_deref()), (Tab::Home, Some("r2")));
     phone.app.run = None;
+    phone.idle(0.2);
+    phone.frame(Phone::key(Key::Escape));
+    assert_eq!(phone.app.went_background, 1, "Escape on a desktop never leaves the app");
     // the pair screen opened over a paired app closes as its Cancel would
     phone.app.pair_open = true;
     phone.idle(0.2);
     phone.back();
     assert!(!phone.app.pair_open && phone.app.paired);
+    assert_eq!(phone.app.went_background, 1);
+    // the prompts sheet closes like any sheet
+    phone.app.open_sheet(Sheet::Prompts);
+    phone.idle(0.2);
+    phone.back();
+    assert!(phone.app.sheet.is_none() && phone.app.went_background == 1);
+}
+
+#[test]
+fn back_on_an_unpaired_pair_screen_leaves_the_app_and_back_in_the_scanner_only_closes_it() {
+    let mut phone = Phone::unpaired();
+    phone.idle(1.5);
+    phone.back();
+    assert_eq!(phone.app.went_background, 1, "the first screen of the app: Back is Android's");
+    phone.app.open_scanner();
+    phone.idle(1.0);
+    phone.back();
+    assert!(phone.app.scanner.is_none() && phone.app.went_background == 1, "the scanner closes, the app stays");
+}
+
+impl Phone {
+    /// Android's touch cancel, as egui-winit reports it: the touch ends without a release.
+    fn cancel(&mut self, at: Pos2) {
+        let touch = egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase: egui::TouchPhase::Cancel, pos: at, force: None };
+        self.frame(vec![touch, egui::Event::PointerGone]);
+    }
+
+    /// The drawer's spring (0 closed, 1 open) as it is drawn.
+    fn drawer_shown(&self) -> f32 {
+        self.ctx.data(|d| d.get_temp::<(f32, f32, f64)>(Id::unique("drawer"))).map_or(0.0, |s| s.0)
+    }
+}
+
+#[test]
+fn a_back_swipe_inside_androids_gesture_strip_never_drags_the_drawer() {
+    let mut phone = Phone::paired();
+    phone.app.gesture_left = 24.0; // gesture navigation: Android's back strip is 24 pt wide
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r2".into(), ..Default::default() }], ..Default::default() });
+    phone.app.open_run("r2");
+    phone.idle(1.0);
+    // Android's back gesture: the app sees the start of the swipe, then a touch cancel, then Back
+    phone.drag(pos2(8.0, 400.0), pos2(140.0, 405.0), 10);
+    assert!(phone.app.swipe.is_none() && !phone.app.drawer, "a swipe from inside Android's strip is not the drawer's");
+    phone.cancel(pos2(140.0, 405.0));
+    phone.back();
+    for _ in 0..30 {
+        phone.frame(vec![]);
+        assert!(!phone.app.drawer && phone.drawer_shown() < 0.01, "the drawer never moved: {}", phone.drawer_shown());
+    }
+    assert!(phone.app.run.is_none(), "Back went back from the run instead of closing a drawer");
+    // a swipe that starts just inside Android's strip opens it
+    phone.swipe(pos2(30.0, 400.0), pos2(320.0, 410.0), 12);
+    assert!(phone.app.drawer, "the drawer's own strip starts where Android's ends");
+    phone.idle(1.0);
+    phone.back();
+    assert!(!phone.app.drawer && phone.app.went_background == 0, "Back closes the drawer, nothing else");
+}
+
+#[test]
+fn a_drawer_swipe_that_android_takes_over_goes_back_where_it_started() {
+    let mut phone = Phone::paired();
+    phone.drag(pos2(5.0, 400.0), pos2(260.0, 405.0), 12);
+    assert!(phone.app.swipe.is_some() && phone.drawer_shown() > 0.5, "the drawer follows the finger");
+    phone.cancel(pos2(260.0, 405.0));
+    assert!(phone.app.swipe.is_none() && !phone.app.drawer, "a cancelled touch does not settle as a release");
+    phone.idle(1.0);
+    assert!(phone.drawer_shown() < 0.01 && !phone.app.drawer, "it springs back closed");
+    // egui still counts the cancelled press as down until the next touch: it must not start a swipe again
+    phone.frame(vec![egui::Event::PointerMoved(pos2(280.0, 405.0))]);
+    phone.idle(0.3);
+    assert!(phone.app.swipe.is_none() && !phone.app.drawer);
+    // the next real swipe works as usual
+    phone.swipe(pos2(5.0, 400.0), pos2(300.0, 410.0), 12);
+    assert!(phone.app.drawer);
+}
+
+#[test]
+fn the_plus_button_offers_goals_to_start_from_that_fill_the_composer() {
+    let mut phone = Phone::paired();
+    phone.idle(0.5);
+    phone.tap(Phone::spot("plus").center());
+    assert_eq!(phone.app.sheet, Some(Sheet::Prompts), "+ opens the starters sheet");
+    phone.idle(1.0);
+    phone.tap(Phone::spot("starter-1").center());
+    assert!(phone.app.sheet.is_none(), "a pick closes the sheet");
+    assert_eq!(phone.app.goal, "Add tests for ");
+    phone.idle(0.5);
+    let id = Id::unique(COMPOSER);
+    assert!(phone.ctx.memory(|m| m.has_focus(id)), "the composer takes the focus, so the keyboard comes up");
+    let cursor = egui::text_edit::TextEditState::load(&phone.ctx, id).and_then(|s| s.cursor.char_range()).map(|r| r.primary.index.0);
+    assert_eq!(cursor, Some(14), "with the cursor after the words, ready for the rest");
+    // a pick goes in front of a goal already typed
+    phone.app.goal = "the API client".into();
+    phone.idle(0.5); // the sheet has shrunk away into the + (it takes no taps while it moves)
+    phone.tap(Phone::spot("plus").center());
+    assert_eq!(phone.app.sheet, Some(Sheet::Prompts));
+    phone.idle(1.0);
+    phone.tap(Phone::spot("starter-1").center());
+    assert_eq!(phone.app.goal, "Add tests for the API client");
+    // nothing is sent until Send
+    assert!(!phone.app.busy && phone.app.await_new.is_none());
+}
+
+#[test]
+fn the_composer_and_its_send_button_stay_above_the_keyboard() {
+    for (w, h, kb) in [(400.0, 800.0, 320.0), (360.0, 640.0, 280.0), (440.0, 900.0, 380.0)] {
+        let mut phone = Phone::paired();
+        phone.size = vec2(w, h);
+        phone.ctx.data_mut(|d| d.insert_temp(Id::unique("test-insets"), (28.0_f32, kb)));
+        phone.app.focus = true;
+        phone.idle(0.5);
+        // five lines and more: the composer grows to its cap and must still clear the keyboard and the bar
+        phone.frame(vec![egui::Event::Text("Fix the flaky login test, then add tests for the API client and the settings screen, then document all of it".into())]);
+        for _ in 0..4 {
+            phone.frame(vec![Phone::key(Key::Enter).remove(0)]);
+            let shift = egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::SHIFT };
+            phone.frame(vec![shift, egui::Event::Text("more".into())]);
+        }
+        phone.idle(0.5);
+        let (composer, send) = (Phone::spot("composer"), Phone::spot("send"));
+        let keyboard_top = h - kb;
+        assert!(composer.bottom() <= keyboard_top, "{w}x{h}: the composer ends at {} over a keyboard at {keyboard_top}", composer.bottom());
+        assert!(send.bottom() <= keyboard_top && composer.contains_rect(send), "{w}x{h}: Send sits inside the composer, over the keyboard");
+        assert!(composer.top() >= 28.0 + BAR_H, "{w}x{h}: and below the top bar: {}", composer.top());
+    }
+}
+
+#[test]
+fn utf16_offsets_and_characters_convert_both_ways() {
+    let t = "a😀b"; // the emoji is two UTF-16 units
+    assert_eq!((ime::utf16_at(t, 0), ime::utf16_at(t, 1), ime::utf16_at(t, 2), ime::utf16_at(t, 3)), (0, 1, 3, 4));
+    assert_eq!((ime::char_at(t, 0), ime::char_at(t, 1), ime::char_at(t, 3), ime::char_at(t, 4), ime::char_at(t, 99)), (0, 1, 2, 3, 3));
+    assert_eq!(ime::char_at(t, 2), 2, "inside a surrogate pair counts as after it");
+}
+
+#[test]
+fn each_field_asks_android_for_the_right_keyboard() {
+    use ime::Field;
+    let multi = 0x20000;
+    assert!(Field::Prose.input_type() & multi != 0 && Field::Prose.ime_options() & 0xff == 4, "the composer: lines, and Send");
+    for f in [Field::Address, Field::Number, Field::Code, Field::Secret] {
+        assert!(f.input_type() & multi == 0 && f.ime_options() & 0xff == 6, "{f:?}: one line, and Done");
+    }
+    assert_eq!(Field::Number.input_type() & 0xf, 2, "the port gets the number pad");
+    assert!(Field::Code.input_type() & 0x1000 != 0 && Field::Secret.input_type() & 0x80000 != 0, "capitals for the code, no suggestions for the token");
+    for f in [Field::Prose, Field::Address, Field::Number, Field::Code, Field::Secret] {
+        assert!(f.ime_options() & 0x0200_0000 != 0, "{f:?}: never the full-screen editor");
+    }
+}
+
+impl Phone {
+    /// The commands the keyboard bridge has sent so far.
+    fn ime(&self) -> Vec<ime::Cmd> {
+        ime::log(&self.ctx)
+    }
+
+    /// The keyboard edits the EditText: its new text and cursor (UTF-16), as MedusaActivity reports them.
+    fn keyboard(&mut self, version: u32, text: &str, cursor: usize) {
+        let serial = ime::serial(&self.ctx);
+        ime::deliver(&self.ctx, Some(ime::Edit { serial, version, text: text.into(), sel: (cursor, cursor) }), vec![]);
+        self.frame(vec![]);
+    }
+}
+
+#[test]
+fn the_keyboard_types_into_the_composer_through_androids_text_field_and_send_clears_it() {
+    let mut phone = Phone::paired();
+    ime::enable(&phone.ctx);
+    phone.app.focus = true;
+    phone.idle(0.3);
+    let open = phone.ime();
+    let Some(ime::Cmd::Open { field, text, sel, rect, .. }) = open.first() else { panic!("the focused composer opens the keyboard: {open:?}") };
+    assert_eq!((*field, text.as_str(), *sel), (ime::Field::Prose, "", (0, 0)));
+    assert!(rect[2] > 100 && rect[3] > 10, "the EditText goes over the drawn field: {rect:?}");
+    // voice typing, then a word swiped away: whole new states of the field arrive and replace the composer's
+    phone.keyboard(1, "Fix the flaky login test 😀", 27);
+    assert_eq!(phone.app.goal, "Fix the flaky login test 😀");
+    phone.keyboard(2, "Fix the flaky test 😀", 21);
+    assert_eq!(phone.app.goal, "Fix the flaky test 😀");
+    let cursor = egui::text_edit::TextEditState::load(&phone.ctx, Id::unique(COMPOSER)).and_then(|s| s.cursor.char_range()).map(|r| r.primary.index.0);
+    assert_eq!(cursor, Some(20), "the cursor follows the keyboard's (in characters, the emoji is one)");
+    phone.idle(0.2);
+    assert!(phone.ime().iter().all(|c| !matches!(c, ime::Cmd::Set { .. })), "the keyboard's own changes are not echoed back");
+    // an older state that arrives late changes nothing
+    phone.keyboard(1, "stale", 5);
+    assert_eq!(phone.app.goal, "Fix the flaky test 😀");
+    // a hardware key typed here goes to the EditText, based on the keyboard's last change
+    phone.frame(vec![egui::Event::Text("!".into())]);
+    phone.frame(vec![]);
+    let set = phone.ime().into_iter().rev().find(|c| matches!(c, ime::Cmd::Set { .. }));
+    assert!(matches!(&set, Some(ime::Cmd::Set { base: 2, text, sel: (22, 22), .. }) if text == "Fix the flaky test 😀!"), "{set:?}");
+    // the keyboard's Send key sends the goal, and the keyboard goes away
+    let serial = ime::serial(&phone.ctx);
+    ime::deliver(&phone.ctx, None, vec![(serial, ime::Action::Send)]);
+    phone.frame(vec![]);
+    phone.frame(vec![]);
+    assert!(phone.app.clear_goal && phone.app.await_new.is_some(), "Send started the run");
+    assert!(!phone.ctx.memory(|m| m.has_focus(Id::unique(COMPOSER))));
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { .. })), "{:?}", phone.ime().last());
+    // once the desktop says yes, the composer is empty for the next goal, and a new focus opens the keyboard on it
+    phone.app.actions.0.send(Msg::Done(Ok(()))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.goal, "");
+    phone.app.focus = true;
+    phone.idle(0.2);
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Open { text, .. }) if text.is_empty()));
+}
+
+#[test]
+fn the_keyboard_follows_the_focus_from_field_to_field_and_away() {
+    let mut phone = Phone::unpaired();
+    ime::enable(&phone.ctx);
+    phone.app.pair_mode = PairMode::Code;
+    phone.idle(1.5);
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique("pair-code")));
+    phone.idle(0.2);
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Open { field: ime::Field::Code, .. })));
+    // the keyboard types lower case; the field keeps it upper case and tells the EditText so
+    phone.keyboard(1, "k7m", 3);
+    phone.idle(0.1);
+    assert_eq!(phone.app.code, "K7M");
+    assert!(phone.ime().iter().any(|c| matches!(c, ime::Cmd::Set { base: 1, text, .. } if text == "K7M")));
+    // Done puts the keyboard away
+    let serial = ime::serial(&phone.ctx);
+    ime::deliver(&phone.ctx, None, vec![(serial, ime::Action::Done)]);
+    phone.idle(0.1);
+    assert!(phone.ctx.memory(|m| m.focused().is_none()));
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { serial: s }) if *s == serial));
+    // the address field gets its own keyboard; an edit meant for the code field no longer lands anywhere
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique(("pair", "host"))));
+    phone.idle(0.2);
+    let host_serial = ime::serial(&phone.ctx);
+    assert!(host_serial > serial && matches!(phone.ime().last(), Some(ime::Cmd::Open { field: ime::Field::Address, .. })), "{:?}", phone.ime().last());
+    ime::deliver(&phone.ctx, Some(ime::Edit { serial, version: 9, text: "zzz".into(), sel: (3, 3) }), vec![]);
+    phone.idle(0.1);
+    assert_eq!(phone.app.code, "K7M");
+    assert!(!phone.app.pair_host.contains("zzz"));
+    // a focused field whose screen goes away gives the keyboard up too
+    phone.app.pair_mode = PairMode::Scan;
+    phone.idle(1.0);
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { serial: s }) if *s == host_serial), "{:?}", phone.ime().last());
 }
 
 impl Phone {

@@ -88,7 +88,9 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
     match what {
         "scan" => app.open_scanner(),
         "close" => app.close_scanner(),
-        "back" => app.back(),
+        "back" => {
+            app.back();
+        }
         "run" => {
             if let Some(id) = app.snap.as_ref().and_then(|s| s.runs.first()).map(|r| r.id.clone()) {
                 app.nav_hint = Some(Anchor::Run(id.clone()));

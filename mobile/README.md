@@ -81,12 +81,60 @@ shimmer, glint, breathing, the halo and its drops stop.
 | Run (chat) | the goal rises in as your message, then Medusa's reply; while agents work, three dots bounce and the current step shimmers; the gradient progress bar glows and a glint travels along it |
 | Composer | grows with the text up to five lines; the focus ring fades in as a gradient; the send button morphs from grey to gradient, and to a spinner while sending |
 | Tab bar | a floating capsule; the selected tab's pill slides on a spring and its icon cross-fades to the filled one; the new tab's screen is uncovered whole and in place by a gradient front that rises from the tab bar to the top (brightest over the tapped tab) while the background blends to its palette, and the bar's title changes as the front reaches it. Tapping the old tab mid-way sends the front back down |
-| Drawer | follows a swipe from the left edge (or the menu button) and settles by flick speed, else by halfway; swipe left or tap the scrim to close |
-| Sheets | Cancel and Merge confirmations grow out of the button that asked, over a dimmed screen, and shrink back into it; drag down to dismiss |
+| Drawer | follows a swipe from the left edge (just inside Android's back-gesture strip, see below; or the menu button) and settles by flick speed, else by halfway; swipe left or tap the scrim to close |
+| Sheets | Cancel and Merge confirmations, and the composer's + (goals to start from), grow out of the button that asked, over a dimmed screen, and shrink back into it; drag down to dismiss |
 | Pull to refresh | on Agents, pull down past the threshold to refresh usage (on Runs, Activity and History it reconnects when offline); the arrow turns with the pull, then spins until the desktop answers |
 | Navigation | no fades or slides: a run grows out of its card (the container stands in for the card, the goal riding its top edge up into the bar), a More page out of its row with its first rows in view from the first frame, the pair screen out of the row that opened it; tabs switch by the front above. The container is opaque with no outline, its colour turns from the card's into the background, and the content shows through an opening that spreads from the card's middle; Back reverses it from wherever it is. The bar shows one screen's title at a time. The background is one gradient that blends to each screen's palette. Banner and toasts grow out of their own icon; toasts float just above the composer or the tab bar |
 | Buttons and cards | ease down to 97% while pressed, with a light haptic tick; toggles and picks use the selection tick |
 | Size | the whole UI is zoomed so the screen is about 392 points wide (zoom held between 0.9 and 1.3), so a small and a large phone show the same layout in proportion |
+
+## Text input and Back on Android
+
+**Typing.** NativeActivity's own view has no `InputConnection`, so a keyboard shown for it can only send bare key
+events: voice typing, autocorrect, Gboard's swipe-left-from-Backspace to delete words, held Backspace and the
+clipboard chip all need an editor to talk to and did nothing. A real Android field drawn over ours is not possible
+either: NativeActivity's surface belongs to Rust, and the view hierarchy is never drawn onto it. So
+`MedusaActivity` owns one never-drawn `EditText` and every egui text field is mirrored into it (`src/ime.rs`):
+
+- When a field takes egui's focus, Rust sends `imeOpen` (Android input type and IME options for that field, its
+  text, selection and place on screen); the EditText takes Android's focus and the keyboard comes up for it. The
+  composer is multi-line with sentence capitals and autocorrect and its Enter key reads **Send**; the address gets a
+  URL keyboard, the port the number pad, the pairing code capitals without suggestions, the token no suggestions and
+  no learning.
+- The keyboard talks to the EditText as to any app's field. Keys a keyboard sends (Backspace and its repeats,
+  Enter) are handed to the field directly; otherwise they would go down NativeActivity's input queue to Rust first.
+  Each change (text and selection, in UTF-16 offsets) goes to Rust with a change number, coalesced per burst, and
+  replaces the egui field's text and cursor.
+- egui still draws the field, places the cursor on a tap and takes hardware keys; a change made on the Rust side
+  (a tap, a hardware key, clearing the composer after a send, the code field upper-casing) goes back with `imeSet`,
+  based on the change number it saw. A change based on an older number is dropped, so neither side overwrites the
+  other's newer text. Text crosses JNI as UTF-8 bytes one way and UTF-16 the other, so emoji survive.
+- The keyboard's action key reaches Rust as `onImeAction`: Send starts the run (the composer clears once the
+  desktop says yes), Done puts the keyboard away. Losing the focus, or the field's screen going away, sends
+  `imeClose`. egui is never let ask NativeActivity for a keyboard of its own (it would hide this one).
+- The window still resizes for the keyboard, so `insets()` and `layout()` keep the composer and its Send button
+  above it, as before.
+
+On the desktop build the fields are plain egui `TextEdit`s; the tests turn the bridge on and read the commands it
+would send.
+
+**Back.** NativeActivity hands every key to Rust before the activity sees it, and winit marks it handled, so Back
+(the button, or the edge swipe, which Android turns into the same key) arrives as egui's `BrowserBack`. It steps back
+one layer: the scanner, else the drawer, else a sheet, else a More page or the open run, else another tab to Home.
+On Home with nothing open (or the first pair screen) Rust calls `MedusaActivity.toBackground()`, which moves the
+task to the background like any app's first screen; finishing the activity would end winit's event loop, which
+cannot start again in the same process. A keyboard that is up takes the first Back itself, as usual. The app does
+not opt in to Android 13's `OnBackInvokedCallback` (cargo-apk cannot set `android:enableOnBackInvokedCallback`),
+so Android keeps sending the plain key, also with predictive back turned on; the system's back-to-home preview is
+not shown for this app. `onBackPressed` is overridden to background the app too, should a Back ever reach the
+activity.
+
+**The drawer and the back gesture.** With gesture navigation Android owns a strip at each screen edge for its back
+swipe; the app still sees the start of such a swipe until Android takes it over with a touch cancel and then sends
+Back. `MedusaActivity` reports the strip's width (`WindowInsets` system gesture insets, Android 10+) and the
+drawer's own 22 pt swipe strip starts where Android's ends, so a back swipe never drags the drawer. A drawer swipe
+that Android cancels anyway goes back to where it started instead of settling as if released. With button
+navigation the strip is 0 and the drawer swipe starts at the very edge.
 
 ## Tests
 
@@ -94,7 +142,11 @@ shimmer, glint, breathing, the halo and its drops stop.
 cargo test     # API.md Snapshot example, deep-link and code validation, pairing errors, credential keeping, easing,
                # spring, drawer settling, sheets, status wording, layout fits, icons and gradient geometry, and the
                # shape morphs (scanner out of the tile and back, turning around mid-way, cards into runs, no fades,
-               # reduced motion snapping, sleeping once a transition lands)
+               # reduced motion snapping, sleeping once a transition lands), Back's order and leaving the app at the
+               # root, the drawer staying out of Android's back-gesture strip and undoing a cancelled swipe, the +
+               # sheet filling the composer, the composer and Send over the keyboard, and the keyboard bridge
+               # (Android's edits replace the field's, stale ones are dropped, Send sends and clears, the focus
+               # moving between fields, UTF-16 offsets)
 ```
 
 ## Build the Android APK
@@ -164,5 +216,8 @@ Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound 
 - `src/scanner.rs`: the in-app QR scanner: camera seam, YUV frames to an upright preview texture, a decode thread
   (`rqrr`) fed only the newest frame, the viewfinder UI, and what a scanned code does (`api::parse_scanned`).
 - `src/android.rs`: JNI callbacks from `MedusaActivity.java` (deep links into one slot the UI drains, the
-  "remove animations" switch, haptics, the scanner's Camera2 frames and camera state). `android/`: the activity and `build.ps1`.
+  "remove animations" switch, haptics, the scanner's Camera2 frames and camera state, the keyboard's edits and action
+  key, the back gesture's strip, Back at the root). `android/`: the activity and `build.ps1`.
+- `src/ime.rs`: the bridge between egui's text fields and the activity's EditText the keyboard types into (see
+  Text input and Back on Android).
 - `src/main.rs`: desktop entry. `src/devshot.rs`: debug-only screenshot hook. `src/tests.rs`: app-level tests.
