@@ -57,7 +57,7 @@ The phone app uses the desktop's **Grove** palette in its dark theme (`src/ui.cs
 
 **Signature gradient** (Grove): `#B6D98A → #6CBF90 → #4AA3B0` (lime, jade, teal), 135°. On the phone it belongs to
 moments of change only: the tab sweep's front, the scanner's wavefront, the background blending between screens, and
-the pair screen's dash field. A screen at rest is flat Grove colour: buttons, the send button, focus rings, the
+the pair screen's dash field. A screen at rest is flat Grove colour: buttons, focus rings, the
 selected tab, progress bars and the pairing tile are flat jade (`accent`) or a status colour, with no glow, shimmer or
 glint, and a test holds every resting screen to it. A working run reads lime, a ready one `ok`. The Medusa mark itself is monochrome: a white
 mark on a black squircle for the launcher icon (it stands out on light wallpapers and stays legible on dark ones), and
@@ -70,14 +70,44 @@ finger over 0.9 s. Under reduced motion it holds still and taps start nothing, a
 (or the window is hidden) it draws nothing at all.
 
 Phone structure: one icon set (Medusa's line icons, plain, no tinted tiles or emoji), lists are grouped cards of rows
-split by hairlines (More: Workspace and Desktop; Agents: one list of agents; Settings: Desktop and Pairing), never
-cards inside cards. Inner corners follow the outer ones: inner radius = outer radius − padding (the composer is 26 =
-the send button's 17 + its 9 inset; the banner's button 8 = 16 − 8; a pressed row in a sheet 16 = 28 − 12). Each thing
-has one way in: Home, Agents and More live in the tab bar (the drawer holds the runs and Settings), New run sits in a
-run's bar (Home is already a new run), and usage refreshes by pulling Agents down. Confirmations are bottom sheets with
-a title, one line on what happens and two answers named for the act ("Cancel run" / "Keep running", "Merge run" /
-"Not now"). Button labels say what pressing does: "Scan QR code", "Pair again", "Keep the current desktop",
-"Reconnect", "Restart camera", "Pause run".
+split by hairlines (the overview's Agents & usage / Settings / History; Desktop's Settings / Activity / History /
+About; Settings: Desktop and Pairing), never cards inside cards. Inner corners follow the outer ones: inner radius =
+outer radius − padding (the composer is 26 = the send button's 18 + its 8 inset; the banner's button 8 = 16 − 8; a
+pressed row in a sheet 16 = 28 − 12). Confirmations are bottom sheets with a title, one line on what happens and two
+answers named for the act ("Cancel run" / "Keep running", "Merge run" / "Not now"). Button labels say what pressing
+does: "Scan QR code", "Pair again", "Keep the current desktop", "Reconnect", "Restart camera", "Pause run".
+
+**The shell.** Everything floats over the content in rounded capsules (`raised`, a hairline and a soft shadow; the
+list scrolls under them and only the status bar's strip blends into the background):
+
+- **Header** (52 pt capsules): a round menu button on the left (Back on a page; the drawer never opens from Android's
+  back-gesture strip); in the middle the project's capsule, its mark (the repo's initial on a dark jade disc), its name
+  and a live status line ("Planning the tasks…", "3 of 7 done", "1 run working", "Idle", "Offline"), which cross-fades
+  when it changes; on the right the chat's capsule with New run (in a run) and the desktop's avatar (the Medusa mark,
+  white on black), or the overview's round search button. Tap the project's capsule for the overview, the avatar for
+  the desktop.
+- **Tab bar**: a 60 pt capsule of three icon-only tabs, the selected one in a darker pill that springs between them,
+  and a separate round button at its end. Chat (Home, a run as a chat), Tasks (the project's overview and every run),
+  Outputs (what the runs made, ready to merge), and the round button for the Desktop (the paired desktop, its agents
+  and their 5-hour and weekly usage, settings).
+- **Composer** (Chat and Tasks): a pill with + (the starters sheet), the text, a mic and a round send button that turns
+  near-white with a dark arrow once there is something to send. The mic focuses the composer and brings the keyboard
+  up (or back up), so the keyboard's own voice key is one tap away; the app has no speech recogniser of its own.
+
+**A run's chat**: the goal as the user's bubble on the right; Medusa's reply as a wide rounded panel (`surface`, 22)
+with plain sentences, the step it is on as an inline link (lime, underlined) that lights its row in the checklist, and
+a short list with bold labels (Branch, Agents), then the live step beside typing dots. Under it the **plan as a
+checklist**: "Plan" and "3 of 7 done" over a thin bar; each step has its mark (an empty circle while queued, an arc
+that turns only while it runs or is reviewed, a jade tick once accepted, a red stop mark when blocked), its title, the
+agent's chip, and one line under it (the live step, the result once done, why it is blocked). A step the desktop ticks
+off draws its tick in with a short pop (at once under reduced motion) and the header's line moves on with it.
+
+**Tasks** (the overview): "Important · N" folds open and shut (runs that are blocked, ready, paused or working, each
+with its mark, its goal on one line, the status word in its colour with what it is on, and how long ago); "All runs ›";
+"Made here", a row of light result cards (`paper` `#E9F0E4` with `ink` text, the run's results ticked) that runs off
+the screen's edge, each with its goal and "branch · ready to merge · 2h" under it; then the grouped list. Search opens
+in the header's capsule and filters the runs as you type; Back closes it. A run opened from a row or card grows out of
+it and Back shrinks it back there.
 
 ## Type
 

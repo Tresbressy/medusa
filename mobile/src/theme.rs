@@ -45,6 +45,12 @@ pub const ON_ACCENT: Color32 = Color32::from_rgb(0x0e, 0x1a, 0x13);
 pub const MARK: Color32 = Color32::from_gray(0xf2);
 /// The ground of the mark's own disc (the brand avatar): neutral near-black, like the launcher icon's.
 pub const MARK_GROUND: Color32 = Color32::from_gray(0x0b);
+/// A result's preview card (Made here, Outputs): a page of the run's words, light on the dark screen, flat.
+pub const PAPER: Color32 = Color32::from_rgb(0xe9, 0xf0, 0xe4);
+/// Text on `PAPER`.
+pub const INK: Color32 = Color32::from_rgb(0x17, 0x20, 0x1b);
+/// Quieter text on `PAPER` (a date, the run's branch).
+pub const INK_MUTED: Color32 = Color32::from_rgb(0x4f, 0x5d, 0x54);
 /// Scrims and shadows under sheets and the drawer (use with `gamma_multiply`).
 pub const SCRIM: Color32 = Color32::from_rgb(0x03, 0x07, 0x05);
 /// Light washes: pressed cards, skeleton sweeps, the progress glint (use with `gamma_multiply`).
@@ -249,6 +255,9 @@ mod tests {
         for mark in [TEAL, SKY, FAINT] {
             assert!(contrast(mark, BG) >= 3.0 && contrast(mark, RAISED) >= 3.0, "{mark:?}");
         }
+        // the preview card's words, and the near-white send button's ink
+        assert!(contrast(INK, PAPER) >= 7.0 && contrast(INK_MUTED, PAPER) >= 4.5, "{:.2} {:.2}", contrast(INK, PAPER), contrast(INK_MUTED, PAPER));
+        assert!(contrast(ON_ACCENT, TEXT) >= 7.0);
         assert_eq!(contrast(TEXT, TEXT), 1.0);
     }
 }

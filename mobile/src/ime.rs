@@ -34,6 +34,8 @@ pub enum Field {
     Code,
     /// The pairing token: no suggestions and nothing learned from it.
     Secret,
+    /// Searching runs: one line, the Enter key reads Search (it puts the keyboard away; results show as you type).
+    Search,
 }
 
 /// android.text.InputType and android.view.inputmethod.EditorInfo
@@ -48,6 +50,7 @@ mod android_consts {
     pub const AUTO_CORRECT: i32 = 0x8000;
     pub const MULTI_LINE: i32 = 0x20000;
     pub const NO_SUGGESTIONS: i32 = 0x80000;
+    pub const ACTION_SEARCH: i32 = 3;
     pub const ACTION_SEND: i32 = 4;
     pub const ACTION_DONE: i32 = 6;
     pub const NO_PERSONALIZED_LEARNING: i32 = 0x0100_0000;
@@ -66,6 +69,7 @@ impl Field {
             Field::Number => CLASS_NUMBER,
             Field::Code => CLASS_TEXT | VARIATION_VISIBLE_PASSWORD | CAP_CHARACTERS | NO_SUGGESTIONS,
             Field::Secret => CLASS_TEXT | VARIATION_VISIBLE_PASSWORD | NO_SUGGESTIONS,
+            Field::Search => CLASS_TEXT | AUTO_CORRECT,
         }
     }
 
@@ -74,6 +78,7 @@ impl Field {
         match self {
             Field::Prose => ACTION_SEND | NO_FULLSCREEN,
             Field::Secret => ACTION_DONE | NO_FULLSCREEN | NO_PERSONALIZED_LEARNING,
+            Field::Search => ACTION_SEARCH | NO_FULLSCREEN,
             _ => ACTION_DONE | NO_FULLSCREEN,
         }
     }
@@ -275,6 +280,16 @@ pub fn end_frame(ctx: &Context) -> Vec<Cmd> {
         b.log.extend(out.iter().cloned());
         out
     })
+}
+
+/// Brings the keyboard back up for the field that has it (the user put it away and asks again, say with the
+/// composer's mic). Nothing when no field has it.
+pub fn show(ctx: &Context) {
+    with(ctx, |b| {
+        if b.on && b.active.is_some() {
+            b.out.push(Cmd::Show { serial: b.serial });
+        }
+    });
 }
 
 fn close(ctx: &Context) {

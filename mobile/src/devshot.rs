@@ -5,7 +5,8 @@
 //! first frame, on the pair screen's halo only, so a shot can catch a reversed drop mid-way.
 //! `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;agents@5;home@6;settings@7` changes the screen at those seconds as the
 //! matching tap would (`run` opens the first run from its card, `send` sends a goal from Home), so shots can catch
-//! transitions mid-way.
+//! transitions mid-way. `tick` accepts the demo's running step (its checklist row ticks off).
+//! `MEDUSA_DEMO=1` shows the made-up desktop in [`demo`] instead of connecting, for screenshots of every state.
 use eframe::egui::{Context, Pos2, ViewportCommand, pos2};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -108,13 +109,132 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
             app.goal = "Add an offline mode to the sync service".into();
             app.start(ctx);
         }
-        "home" => tab(app, Tab::Home),
-        "agents" => tab(app, Tab::Agents),
-        "more" => tab(app, Tab::More),
+        "home" | "chat" => tab(app, Tab::Chat),
+        "tasks" => tab(app, Tab::Tasks),
+        "outputs" => tab(app, Tab::Outputs),
+        "agents" | "more" | "desktop" => tab(app, Tab::Desktop),
+        "search" => {
+            tab(app, Tab::Tasks);
+            app.search = Some("dark".into());
+        }
+        "tick" => {
+            // the demo's running step is accepted: its checklist row ticks off
+            if let Some(run) = app.snap.as_mut().and_then(|s| s.runs.first_mut())
+                && let Some(t) = run.tasks.iter_mut().find(|t| t.status == "running")
+            {
+                t.status = "accepted".into();
+                t.result = Some("Toggle wired to the system setting, with a test for each theme".into());
+                t.finished = Some(crate::now_ms());
+                run.progress = None;
+            }
+        }
         "settings" => {
             app.nav_hint = Some(Anchor::Page(Page::Settings));
             app.page = Some(Page::Settings);
         }
+        "runs" => {
+            app.nav_hint = Some(Anchor::Page(Page::Runs));
+            (app.tab, app.page) = (Tab::Tasks, Some(Page::Runs));
+        }
         _ => {}
+    }
+}
+
+/// A made-up desktop for screenshots (`MEDUSA_DEMO=1`): a working run with a checklist in every state, a ready
+/// run and a merged one with results, a blocked one, agents with usage, and some activity.
+pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
+    use crate::api::{Agent, Event, Progress, Run, Snapshot, Task, Window};
+    const M: f64 = 60_000.0;
+    let task = |id: &str, title: &str, status: &str, agent: &str| Task {
+        id: id.into(),
+        title: title.into(),
+        status: status.into(),
+        agent: Some(agent.into()).filter(|a: &String| !a.is_empty()),
+        attempts: 1,
+        ..Default::default()
+    };
+    let done = |mut t: Task, result: &str, ago: f64| {
+        t.result = Some(result.into());
+        t.finished = Some(now - ago * M);
+        t
+    };
+    let r1 = Run {
+        id: "r1".into(),
+        goal: "Add a dark theme with a toggle in Settings".into(),
+        status: "active".into(),
+        note: "Working on 2 tasks".into(),
+        created: now - 42.0 * M,
+        branch: "medusa/dark-theme".into(),
+        tasks: vec![
+            done(task("t1", "Theme tokens for dark", "accepted", "Codex"), "Added 14 dark tokens and mapped every surface to them", 31.0),
+            done(task("t2", "Read the system setting", "accepted", "Claude Code"), "Follows the system theme until the user picks one", 22.0),
+            done(task("t3", "Settings toggle", "accepted", "Codex"), "Toggle in Settings › Appearance, saved per device", 9.0),
+            Task { step: Some("Wiring the toggle to the theme store".into()), started: Some(now - 6.0 * M), ..task("t4", "Switch themes without a reload", "running", "Codex") },
+            Task { step: Some("Checking contrast on every screen".into()), started: Some(now - 3.0 * M), ..task("t5", "Review contrast", "reviewing", "Claude Code") },
+            task("t6", "Screenshot tests for both themes", "queued", ""),
+            task("t7", "Document the theme tokens", "queued", ""),
+        ],
+        progress: Some(Progress { done: 3, total: 7 }),
+    };
+    let r2 = Run {
+        id: "r2".into(),
+        goal: "Fix the flaky login test".into(),
+        status: "ready".into(),
+        created: now - 3.0 * 60.0 * M,
+        branch: "medusa/login-flake".into(),
+        tasks: vec![
+            done(task("a1", "Find the race", "accepted", "Claude Code"), "The session cookie was read before the redirect finished", 150.0),
+            done(task("a2", "Fix and retest", "accepted", "Codex"), "Waits for the redirect; 200 runs in a row pass", 128.0),
+        ],
+        ..Default::default()
+    };
+    let r3 = Run {
+        id: "r3".into(),
+        goal: "Upgrade the API client to the new auth flow".into(),
+        status: "blocked".into(),
+        note: "No eligible lead. Check account links, usage and run settings.".into(),
+        created: now - 25.0 * M,
+        branch: "medusa/auth-flow".into(),
+        tasks: vec![
+            done(task("b1", "Map the old calls", "accepted", "Codex"), "11 calls use the old token; 3 refresh it", 20.0),
+            Task { reason: Some("No agent with usage left for this step".into()), ..task("b2", "Switch to the new flow", "blocked", "Codex") },
+        ],
+        ..Default::default()
+    };
+    let r4 = Run {
+        id: "r4".into(),
+        goal: "Write a README for the sync service".into(),
+        status: "merged".into(),
+        created: now - 26.0 * 60.0 * M,
+        branch: "medusa/sync-readme".into(),
+        tasks: vec![done(task("c1", "Write the README", "accepted", "Claude Code"), "Setup, configuration and a troubleshooting section, checked against the code", 24.0 * 60.0)],
+        ..Default::default()
+    };
+    let window = |w: &str, l: &str, left: f32, h: f64| Window { window: w.into(), label: l.into(), left: Some(left), reset: Some(now + h * 60.0 * M) };
+    let agent = |id: &str, provider: &str, model: &str, limits: Vec<Window>| Agent {
+        id: id.into(),
+        provider: provider.into(),
+        label: provider.into(),
+        model: model.into(),
+        ready: true,
+        status: "Ready".into(),
+        left: limits.iter().filter_map(|w| w.left).reduce(f32::min),
+        limits,
+    };
+    Snapshot {
+        app: "Medusa".into(),
+        version: 1,
+        root: "C:/code/idea".into(),
+        refreshing: false,
+        agents: vec![
+            agent("codex", "Codex", "gpt-6.3-astra", vec![window("5h", "5-hour", 64.0, 2.2), window("week", "Weekly", 81.0, 100.0)]),
+            agent("claude", "Claude Code", "opus", vec![window("5h", "5-hour", 18.0, 0.8), window("week", "Weekly", 52.0, 60.0)]),
+        ],
+        runs: vec![r1, r3, r2, r4],
+        events: vec![
+            Event { at: now - 9.0 * M, message: "Codex finished Settings toggle".into(), run: Some("r1".into()) },
+            Event { at: now - 6.0 * M, message: "Codex started Switch themes without a reload".into(), run: Some("r1".into()) },
+            Event { at: now - 3.0 * M, message: "Claude Code is reviewing contrast".into(), run: Some("r1".into()) },
+        ],
     }
 }
