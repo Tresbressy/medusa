@@ -9,8 +9,8 @@ impl App {
 
     pub(crate) fn pair(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32, time: f64) {
         let at = self.enter_at();
-        ambient(ui.painter(), ui.max_rect().expand2(vec2(GUTTER, 0.0)), self.drift, motion::tween(time, at - 0.3, 0.8));
-        self.ambient |= self.drift_on;
+        let screen = ui.max_rect();
+        let bottom = insets(ctx).1;
         let success = match self.pair {
             PairState::Success(t) => Some(t),
             _ => None,
@@ -19,124 +19,193 @@ impl App {
             PairState::Error(e, t) => (Some(e.clone()), motion::shake(time, *t)),
             _ => (None, 0.0),
         };
+        // a touch anywhere sends a drop in reverse; it only reads the pointer, so every control still gets its tap
+        let press = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.press_origin()).flatten());
+        #[cfg(debug_assertions)]
+        let press = press.or_else(|| crate::devshot::tap(ctx));
+        if success.is_none()
+            && let Some(pos) = press
+            && screen.contains(pos)
+        {
+            self.halo.tap(pos, time, (screen.width().max(screen.height()) * 0.42).clamp(180.0, 340.0));
+        }
+        // the halo turns and breathes while the screen is visible, except while typing (the keyboard is up)
+        let typing = ctx.memory(|m| m.focused().is_some());
+        let idle = !motion::reduced() && !typing && success.is_none();
+        self.halo.advance(time, idle);
+        self.halo_idle = idle;
+        if self.halo.ripples() > 0 {
+            motion::busy();
+        }
+        let code = self.pair_mode == PairMode::Code;
+        let code_k = if motion::reduced() { code as u8 as f32 } else { ctx.animate_bool_with_time_and_easing(Id::unique("pair-mode-k"), code, 0.35, motion::ease_in_out) };
+        // the halo takes the top half; typing the code needs the room, so it folds down to a band
+        let view_h = screen.height() - top;
+        let scan_h = (view_h * 0.4).clamp(210.0, 430.0);
+        let code_h = (view_h * 0.24).clamp(140.0, 220.0);
+        let field_h = scan_h + (code_h - scan_h) * code_k;
         ScrollArea::vertical().auto_shrink(false).id_salt("pair").show(ui, |ui| {
-            ui.add_space(top + 12.0);
-            let w = ui.available_width().min(440.0);
-            ui.vertical_centered(|ui| {
-                ui.set_max_width(w);
-                // a glowing pill opens into a phone, a scan line reads the QR on it; a green check on success
-                let (hero, _) = ui.allocate_exact_size(vec2(w, 236.0), Sense::hover());
-                phone_hero(ui.painter(), hero, time, at, success, self.drift);
-                let title = match (success, self.paired) {
-                    (Some(_), _) => "Paired",
-                    (None, true) => "Pair a new desktop",
-                    (None, false) => "Pair your phone",
-                };
-                widgets::reveal(ui, title, large_title(), TEXT, time, at + 0.35);
-                ui.add_space(2.0);
-                rise(ui, motion::tween(time, at + 0.55, 0.4), |ui| {
-                    let sub = if success.is_some() { "Connected to your desktop. Opening Medusa…" } else { "Control your agents from anywhere in the house." };
-                    ui.label(RichText::new(sub).font(medium(16.0)).color(MUTED));
-                });
-            });
-            if success.is_some() {
-                return;
+            let (field, _) = ui.allocate_exact_size(vec2(ui.available_width(), top + field_h), Sense::hover());
+            spot("field", field);
+            let tile = (field_h * 0.36).clamp(60.0, 104.0);
+            let c = pos2(field.center().x, field.top() + top + field_h * 0.5);
+            let ok = success.map_or(0.0, |t| motion::tween(time, t, 0.5));
+            let p = ui.painter();
+            self.halo.paint(p, halo::Field { rect: field, centre: c, hole: tile * 0.74 + 8.0 }, time, motion::tween(time, at - 0.15, 0.9), ok);
+            self.halo.paint_rings(p, time);
+            medusa_tile(p, c, tile, time, at, self.halo.clock(), ok);
+            if let Some(t) = success {
+                let ring = motion::tween(time, t, 0.45);
+                let r = tile * 0.56;
+                motion::orb(p, c, tile * 1.4, OK.gamma_multiply(0.3 * ring));
+                let pts = paint::arc_points(c, r, -std::f32::consts::FRAC_PI_2, ring * std::f32::consts::TAU);
+                paint::round_line(p, &pts, Stroke::new(3.0, OK));
+                check(p, c, r, motion::ease_out(motion::linear(time, t + 0.2, 0.3)), OK);
             }
-            ui.add_space(18.0);
-            rise(ui, motion::stagger(time, at + 0.6, 1, 0.4), |ui| {
-                card_with(ui, Margin::symmetric(16, 10), |ui| {
-                    for (i, step) in ["Open Medusa on your computer", "Go to Settings › Phone remote", "Scan the QR code with this phone's camera"].into_iter().enumerate() {
-                        // wraps on narrow phones instead of cutting the instruction short
-                        let g = widgets::wrapped(ui, step, medium(15.0), TEXT, ui.available_width() - 40.0, 3);
-                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), (g.size().y + 20.0).max(40.0)), Sense::hover());
-                        let c = pos2(r.left() + 14.0, r.top() + 20.0);
-                        paint::gradient_circle(ui.painter(), c, 12.0, 1.0);
-                        ui.painter().text(c, Align2::CENTER_CENTER, (i + 1).to_string(), semibold(13.0), ON_ACCENT);
-                        let first = g.rows.first().map_or(g.size().y, |row| row.height());
-                        ui.painter().galley(pos2(r.left() + 38.0, c.y - first / 2.0), g, TEXT);
+            Frame::new().inner_margin(Margin::symmetric(GUTTER as i8, 0)).show(ui, |ui| {
+                let w = ui.available_width().min(400.0);
+                ui.vertical_centered(|ui| {
+                    ui.set_max_width(w);
+                    ui.add_space(4.0);
+                    let title = match (success, self.paired) {
+                        (Some(_), _) => "Paired",
+                        (None, true) => "Connect a new desktop",
+                        (None, false) => "Connect to your desktop",
+                    };
+                    widgets::reveal(ui, title, display(27.0), TEXT, time, at + 0.25);
+                    if success.is_some() {
+                        ui.add_space(2.0);
+                        rise(ui, motion::tween(time, at + 0.4, 0.4), |ui| {
+                            ui.label(RichText::new("Connected to your desktop. Opening Medusa…").font(medium(16.0)).color(MUTED));
+                        });
+                        return;
                     }
+                    ui.add_space(14.0);
+                    ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
+                        ui.set_width(w);
+                        self.pair_controls(ui, ctx, time, at, error.as_deref(), shake);
+                    });
                 });
             });
+            ui.add_space(24.0 + bottom);
+        });
+    }
+
+    /// Everything under the pair screen's title: the toggle, the steps for the chosen way, and its controls.
+    fn pair_controls(&mut self, ui: &mut Ui, ctx: &egui::Context, time: f64, at: f64, error: Option<&str>, shake: f32) {
+        let code = self.pair_mode == PairMode::Code;
+        let step = |i: usize| motion::stagger(time, at + 0.35, i, 0.4);
+        rise(ui, step(0), |ui| {
+            if let Some(i) = widgets::segmented(ui, Id::unique("pair-mode"), &["Scan QR", "Enter code"], code as usize, time) {
+                self.pair_mode = if i == 1 { PairMode::Code } else { PairMode::Scan };
+                if i == 0 {
+                    ctx.memory_mut(|m| m.focused().map(|f| m.surrender_focus(f))); // closes the keyboard
+                }
+            }
+        });
+        ui.add_space(14.0);
+        let steps = if code { CODE_STEPS } else { SCAN_STEPS };
+        for (i, text) in steps.iter().enumerate() {
+            rise(ui, step(i + 1), |ui| step_row(ui, i + 1, text));
+        }
+        ui.add_space(10.0);
+        rise(ui, step(4), |ui| {
+            if !code {
+                if let Some(e) = error {
+                    error_line(ui, e);
+                }
+                if self.pair == PairState::Pairing {
+                    // a link or a scanned code is being traded for the token
+                    pair_button(ui, &self.pair, time, "Pair");
+                } else {
+                    let resp = widgets::pill_h(ui, "Scan code", Some(Icon::Qr), Kind::Primary, ui.available_width(), 52.0);
+                    spot("scan", resp.rect);
+                    if tapped(&resp) {
+                        self.open_scanner();
+                    }
+                }
+                ui.add_space(2.0);
+                if tapped(&pill(ui, "Enter the code instead", None, Kind::Quiet, ui.available_width())) {
+                    self.pair_mode = PairMode::Code;
+                }
+            } else {
+                self.code_entry(ui, ctx, time, error, shake);
+            }
+            if self.paired && tapped(&pill(ui, "Cancel", None, Kind::Quiet, ui.available_width())) {
+                self.cancel_pair();
+            }
             ui.add_space(10.0);
-            rise(ui, motion::stagger(time, at + 0.6, 2, 0.4), |ui| {
-                card(ui, |ui| {
-                    ui.label(RichText::new("Or enter the code").font(headline()).color(TEXT));
-                    ui.label(RichText::new("It is under the QR code on the desktop.").font(body()).color(MUTED));
-                    ui.add_space(6.0);
-                    host_port(ui, "pair", ("Desktop IP", &mut self.pair_host), &mut self.pair_port);
-                    ui.label(RichText::new("Code").font(caption()).color(MUTED));
-                    ui.with_visual_transform(TSTransform::from_translation(vec2(shake, 0.0)), |ui| {
-                        code_boxes(ui, &mut self.code, error.is_some(), time);
-                    });
-                    self.code = self.code.to_uppercase().chars().filter(|c| api::CODE_CHARS.contains(*c)).take(6).collect();
-                    if let Some(e) = &error {
-                        ui.horizontal_wrapped(|ui| {
-                            let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
-                            icon(ui.painter(), Icon::Alert, r.center(), 15.0, ERR);
-                            ui.label(RichText::new(e.as_str()).font(medium(14.0)).color(ERR));
-                        });
-                    }
-                    if self.paired {
-                        ui.label(RichText::new("This replaces the desktop this phone is paired with now.").font(medium(14.0)).color(WARN));
-                    }
-                    ui.add_space(6.0);
-                    let label = if self.paired { "Replace and pair" } else { "Pair" };
-                    if pair_button(ui, &self.pair, time, label).clicked() && self.pair != PairState::Pairing {
-                        android::haptic(android::Haptic::Tap);
-                        match api::pair_target(self.pair_host.trim(), self.pair_port.trim(), &self.code) {
-                            Ok(t) => self.begin_pair(ctx, t),
-                            Err(e) => {
-                                self.pair = PairState::Error(e.into(), time);
-                                android::haptic(android::Haptic::Reject);
-                            }
-                        }
-                    }
-                    if self.paired && tapped(&pill(ui, "Cancel", None, Kind::Quiet, ui.available_width())) {
-                        self.cancel_pair();
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            rise(ui, motion::stagger(time, at + 0.6, 3, 0.4), |ui| {
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::click());
-                let k = ui.ctx().animate_bool_with_time(Id::unique("advanced-k"), self.advanced, 0.2);
-                let p = ui.painter();
-                icon(p, Icon::Key, pos2(r.left() + 14.0, r.center().y), 18.0, MUTED);
-                p.text(pos2(r.left() + 34.0, r.center().y), Align2::LEFT_CENTER, "Advanced: use a token", medium(15.0), MUTED);
-                // the chevron turns as the section opens
-                let c = pos2(r.right() - 14.0, r.center().y);
-                let a = k * std::f32::consts::FRAC_PI_2;
-                let pts: Vec<Pos2> = [(-2.5, -5.0), (3.0, 0.0), (-2.5, 5.0)].iter().map(|&(x, y)| c + egui::emath::Rot2::from_angle(a) * vec2(x, y)).collect();
-                paint::round_line(p, &pts, Stroke::new(1.75, FAINT));
-                if resp.clicked() {
-                    android::haptic(android::Haptic::Select);
-                    self.advanced = !self.advanced;
-                }
-                if k > 0.0 {
-                    rise(ui, k, |ui| {
-                        card(ui, |ui| {
-                            widgets::field(ui, "Token", &mut self.pair_token, "From Settings › Phone remote", true);
-                            let ready = !self.pair_host.trim().is_empty() && !self.pair_token.trim().is_empty();
-                            ui.add_space(4.0);
-                            ui.add_enabled_ui(ready, |ui| {
-                                if tapped(&pill(ui, "Connect with token", Some(Icon::Link), Kind::Secondary, ui.available_width())) {
-                                    (self.host, self.port, self.token) = (self.pair_host.trim().into(), self.pair_port.trim().into(), self.pair_token.trim().into());
-                                    self.cancel_pair();
-                                    self.connect(ctx);
-                                }
-                            });
-                        });
-                    });
-                }
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
-                    icon(ui.painter(), Icon::Lock, r.center(), 14.0, FAINT);
-                    ui.label(RichText::new("Both devices must be on the same Wi-Fi. Plain HTTP on your local network only.").font(caption()).color(FAINT));
-                });
-                ui.add_space(28.0);
+            ui.horizontal_wrapped(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
+                icon(ui.painter(), Icon::Lock, r.center(), 14.0, FAINT);
+                ui.label(RichText::new("Both devices must be on the same Wi-Fi. Plain HTTP on your local network only.").font(caption()).color(FAINT));
             });
         });
+    }
+
+    /// The "Enter code" half: address and port, the six code boxes, Pair, and the token way behind a quiet link.
+    fn code_entry(&mut self, ui: &mut Ui, ctx: &egui::Context, time: f64, error: Option<&str>, shake: f32) {
+        host_port(ui, "pair", ("Desktop IP", &mut self.pair_host), &mut self.pair_port);
+        ui.label(RichText::new("Code").font(caption()).color(MUTED));
+        ui.with_visual_transform(TSTransform::from_translation(vec2(shake, 0.0)), |ui| {
+            code_boxes(ui, &mut self.code, error.is_some(), time);
+        });
+        self.code = self.code.to_uppercase().chars().filter(|c| api::CODE_CHARS.contains(*c)).take(6).collect();
+        if let Some(e) = error {
+            error_line(ui, e);
+        }
+        if self.paired {
+            ui.label(RichText::new("This replaces the desktop this phone is paired with now.").font(medium(14.0)).color(WARN));
+        }
+        ui.add_space(6.0);
+        let label = if self.paired { "Replace and pair" } else { "Pair" };
+        let resp = pair_button(ui, &self.pair, time, label);
+        spot("pair", resp.rect);
+        if resp.clicked() && self.pair != PairState::Pairing {
+            android::haptic(android::Haptic::Tap);
+            match api::pair_target(self.pair_host.trim(), self.pair_port.trim(), &self.code) {
+                Ok(t) => self.begin_pair(ctx, t),
+                Err(e) => {
+                    self.pair = PairState::Error(e.into(), time);
+                    android::haptic(android::Haptic::Reject);
+                }
+            }
+        }
+        ui.add_space(4.0);
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::click());
+        spot("token", r);
+        let k = if motion::reduced() { self.advanced as u8 as f32 } else { ui.ctx().animate_bool_with_time(Id::unique("advanced-k"), self.advanced, 0.2) };
+        let p = ui.painter();
+        let label = "Use a token instead";
+        let g = elided(ui, label, medium(15.0), MUTED, (r.width() - 60.0).max(1.0));
+        let x = r.center().x - (g.size().x + 44.0) / 2.0;
+        icon(p, Icon::Key, pos2(x + 9.0, r.center().y), 18.0, MUTED);
+        p.galley(pos2(x + 26.0, r.center().y - g.size().y / 2.0), g.clone(), MUTED);
+        // the chevron turns as the section opens
+        let cc = pos2(x + 26.0 + g.size().x + 14.0, r.center().y);
+        let a = k * std::f32::consts::FRAC_PI_2;
+        let pts: Vec<Pos2> = [(-2.5, -5.0), (3.0, 0.0), (-2.5, 5.0)].iter().map(|&(x, y)| cc + egui::emath::Rot2::from_angle(a) * vec2(x, y)).collect();
+        paint::round_line(p, &pts, Stroke::new(1.75, FAINT));
+        if resp.clicked() {
+            android::haptic(android::Haptic::Select);
+            self.advanced = !self.advanced;
+        }
+        if k > 0.0 {
+            rise(ui, k, |ui| {
+                card(ui, |ui| {
+                    widgets::field(ui, "Token", &mut self.pair_token, "From Settings › Phone remote", true);
+                    let ready = !self.pair_host.trim().is_empty() && !self.pair_token.trim().is_empty();
+                    ui.add_space(4.0);
+                    ui.add_enabled_ui(ready, |ui| {
+                        if tapped(&pill(ui, "Connect with token", Some(Icon::Link), Kind::Secondary, ui.available_width())) {
+                            (self.host, self.port, self.token) = (self.pair_host.trim().into(), self.pair_port.trim().into(), self.pair_token.trim().into());
+                            self.cancel_pair();
+                            self.connect(ctx);
+                        }
+                    });
+                });
+            });
+        }
     }
 
     // ------------------------------------------------------------ Home
@@ -177,7 +246,7 @@ impl App {
                 let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
                 let k = motion::tween(time, self.enter_at(), 0.6);
                 let breathe = if motion::reduced() { 0.0 } else { ((self.drift * 1.1).sin() as f32) * 0.5 + 0.5 };
-                motion::orb(ui.painter(), r.center(), 70.0 + 8.0 * breathe, CORAL.gamma_multiply(0.22 * k));
+                motion::orb(ui.painter(), r.center(), 70.0 + 8.0 * breathe, ACCENT.gamma_multiply(0.22 * k));
                 paint::gradient_mark(ui.painter(), r.shrink(4.0), motion::ease_in_out(motion::linear(time, self.enter_at(), 0.8)), 1.4, k);
                 ui.add_space(10.0);
                 widgets::typed(ui, hello, display(30.0), time, at);
@@ -300,7 +369,7 @@ impl App {
                     // the "thinking" line: typing dots and a highlight sweeping across the words
                     ui.add_space(2.0);
                     let (r, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
-                    paint::typing_dots(ui.painter(), pos2(r.left() + 46.0, r.center().y), time, APRICOT);
+                    paint::typing_dots(ui.painter(), pos2(r.left() + 46.0, r.center().y), time, LIME);
                     let g = elided(ui, &format!("{doing}…"), medium(14.0), MUTED, w - 80.0);
                     let phase = ((time * 0.55).fract()) as f32;
                     let pos = pos2(r.left() + 74.0, r.center().y - g.size().y / 2.0);
@@ -463,7 +532,7 @@ impl App {
                     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
                     let c = pos2(r.left() + 26.0, r.center().y);
                     let p = ui.painter();
-                    motion::orb(p, c, 60.0, CORAL.gamma_multiply(0.16));
+                    motion::orb(p, c, 60.0, ACCENT.gamma_multiply(0.16));
                     paint::gradient_circle(p, c, 24.0, 0.18);
                     paint::gradient_ring(p, Rect::from_center_size(c, vec2(48.0, 48.0)), 24.0, 1.2, 0.55);
                     icon(p, Icon::Desktop, c, 22.0, TEXT);
@@ -483,17 +552,17 @@ impl App {
                 (
                     "Workspace",
                     vec![
-                        (Icon::Runs, CORAL, "Runs", if active > 0 { format!("{active} active") } else { snap.runs.len().to_string() }, Some(Page::Runs)),
+                        (Icon::Runs, JADE, "Runs", if active > 0 { format!("{active} active") } else { snap.runs.len().to_string() }, Some(Page::Runs)),
                         (Icon::Activity, SKY, "Activity", snap.events.len().to_string(), Some(Page::Activity)),
-                        (Icon::History, OK, "History", format!("{done} done"), Some(Page::History)),
+                        (Icon::History, LIME, "History", format!("{done} done"), Some(Page::History)),
                     ],
                 ),
                 ("Usage", vec![(Icon::Refresh, WARN, "Refresh usage", if snap.refreshing { "Refreshing…".into() } else { String::new() }, None)]),
                 (
                     "App",
                     vec![
-                        (Icon::Gear, VIOLET, "Settings", String::new(), Some(Page::Settings)),
-                        (Icon::Info, APRICOT, "About", format!("v{}", env!("CARGO_PKG_VERSION")), Some(Page::About)),
+                        (Icon::Gear, TEAL, "Settings", String::new(), Some(Page::Settings)),
+                        (Icon::Info, MUTED, "About", format!("v{}", env!("CARGO_PKG_VERSION")), Some(Page::About)),
                     ],
                 ),
             ];
@@ -600,7 +669,7 @@ impl App {
                     section(ui, "Pairing");
                     card_with(ui, Margin::ZERO, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        if tapped(&list_row(ui, Icon::Scan, CORAL, "Pair with a QR code", "", true, false)) {
+                        if tapped(&list_row(ui, Icon::Scan, JADE, "Pair with a QR code", "", true, false)) {
                             (self.pair_host, self.pair_port, self.pair_open, self.pair) = (self.host.clone(), self.port.clone(), true, PairState::Idle);
                         }
                         if tapped(&list_row(ui, Icon::Close, ERR, "Unpair this phone", "", false, true)) {
@@ -615,10 +684,10 @@ impl App {
                     ui.vertical_centered(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(112.0, 112.0), Sense::hover());
                         let k = motion::tween(time, at, 0.8);
-                        motion::orb(ui.painter(), r.center(), 110.0, CORAL.gamma_multiply(0.24 * k));
+                        motion::orb(ui.painter(), r.center(), 110.0, ACCENT.gamma_multiply(0.24 * k));
                         paint::gradient_mark(ui.painter(), r.shrink(8.0), motion::ease_in_out(motion::linear(time, at, 0.9)), 1.6, 1.0);
                         ui.add_space(8.0);
-                        widgets::text_at(ui.painter(), pos2(r.center().x, ui.cursor().top()), Align2::CENTER_TOP, "Medusa Remote", display(26.0), TEXT, -0.02);
+                        widgets::text_at(ui.painter(), pos2(r.center().x, ui.cursor().top()), Align2::CENTER_TOP, "Medusa", display(26.0), TEXT, -0.02);
                         ui.add_space(34.0);
                         ui.label(RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).font(caption()).color(MUTED));
                         ui.add_space(4.0);
@@ -631,9 +700,9 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let desktop = format!("{} · API v{}", if snap.app.is_empty() { "-" } else { &snap.app }, snap.version);
                         let repo = if snap.root.is_empty() { "-".to_string() } else { snap.root.clone() };
-                        let _ = list_row(ui, Icon::Desktop, CORAL, "Desktop", &desktop, false, false);
+                        let _ = list_row(ui, Icon::Desktop, JADE, "Desktop", &desktop, false, false);
                         let _ = list_row(ui, Icon::Folder, SKY, "Repo", &repo, false, false);
-                        let _ = list_row(ui, Icon::Link, VIOLET, "Address", &self.base(), false, true);
+                        let _ = list_row(ui, Icon::Link, TEAL, "Address", &self.base(), false, true);
                     });
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
@@ -692,7 +761,7 @@ impl App {
                     let band = Rect::from_min_max(pos2(x - 70.0, line.top()), pos2(x + 70.0, line.bottom())).intersect(clip);
                     if band.width() > 1.0 {
                         let pts = paint::rounded_outline(band, [lh / 2.0; 4]);
-                        paint::fill_outline(p, &pts, |q| Color32::from_white_alpha((16.0 * (1.0 - ((q.x - x).abs() / 70.0).min(1.0))) as u8));
+                        paint::fill_outline(p, &pts, |q| SHEEN.gamma_multiply(0.063 * (1.0 - ((q.x - x).abs() / 70.0).min(1.0))));
                     }
                 }
             }
@@ -824,7 +893,7 @@ fn task_row(ui: &mut Ui, t: &Task, i: usize, n: usize, now: f64, time: f64, live
                 let a = time as f32 * 4.0;
                 let pts = paint::arc_points(c, 9.5, a, 4.2);
                 paint::color_line(p, &pts, 2.0, |q| paint::medusa(paint::along(box_, 135.0, q)));
-                p.circle_stroke(c, 9.5, Stroke::new(2.0, CORAL.gamma_multiply(0.18)));
+                p.circle_stroke(c, 9.5, Stroke::new(2.0, ACCENT.gamma_multiply(0.18)));
             } else {
                 paint::gradient_ring(p, box_, 10.0, 2.0, 1.0);
             }
@@ -998,64 +1067,67 @@ fn pair_button(ui: &mut Ui, state: &PairState, time: f64, label: &str) -> egui::
     resp
 }
 
-/// Pairing hero: a glowing pill opens into a phone outline with a QR and a scan line; on success, a green check.
-/// `drift` is the ambient clock: the scan line moves with the backdrop and holds still with it.
-fn phone_hero(p: &egui::Painter, rect: Rect, time: f64, at: f64, success: Option<f64>, drift: f64) {
-    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let m = motion::ease_in_out(motion::linear(time, at + 0.05, 0.6));
-    let gone = success.map_or(0.0, |t| motion::tween(time, t, 0.3));
-    let c = rect.center();
-    motion::orb(p, c, lerp(110.0, 170.0, m), CORAL.gamma_multiply(0.28 * (1.0 - gone)));
-    let phone = Rect::from_center_size(c, vec2(lerp(156.0, 116.0, m), lerp(30.0, 208.0, m)));
-    let radius = lerp(15.0, 24.0, m);
-    let mut ph = p.clone();
-    ph.multiply_opacity(1.0 - gone);
-    // the pill is the signature gradient; it opens into a dark phone with a gradient rim
-    ph.rect_filled(phone, radius, BG.gamma_multiply(m));
-    if m < 1.0 {
-        paint::gradient_rect(&ph, phone, radius, 0.9 * (1.0 - m));
+/// The pair screen's steps, one list per half of the toggle. Words between `**` are the ones to look for.
+const SCAN_STEPS: [&str; 3] = ["Open **Medusa** on your desktop", "Go to **Settings › Phone remote**", "Tap **Scan code** and aim at the QR"];
+const CODE_STEPS: [&str; 3] = ["Open **Medusa** on your desktop", "Go to **Settings › Phone remote**", "Type the **IP** and **code** it shows"];
+
+/// A numbered step: the number in a small disc, the words muted and the key words bright.
+fn step_row(ui: &mut Ui, n: usize, text: &str) {
+    let w = ui.available_width();
+    let mut job = egui::text::LayoutJob::default();
+    for (i, part) in text.split("**").enumerate() {
+        let (font_id, color) = if i % 2 == 1 { (semibold(15.0), TEXT) } else { (medium(15.0), MUTED) };
+        job.append(part, 0.0, egui::TextFormat { font_id, color, line_height: Some(21.0), ..Default::default() });
     }
-    paint::gradient_glow(&ph, phone, radius, 12.0, 0.12);
-    paint::gradient_ring(&ph, phone, radius, 1.6, 0.4 + 0.6 * m);
-    let inner = ((m - 0.6) / 0.4).clamp(0.0, 1.0);
-    if inner > 0.0 {
-        ph.multiply_opacity(inner);
-        ph.rect_filled(Rect::from_center_size(pos2(c.x, phone.top() + 12.0), vec2(30.0, 5.0)), 3.0, RAISED);
-        // a stand-in QR: three finder squares and a sprinkle of modules
-        let qr = Rect::from_center_size(c + vec2(0.0, 2.0), vec2(70.0, 70.0));
-        let cell = qr.width() / 9.0;
-        let ink = TEXT.gamma_multiply(0.8);
-        for (fx, fy) in [(0.0, 0.0), (6.0, 0.0), (0.0, 6.0)] {
-            let f = Rect::from_min_size(qr.min + vec2(fx, fy) * cell, vec2(3.0, 3.0) * cell);
-            ph.rect_stroke(f.shrink(cell * 0.35), 2.0, Stroke::new(cell * 0.7, ink), egui::StrokeKind::Middle);
-            ph.rect_filled(Rect::from_center_size(f.center(), vec2(cell, cell)), 1.5, ink);
-        }
-        for i in 0..9u32 {
-            for j in 0..9u32 {
-                let corner = (i < 4 && j < 4) || (i > 4 && j < 4) || (i < 4 && j > 4);
-                if !corner && ((i * 31 + j * 17) ^ (i * j)) % 5 < 3 {
-                    let r = Rect::from_min_size(qr.min + vec2(i as f32, j as f32) * cell, vec2(cell, cell));
-                    ph.rect_filled(r.shrink(0.8), 1.0, ink);
-                }
-            }
-        }
-        // the scan line sweeps down and back (ambient rate)
-        let phase = if motion::reduced() { 0.5 } else { (drift / 1.3).rem_euclid(2.0) as f32 };
-        let y = qr.top() - 6.0 + (qr.height() + 12.0) * motion::ease_in_out(if phase > 1.0 { 2.0 - phase } else { phase });
-        let (x0, x1) = (phone.left() + 12.0, phone.right() - 12.0);
-        let band = Rect::from_min_max(pos2(x0, y - 8.0), pos2(x1, y + 8.0));
-        paint::gradient_glow(&ph, Rect::from_min_max(pos2(x0, y - 1.0), pos2(x1, y + 1.0)), 1.0, 9.0, 0.35);
-        let _ = band;
-        paint::gradient_rect(&ph, Rect::from_min_max(pos2(x0, y - 1.0), pos2(x1, y + 1.0)), 1.0, 1.0);
-        ph.text(pos2(c.x, phone.bottom() - 22.0), Align2::CENTER_CENTER, "Scan", caption(), MUTED);
-    }
-    if let Some(t) = success {
-        let ring = motion::tween(time, t, 0.45);
-        motion::orb(p, c, 120.0, OK.gamma_multiply(0.3 * ring));
-        let pts = paint::arc_points(c, 44.0, -std::f32::consts::FRAC_PI_2, ring * std::f32::consts::TAU);
-        paint::round_line(p, &pts, Stroke::new(3.0, OK));
-        check(p, c, 44.0, motion::ease_out(motion::linear(time, t + 0.2, 0.3)), OK);
-    }
+    // wraps on narrow phones instead of cutting the instruction short
+    job.wrap.max_width = (w - 40.0).max(1.0);
+    job.wrap.max_rows = 3;
+    let g = ui.painter().layout_job(job);
+    let (r, _) = ui.allocate_exact_size(vec2(w, (g.size().y + 14.0).max(38.0)), Sense::hover());
+    let c = pos2(r.left() + 13.0, r.top() + 19.0);
+    let p = ui.painter();
+    p.circle(c, 12.0, RAISED, Stroke::new(1.0, LINE));
+    p.text(c, Align2::CENTER_CENTER, n.to_string(), semibold(13.0), TEXT);
+    let first = g.rows.first().map_or(g.size().y, |row| row.height());
+    p.galley(pos2(r.left() + 38.0, c.y - first / 2.0), g, TEXT);
+}
+
+fn error_line(ui: &mut Ui, e: &str) {
+    ui.horizontal_wrapped(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
+        icon(ui.painter(), Icon::Alert, r.center(), 15.0, ERR);
+        ui.label(RichText::new(e).font(medium(14.0)).color(ERR));
+    });
+}
+
+/// The Medusa mark in a rounded tile at the halo's centre: it settles in at a slight zoom while the mark draws
+/// itself, its glow breathes with the halo's clock, and it fades as the success check takes its place.
+fn medusa_tile(p: &egui::Painter, c: Pos2, s: f32, time: f64, at: f64, clock: f32, gone: f32) {
+    let k = motion::tween(time, at + 0.05, 0.55);
+    let s = s * (0.9 + 0.1 * k);
+    let r = Rect::from_center_size(c, vec2(s, s));
+    let rad = s * 0.27;
+    let mut tp = p.clone();
+    tp.multiply_opacity(k * (1.0 - gone));
+    let breathe = 0.5 + 0.5 * (clock * 1.1).sin();
+    motion::orb(&tp, c, s * 1.45, ACCENT.gamma_multiply(0.16 + 0.06 * breathe));
+    paint::shadow(&tp, r, rad, 18.0, 0.55);
+    tp.rect_filled(r, rad, SURFACE);
+    paint::gradient_glow(&tp, r, rad, 10.0, 0.08 + 0.04 * breathe);
+    tp.rect_filled(r, rad, SURFACE);
+    paint::gradient_ring(&tp, r, rad, 1.3, 0.6);
+    paint::gradient_mark(&tp, r.shrink(s * 0.17), motion::ease_in_out(motion::linear(time, at + 0.1, 0.9)), (s / 60.0).max(1.1), 1.0);
+}
+
+// Tests find the pair screen's controls by name.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SPOTS: std::cell::RefCell<std::collections::HashMap<&'static str, Rect>> = Default::default();
+}
+
+fn spot(_name: &'static str, _rect: Rect) {
+    #[cfg(test)]
+    SPOTS.with(|s| s.borrow_mut().insert(_name, _rect));
 }
 
 /// A checkmark in a box of half-size `s` around `c`, drawn up to fraction `t`.
@@ -1094,3 +1166,19 @@ fn resume_cards_with(avail: f32, open: usize, greet_h: f32, head_h: f32, row_h: 
 
 /// A row on the More tab: badge icon and tint, label, trailing value, and the page it opens.
 type MoreRow = (Icon, Color32, &'static str, String, Option<Page>);
+
+// STUB: replaced by the scanner work
+#[cfg(test)]
+thread_local! {
+    // How often the stub was asked to open the scanner (tests read it).
+    pub(crate) static SCANNER_OPENED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+// STUB: replaced by the scanner work
+impl App {
+    /// Opens the in-app QR scanner. Stub until the scanner lands: it only records the call.
+    pub(crate) fn open_scanner(&mut self) {
+        #[cfg(test)]
+        SCANNER_OPENED.with(|n| n.set(n.get() + 1));
+    }
+}

@@ -1,11 +1,14 @@
 //! Debug builds only: `MEDUSA_SHOT=<prefix>` saves `<prefix>_N.bmp` at 0.15, 0.4, 0.8, 1.6, 3 and 5 s after the
 //! first frame (or at the seconds in `MEDUSA_SHOT_AT=0.2,1,4`), then quits. The early ones catch animations mid-way.
 //! Lets a script check the layout even when the desktop is locked and screen capture is black.
-use eframe::egui::{Context, ViewportCommand};
+//! `MEDUSA_TAP=x,y@s` (or several, `;`-separated) acts like a finger landing at x,y (points) s seconds after the
+//! first frame, on the pair screen's halo only, so a shot can catch a reversed drop mid-way.
+use eframe::egui::{Context, Pos2, ViewportCommand, pos2};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static TAKEN: AtomicUsize = AtomicUsize::new(0);
+static TAPPED: AtomicUsize = AtomicUsize::new(0);
 static START: OnceLock<f64> = OnceLock::new();
 
 pub fn tick(ctx: &Context) {
@@ -38,4 +41,26 @@ pub fn tick(ctx: &Context) {
             let _ = std::fs::write(format!("{prefix}_{n}.bmp"), bmp);
         });
     }
+}
+
+/// The next scripted tap that is due, once.
+pub fn tap(ctx: &Context) -> Option<Pos2> {
+    let spec = std::env::var("MEDUSA_TAP").ok()?;
+    let taps: Vec<(Pos2, f64)> = spec
+        .split(';')
+        .filter_map(|t| {
+            let (xy, at) = t.split_once('@')?;
+            let (x, y) = xy.split_once(',')?;
+            Some((pos2(x.trim().parse().ok()?, y.trim().parse().ok()?), at.trim().parse().ok()?))
+        })
+        .collect();
+    let n = TAPPED.load(Ordering::SeqCst);
+    let start = *START.get_or_init(|| ctx.input(|i| i.time));
+    let (pos, at) = *taps.get(n)?;
+    ctx.request_repaint();
+    if ctx.input(|i| i.time) - start >= at {
+        TAPPED.store(n + 1, Ordering::SeqCst);
+        return Some(pos);
+    }
+    None
 }

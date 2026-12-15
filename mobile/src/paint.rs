@@ -2,15 +2,15 @@
 //! anti-aliased feather), gradient strokes, soft shadows and glows, round-capped polylines, the text shimmer,
 //! typing dots and ring gauges. The signature gradient lives here too.
 use crate::motion;
-use crate::theme::{APRICOT, CORAL, VIOLET};
+use crate::theme::{JADE, LIME, ON_ACCENT, SCRIM, SHEEN, TEAL};
 use eframe::egui::{Color32, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
-/// The signature gradient at `t` (0 apricot, 0.5 coral rose, 1 violet), interpolated like CSS (gamma space).
+/// The signature gradient at `t` (0 lime, 0.5 jade, 1 teal), interpolated like CSS (gamma space).
 pub fn medusa(t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
-    if t < 0.5 { APRICOT.lerp_to_gamma(CORAL, t * 2.0) } else { CORAL.lerp_to_gamma(VIOLET, t * 2.0 - 1.0) }
+    if t < 0.5 { LIME.lerp_to_gamma(JADE, t * 2.0) } else { JADE.lerp_to_gamma(TEAL, t * 2.0 - 1.0) }
 }
 
 /// Where `p` falls (0..1) on a CSS-style linear gradient across `rect` at `deg` (135 = top-left to bottom-right).
@@ -191,7 +191,7 @@ pub fn glow(p: &Painter, rect: Rect, radius: f32, spread: f32, offset: Vec2, col
 
 /// Soft drop shadow for floating chrome (tab bar, sheets, toasts).
 pub fn shadow(p: &Painter, rect: Rect, radius: f32, spread: f32, alpha: f32) {
-    let c = Color32::from_black_alpha((255.0 * alpha) as u8);
+    let c = SCRIM.gamma_multiply(alpha);
     glow(p, rect.shrink(2.0), radius, spread, vec2(0.0, spread * 0.25), |_| c);
 }
 
@@ -304,13 +304,13 @@ pub fn gradient_mark(p: &Painter, rect: Rect, t: f32, width: f32, alpha: f32) {
     }
 }
 
-/// The brand avatar: the mark in light ink on a gradient disc.
+/// The brand avatar: the mark in dark ink on a gradient disc (light ink would fade on the lime end).
 pub fn avatar(p: &Painter, c: Pos2, r: f32) {
     gradient_circle(p, c, r, 1.0);
     // a soft top highlight gives the disc some volume
     let hl = Rect::from_center_size(c - vec2(0.0, r * 0.35), vec2(r * 1.3, r * 0.9));
-    glow(p, hl.shrink(r * 0.3), r * 0.3, r * 0.3, Vec2::ZERO, |_| Color32::from_white_alpha(18));
-    motion::logo(p, Rect::from_center_size(c, Vec2::splat(r * 1.5)), 1.0, Color32::from_rgb(0xff, 0xf8, 0xf2), (r / 10.0).max(1.0));
+    glow(p, hl.shrink(r * 0.3), r * 0.3, r * 0.3, Vec2::ZERO, |_| SHEEN.gamma_multiply(0.07));
+    motion::logo(p, Rect::from_center_size(c, Vec2::splat(r * 1.5)), 1.0, ON_ACCENT, (r / 10.0).max(1.0));
 }
 
 #[cfg(test)]
@@ -319,9 +319,9 @@ mod tests {
 
     #[test]
     fn gradient_stops_and_axis() {
-        assert_eq!(medusa(0.0), APRICOT);
-        assert_eq!(medusa(0.5), CORAL);
-        assert_eq!(medusa(1.0), VIOLET);
+        assert_eq!(medusa(0.0), LIME);
+        assert_eq!(medusa(0.5), JADE);
+        assert_eq!(medusa(1.0), TEAL);
         let r = Rect::from_min_size(Pos2::ZERO, vec2(100.0, 40.0));
         assert!(along(r, 135.0, r.left_top()).abs() < 1e-4, "135deg starts top-left");
         assert!((along(r, 135.0, r.right_bottom()) - 1.0).abs() < 1e-4, "and ends bottom-right");

@@ -46,7 +46,7 @@ target_sdk_version = 34
 name = "android.permission.INTERNET"
 
 [package.metadata.android.application]
-label = "Medusa Remote"
+label = "Medusa"
 icon = "@mipmap/ic_launcher"
 uses_cleartext_traffic = true # plain http on the LAN
 has_code = true # android/MedusaActivity.java, added as classes.dex by android/build.ps1

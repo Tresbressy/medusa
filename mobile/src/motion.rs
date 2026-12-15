@@ -10,11 +10,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub static REDUCED: AtomicBool = AtomicBool::new(false);
 
 pub fn reduced() -> bool {
-    REDUCED.load(Ordering::Relaxed)
+    REDUCED.load(Ordering::Relaxed) || REDUCED_HERE.get()
 }
 
 thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    /// Reduced motion for this thread only: tests run in parallel, so one test's switch must not reach another.
+    static REDUCED_HERE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Tests: act as if "remove animations" were on, on this thread only.
+#[cfg(test)]
+pub fn reduce_here(on: bool) {
+    REDUCED_HERE.set(on);
 }
 
 /// Something is mid-animation this frame, so the app keeps repainting.
@@ -116,7 +124,7 @@ pub fn arc(p: &Painter, c: Pos2, r: f32, from: f32, sweep: f32, color: Color32) 
     p.line(pts, Stroke::new(1.2, color));
 }
 
-/// Backdrop for splash, pairing and the empty Home: two drifting orbs behind slowly turning arcs.
+/// Backdrop for the splash and the empty Home: two drifting orbs behind slowly turning arcs.
 /// `k` (0..1) fades it in. Frozen when motion is reduced.
 pub fn ambient(p: &Painter, rect: Rect, now: f64, k: f32, accent: Color32, cool: Color32) {
     let t = if reduced() { 0.0 } else { now as f32 };

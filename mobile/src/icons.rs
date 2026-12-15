@@ -30,6 +30,7 @@ pub enum Icon {
     WifiOff,
     Link,
     Scan,
+    Qr,
     Key,
     Sparkle,
     Clock,
@@ -190,6 +191,16 @@ pub fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
             }
             line(&[(-5.0, 0.0), (5.0, 0.0)]);
         }
+        Icon::Qr => {
+            // three finder squares with their centre modules, and a scatter of modules in the fourth corner
+            for (x, y) in [(-6.0, -6.0), (6.0, -6.0), (-6.0, 6.0)] {
+                rrect(x - 3.2, y - 3.2, x + 3.2, y + 3.2, 1.6);
+                dot(x, y, 1.15);
+            }
+            for (x, y) in [(3.4, 3.4), (8.6, 3.4), (6.0, 6.0), (3.4, 8.6), (8.6, 8.6)] {
+                dot(x, y, 1.15);
+            }
+        }
         Icon::Key => {
             ring(-4.5, 0.0, 4.5);
             line(&[(0.0, 0.0), (9.0, 0.0), (9.0, 3.5)]);
@@ -323,7 +334,7 @@ fn rrect_rot(p: &Painter, c: Pos2, len: f32, w: f32, s: Stroke) {
 
 /// Every icon, for the icon test.
 #[cfg(test)]
-const ALL: [Icon; 36] = [
+const ALL: [Icon; 37] = [
     Icon::Menu,
     Icon::Compose,
     Icon::Home,
@@ -348,6 +359,7 @@ const ALL: [Icon; 36] = [
     Icon::WifiOff,
     Icon::Link,
     Icon::Scan,
+    Icon::Qr,
     Icon::Key,
     Icon::Sparkle,
     Icon::Clock,

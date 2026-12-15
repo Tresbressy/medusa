@@ -438,16 +438,139 @@ fn an_idle_home_lets_the_phone_sleep() {
 }
 
 #[test]
-fn the_pair_screen_lets_the_phone_sleep_even_with_the_code_field_focused() {
+fn the_pair_screen_halo_idles_at_a_modest_rate_and_sleeps_while_typing() {
     let mut phone = Phone::unpaired();
-    let (_, delay) = phone.sleep(6.0);
-    assert!(delay >= Duration::from_secs(1), "the pair screen settles too, not {delay:?}");
+    phone.idle(2.0); // past the entrance, which runs at the full rate
+    let (frames, delay) = phone.sleep(6.0);
+    // the halo turns and breathes while the pair screen shows: about 24 fps, not every 16 ms
+    assert!(delay >= Duration::from_millis(30) && delay <= Duration::from_millis(60), "{delay:?}");
+    assert!(frames < 6 * 30, "{frames} frames in 6 s");
+    phone.app.pair_mode = PairMode::Code;
+    phone.idle(0.5);
     phone.ctx.memory_mut(|m| m.request_focus(Id::unique("pair-code")));
     phone.frame(vec![]);
     assert!(phone.ctx.memory(|m| m.has_focus(Id::unique("pair-code"))));
     let (frames, _) = phone.sleep(5.0);
-    // the caret blinks about 3.6 times a second: a frame per change, not one every 16 ms
+    // typing holds the halo still; the caret blinks about 3.6 times a second: a frame per change, not one every 16 ms
     assert!(frames <= 24, "{frames} frames in 5 s while the caret blinks");
+}
+
+#[test]
+fn the_halo_stops_once_the_pair_screen_is_gone() {
+    let mut phone = Phone::unpaired();
+    phone.sleep(2.0);
+    // paired: Home's backdrop settles after a few seconds and nothing of the halo keeps the app awake
+    (phone.app.host, phone.app.token, phone.app.paired, phone.app.tab) = ("127.0.0.1".into(), "t".into(), true, Tab::More);
+    phone.app.snap = Some(Snapshot::default());
+    phone.app.conn = Conn::Live;
+    let (_, delay) = phone.sleep(6.0);
+    assert!(delay >= Duration::from_secs(1), "{delay:?}");
+    assert!(!phone.app.halo_idle);
+}
+
+impl Phone {
+    /// A quick tap at `at`: finger down, up the next frame, gone.
+    fn tap(&mut self, at: Pos2) -> Duration {
+        let delay = self.frame(vec![egui::Event::PointerMoved(at), Self::button(at, true)]);
+        self.lift(at);
+        delay
+    }
+
+    fn spot(name: &str) -> Rect {
+        crate::screens::SPOTS.with(|s| *s.borrow().get(name).unwrap_or_else(|| panic!("{name} is on screen")))
+    }
+}
+
+#[test]
+fn a_tap_anywhere_on_the_pair_screen_sends_a_drop_in_reverse() {
+    let mut phone = Phone::unpaired();
+    phone.idle(1.5);
+    let field = Phone::spot("field");
+    let delay = phone.tap(field.center() + vec2(60.0, 40.0));
+    assert_eq!(phone.app.halo.ripples(), 1, "a tap on the halo starts one");
+    assert_eq!(delay, Duration::ZERO, "and asks for the next frame straight away");
+    assert!(phone.frame(vec![]) == Duration::ZERO, "every frame while it runs");
+    // a tap on a real control starts one too, and the control still gets it
+    let scan = Phone::spot("scan");
+    let before = crate::screens::SCANNER_OPENED.with(|n| n.get());
+    phone.tap(scan.center());
+    assert_eq!(phone.app.halo.ripples(), 2);
+    assert_eq!(crate::screens::SCANNER_OPENED.with(|n| n.get()), before + 1, "Scan code still opens the scanner");
+    phone.idle(0.1);
+    assert!(phone.app.halo_idle, "a tapped button does not count as typing: the halo keeps breathing");
+    // many taps overlap, capped
+    for i in 0..10 {
+        phone.tap(pos2(40.0 + i as f32 * 30.0, 120.0));
+    }
+    assert_eq!(phone.app.halo.ripples(), halo::MAX_RIPPLES);
+    phone.idle(1.0);
+    assert_eq!(phone.app.halo.ripples(), 0, "each drop lasts {} s", halo::RIPPLE_SECS);
+}
+
+#[test]
+fn with_animations_removed_the_pair_screen_makes_no_drops_and_sleeps() {
+    motion::reduce_here(true);
+    let mut phone = Phone::unpaired();
+    phone.idle(1.0);
+    phone.tap(Phone::spot("field").center());
+    assert_eq!(phone.app.halo.ripples(), 0);
+    let (_, delay) = phone.sleep(3.0);
+    motion::reduce_here(false);
+    assert!(delay >= Duration::from_secs(1), "nothing moves, so nothing asks for frames: {delay:?}");
+    assert!(!phone.app.halo_idle);
+}
+
+#[test]
+fn the_toggle_switches_between_scanning_and_typing_the_code() {
+    let mut phone = Phone::unpaired();
+    phone.idle(1.5);
+    assert_eq!(phone.app.pair_mode, PairMode::Scan);
+    let code = phone.ctx.read_response(Id::unique("pair-mode").with(1)).expect("the Enter code segment").rect;
+    phone.tap(code.center());
+    assert_eq!(phone.app.pair_mode, PairMode::Code);
+    phone.idle(1.0); // the halo folds down, the code entry rises in
+    assert!(Phone::spot("pair").width() > 100.0, "the Pair button shows");
+    let scan = phone.ctx.read_response(Id::unique("pair-mode").with(0)).expect("the Scan QR segment").rect;
+    phone.tap(scan.center());
+    assert_eq!(phone.app.pair_mode, PairMode::Scan);
+    phone.idle(0.1);
+    assert!(phone.app.halo_idle, "nor does a tapped toggle");
+    // a link that would replace a paired desktop opens on the code half, where "Replace and pair" is
+    (phone.app.paired, phone.app.token) = (true, "old".into());
+    let ctx = phone.ctx.clone();
+    phone.app.on_link(&ctx, "medusa://pair?host=192.168.1.20:47821&code=K7MW3P", phone.time);
+    assert_eq!(phone.app.pair_mode, PairMode::Code);
+}
+
+#[test]
+fn typing_the_code_still_pairs() {
+    let mut phone = Phone::unpaired();
+    phone.app.pair_mode = PairMode::Code;
+    phone.app.pair_host = "192.168.1.20".into();
+    phone.idle(1.5);
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique("pair-code")));
+    phone.frame(vec![]);
+    phone.frame(vec![egui::Event::Text("k7mw3p".into())]);
+    phone.idle(0.2);
+    assert_eq!(phone.app.code, "K7MW3P", "typed in upper case");
+    // Pair trades the code for the token; success shows the check, then Home
+    phone.tap(Phone::spot("pair").center());
+    assert_eq!(phone.app.pair, PairState::Pairing);
+    let t = phone.app.pair_to.clone().expect("trading the code for a token");
+    assert_eq!((t.host.as_str(), t.port.as_str(), t.code.as_str()), ("192.168.1.20", "47821", "K7MW3P"));
+    phone.app.on_pair(&phone.ctx.clone(), Ok("new-token".into()), phone.time);
+    phone.app.link = None; // no real desktop here
+    assert!(matches!(phone.app.pair, PairState::Success(_)) && phone.app.token == "new-token");
+    phone.idle(0.5);
+    assert!(phone.app.pairing_screen(phone.time), "the check shows for a moment");
+    phone.idle(1.0);
+    assert!(!phone.app.pairing_screen(phone.time), "then Home");
+    // an address that is not on the LAN is refused before anything is sent
+    let mut phone = Phone::unpaired();
+    (phone.app.pair_mode, phone.app.pair_host, phone.app.code) = (PairMode::Code, "8.8.8.8".into(), "K7MW3P".into());
+    phone.idle(1.5);
+    phone.tap(Phone::spot("pair").center());
+    assert!(matches!(phone.app.pair, PairState::Error(..)) && phone.app.pair_to.is_none());
 }
 
 #[test]
@@ -528,7 +651,7 @@ fn settings_edits_wait_for_save_and_reconnect() {
 #[test]
 fn a_finished_pairing_moves_on_to_home_without_waiting_for_a_touch() {
     let mut phone = Phone::unpaired();
-    phone.sleep(6.0); // the backdrop has settled, so nothing else asks for frames
+    phone.sleep(6.0);
     let t = api::pair_target("192.168.1.20", "47821", "K7MW3P").unwrap();
     phone.app.pair_to = Some(t);
     let now = phone.time;

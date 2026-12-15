@@ -99,7 +99,7 @@ function pairPage(req, res, url) {
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", ...noStore });
   res.end(`<!doctype html><meta name=viewport content="width=device-width"><body style="font:18px sans-serif;background:#262624;color:#faf9f5;padding:24px">
-<h1>Pair Medusa Remote</h1><p>Desktop ${host}, code <b>${code}</b></p>
+<h1>Pair Medusa</h1><p>Desktop ${host}, code <b>${code}</b></p>
 <p><a href="${intent}" style="display:inline-block;background:#d97757;color:#262624;padding:14px 22px;border-radius:24px;text-decoration:none">Open Medusa</a></p>
 <p>Or type the IP, port and code in the app.</p></body>`);
 }

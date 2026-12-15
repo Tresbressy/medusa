@@ -1,6 +1,6 @@
 # Medusa design language
 
-One look for the desktop app and the phone remote: calm, dark-first, warm neutrals, one signature gradient used
+One look for the desktop app and the phone app: calm, dark-first, warm neutrals, one signature gradient used
 sparingly, generous spacing, quiet motion. Original to Medusa; it borrows no other product's logo, colours or layout.
 
 ## Colour
@@ -22,6 +22,33 @@ sparingly, generous spacing, quiet motion. Original to Medusa; it borrows no oth
 Use it for: the primary action (send, start, pair), the brand mark, the active-run glow, the progress fill,
 focus rings at 40 % alpha. Never for body text or large backgrounds. Ambient backdrops use the same three
 colours as soft, low-alpha orbs.
+
+## Phone (Grove, dark)
+
+The phone app uses the desktop's **Grove** palette in its dark theme (`src/ui.css`,
+`:root[data-palette='grove'][data-theme='dark']`), in `mobile/src/theme.rs`. Same roles as above:
+
+| Token | Phone | Use |
+|---|---|---|
+| `bg` | `#121815` | screen background |
+| `panel` | `#151C18` | the side drawer |
+| `surface` | `#19211D` | cards, composer, sheets |
+| `raised` | `#222C27` | pressed, inputs, the toggle track |
+| `high` | `#2C3832` | pressed on raised, the toggle thumb |
+| `line` | `rgba(255,255,255,.08)` | hairlines |
+| `text` | `#EDF6E6` | primary text (16:1 on bg) |
+| `muted` | `#A5B9AB` | secondary text (8.7:1) |
+| `faint` | `#7B8E81` | hints, meta (5.2:1 on bg, 4.7:1 on surface) |
+| `ok` / `warn` / `err` | `#7CC39A` / `#E9B25E` / `#EF7A6B` | as on the desktop |
+| `on-accent` | `#0E1A13` | ink on the gradient and status fills (6:1 or more on every stop) |
+
+**Signature gradient** (Grove): `#B6D98A → #6CBF90 → #4AA3B0` (lime, jade, teal), 135°. Jade is the single accent
+for glows and focus. A working run reads lime, a ready one `ok`. The launcher icon is the mark in `on-accent` ink on
+the gradient. `theme.rs` tests the text and ink pairs above for 4.5:1 and the teal, sky and faint marks for 3:1.
+
+The pair screen: a field of short dashes on rings around the mark's tile (tangential, brighter at the centre,
+dissolving at the edges) turns and breathes slowly; a tap sends a drop in reverse, its rings closing in on the
+finger over 0.9 s. Under reduced motion it holds still and taps start nothing.
 
 ## Type
 

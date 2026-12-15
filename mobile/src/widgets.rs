@@ -68,7 +68,7 @@ pub fn pill_h(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f3
                 paint::gradient_glow(&p, r.shrink(4.0), rad, 14.0, if down { 0.18 } else { 0.28 });
                 paint::gradient_rect(&p, r, rad, 1.0);
                 if down {
-                    p.rect_filled(r, rad, Color32::from_black_alpha(30));
+                    p.rect_filled(r, rad, SCRIM.gamma_multiply(0.12));
                 }
             }
             Kind::Danger => {
@@ -136,7 +136,7 @@ pub fn tap_card<R>(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, add:
     let out = ui.with_visual_transform(t, |ui| card(ui, add)).inner;
     let resp = ui.interact(out.rect, id, Sense::click());
     if down {
-        ui.painter().rect_filled(out.rect.shrink(out.rect.width() * 0.015), R_CARD, Color32::from_white_alpha(5));
+        ui.painter().rect_filled(out.rect.shrink(out.rect.width() * 0.015), R_CARD, SHEEN.gamma_multiply(0.02));
     }
     resp
 }
@@ -217,7 +217,37 @@ pub fn list_row(ui: &mut Ui, kind: Icon, tint: Color32, title: &str, value: &str
     resp
 }
 
-/// Labelled text field: caption label, raised fill, a coral ring while focused.
+/// A segmented toggle: a raised track with a thumb that slides (on a spring) to the chosen option. Returns the
+/// option tapped this frame. Each segment's response has the id `id.with(i)`.
+pub fn segmented(ui: &mut Ui, id: Id, options: &[&str], selected: usize, time: f64) -> Option<usize> {
+    let w = ui.available_width().max(1.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, TAP), Sense::hover());
+    let n = options.len().max(1) as f32;
+    let seg = rect.width() / n;
+    let x = motion::spring(ui.ctx(), id.with("thumb"), selected as f32, time);
+    let p = ui.painter().clone();
+    p.rect(rect, rect.height() / 2.0, RAISED, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    let thumb = Rect::from_min_size(pos2(rect.left() + seg * x, rect.top()), vec2(seg, rect.height())).shrink(4.0);
+    paint::shadow(&p, thumb, thumb.height() / 2.0, 8.0, 0.25);
+    p.rect(thumb, thumb.height() / 2.0, HIGH, Stroke::new(1.0, LINE_STRONG), StrokeKind::Inside);
+    let mut picked = None;
+    for (i, label) in options.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(rect.left() + seg * i as f32, rect.top()), vec2(seg, rect.height()));
+        let resp = ui.interact(r, id.with(i), Sense::click());
+        // the label lights up as the thumb arrives under it
+        let on = (1.0 - (x - i as f32).abs()).clamp(0.0, 1.0);
+        let color = MUTED.lerp_to_gamma(TEXT, on);
+        let g = elided(ui, label, semibold(14.5), color, (seg - 16.0).max(1.0));
+        p.galley(r.center() - g.size() / 2.0, g, color);
+        if resp.clicked() && i != selected {
+            android::haptic(android::Haptic::Select);
+            picked = Some(i);
+        }
+    }
+    picked
+}
+
+/// Labelled text field: caption label, raised fill, a gradient ring while focused.
 pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, secret: bool) -> Response {
     field_inner(ui, None, label, value, hint, secret)
 }
@@ -283,7 +313,7 @@ pub fn bar_in(p: &Painter, rect: Rect, frac: f32, color: Option<Color32>, live: 
                 let pts = paint::rounded_outline(clip, [h / 2.0; 4]);
                 let c = glint.center().x;
                 if clip.width() > 0.5 {
-                    paint::fill_outline(p, &pts, |q| Color32::from_white_alpha((70.0 * (1.0 - ((q.x - c).abs() / 14.0).min(1.0))) as u8));
+                    paint::fill_outline(p, &pts, |q| SHEEN.gamma_multiply(0.27 * (1.0 - ((q.x - c).abs() / 14.0).min(1.0))));
                 }
             }
         }
@@ -296,7 +326,7 @@ pub fn empty_state(ui: &mut Ui, kind: Icon, title: &str, body_text: &str) {
     ui.vertical_centered(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::hover());
         let p = ui.painter();
-        motion::orb(p, r.center(), 70.0, CORAL.gamma_multiply(0.18));
+        motion::orb(p, r.center(), 70.0, ACCENT.gamma_multiply(0.18));
         paint::gradient_circle(p, r.center(), 32.0, 0.16);
         paint::gradient_ring(p, Rect::from_center_size(r.center(), vec2(64.0, 64.0)), 32.0, 1.2, 0.5);
         icon(p, kind, r.center(), 28.0, TEXT);

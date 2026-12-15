@@ -1,10 +1,11 @@
-//! Medusa phone remote: egui app shared by desktop (main.rs) and Android (android_main).
+//! Medusa for the phone: egui app shared by desktop (main.rs) and Android (android_main).
 //! This file holds the app state, the frame loop and the chrome (top bar, floating tab bar, composer, drawer,
 //! sheets, banner, toasts, gestures). The screens are in screens.rs.
 mod android;
 mod api;
 #[cfg(debug_assertions)]
 mod devshot;
+mod halo;
 mod icons;
 mod motion;
 mod paint;
@@ -149,7 +150,13 @@ struct App {
     pair_rx: Option<Receiver<Result<String, String>>>,
     /// Pair screen over a paired app: a link arrived (confirm replacing) or "Pair a new desktop".
     pair_open: bool,
+    /// Which half of the pair screen's toggle is on: scan the QR, or type the address and code.
+    pair_mode: PairMode,
     advanced: bool,
+    /// The pair screen's dash halo and the reversed drops a tap starts.
+    halo: halo::Halo,
+    /// The halo turns and breathes this frame (pair screen only, about 24 fps).
+    halo_idle: bool,
     // Settings edits these drafts; Save and reconnect commits them, leaving Settings throws them away.
     edit_host: String,
     edit_port: String,
@@ -182,6 +189,12 @@ struct App {
     edge_drag: bool,
     /// The composer's height last frame (it grows with the text).
     composer_h: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum PairMode {
+    Scan,
+    Code,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -225,7 +238,10 @@ impl App {
             pair_to: None,
             pair_rx: None,
             pair_open: false,
+            pair_mode: PairMode::Scan,
             advanced: false,
+            halo: halo::Halo::default(),
+            halo_idle: false,
             edit_host: String::new(),
             edit_port: String::new(),
             edit_token: String::new(),
@@ -257,7 +273,7 @@ impl App {
         if let Some(s) = saved {
             (app.host, app.port, app.token) = (s.host, s.port, s.token);
         }
-        // dev only, with devshot: MEDUSA_SCREEN=pair | home | new | agents | more | settings | runs | activity | about
+        // dev only, with devshot: MEDUSA_SCREEN=pair | pair-code | pair-new | pair-ok | home | new | agents | more | settings | runs | activity | about
         // | drawer | <run id> | <run id>! (`!` = the cancel sheet); MEDUSA_GOAL=<text> types into the composer.
         #[cfg(debug_assertions)]
         if let Ok(s) = std::env::var("MEDUSA_SCREEN") {
@@ -267,6 +283,12 @@ impl App {
             let id = s.trim_end_matches('!');
             match id {
                 "pair" => app.host.clear(),
+                "pair-code" => {
+                    app.host.clear();
+                    (app.pair_mode, app.code) = (PairMode::Code, "K7M".into());
+                }
+                "pair-new" => app.pair_open = true,
+                "pair-ok" => app.pair = PairState::Success(0.6), // the check, held from 0.6 s to 1.9 s
                 "home" => {}
                 "new" => app.focus = true,
                 "agents" => app.tab = Tab::Agents,
@@ -302,7 +324,7 @@ impl App {
         (self.pair_host, self.pair_port, self.code) = (t.host.clone(), t.port.clone(), t.code.clone());
         (self.advanced, self.drawer, self.sheet) = (false, false, None);
         if self.paired {
-            self.pair_open = true; // the pair screen shows "Replace and pair"
+            (self.pair_open, self.pair_mode) = (true, PairMode::Code); // the pair screen shows "Replace and pair"
         } else {
             self.begin_pair(ctx, t);
         }
@@ -561,7 +583,7 @@ impl eframe::App for App {
         devshot::tick(&ctx);
         let time = ctx.input(|i| i.time);
         let splash = *self.splash.get_or_insert(time);
-        (self.ambient, self.live_fx) = (false, false);
+        (self.ambient, self.live_fx, self.halo_idle) = (false, false, false);
         if let Some(link) = android::take_link() {
             self.on_link(&ctx, &link, time);
         }
@@ -592,7 +614,7 @@ impl eframe::App for App {
         // the backdrop drifts for a few seconds after a screen opens and while something works, then holds still
         // so an idle phone can sleep (it would otherwise wake about 11 times a second for as long as it is open)
         let working_now = self.live() && self.snap.as_ref().is_some_and(|s| s.runs.iter().any(|r| working(&r.status)));
-        self.drift_on = !motion::reduced() && (time < self.enter_at() + DRIFT_FOR || working_now || self.pair == PairState::Pairing);
+        self.drift_on = !motion::reduced() && (time < self.enter_at() + DRIFT_FOR || working_now);
         if self.drift_on {
             self.drift += (time - self.drift_last).clamp(0.0, 0.1);
         }
@@ -607,9 +629,8 @@ impl eframe::App for App {
                 self.cancel_pair(); // as the pair screen's Cancel
             }
             self.sheet = None;
-            egui::CentralPanel::default()
-                .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(GUTTER as i8, 0)))
-                .show(ui, |ui| self.pair(ui, &ctx, top, time));
+            // edge to edge: the halo runs under the gutters, the screen pads its own content
+            egui::CentralPanel::default().frame(Frame::new().fill(BG)).show(ui, |ui| self.pair(ui, &ctx, top, time));
         } else {
             if back {
                 self.back();
@@ -627,12 +648,14 @@ impl eframe::App for App {
         self.toast_ui(&ctx, top, time);
 
         // repaint only for new data (the stream thread wakes us), timers, toasts and animations;
-        // live effects tick at ~30 fps, the ambient backdrop and live dots at ~11 fps
+        // live effects tick at ~30 fps, the pair screen's halo at ~24 fps, the ambient backdrop and live dots at ~11 fps
         let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
         if motion::take_busy() {
             ctx.request_repaint();
         } else if (refreshing || self.live_fx) && !motion::reduced() {
             ctx.request_repaint_after(Duration::from_millis(33));
+        } else if self.halo_idle && pairing && !motion::reduced() {
+            ctx.request_repaint_after(Duration::from_millis(HALO_MS));
         } else if self.ambient && !motion::reduced() {
             ctx.request_repaint_after(Duration::from_millis(90));
         } else if timer {
@@ -671,8 +694,8 @@ impl App {
             self.ambient |= self.drift_on;
         } else {
             // a quiet warm light behind the title, the same on every screen
-            motion::orb(ui.painter(), pos2(full.left() + full.width() * 0.2, full.top() - 40.0), full.width() * 0.75, APRICOT.gamma_multiply(0.05));
-            motion::orb(ui.painter(), pos2(full.right(), full.top() + 20.0), full.width() * 0.6, VIOLET.gamma_multiply(0.04));
+            motion::orb(ui.painter(), pos2(full.left() + full.width() * 0.2, full.top() - 40.0), full.width() * 0.75, LIME.gamma_multiply(0.05));
+            motion::orb(ui.painter(), pos2(full.right(), full.top() + 20.0), full.width() * 0.6, TEAL.gamma_multiply(0.04));
         }
         let banner = self.shows_banner();
         let bar_bottom = full.top() + top + BAR_H;
@@ -794,7 +817,7 @@ impl App {
                     let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
                     let resp = widgets::icon_button(ui, right, "refresh", Icon::Dot, Color32::TRANSPARENT);
                     let spin = if refreshing && !motion::reduced() { time as f32 * 6.0 } else { 0.0 };
-                    icons::refresh(&p, right.center(), 22.0, if refreshing { APRICOT } else { TEXT }, spin);
+                    icons::refresh(&p, right.center(), 22.0, if refreshing { LIME } else { TEXT }, spin);
                     if tapped(&resp) {
                         self.refresh_usage(ctx);
                     }
@@ -820,7 +843,7 @@ impl App {
         let mut p = ui.painter().clone();
         p.multiply_opacity(k);
         paint::shadow(&p, r, 16.0, 14.0, 0.35);
-        p.rect(r, 16.0, Color32::from_rgb(0x2a, 0x1c, 0x1a), Stroke::new(1.0, ERR.gamma_multiply(0.35)), egui::StrokeKind::Inside);
+        p.rect(r, 16.0, ERR_SURFACE, Stroke::new(1.0, ERR.gamma_multiply(0.35)), egui::StrokeKind::Inside);
         icon(&p, Icon::WifiOff, pos2(r.left() + 26.0, r.center().y), 20.0, ERR);
         let btn = Rect::from_min_size(pos2(r.right() - 84.0, r.top() + 8.0), vec2(76.0, r.height() - 16.0));
         let tw = btn.left() - r.left() - 58.0;
@@ -1060,7 +1083,7 @@ impl App {
         // backdrop: dims the app, a tap anywhere on it closes the drawer
         egui::Area::new(Id::unique("backdrop")).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha((160.0 * t.clamp(0.0, 1.0)) as u8));
+            ui.painter().rect_filled(r, 0.0, SCRIM.gamma_multiply(0.63 * t.clamp(0.0, 1.0)));
             if resp.clicked() {
                 self.drawer = false;
             }
@@ -1074,8 +1097,8 @@ impl App {
             // painted wider to the left, so the overshoot never shows a gap at the screen edge
             let panel = rect.with_min_x(rect.left() - 48.0);
             paint::shadow(&p, panel, 0.0, 30.0, 0.6 * t.clamp(0.0, 1.0));
-            p.rect_filled(panel, egui::CornerRadius { nw: 0, sw: 0, ne: 26, se: 26 }, SURFACE);
-            motion::orb(&p, pos2(rect.left() + 40.0, rect.top() + top + 30.0), 180.0, CORAL.gamma_multiply(0.07));
+            p.rect_filled(panel, egui::CornerRadius { nw: 0, sw: 0, ne: 26, se: 26 }, PANEL);
+            motion::orb(&p, pos2(rect.left() + 40.0, rect.top() + top + 30.0), 180.0, ACCENT.gamma_multiply(0.07));
 
             // header: the mark, the name, the repo
             let head = Rect::from_min_size(pos2(rect.left() + 20.0, rect.top() + top + 18.0), vec2(w - 40.0, 40.0));
@@ -1173,7 +1196,7 @@ impl App {
         let screen = ctx.content_rect();
         egui::Area::new(Id::unique("sheet-scrim")).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha((150.0 * t.min(1.0)) as u8));
+            ui.painter().rect_filled(r, 0.0, SCRIM.gamma_multiply(0.59 * t.min(1.0)));
             if resp.clicked() {
                 self.sheet = None;
             }
@@ -1353,6 +1376,8 @@ fn title_font() -> egui::FontId {
 }
 
 const SUGGEST_H: f32 = 76.0;
+/// The pair screen's idle halo repaints at about 24 fps: slow motion, half the frames of the live effects.
+const HALO_MS: u64 = 42;
 /// How long the ambient backdrop drifts after a screen opens, when nothing is working.
 const DRIFT_FOR: f64 = 4.0;
 /// The composer grows to five lines of text.
@@ -1364,8 +1389,8 @@ fn suggestion_card(ui: &mut Ui, kind: Icon, title: &str, goal: &str) -> egui::Re
     let p = ui.painter();
     p.rect(r, R_CARD, if resp.is_pointer_button_down_on() { RAISED } else { SURFACE.gamma_multiply(0.94) }, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
     let ic = pos2(r.left() + 26.0, r.top() + 26.0);
-    p.circle_filled(ic, 14.0, CORAL.gamma_multiply(0.12));
-    icon(p, kind, ic, 16.0, APRICOT);
+    p.circle_filled(ic, 14.0, ACCENT.gamma_multiply(0.12));
+    icon(p, kind, ic, 16.0, LIME);
     let t = elided(ui, title, semibold(14.0), TEXT, r.width() - 60.0);
     p.galley(pos2(r.left() + 48.0, ic.y - t.size().y / 2.0), t, TEXT);
     let g = elided(ui, goal, caption(), MUTED, r.width() - 32.0);
@@ -1409,14 +1434,14 @@ fn run_row(ui: &mut Ui, run: &Run, open: bool, time: f64) -> egui::Response {
     resp
 }
 
-/// Backdrop for splash, pairing and the empty Home: the signature colours as soft drifting orbs behind slowly
+/// Backdrop for the splash and the empty Home: the signature colours as soft drifting orbs behind slowly
 /// turning arcs.
 fn ambient(p: &egui::Painter, rect: Rect, time: f64, k: f32) {
-    motion::ambient(p, rect, time, k, CORAL, VIOLET);
+    motion::ambient(p, rect, time, k, ACCENT, TEAL);
     let t = if motion::reduced() { 0.0 } else { time as f32 };
     let s = rect.width().min(rect.height());
     let c = rect.min + vec2(rect.width() * 0.62, rect.height() * 0.08) + vec2((t * 0.13).cos(), (t * 0.11).sin()) * s * 0.06;
-    motion::orb(p, c, s * 0.55, APRICOT.gamma_multiply(0.12 * k));
+    motion::orb(p, c, s * 0.55, LIME.gamma_multiply(0.12 * k));
 }
 
 /// First 0.85 s: the Medusa mark traces itself in the signature gradient over drifting orbs and arcs, the
@@ -1434,7 +1459,7 @@ fn splash_ui(ctx: &egui::Context, s: f64) {
     let draw = motion::ease_in_out(((s - 0.02) / 0.5).clamp(0.0, 1.0) as f32);
     let size = 132.0 * (1.0 + 0.12 * out);
     let c = screen.center() - vec2(0.0, 36.0);
-    motion::orb(&p, c, 160.0, CORAL.gamma_multiply(0.26 * draw));
+    motion::orb(&p, c, 160.0, ACCENT.gamma_multiply(0.26 * draw));
     paint::gradient_mark(&p, Rect::from_center_size(c, vec2(size, size)), draw, 1.8, 1.0);
     // the wordmark rises through a mask the size of its final line
     let rise = motion::ease_out(((s - 0.2) / 0.35).clamp(0.0, 1.0) as f32);
@@ -1556,7 +1581,7 @@ fn running_since(run: &Run) -> Option<f64> {
 
 fn run_color(status: &str) -> Color32 {
     match status {
-        "active" | "testing" => CORAL,
+        "active" | "testing" => LIME,
         "ready" | "merged" => OK,
         "paused" | "planning" => WARN,
         "blocked" => ERR,
@@ -1566,7 +1591,7 @@ fn run_color(status: &str) -> Color32 {
 
 fn task_color(status: &str) -> Color32 {
     match status {
-        "running" | "reviewing" => CORAL,
+        "running" | "reviewing" => LIME,
         "accepted" => OK,
         "blocked" => ERR,
         _ => FAINT,
@@ -1625,7 +1650,7 @@ fn ago(ms: f64) -> String {
 }
 
 pub fn run(options: eframe::NativeOptions) -> eframe::Result {
-    eframe::run_native("Medusa Remote", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("Medusa", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }
 
 #[cfg(target_os = "android")]

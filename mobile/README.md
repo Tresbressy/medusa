@@ -1,6 +1,6 @@
-# Medusa Remote
+# Medusa (phone)
 
-Phone remote for the Medusa desktop app. One Rust/egui codebase: Windows desktop (for testing) and Android.
+Medusa on your phone: drives the Medusa desktop app. One Rust/egui codebase: Windows desktop (for testing) and Android.
 It talks to the desktop's LAN API described in [API.md](API.md).
 
 ## Run on desktop
@@ -11,11 +11,11 @@ cargo run --release
 
 The window is phone-sized. Pair one of three ways:
 
-1. **QR (phone):** in **Medusa > Settings > Phone remote** scan the QR code with the phone camera, open the page and
-   tap **Open Medusa**. The app gets `medusa://pair?host=IP:PORT&code=XXXXXX` and trades the code for the token
+1. **QR (phone):** in **Medusa > Settings > Phone remote** show the QR code, then on the phone's pair screen pick
+   **Scan QR** and tap **Scan code** (or scan it with the phone camera, open the page and tap **Open Medusa**). The app gets `medusa://pair?host=IP:PORT&code=XXXXXX` and trades the code for the token
    (`POST /api/pair`, see [API.md](API.md#pairing)). If the phone is already paired it asks before replacing.
-2. **Code:** type the desktop IP, port and the 6-character code under the QR.
-3. **Advanced:** the old way, IP plus the token from the same settings page.
+2. **Code:** pick **Enter code** and type the desktop IP, port and the 6-character code under the QR.
+3. **Token:** under **Enter code**, **Use a token instead** takes the IP plus the token from the same settings page.
 
 Host and token are saved, so the next start connects on its own. Settings has **Pair with a QR code** (keeps the
 current desktop until the new one says yes) and **Unpair** (stops the link and forgets the saved host and token).
@@ -39,9 +39,10 @@ Enter in the mock's window for a new code. `CODE=K7MW3P` fixes the code, `PAIR_T
 Debug builds only (not in release):
 
 - `MEDUSA_SHOT=C:/tmp/shot` saves `shot_N.bmp` at 0.15, 0.4, 0.8, 1.6, 3 and 5 s (or at `MEDUSA_SHOT_AT=0.2,1,4`), then quits.
-- `MEDUSA_SCREEN=new | home | pair | agents | more | settings | runs | activity | about | drawer | <run id> | <run id>!`
+- `MEDUSA_SCREEN=new | home | pair | pair-code | pair-new | pair-ok | agents | more | settings | runs | activity | about | drawer | <run id> | <run id>!`
   opens that screen first (`!` = the cancel sheet showing; with nothing saved it pairs with the mock at
-  `127.0.0.1`, token `test-token`).
+  `127.0.0.1`, token `test-token`). `pair-code` opens the pair screen on Enter code, `pair-new` opens it over the
+  paired app, `pair-ok` shows the paired check from 0.6 to 1.9 s.
 - `MEDUSA_SIZE=360x740` opens that window size instead of 440x860 (and does not restore the saved size), for layout
   checks on small and large phones. `MEDUSA_GOAL=...` prefills the composer.
 - `MEDUSA_LINK=medusa://pair?host=192.168.1.20:47821&code=K7MW3P` acts like a deep link at startup.
@@ -51,19 +52,21 @@ Debug builds only (not in release):
 
 `src/motion.rs` holds the kit: ease-out/in-out curves, time-based tweens and a 35 ms stagger (capped at 8 items), a
 damped spring (small overshoot, interruptible, and one that carries a finger's flick), and the ambient art (soft orbs,
-thin arcs, the Medusa mark traced from the desktop's `medusa.svg`). Timings follow DESIGN.md: 160 ms presses, 240 ms
+thin arcs, the Medusa mark traced from the desktop's `medusa.svg`); `src/halo.rs` is the pair screen's dash halo and
+its reversed drops. Timings follow DESIGN.md: 160 ms presses, 240 ms
 entrances, 320 ms sheets. Everything reads egui's clock.
 
 The app repaints only as fast as what is on screen needs: every frame while something moves (a press, a sheet, a
 spring, a typed greeting); about 30 fps for live effects (the thinking shimmer, typing dots, the progress glint,
-skeletons, pull-to-refresh); about 11 fps for the ambient backdrop; once a second while a timer shows; otherwise it
+skeletons, pull-to-refresh); about 24 fps for the pair screen's halo while it shows (it holds still while you type);
+about 11 fps for the ambient backdrop; once a second while a timer shows; otherwise it
 sleeps until data or a toast. With Android's **Remove animations** on, everything snaps to its final state and the
-shimmer, glint and breathing stop.
+shimmer, glint, breathing, the halo and its drops stop.
 
 | Where | What moves |
 |---|---|
 | Launch | the Medusa mark traces itself in the signature gradient over drifting orbs, "Medusa" rises through a mask, then it fades into the real screen |
-| Pair screen | a glowing pill opens into a phone outline with a QR and a scan line; numbered gradient steps and the code card rise in; Advanced opens with a turning chevron |
+| Pair screen | fine dashes on rings around the Medusa tile turn and breathe; a tap anywhere sends a drop in reverse (rings close in on the finger, lighting and pulling the dashes, and end in a bead); the Scan QR / Enter code toggle slides on a spring and the halo folds down for the code entry; the token way opens with a turning chevron |
 | Pair button | morphs into a narrower "Pairing" pill with orbiting dots; error: the code boxes shake; success: a green ring and check draw, then Home |
 | Home | the mark breathes over its glow, the greeting types itself with a gradient caret, the question reveals word by word, open runs and suggestion cards rise in |
 | Run (chat) | the goal rises in as your message, then Medusa's reply; while agents work, three dots bounce and the current step shimmers; the gradient progress bar glows and a glint travels along it |
@@ -136,10 +139,10 @@ Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound 
 - `src/screens.rs`: the screens: Pair, Home (greeting or the open run as a chat: your goal on the right, Medusa's
   reply with status, progress and a task timeline), Agents (quota rings), More and its pages (Runs, Activity,
   History, Settings, About), and the offline and loading states.
-- `src/theme.rs`: DESIGN.md's tokens (colours, radii, the 44 pt target) and type scale. Inter is bundled
+- `src/theme.rs`: DESIGN.md's tokens (the desktop's Grove palette, dark; radii, the 44 pt target) and type scale. Inter is bundled
   (`assets/fonts`, SIL Open Font License in `OFL.txt`) with egui's fonts as fallback for other scripts and emoji.
 - `src/paint.rs`: gradient fills and rings drawn as egui meshes with per-vertex colours (the 135 degree
-  apricot, coral, violet signature), soft shadows and glows, round-capped lines, the text shimmer and typing dots.
+  lime, jade, teal signature), soft shadows and glows, round-capped lines, the text shimmer and typing dots.
 - `src/icons.rs`: Medusa's own line icons (1.75 pt strokes at 24 pt, round caps) and filled variants for the selected tab.
 - `src/widgets.rs`: pills, icon buttons, cards, list rows, chips, fields, bars, empty states and text helpers.
 - `src/motion.rs`: easing, tweens, stagger, springs, ambient art and the traced Medusa mark.
