@@ -224,7 +224,7 @@ impl App {
         if k > 0.0 {
             rise(ui, k, |ui| {
                 card(ui, |ui| {
-                    widgets::field(ui, "Token", &mut self.pair_token, "From Settings › Phone remote", true);
+                    widgets::field(ui, "Token", &mut self.pair_token, "From Settings › Phone remote", ime::Field::Secret);
                     let ready = !self.pair_host.trim().is_empty() && !self.pair_token.trim().is_empty();
                     ui.add_space(4.0);
                     ui.add_enabled_ui(ready, |ui| {
@@ -726,7 +726,7 @@ impl App {
                     section(ui, "Desktop");
                     card(ui, |ui| {
                         host_port(ui, "settings", ("Host / IP", &mut self.edit_host), &mut self.edit_port);
-                        widgets::field_with_id(ui, Id::unique(("settings", "token")), "Token", &mut self.edit_token, "Pairing token", true);
+                        widgets::field_with_id(ui, Id::unique(("settings", "token")), "Token", &mut self.edit_token, "Pairing token", ime::Field::Secret);
                         ui.add_space(6.0);
                         let ready = !self.edit_host.trim().is_empty() && !self.edit_token.trim().is_empty();
                         ui.add_enabled_ui(ready, |ui| {
@@ -1096,10 +1096,10 @@ fn host_port(ui: &mut Ui, form: &str, (label, host): (&str, &mut String), port: 
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         ui.allocate_ui_with_layout(vec2((w - pw - gap).max(0.0), 90.0), Layout::top_down(Align::Min), |ui| {
-            widgets::field_with_id(ui, Id::unique((form, "host")), label, host, "192.168.1.20", false);
+            widgets::field_with_id(ui, Id::unique((form, "host")), label, host, "192.168.1.20", ime::Field::Address);
         });
         ui.allocate_ui_with_layout(vec2(pw, 90.0), Layout::top_down(Align::Min), |ui| {
-            widgets::field_with_id(ui, Id::unique((form, "port")), "Port", port, "47821", false);
+            widgets::field_with_id(ui, Id::unique((form, "port")), "Port", port, "47821", ime::Field::Number);
         });
     });
 }
@@ -1128,6 +1128,10 @@ fn code_boxes(ui: &mut Ui, code: &mut String, error: bool, time: f64) {
             )
         })
         .inner;
+    // on Android the keyboard edits a real text field that this one mirrors (src/ime.rs); its Done key closes it
+    if crate::ime::sync(ui.ctx(), &resp, code, crate::ime::Field::Code).is_some() {
+        resp.surrender_focus();
+    }
     let focused = resp.has_focus();
     let p = ui.painter();
     let chars: Vec<char> = code.chars().collect();

@@ -1,7 +1,10 @@
-//! Deep links, the system "remove animations" switch and the scanner's camera, between Rust and
-//! android/MedusaActivity.java over JNI. Links land in one slot that `App::ui` drains, so a link that arrives before
-//! egui starts is not lost. Camera frames and states go to src/scanner.rs.
+//! Deep links, the system "remove animations" switch, the scanner's camera, the soft keyboard's text field, the
+//! back gesture's edge and Back at the root, between Rust and android/MedusaActivity.java over JNI. Links land in one
+//! slot that `App::ui` drains, so a link that arrives before egui starts is not lost. Camera frames and states go to
+//! src/scanner.rs, the keyboard's edits to src/ime.rs.
 use eframe::egui::Context;
+#[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static LINK: Mutex<Option<String>> = Mutex::new(None);
@@ -53,8 +56,46 @@ pub fn open_app_settings() {
     jni_exports::call_activity(c"openAppSettings", c"()V", &[]);
 }
 
+/// Hands the app to Android, as Back on an app's first screen does: the task goes to the background and stays
+/// alive (finishing the activity would end winit's event loop, which cannot start again in the same process).
+pub fn to_background() {
+    #[cfg(target_os = "android")]
+    jni_exports::call_activity(c"toBackground", c"()V", &[]);
+}
+
+/// Width of the system back gesture's strip at the left edge, in pixels (0 with button navigation or before
+/// MedusaActivity has measured it). Swipes that start there are Android's, never the drawer's.
+#[cfg(target_os = "android")]
+static GESTURE_LEFT: AtomicI32 = AtomicI32::new(0);
+
+/// The back gesture's strip at the left edge, in points.
+#[cfg(target_os = "android")]
+pub fn back_gesture_left(ctx: &Context) -> f32 {
+    GESTURE_LEFT.load(Ordering::Relaxed).max(0) as f32 / ctx.pixels_per_point()
+}
+
+/// Sends one of the keyboard bridge's commands to MedusaActivity's EditText (src/ime.rs).
+#[cfg(target_os = "android")]
+pub fn ime(cmd: crate::ime::Cmd) {
+    use crate::ime::Cmd;
+    use jni_sys::jvalue;
+    let i = |v: i32| jvalue { i: v };
+    let n = |v: usize| jvalue { i: i32::try_from(v).unwrap_or(i32::MAX) };
+    match cmd {
+        Cmd::Open { serial, field, text, sel, rect: [x, y, w, h] } => jni_exports::call_activity_text(c"imeOpen", c"(III[BIIIIII)V", &text, |t| {
+            vec![i(serial as i32), i(field.input_type()), i(field.ime_options()), t, n(sel.0), n(sel.1), i(x), i(y), i(w), i(h)]
+        }),
+        Cmd::Set { serial, base, text, sel } => {
+            jni_exports::call_activity_text(c"imeSet", c"(II[BII)V", &text, |t| vec![i(serial as i32), i(base as i32), t, n(sel.0), n(sel.1)])
+        }
+        Cmd::Show { serial } => jni_exports::call_activity(c"imeShow", c"(I)V", &[i(serial as i32)]),
+        Cmd::Move { serial, rect: [x, y, w, h] } => jni_exports::call_activity(c"imeMove", c"(IIIII)V", &[i(serial as i32), i(x), i(y), i(w), i(h)]),
+        Cmd::Close { serial } => jni_exports::call_activity(c"imeClose", c"(I)V", &[i(serial as i32)]),
+    }
+}
+
 /// Asks egui for a frame from any thread (a camera frame or state arrived). Does nothing before egui starts.
-#[cfg_attr(not(any(target_os = "android", debug_assertions)), allow(dead_code))] // camera sources only
+#[cfg_attr(not(any(target_os = "android", debug_assertions)), allow(dead_code))] // camera and keyboard sources only
 pub fn wake() {
     if let Some(ctx) = CTX.get() {
         ctx.request_repaint();
@@ -87,6 +128,33 @@ mod jni_exports {
     /// egui's thread, which android-activity has already attached to the JVM; attaching again is a no-op. Any Java
     /// exception is cleared so a missing method can never crash the app.
     pub fn call_activity(name: &CStr, sig: &CStr, args: &[jvalue]) {
+        with_activity(name, sig, |_, _| Some(args.to_vec()));
+    }
+
+    /// The same with a text argument, passed as a `byte[]` of UTF-8 (JNI's own strings are "modified UTF-8", which
+    /// mangles emoji): `args` gets the array's value and builds the whole argument list around it.
+    pub fn call_activity_text(name: &CStr, sig: &CStr, text: &str, args: impl FnOnce(jvalue) -> Vec<jvalue>) {
+        let Ok(len) = i32::try_from(text.len()) else { return };
+        with_activity(name, sig, |env, keep| {
+            // SAFETY: env is valid for this thread (with_activity attached it); the array is a local reference that
+            // with_activity deletes after the call.
+            unsafe {
+                let f = &**env;
+                let (new, set) = (f.NewByteArray?, f.SetByteArrayRegion?);
+                let arr = new(env, len);
+                if arr.is_null() {
+                    return None;
+                }
+                keep.push(arr);
+                set(env, arr, 0, len, text.as_ptr() as *const i8);
+                Some(args(jvalue { l: arr }))
+            }
+        });
+    }
+
+    /// Finds `name` on the activity and calls it with the arguments `build` makes (None: no call). Local references
+    /// `build` pushes to its list are deleted afterwards.
+    fn with_activity(name: &CStr, sig: &CStr, build: impl FnOnce(*mut JNIEnv, &mut Vec<jobject>) -> Option<Vec<jvalue>>) {
         let Some(app) = crate::ANDROID.get() else { return };
         let (vm, activity) = (app.vm_as_ptr() as *mut JavaVM, app.activity_as_ptr() as jobject);
         if vm.is_null() || activity.is_null() {
@@ -116,14 +184,71 @@ mod jni_exports {
                 return;
             }
             let id = method(env, class, name.as_ptr(), sig.as_ptr());
-            if !id.is_null() {
+            if check(env) != 0 {
+                clear(env); // no such method: NoSuchMethodError
+            }
+            let mut locals = Vec::new();
+            if !id.is_null()
+                && let Some(args) = build(env, &mut locals)
+            {
                 call(env, activity, id, args.as_ptr());
             }
             if check(env) != 0 {
                 clear(env);
             }
+            for l in locals {
+                drop_ref(env, l);
+            }
             drop_ref(env, class);
         }
+    }
+
+    /// A Java string's text, read as UTF-16 (emoji included).
+    ///
+    /// SAFETY: `env` and `s` must be valid for the current native call.
+    unsafe fn java_string(env: *mut JNIEnv, s: jstring) -> Option<String> {
+        if s.is_null() {
+            return None;
+        }
+        // SAFETY: as the caller promises; GetStringRegion copies exactly `len` units into the buffer.
+        unsafe {
+            let (length, region) = ((**env).GetStringLength?, (**env).GetStringRegion?);
+            let len = length(env, s);
+            let mut buf = vec![0u16; usize::try_from(len).ok()?];
+            region(env, s, 0, len, buf.as_mut_ptr());
+            Some(String::from_utf16_lossy(&buf))
+        }
+    }
+
+    /// The keyboard changed the EditText (MedusaActivity coalesces a burst into one call): its change number, text
+    /// and selection in UTF-16 offsets. UI thread.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onImeState(
+        env: *mut JNIEnv,
+        _: jclass,
+        serial: jint,
+        version: jint,
+        text: jstring,
+        start: jint,
+        end: jint,
+    ) {
+        // SAFETY: called by the JVM with a valid env and a live string.
+        let Some(text) = (unsafe { java_string(env, text) }) else { return };
+        let n = |x: jint| usize::try_from(x).unwrap_or(0);
+        crate::ime::android_inbox::edit(crate::ime::Edit { serial: serial as u32, version: version as u32, text, sel: (n(start), n(end)) });
+    }
+
+    /// The keyboard's action key (Send, Done) for field `serial`: 1 Send, 2 anything else.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onImeAction(_: *mut JNIEnv, _: jclass, serial: jint, action: jint) {
+        crate::ime::android_inbox::action(serial as u32, crate::ime::Action::from_code(action));
+    }
+
+    /// The system gesture insets changed (pixels): the left one is the back gesture's strip.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onGestureInsets(_: *mut JNIEnv, _: jclass, left: jint, _right: jint) {
+        super::GESTURE_LEFT.store(left, super::Ordering::Relaxed);
+        super::wake();
     }
 
     #[unsafe(no_mangle)]

@@ -3,8 +3,10 @@ package dev.medusa.remote;
 import android.Manifest;
 import android.animation.ValueAnimator;
 import android.app.NativeActivity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Insets;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
@@ -21,18 +23,32 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.Size;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * NativeActivity plus deep links (medusa://pair?...) for cold and warm starts, the system "remove animations" switch,
- * haptics, and the in-app QR scanner's camera (Camera2, back camera, YUV frames handed to Rust in src/scanner.rs).
+ * haptics, the in-app QR scanner's camera (Camera2, back camera, YUV frames handed to Rust in src/scanner.rs), the
+ * soft keyboard's text field (src/ime.rs), the back gesture's edge, and Back at the root.
  */
 public class MedusaActivity extends NativeActivity {
     static {
@@ -49,6 +65,17 @@ public class MedusaActivity extends NativeActivity {
 
     /** The camera's state: one of the CAM_ values, the same numbers as scanner::CamState in Rust. */
     private static native void onCamera(int state);
+
+    /** The keyboard changed field `gen`'s text or selection (UTF-16 offsets); `version` counts those changes. */
+    private static native void onImeState(int gen, int version, String text, int selStart, int selEnd);
+
+    /** The keyboard's action key for field `gen`: IME_SEND or IME_DONE. */
+    private static native void onImeAction(int gen, int action);
+
+    /** The system gesture insets in pixels; the left one is the back gesture's strip. */
+    private static native void onGestureInsets(int left, int right);
+
+    private static final int IME_SEND = 1, IME_DONE = 2;
 
     private static final int CAM_OFF = 0, CAM_STARTING = 1, CAM_RUNNING = 2, CAM_DENIED = 3, CAM_DENIED_FOREVER = 4,
             CAM_NONE = 5, CAM_FAILED = 6;
@@ -70,9 +97,23 @@ public class MedusaActivity extends NativeActivity {
     private CameraCaptureSession session;
     private Integer focusMode;
 
+    // The keyboard's text field, UI thread only. See src/ime.rs: NativeActivity's own view has no InputConnection,
+    // so the keyboard could only send bare keys (no voice typing, no held or word-wise Backspace). This EditText is
+    // a real editor for the keyboard to talk to. It is never seen: NativeActivity's surface belongs to Rust, which
+    // draws the field and mirrors this one's text and selection. While no field is open it cannot take the focus;
+    // its host takes it instead, so clearing it never hands the focus straight back to it.
+    private FrameLayout imeHost;
+    private ImeEdit ime;
+    private int imeGen, imeVersion;
+    private boolean imeQuiet, imeFlushPending;
+    private int gestureLeft = -1, gestureRight = -1;
+
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        setUpIme();
+        final View decor = getWindow().getDecorView();
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(this::reportGestureInsets);
         if (saved == null) deliver(getIntent()); // a recreated activity must not replay the old link
     }
 
@@ -93,6 +134,12 @@ public class MedusaActivity extends NativeActivity {
             if (hasCamera()) openCamera();
             else onCamera(deniedState());
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) reportGestureInsets();
     }
 
     @Override
@@ -133,6 +180,244 @@ public class MedusaActivity extends NativeActivity {
                 effect = HapticFeedbackConstants.VIRTUAL_KEY;
             }
             view.performHapticFeedback(effect); // follows the system "touch feedback" setting
+        });
+    }
+
+    /**
+     * Called from Rust on Back with nothing left to go back to: the app goes to the background like any app's first
+     * screen, and stays alive (finishing would end Rust's event loop, which cannot start again in this process).
+     */
+    public void toBackground() {
+        runOnUiThread(() -> moveTaskToBack(true));
+    }
+
+    /**
+     * Back reaches Rust as a key (src/lib.rs steps back one layer, and at the root calls toBackground), because
+     * NativeActivity hands every key to Rust before the activity sees it. This app does not opt in to Android 13's
+     * OnBackInvokedCallback (cargo-apk cannot set the manifest flag), so Android sends the plain key, and its system
+     * back-to-home animation is not shown. Should a Back ever reach the activity itself, it must not finish it either.
+     */
+    @Override
+    @SuppressWarnings("deprecation") // the legacy path is the one this app uses, see above
+    public void onBackPressed() {
+        moveTaskToBack(true);
+    }
+
+    /** The back gesture's strip at each edge (Android 10+, 0 with button navigation), sent to Rust when it changes. */
+    @SuppressWarnings("deprecation") // getSystemGestureInsets is the only form on API 29
+    private void reportGestureInsets() {
+        int left = 0, right = 0;
+        if (Build.VERSION.SDK_INT >= 29) {
+            WindowInsets wi = getWindow().getDecorView().getRootWindowInsets();
+            if (wi == null) return;
+            Insets g = Build.VERSION.SDK_INT >= 30 ? wi.getInsets(WindowInsets.Type.systemGestures()) : wi.getSystemGestureInsets();
+            left = g.left;
+            right = g.right;
+        }
+        if (left == gestureLeft && right == gestureRight) return;
+        gestureLeft = left;
+        gestureRight = right;
+        onGestureInsets(left, right);
+    }
+
+    /** The never-drawn EditText the keyboard talks to, in a host that takes the focus whenever no field is open. */
+    private void setUpIme() {
+        imeHost = new FrameLayout(this);
+        imeHost.setFocusable(true);
+        imeHost.setFocusableInTouchMode(true);
+        imeHost.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        imeHost.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        ime = new ImeEdit(this);
+        ime.setFocusable(false);
+        ime.setBackground(null);
+        ime.setPadding(0, 0, 0, 0);
+        ime.setAlpha(0f);
+        ime.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ime.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                imeChanged();
+            }
+        });
+        ime.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_NULL) {
+                // Enter as a key (from a keyboard that sends keys, see ImeEdit): on the composer it sends, unless
+                // Shift is held; on a one-line field it is Done. TextView asks on the key's down and up.
+                if (event == null) return false;
+                boolean multi = (ime.getInputType() & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
+                boolean send = (ime.getImeOptions() & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEND;
+                if (multi && (!send || event.isShiftPressed())) return false; // a line break
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) imeAction(send ? IME_SEND : IME_DONE);
+                return true;
+            }
+            imeAction(actionId == EditorInfo.IME_ACTION_SEND ? IME_SEND : IME_DONE);
+            return true; // Rust decides: send, or put the keyboard away (never TextView's "next field")
+        });
+        imeHost.addView(ime, new FrameLayout.LayoutParams(1, 1));
+        addContentView(imeHost, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** The EditText, with keys the keyboard sends handed straight to it. */
+    private final class ImeEdit extends EditText {
+        ImeEdit(Context c) {
+            super(c);
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo out) {
+            InputConnection ic = super.onCreateInputConnection(out);
+            // TextView turns the Enter key of a multi-line field into a line break; the composer's Enter is Send
+            if ((out.imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEND) {
+                out.imeOptions &= ~EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+            }
+            if (ic == null) return null;
+            return new InputConnectionWrapper(ic, true) {
+                @Override
+                public boolean sendKeyEvent(KeyEvent event) {
+                    // Keys a keyboard sends (Backspace and its repeats while held, Enter) would go through the
+                    // window's input queue, which NativeActivity hands to Rust before any view sees them. Give them
+                    // to the field directly, as a normal app's field gets them.
+                    return ImeEdit.this.dispatchKeyEvent(event);
+                }
+            };
+        }
+
+        @Override
+        protected void onSelectionChanged(int selStart, int selEnd) {
+            super.onSelectionChanged(selStart, selEnd);
+            imeChanged();
+        }
+    }
+
+    /** The keyboard changed the field: count it now (a change from Rust based on an older count is dropped), report soon. */
+    private void imeChanged() {
+        if (ime == null || imeQuiet || !ime.isFocused()) return;
+        imeVersion++;
+        if (!imeFlushPending) {
+            imeFlushPending = true;
+            ime.post(this::imeFlush); // one report for a burst (a word swiped away, a suggestion picked)
+        }
+    }
+
+    private void imeFlush() {
+        imeFlushPending = false;
+        if (!ime.isFocused()) return;
+        onImeState(imeGen, imeVersion, ime.getText().toString(), ime.getSelectionStart(), ime.getSelectionEnd());
+    }
+
+    private void imeAction(int action) {
+        if (imeFlushPending) imeFlush(); // Rust gets the final text before the action
+        onImeAction(imeGen, action);
+    }
+
+    private InputMethodManager imm() {
+        return (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+    }
+
+    private static String utf8(byte[] b) {
+        return b == null ? "" : new String(b, StandardCharsets.UTF_8);
+    }
+
+    /** Sets the text and selection without counting it as the keyboard's change. */
+    private void imeApply(String text, int start, int end) {
+        imeQuiet = true;
+        try {
+            if (!ime.getText().toString().equals(text)) ime.setText(text);
+            int n = ime.length();
+            start = Math.max(0, Math.min(start, n));
+            end = Math.max(0, Math.min(end, n));
+            if (ime.getSelectionStart() != start || ime.getSelectionEnd() != end) ime.setSelection(start, end);
+        } finally {
+            imeQuiet = false;
+        }
+    }
+
+    /** Puts the (unseen) field over the drawn one, so the keyboard's cursor-anchored popups point at it. */
+    private void imeMoveTo(int x, int y, int w, int h) {
+        int[] at = new int[2];
+        imeHost.getLocationInWindow(at);
+        int hw = Math.max(1, imeHost.getWidth()), hh = Math.max(1, imeHost.getHeight());
+        w = Math.max(1, Math.min(w, hw));
+        h = Math.max(1, Math.min(h, hh));
+        int left = Math.max(0, Math.min(x - at[0], hw - w)), top = Math.max(0, Math.min(y - at[1], hh - h));
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) ime.getLayoutParams();
+        if (lp.leftMargin == left && lp.topMargin == top && lp.width == w && lp.height == h) return;
+        lp.leftMargin = left;
+        lp.topMargin = top;
+        lp.width = w;
+        lp.height = h;
+        ime.setLayoutParams(lp);
+    }
+
+    /**
+     * Called from Rust when a field takes the focus: Android's input type and IME options for it, its text (UTF-8),
+     * selection (UTF-16) and place (window pixels). The keyboard comes up for it.
+     */
+    public void imeOpen(final int gen, final int type, final int options, final byte[] text, final int selStart, final int selEnd,
+            final int x, final int y, final int w, final int h) {
+        final String t = utf8(text);
+        runOnUiThread(() -> {
+            imeGen = gen;
+            imeVersion = 0;
+            imeFlushPending = false;
+            imeQuiet = true;
+            try {
+                ime.setFocusable(true);
+                ime.setFocusableInTouchMode(true);
+                if (ime.getInputType() != type) ime.setInputType(type);
+                ime.setImeOptions(options);
+            } finally {
+                imeQuiet = false;
+            }
+            imeApply(t, selStart, selEnd);
+            imeMoveTo(x, y, w, h);
+            boolean had = ime.isFocused();
+            ime.requestFocus();
+            if (had) imm().restartInput(ime); // another field's settings were in use
+            ime.post(() -> {
+                if (imeGen == gen && ime.isFocused()) imm().showSoftInput(ime, 0);
+            });
+        });
+    }
+
+    /** Called from Rust after it changed the field (a tap moved the cursor, the composer was cleared), based on change `base`. */
+    public void imeSet(final int gen, final int base, final byte[] text, final int selStart, final int selEnd) {
+        final String t = utf8(text);
+        runOnUiThread(() -> {
+            // the keyboard changed it since: Rust takes that change in instead of this one
+            if (gen != imeGen || base != imeVersion || imeFlushPending) return;
+            imeApply(t, selStart, selEnd);
+        });
+    }
+
+    /** Called from Rust when the focused field is tapped: the keyboard comes back if it was put away. */
+    public void imeShow(final int gen) {
+        runOnUiThread(() -> {
+            if (gen == imeGen && ime.isFocused()) imm().showSoftInput(ime, 0);
+        });
+    }
+
+    /** Called from Rust when the focused field moved on screen (window pixels). */
+    public void imeMove(final int gen, final int x, final int y, final int w, final int h) {
+        runOnUiThread(() -> {
+            if (gen == imeGen) imeMoveTo(x, y, w, h);
+        });
+    }
+
+    /** Called from Rust when the field lost the focus: the keyboard goes away. */
+    public void imeClose(final int gen) {
+        runOnUiThread(() -> {
+            if (gen != imeGen) return; // a newer field already has it
+            imeFlushPending = false;
+            imm().hideSoftInputFromWindow(ime.getWindowToken(), 0);
+            imeHost.requestFocus();
+            ime.setFocusable(false);
         });
     }
 

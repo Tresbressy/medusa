@@ -8,6 +8,7 @@ mod backdrop;
 mod devshot;
 mod halo;
 mod icons;
+mod ime;
 mod morph;
 mod motion;
 mod paint;
@@ -72,12 +73,23 @@ enum Conn {
     Down(String),
 }
 
-/// A bottom sheet asking before something that cannot be undone.
+/// A bottom sheet: asking before something that cannot be undone, or the composer's + (goals to start from).
 #[derive(Clone, PartialEq, Debug)]
 enum Sheet {
     Cancel(String),
     Merge(String),
+    Prompts,
 }
+
+/// The composer's + sheet: the start of a goal for each common kind of run. A pick puts it in the composer to be
+/// finished (the ones ending in a space want the rest typed).
+const STARTERS: [(Icon, &str, &str); 5] = [
+    (Icon::Bug, "Fix a bug", "Fix the bug where "),
+    (Icon::Flask, "Add tests", "Add tests for "),
+    (Icon::Branch, "Review changes", "Review the latest changes and fix anything that looks wrong"),
+    (Icon::Doc, "Write docs", "Document "),
+    (Icon::Sparkle, "Refactor", "Refactor "),
+];
 
 struct Toast {
     msg: String,
@@ -95,10 +107,11 @@ struct Swipe {
     last: Pos2,
 }
 
-/// Width of the strip at the left edge where a swipe right opens the drawer. Kept narrow: with gesture navigation
-/// Android claims swipes that start in its back-gesture strip (about 24 dp at each edge) and the app never sees
-/// them, so on those phones the drawer opens from the top bar's menu button; with button navigation the strip
-/// works as is. A wider strip would only take more sideways drags away from the screen's own content.
+/// Width of the strip where a swipe right opens the drawer. With button navigation it starts at the screen's left
+/// edge. With gesture navigation Android's back gesture owns a strip at each edge (`App::gesture_left`, measured
+/// by MedusaActivity): the app still sees the start of a back swipe until Android takes it over (a touch cancel),
+/// so the drawer's strip starts just inside Android's and a back swipe never drags the drawer. Kept narrow: a
+/// wider strip would only take more sideways drags away from the screen's own content.
 const EDGE: f32 = 22.0;
 
 /// Pull-to-refresh: the finger's y when the list was at its top, the shown pull, whether a release refreshes,
@@ -235,6 +248,14 @@ struct App {
     suggest_scroll: f32,
     /// The finger went down in the drawer's edge strip (kept through the frame it lifts): the drag is the drawer's.
     edge_drag: bool,
+    /// Android's back gesture strip at the left edge, in points (0 with button navigation). The drawer's strip
+    /// starts where it ends, so a back swipe never drags the drawer.
+    gesture_left: f32,
+    /// How many times Back with nothing left to close handed the app to Android (it goes to the background).
+    went_background: u32,
+    /// Where a touch that Android cancelled went down: egui still counts it as pressed until the next touch, and it
+    /// must not start a drawer swipe.
+    dead_press: Option<Pos2>,
     /// The composer's height last frame (it grows with the text).
     composer_h: f32,
     /// The full-screen QR scanner, while open (scanner.rs).
@@ -511,6 +532,9 @@ impl App {
             suggest_scroll: 0.0,
             edge_drag: false,
             composer_h: 52.0,
+            gesture_left: 0.0,
+            went_background: 0,
+            dead_press: None,
             scanner: None,
             camera: scanner::platform_camera(),
             toast_floor: None,
@@ -886,24 +910,28 @@ impl App {
         let (op, id) = match &sheet {
             Sheet::Cancel(id) => ("cancel", id),
             Sheet::Merge(id) => ("merge", id),
+            Sheet::Prompts => return,
         };
         self.act(ctx, serde_json::json!({ "op": op, "run": id }));
     }
 
-    /// One step back: the sheet, else the drawer, else a More page, else the open run, else to Home. On Home with
-    /// nothing open it does nothing.
-    fn back(&mut self) {
-        if self.sheet.is_some() {
+    /// One step back: the drawer, else the sheet, else a More page, else the open run, else to Home. Returns
+    /// false on Home with nothing open: there Back belongs to Android, which puts the app in the background.
+    fn back(&mut self) -> bool {
+        if self.swipe.is_some() || self.drawer {
+            (self.drawer, self.swipe) = (false, None);
+        } else if self.sheet.is_some() {
             self.sheet = None;
-        } else if self.drawer {
-            self.drawer = false;
         } else if self.tab == Tab::More && self.page.is_some() {
             self.page = None;
-        } else if self.tab == Tab::Home {
+        } else if self.tab == Tab::Home && self.run.is_some() {
             self.run = None;
-        } else {
+        } else if self.tab != Tab::Home {
             self.tab = Tab::Home;
+        } else {
+            return false;
         }
+        true
     }
 
     fn say(&mut self, msg: &str, color: Color32, now: f64, secs: f64) {
@@ -1020,6 +1048,11 @@ impl eframe::App for App {
         if self.fit_zoom {
             fit_zoom(&ctx);
         }
+        ime::begin_frame(&ctx);
+        #[cfg(target_os = "android")]
+        {
+            self.gesture_left = android::back_gesture_left(&ctx);
+        }
         let time = ctx.input(|i| i.time);
         let first = self.splash.is_none();
         let splash = *self.splash.get_or_insert(time);
@@ -1044,22 +1077,32 @@ impl eframe::App for App {
             (self.shown, self.root_shown) = (self.screen(), if pairing { Root::Pair } else { Root::Main });
         }
 
-        // Android's Back button arrives as BrowserBack (winit marks it handled, so the system never closes the app
-        // on it); a desktop keyboard's Escape does the same, unless it only leaves a text field
+        // Android's Back (the button, and the edge swipe, which Android turns into the same key) arrives as
+        // BrowserBack: winit marks it handled, so it is ours to act on, and with nothing left to close the app hands
+        // itself to Android (to the background). A keyboard shown for a field takes the first Back itself and never
+        // sends it here. A desktop keyboard's Escape steps back too, unless it only leaves a text field.
         let typing = ctx.memory(|m| m.focused().is_some());
-        let back = ctx.input(|i| (i.key_pressed(Key::Escape) && !typing) || i.key_pressed(Key::BrowserBack));
+        let system_back = ctx.input(|i| i.key_pressed(Key::BrowserBack));
+        let back = system_back || ctx.input(|i| i.key_pressed(Key::Escape) && !typing);
+        let mut handled = true;
         if back && self.scanner.is_some() {
             self.close_scanner(); // the scanner is the top layer: Back closes it and nothing else
         } else if pairing {
             if back && self.paired && self.pair_open {
                 self.cancel_pair(); // as the pair screen's Cancel
+            } else if back {
+                handled = false; // the first screen of an unpaired app
             }
             self.sheet = None;
         } else {
             if back {
-                self.back();
+                handled = self.back();
             }
             self.gestures(&ctx, time);
+        }
+        if system_back && !handled {
+            self.went_background += 1;
+            android::to_background();
         }
         let pairing = self.pairing_screen(time);
 
@@ -1124,6 +1167,12 @@ impl eframe::App for App {
         if let Some(secs) = scan_wake {
             ctx.request_repaint_after(Duration::from_secs_f64(secs.max(0.016))); // the scanner's message times out
         }
+        // the keyboard's field follows the focus; egui is never let ask NativeActivity for a keyboard of its own
+        let ime_cmds = ime::end_frame(&ctx);
+        #[cfg(target_os = "android")]
+        ime_cmds.into_iter().for_each(android::ime);
+        #[cfg(not(target_os = "android"))]
+        drop(ime_cmds);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1709,8 +1758,8 @@ impl App {
         }
     }
 
-    /// Rounded multi-line composer: + (new run), the text, and a gradient send button that morphs between
-    /// disabled, ready and sending. Enter sends, Shift+Enter breaks the line.
+    /// Rounded multi-line composer: + (ways to start a goal), the text, and a gradient send button that morphs
+    /// between disabled, ready and sending. Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line.
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
         let id = Id::unique(COMPOSER);
         self.anchor(Anchor::Composer, rect, R_SHEET, SURFACE, None, time); // a run it starts grows out of it
@@ -1727,13 +1776,18 @@ impl App {
 
         let plus = Rect::from_center_size(pos2(rect.left() + 26.0, base_y), vec2(TAP, TAP));
         let plus_resp = widgets::icon_button(ui, plus, "plus", Icon::Plus, MUTED);
+        screens::spot("plus", plus);
         if tapped(&plus_resp) {
-            self.new_run();
+            // a sheet of goals to start from grows out of the button; a pick fills the composer
+            self.hint(Anchor::Sheet, plus, TAP / 2.0, RAISED, time);
+            self.open_sheet(Sheet::Prompts);
         }
 
         let sending = self.busy && self.last_op == "start";
         let can = !self.goal.trim().is_empty() && !self.busy && self.live();
         let send = Rect::from_center_size(pos2(rect.right() - 26.0, base_y), vec2(TAP, TAP));
+        screens::spot("send", send);
+        screens::spot("composer", rect);
         let send_resp = ui.interact(send, Id::unique("send"), if can { Sense::click() } else { Sense::hover() });
         let ke = ctx.animate_bool_with_time_and_easing(id.with("can"), can || sending, 0.2, motion::ease_out);
         let ks = ctx.animate_bool_with_time_and_easing(id.with("sending"), sending, 0.24, motion::ease_out);
@@ -1769,6 +1823,7 @@ impl App {
         }
         let hint = if self.run.is_some() { "Start another run" } else { "Ask Medusa to build something" };
         let mut text_h = 20.0;
+        let mut ime_action = None;
         ui.scope_builder(UiBuilder::new().max_rect(text_rect).layout(Layout::top_down(Align::Min)).id_salt("composer-text"), |ui| {
             ScrollArea::vertical().max_height(COMPOSER_MAX - 4.0).auto_shrink([false, true]).stick_to_bottom(true).show(ui, |ui| {
                 let out = egui::TextEdit::multiline(&mut self.goal)
@@ -1782,6 +1837,8 @@ impl App {
                     .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
                     .show(ui);
                 text_h = out.galley.size().y;
+                // on Android the keyboard edits a real text field that this one mirrors (src/ime.rs)
+                ime_action = ime::sync(ctx, &out.response, &mut self.goal, ime::Field::Prose);
                 if std::mem::take(&mut self.focus) {
                     out.response.request_focus();
                 }
@@ -1793,9 +1850,26 @@ impl App {
             self.composer_h = h;
             ctx.request_repaint();
         }
-        if can && (tapped(&send_resp) || enter) {
+        let ime_send = ime_action == Some(ime::Action::Send);
+        if can && (tapped(&send_resp) || enter || ime_send) {
             self.start(ctx);
+        } else if ime_action.is_some() && self.goal.trim().is_empty() {
+            ctx.memory_mut(|m| m.surrender_focus(id)); // Send on an empty goal puts the keyboard away
         }
+    }
+
+    /// Puts a goal to start from in the composer (in front of anything already typed) with the cursor at its end,
+    /// and gives the composer the focus, so the keyboard comes up to finish it.
+    fn fill_goal(&mut self, ctx: &egui::Context, start: &str) {
+        let rest = self.goal.trim_start().to_string();
+        let caret = start.chars().count();
+        self.goal = format!("{start}{rest}");
+        let id = Id::unique(COMPOSER);
+        let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(caret))));
+        state.store(ctx, id);
+        (self.sheet, self.focus) = (None, true);
+        android::haptic(android::Haptic::Select);
     }
 
     /// Suggestion cards above the empty composer; a tap fills the composer.
@@ -1834,14 +1908,39 @@ impl App {
         self.suggest_scroll = out.inner.state.clamped_offset().x;
     }
 
+    /// Where the drawer's edge strip starts and ends (x, points): just inside Android's back gesture strip.
+    fn edge_strip(&self, ctx: &egui::Context) -> (f32, f32) {
+        let start = ctx.content_rect().left() + self.gesture_left.max(0.0);
+        (start, start + EDGE)
+    }
+
     /// Edge swipe opens the drawer and follows the finger; a swipe left on it (or its scrim) closes it.
     fn gestures(&mut self, ctx: &egui::Context, time: f64) {
         let id = Id::unique("drawer");
         let w = drawer_width(ctx.content_rect());
         let (down, origin, pos, vel) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.press_origin(), i.pointer.interact_pos(), i.pointer.velocity()));
+        let (strip_from, strip_to) = self.edge_strip(ctx);
+        let in_strip = |x: f32| x >= strip_from && x < strip_to;
+        // Android took the touch over (its back gesture, or anything else that cancels a touch): the drawer goes
+        // back to where the swipe found it instead of settling as if the finger had let go there
+        let cancelled = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. })));
+        if cancelled {
+            if let Some(s) = self.swipe.take() {
+                self.drawer = s.from > 0.5;
+                motion::spring_fling(ctx, id, (s.from + (s.last.x - s.origin.x) / w).clamp(0.0, 1.0), 0.0, time);
+            }
+            (self.edge_drag, self.dead_press) = (false, origin);
+            return;
+        }
+        if origin.is_none() || origin != self.dead_press || ctx.input(|i| i.pointer.any_pressed()) {
+            self.dead_press = None;
+        } else {
+            self.edge_drag = false;
+            return;
+        }
         // egui forgets the press origin on the frame the finger lifts, so the edge mark holds through that frame
         if let Some(o) = origin {
-            self.edge_drag = !self.drawer && o.x < ctx.content_rect().left() + EDGE;
+            self.edge_drag = !self.drawer && in_strip(o.x);
         } else if !ctx.input(|i| i.pointer.any_released()) {
             self.edge_drag = false;
         }
@@ -1868,7 +1967,7 @@ impl App {
         let (Some(origin), Some(pos)) = (origin, pos) else { return };
         let d = pos - origin;
         if down && self.sheet.is_none() && d.x.abs() > 10.0 && d.x.abs() > d.y.abs() * 1.4 {
-            if !self.drawer && origin.x < ctx.content_rect().left() + EDGE && d.x > 0.0 {
+            if !self.drawer && in_strip(origin.x) && d.x > 0.0 {
                 self.swipe = Some(Swipe { from: 0.0, origin, last: pos });
                 ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER)));
             } else if self.drawer && d.x < 0.0 {
@@ -1993,7 +2092,8 @@ impl App {
     /// its content revealed through it) over a dimming scrim, and shrinks back into the button when it closes.
     /// It follows a finger pulling it down; let go past a third of its height or with a flick, it goes.
     fn sheet_ui(&mut self, ctx: &egui::Context, bottom: f32, time: f64) {
-        let h = 304.0;
+        let prompts = matches!(self.sheet.as_ref().or(self.sheet_last.as_ref()), Some(Sheet::Prompts));
+        let h = if prompts { 76.0 + STARTER_H * STARTERS.len() as f32 + 12.0 } else { 304.0 };
         self.sheet_m.set(self.sheet.is_some() as u8 as f32);
         let m = self.sheet_m.step(time);
         // the finger's pull: followed exactly while dragging, springing back once let go, held while it goes away
@@ -2028,6 +2128,7 @@ impl App {
         let goal = run.as_ref().map_or("This run".to_string(), |r| format!("“{}”", r.goal));
         let branch = run.as_ref().map(|r| r.branch.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| "its branch".into());
         let (kind, tint, title, text, yes, no, yes_kind) = match sheet {
+            Sheet::Prompts => (Icon::Plus, ACCENT, "Start from", String::new(), "", "", Kind::Primary),
             Sheet::Cancel(_) => (
                 Icon::Cancel,
                 ERR,
@@ -2090,6 +2191,21 @@ impl App {
                 }
                 let p = ui.painter().clone();
                 p.rect_filled(Rect::from_center_size(pos2(rest.center().x, rest.top() + 10.0), vec2(36.0, 4.0)), 2.0, HIGH);
+                if prompts {
+                    widgets::text_at(&p, pos2(rest.left() + 24.0, rest.top() + 30.0), Align2::LEFT_TOP, title, title_font(), TEXT, -0.01);
+                    let list = Rect::from_min_max(pos2(rest.left() + 12.0, rest.top() + 76.0), rest.max - vec2(12.0, 12.0));
+                    ui.scope_builder(UiBuilder::new().max_rect(list).id_salt("sheet-starters"), |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (i, (kind, name, start)) in STARTERS.into_iter().enumerate() {
+                            let row = starter_row(ui, kind, name, start);
+                            screens::spot(["starter-0", "starter-1", "starter-2", "starter-3", "starter-4"][i], row.rect);
+                            if tapped(&row) && self.sheet.is_some() {
+                                self.fill_goal(ctx, start);
+                            }
+                        }
+                    });
+                    return;
+                }
                 let c = pos2(rest.center().x, rest.top() + 56.0);
                 p.circle_filled(c, 26.0, tint.gamma_multiply(0.14));
                 icon(&p, kind, c, 26.0, tint);
@@ -2281,7 +2397,32 @@ impl App {
 fn sheet_run(s: &Sheet) -> Option<&String> {
     match s {
         Sheet::Cancel(id) | Sheet::Merge(id) => Some(id),
+        Sheet::Prompts => None,
     }
+}
+
+/// Height of one row in the + sheet.
+const STARTER_H: f32 = 56.0;
+
+/// One row of the + sheet: icon, name and the words it starts the goal with.
+fn starter_row(ui: &mut Ui, kind: Icon, title: &str, start: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), STARTER_H), Sense::click());
+    let r = widgets::press(&resp, rect);
+    let p = ui.painter();
+    if resp.is_pointer_button_down_on() {
+        p.rect_filled(r, R_CONTROL, RAISED);
+    }
+    let ic = pos2(r.left() + 22.0, r.center().y);
+    p.circle_filled(ic, 16.0, ACCENT.gamma_multiply(0.12));
+    icon(p, kind, ic, 18.0, LIME);
+    let w = r.width() - 60.0;
+    let t = elided(ui, title, semibold(15.0), TEXT, w);
+    let g = elided(ui, start.trim_end(), caption(), MUTED, w);
+    let top = r.center().y - (t.size().y + 2.0 + g.size().y) / 2.0;
+    let gy = top + t.size().y + 2.0;
+    p.galley(pos2(r.left() + 50.0, top), t, TEXT);
+    p.galley(pos2(r.left() + 50.0, gy), g, MUTED);
+    resp
 }
 
 fn title_font() -> egui::FontId {
@@ -2529,6 +2670,10 @@ fn insets(ctx: &egui::Context) -> (f32, f32) {
     }
     #[cfg(not(target_os = "android"))]
     {
+        #[cfg(test)]
+        if let Some(i) = ctx.data(|d| d.get_temp::<(f32, f32)>(Id::unique("test-insets"))) {
+            return i; // a test's status bar and keyboard
+        }
         let _ = ctx;
         (0.0, 0.0)
     }

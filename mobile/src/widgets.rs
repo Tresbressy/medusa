@@ -2,7 +2,7 @@
 //! progress bars, large titles, empty states, and the small text animations (rise, reveal, typed, pulse).
 use crate::icons::{Icon, icon};
 use crate::theme::*;
-use crate::{android, motion, paint};
+use crate::{android, ime, motion, paint};
 use eframe::egui::{
     self, Align2, Color32, FontId, Frame, Galley, Id, Margin, Painter, Pos2, Rect, Response, RichText, Sense, Stroke,
     StrokeKind, Ui, emath::TSTransform, pos2, text::LayoutJob, vec2,
@@ -247,31 +247,37 @@ pub fn segmented(ui: &mut Ui, id: Id, options: &[&str], selected: usize, time: f
     picked
 }
 
-/// Labelled text field: caption label, raised fill, a gradient ring while focused.
-pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, secret: bool) -> Response {
-    field_inner(ui, None, label, value, hint, secret)
+/// Labelled text field: caption label, raised fill, a gradient ring while focused. `kind` picks the phone's
+/// keyboard for it (an address, a number, a token, which is also shown masked).
+pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, kind: ime::Field) -> Response {
+    field_inner(ui, None, label, value, hint, kind)
 }
 
 /// A field with a fixed id, so it keeps its focus and cursor wherever it moves on the screen.
-pub fn field_with_id(ui: &mut Ui, id: Id, label: &str, value: &mut String, hint: &str, secret: bool) -> Response {
-    field_inner(ui, Some(id), label, value, hint, secret)
+pub fn field_with_id(ui: &mut Ui, id: Id, label: &str, value: &mut String, hint: &str, kind: ime::Field) -> Response {
+    field_inner(ui, Some(id), label, value, hint, kind)
 }
 
-fn field_inner(ui: &mut Ui, id: Option<Id>, label: &str, value: &mut String, hint: &str, secret: bool) -> Response {
+fn field_inner(ui: &mut Ui, id: Option<Id>, label: &str, value: &mut String, hint: &str, kind: ime::Field) -> Response {
     ui.label(RichText::new(label).font(caption()).color(MUTED));
     ui.add_space(-2.0);
     let mut edit = egui::TextEdit::singleline(value);
     if let Some(id) = id {
         edit = edit.id(id);
     }
-    let resp = ui.add(
-        edit
-            .hint_text(RichText::new(hint).color(FAINT))
-            .password(secret)
-            .font(FontId::proportional(16.0))
-            .desired_width(f32::INFINITY)
-            .margin(Margin::symmetric(14, 13)),
-    );
+    let resp = edit
+        .hint_text(RichText::new(hint).color(FAINT))
+        .password(kind == ime::Field::Secret)
+        .font(FontId::proportional(16.0))
+        .desired_width(f32::INFINITY)
+        .margin(Margin::symmetric(14, 13))
+        .show(ui)
+        .response
+        .response;
+    // on Android the keyboard edits a real text field that this one mirrors (src/ime.rs); its Done key closes it
+    if ime::sync(ui.ctx(), &resp, value, kind).is_some() {
+        resp.surrender_focus();
+    }
     if resp.has_focus() {
         paint::gradient_ring(ui.painter(), resp.rect.expand(2.5), R_CONTROL + 4.5, 2.0, 0.45);
     }
