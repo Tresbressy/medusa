@@ -240,6 +240,10 @@ struct App {
     scanner: Option<scanner::Scanner>,
     /// The camera the scanner reads; a test swaps in its own.
     camera: Box<dyn scanner::Camera>,
+    /// Where the paired app's bottom chrome starts this frame (toasts float just above it); none on the pair screen.
+    toast_floor: Option<f32>,
+    /// Zoom the UI so the screen is about [`DESIGN_W`] points wide (off in tests, which pick their own sizes).
+    fit_zoom: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -266,6 +270,15 @@ impl Screen {
 
     fn is_home(&self) -> bool {
         matches!(self, Screen::Home | Screen::Run(_))
+    }
+
+    /// The tab this screen belongs to: moving between tabs sweeps, moving within one grows.
+    fn tab(&self) -> Tab {
+        match self {
+            Screen::Home | Screen::Run(_) => Tab::Home,
+            Screen::Agents => Tab::Agents,
+            Screen::More | Screen::Page(_) => Tab::More,
+        }
     }
 
     /// The thing this screen grows out of when nothing more specific opened it.
@@ -332,24 +345,36 @@ struct Spot {
 
 /// A screen change in flight: `top` grows out of an anchor on `base` (progress 1) or shrinks back into it (0).
 /// A navigation the other way mid-flight turns the same progress around.
+///
+/// Two kinds: a screen one level in (a run, a More page, the pair screen) grows out of the card or row that
+/// opened it; a switch between tabs is a `sweep`: the new screen, whole and at its own size, is uncovered by a
+/// luminous front rising from the tab bar to the top, while the background blends between the two.
 #[derive(Clone, Debug)]
 struct Nav<S> {
     base: S,
     top: S,
     drive: motion::Drive,
     hint: Option<Anchor>,
+    sweep: bool,
+    /// When it started (a run's goal flies up from its card only if the card was there then).
+    at: f64,
 }
 
+/// How long a tab sweep takes, front from the tab bar to the top.
+const SWEEP_SECS: f32 = 0.32;
+
 impl<S: PartialEq + Clone> Nav<S> {
-    fn new(from: S, to: S, back: bool, hint: Option<Anchor>) -> Self {
-        let mut drive = motion::Drive::at(if back { 1.0 } else { 0.0 });
+    fn new(from: S, to: S, back: bool, hint: Option<Anchor>, sweep: bool, at: f64) -> Self {
+        let mut drive = if sweep { motion::Drive::glide(0.0, SWEEP_SECS) } else { motion::Drive::at(if back { 1.0 } else { 0.0 }) };
         drive.set(if back { 0.0 } else { 1.0 });
-        if back { Nav { base: to, top: from, drive, hint } } else { Nav { base: from, top: to, drive, hint } }
+        if back { Nav { base: to, top: from, drive, hint, sweep, at } } else { Nav { base: from, top: to, drive, hint, sweep, at } }
     }
 
-    /// How far it is toward the screen it is heading for (0 just started, 1 there).
-    fn toward(&self) -> f32 {
-        if self.drive.target() >= 0.5 { self.drive.value() } else { 1.0 - self.drive.value() }
+    /// The progress as drawn: a sweep's even glide eased out (fast off the tab bar, landing softly at the top);
+    /// a grow's spring is already eased.
+    fn eased(&self) -> f32 {
+        let t = self.drive.value();
+        if self.sweep { 1.0 - (1.0 - t).powi(3) } else { t }
     }
 
     fn heading(&self) -> &S {
@@ -438,6 +463,8 @@ impl App {
             composer_h: 52.0,
             scanner: None,
             camera: scanner::platform_camera(),
+            toast_floor: None,
+            fit_zoom: false,
         }
     }
 
@@ -446,6 +473,7 @@ impl App {
         android::register(&cc.egui_ctx);
         let saved: Option<Saved> = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY));
         let mut app = Self::blank();
+        app.fit_zoom = true;
         if let Some(s) = saved {
             (app.host, app.port, app.token) = (s.host, s.port, s.token);
         }
@@ -616,6 +644,18 @@ impl App {
 
     /// The shape a transition grows out of: its hint, else the screen's own anchor, else a card-sized shape in
     /// the middle of `full`.
+    /// A run's goal flying between the card it was opened from and the bar: only out of a card that was on Home
+    /// when the run opened (a run opened another way, or from another tab, never borrows a stale card). The
+    /// run's id, and where the card's title sat and its size.
+    fn flying_goal(&self, n: &Nav<Screen>) -> Option<(String, (Pos2, f32))> {
+        if n.sweep || n.base != Screen::Home {
+            return None;
+        }
+        let Screen::Run(id) = &n.top else { return None };
+        let spot = self.anchors.get(&Anchor::Run(id.clone())).filter(|s| s.at >= n.at - 0.35)?;
+        Some((id.clone(), spot.title?))
+    }
+
     fn origin(&self, hint: Option<&Anchor>, own: Anchor, full: Rect, time: f64) -> Spot {
         hint.and_then(|h| self.spot(h, time)).or_else(|| self.spot(&own, time)).unwrap_or(Spot {
             shape: morph::Shape::new(Rect::from_center_size(full.center(), full.size() * vec2(0.8, 0.4)), R_SHEET),
@@ -642,9 +682,11 @@ impl App {
         }
         if self.nav.is_none() && cur != self.shown {
             let old = std::mem::replace(&mut self.shown, cur.clone());
-            let back = cur.depth() < old.depth();
-            self.nav = Some(Nav::new(old, cur, back, self.nav_hint.take()));
-            self.screen_changed(time, back);
+            let sweep = old.tab() != cur.tab();
+            let back = !sweep && cur.depth() < old.depth();
+            self.nav = Some(Nav::new(old, cur, back, self.nav_hint.take(), sweep, time));
+            // a tab sweeps in whole: its entrances do not replay under the front (they would show it half there)
+            self.screen_changed(time, back || sweep);
         }
         self.nav_hint = None;
         if let Some(nav) = &mut self.nav {
@@ -671,7 +713,7 @@ impl App {
             // grows the app out of the pairing tile instead
             let back = cur == Root::Main && !paired_now;
             let hint = if paired_now { Anchor::Tile } else { Anchor::PairRow };
-            self.root_nav = Some(Nav::new(self.root_shown, cur, back, Some(hint)));
+            self.root_nav = Some(Nav::new(self.root_shown, cur, back, Some(hint), false, time));
             self.root_shown = cur;
             if let Some(nav) = self.nav.take() {
                 self.shown = nav.heading().clone();
@@ -713,7 +755,7 @@ impl App {
         let drift = [vec2((d * 0.21).sin() * 0.08, (d * 0.17).cos() * 0.045), vec2((d * 0.15).cos() * 0.09, (d * 0.19).sin() * 0.05)];
         let of = |s: &Screen| if *s == Screen::Home { s.backdrop().drifted(drift) } else { s.backdrop() };
         let main = match &self.nav {
-            Some(n) => of(&n.base).lerp(&of(&n.top), n.drive.value()),
+            Some(n) => of(&n.base).lerp(&of(&n.top), n.eased()),
             None => of(&self.shown),
         };
         let side = |r: Root| if r == Root::Pair { pair } else { main };
@@ -923,6 +965,9 @@ impl eframe::App for App {
         devshot::tick(&ctx);
         #[cfg(debug_assertions)]
         devshot::act(self, &ctx);
+        if self.fit_zoom {
+            fit_zoom(&ctx);
+        }
         let time = ctx.input(|i| i.time);
         let first = self.splash.is_none();
         let splash = *self.splash.get_or_insert(time);
@@ -985,6 +1030,7 @@ impl eframe::App for App {
         // once the scanner covers the screen, the screen under it is not drawn (or swiped) at all
         let covered = self.scanner.is_some() && self.scan.settled_at(1.0);
         let ground = self.backdrop(time, pairing);
+        self.toast_floor = None;
         egui::CentralPanel::default().frame(Frame::new()).show(ui, |ui| {
             ground.paint(ui.painter(), ui.max_rect());
             if !covered {
@@ -1053,10 +1099,10 @@ impl App {
         }
         let own = if nav.top == Root::Pair { Anchor::PairRow } else { Anchor::Tile };
         let from = self.origin(nav.hint.as_ref(), own, full, time);
-        let grow = morph::Grow { from: from.shape, to: morph::Shape::new(full, 0.0) };
+        let grow = morph::Grow::new(from.shape, morph::Shape::new(full, 0.0));
         self.last_grow = Some(grow);
         grow.fill(ui.painter(), t, from.fill, |q| ground.at(full, q));
-        timer |= self.draw_root(ui, ctx, nav.top, nav.top == cur, top, bottom, now, time, Some((grow, t)), ground);
+        timer |= self.draw_root(ui, ctx, nav.top, nav.top == cur, top, bottom, now, time, Some(Mask::Grow(grow, t)), ground);
         if nav.top != cur {
             block(ui, grow.at(t).rect, "root-top-block");
         } else if displaced(grow.content(t), full) {
@@ -1078,12 +1124,12 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_root(&mut self, ui: &mut Ui, ctx: &egui::Context, r: Root, current: bool, top: f32, bottom: f32, now: f64, time: f64, grow: Option<(morph::Grow, f32)>, ground: &backdrop::Backdrop) -> bool {
+    fn draw_root(&mut self, ui: &mut Ui, ctx: &egui::Context, r: Root, current: bool, top: f32, bottom: f32, now: f64, time: f64, mask: Option<Mask>, ground: &backdrop::Backdrop) -> bool {
         let full = ui.max_rect();
         let mut timer = false;
         let (still, scaled) = (self.still, self.scaled);
-        (self.still, self.scaled) = (still || !current, scaled || grow.is_some());
-        layer(ui, ("root", r as u8), full, grow, |ui| match r {
+        (self.still, self.scaled) = (still || !current, scaled || matches!(mask, Some(Mask::Grow(..))));
+        layer(ui, ("root", r as u8), full, mask, |ui| match r {
             Root::Pair => self.pair(ui, ctx, top, time),
             Root::Main => timer = self.main_ui(ui, ctx, top, bottom, now, time, !current, ground),
         });
@@ -1140,19 +1186,52 @@ impl App {
             None => cur.is_home(),
         };
         let mut timer = false;
+        let lay = self.layout(&cur, full, top, bottom, banner);
+        // the screen whose bar shows: one title at a time, never two overlapping or one half cut
+        let mut bar_screen = cur.clone();
+        // a tab sweep's front: where it is, how far it has come, and the x of the tab it rises from
+        let mut front: Option<(f32, f32, f32)> = None;
         match &nav {
-            None => timer |= self.draw_screen(ui, ctx, &cur, true, top, bottom, now, time, banner, None, !shared),
+            None => timer |= self.draw_screen(ui, ctx, &cur, true, top, bottom, now, time, banner, None, !shared, ground),
+            Some(n) if n.sweep => {
+                // the old screen stays as it is; the new one, whole and at its own size, is uncovered by a front
+                // rising from the tab bar, over an opaque ground (the blended background) of its own
+                let e = n.eased();
+                timer |= self.draw_screen(ui, ctx, &n.base, n.base == cur, top, bottom, now, time, banner, None, !shared, ground);
+                if n.base != cur {
+                    block(ui, full, "nav-base-block");
+                }
+                let start = self.layout(&n.top, full, top, bottom, banner).tabs.center().y;
+                let y = sweep_front(full, start, e);
+                let clip = Rect::from_min_max(pos2(full.left(), y), full.max);
+                if clip.height() > 0.0 {
+                    ground.paint(&ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())), full);
+                    timer |= self.draw_screen(ui, ctx, &n.top, n.top == cur, top, bottom, now, time, banner, Some(Mask::Clip(clip)), !shared, ground);
+                    if n.top != cur {
+                        block(ui, clip, "nav-top-block");
+                    }
+                }
+                let x = self.anchors.get(&Anchor::Tab(n.heading().tab())).map_or(full.center().x, |s| s.shape.rect.center().x);
+                front = Some((y, e, x));
+                // the bar changes as the front reaches it: from then on the whole screen under it is the new one
+                // (the front's light then passes over the new title)
+                bar_screen = if y > lay.bar.bottom() { n.base.clone() } else { n.top.clone() };
+            }
             Some(n) => {
                 let t = n.drive.value();
-                timer |= self.draw_screen(ui, ctx, &n.base, n.base == cur, top, bottom, now, time, banner, None, !shared);
+                timer |= self.draw_screen(ui, ctx, &n.base, n.base == cur, top, bottom, now, time, banner, None, !shared, ground);
                 if n.base != cur {
                     block(ui, full, "nav-base-block");
                 }
                 let from = self.origin(n.hint.as_ref(), n.top.anchor(), full, time);
-                let grow = morph::Grow { from: from.shape, to: morph::Shape::new(full, 0.0) };
+                // the page or run grows with its first rows (just under the bar) held at the container's top
+                let lead = self.layout(&n.top, full, top, bottom, banner).pad.top;
+                // a run out of its card keeps room over its rows for the card's title, which rides up with it
+                let head = self.flying_goal(n).map_or(0.0, |(_, (at, size))| (at.y - from.shape.rect.top() + size * 1.4 + 8.0).max(0.0));
+                let grow = morph::Grow::new(from.shape, morph::Shape::new(full, 0.0)).pinned(lead).headed(head);
                 self.last_grow = Some(grow);
                 grow.fill(ui.painter(), t, from.fill, |q| ground.at(full, q));
-                timer |= self.draw_screen(ui, ctx, &n.top, n.top == cur, top, bottom, now, time, banner, Some((grow, t)), !shared);
+                timer |= self.draw_screen(ui, ctx, &n.top, n.top == cur, top, bottom, now, time, banner, Some(Mask::Grow(grow, t)), !shared, ground);
                 if n.top != cur {
                     block(ui, grow.at(t).rect, "nav-top-block");
                 } else if displaced(grow.content(t), full) {
@@ -1160,20 +1239,30 @@ impl App {
                     // chrome drawn after this stays tappable)
                     block(ui, full, "nav-top-moving");
                 }
+                // the bar changes half way
+                bar_screen = if t >= 0.5 { n.top.clone() } else { n.base.clone() };
             }
         }
 
-        let lay = self.layout(&cur, full, top, bottom, banner);
-        // bottom chrome sits on a fade so the list dissolves under it instead of being cut
-        let fade = Rect::from_min_max(pos2(full.left(), lay.fade_top), full.max);
-        paint::fill_outline(ui.painter(), &paint::rounded_outline(fade, [0.0; 4]), |q| {
-            let t = ((q.y - fade.top()) / 36.0).clamp(0.0, 1.0);
-            ground.at(full, q).gamma_multiply(0.97 * t)
-        });
+        if !frozen {
+            // toasts float just above the bottom chrome, clear of the bar and of the first rows under it
+            self.toast_floor = Some(if lay.keyboard || cur.is_home() { lay.composer.top() } else { lay.tabs.top() });
+        }
         if shared && cur.is_home() {
             self.composer(ui, ctx, lay.composer, time);
         }
-        self.top_bar(ui, ctx, lay.bar, top, cur == Screen::Home, time, ground, nav.as_ref());
+        if let Some((y, _, _)) = front
+            && y < lay.bar.bottom()
+        {
+            // the front is in the bar: what is left of the old screen up there goes under the new screen's bar
+            // (Home's bar is bare)
+            let rest = Rect::from_min_max(full.min, pos2(full.right(), y));
+            ground.paint(&ui.painter().with_clip_rect(rest.intersect(ui.clip_rect())), full);
+        }
+        self.top_bar(ui, ctx, lay.bar, top, &bar_screen, time, ground, nav.as_ref());
+        if let Some((y, e, x)) = front {
+            paint::sweep_front(ui.painter(), full.x_range(), y, x, e);
+        }
         if banner > 0.0 {
             self.banner(ui, ctx, Rect::from_min_size(pos2(full.left() + 16.0, lay.bar.bottom() + 4.0), vec2(full.width() - 32.0, 52.0)), banner);
         }
@@ -1190,15 +1279,15 @@ impl App {
     /// when it is Home. `current`: the screen the state says; any other is drawn as it was, under or inside a
     /// transition. `grow`: drawn inside a container at that progress.
     #[allow(clippy::too_many_arguments)]
-    fn draw_screen(&mut self, ui: &mut Ui, ctx: &egui::Context, s: &Screen, current: bool, top: f32, bottom: f32, now: f64, time: f64, banner: f32, grow: Option<(morph::Grow, f32)>, home_chrome: bool) -> bool {
+    fn draw_screen(&mut self, ui: &mut Ui, ctx: &egui::Context, s: &Screen, current: bool, top: f32, bottom: f32, now: f64, time: f64, banner: f32, mask: Option<Mask>, home_chrome: bool, ground: &backdrop::Backdrop) -> bool {
         let full = ui.max_rect();
         let saved = (!current).then(|| self.show_as(s));
         let scaled = self.scaled;
-        self.scaled |= grow.is_some();
+        self.scaled |= matches!(mask, Some(Mask::Grow(..)));
         let lay = self.layout(s, full, top, bottom, banner);
         let content = Rect::from_min_max(pos2(full.left() + GUTTER, full.top()), pos2(full.right() - GUTTER, full.bottom()));
         let mut timer = false;
-        layer(ui, ("screen", format!("{s:?}")), full, grow, |ui| {
+        layer(ui, ("screen", format!("{s:?}")), full, mask, |ui| {
             if *s == Screen::Home {
                 arcs(ui.painter(), full, self.drift);
                 self.ambient |= self.drift_on;
@@ -1212,6 +1301,13 @@ impl App {
                     }
                     Tab::More => self.more(ui, ctx, now, time, lay.pad),
                 };
+            });
+            // the list dissolves into the bottom chrome through a fade painted over it, under this screen's own
+            // suggestions and composer (painted after, they always sit on top of it)
+            let fade = Rect::from_min_max(pos2(full.left(), lay.fade_top), full.max);
+            paint::fill_outline(ui.painter(), &paint::rounded_outline(fade, [0.0; 4]), |q| {
+                let t = ((q.y - fade.top()) / 36.0).clamp(0.0, 1.0);
+                ground.at(full, q).gamma_multiply(0.97 * t)
             });
             if let Some(r) = lay.suggest {
                 self.suggestions(ui, r, time);
@@ -1227,13 +1323,15 @@ impl App {
         timer
     }
 
-    /// The top bar: menu or back, the title (for Home the repo and the connection, for a run its goal) and an
-    /// action. During a screen change the titles pass through a mask, the new one rising in as the old one
-    /// leaves; a run's goal travels up from the card it was opened from.
+    /// The top bar of screen `shown`: menu or back, the title (for Home the repo and the connection, for a run its
+    /// goal) and an action. During a screen change it shows one screen's bar at a time (the caller switches it
+    /// as a sweep's front passes it, or half way through a grow), so two titles never overlap and none is ever
+    /// cut; a run's goal travels up from the card it was opened from.
     #[allow(clippy::too_many_arguments)]
-    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, bare: bool, time: f64, ground: &backdrop::Backdrop, nav: Option<&Nav<Screen>>) {
+    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, shown: &Screen, time: f64, ground: &backdrop::Backdrop, nav: Option<&Nav<Screen>>) {
         // the list dissolves into it through a short fade; a hairline appears once the list scrolls under
-        let scrolled = (self.scroll / 12.0).clamp(0.0, 1.0);
+        let bare = *shown == Screen::Home;
+        let scrolled = if *shown == self.screen() { (self.scroll / 12.0).clamp(0.0, 1.0) } else { 0.0 };
         let p = ui.painter().clone();
         let full = ui.max_rect();
         if !bare {
@@ -1248,7 +1346,7 @@ impl App {
         let row = Rect::from_min_max(pos2(rect.left() + 8.0, rect.top() + top + 6.0), pos2(rect.right() - 8.0, rect.bottom() - 6.0));
         let left = Rect::from_center_size(pos2(row.left() + TAP / 2.0, row.center().y), vec2(TAP, TAP));
         let right = Rect::from_center_size(pos2(row.right() - TAP / 2.0, row.center().y), vec2(TAP, TAP));
-        if self.page.is_some() && self.tab == Tab::More {
+        if matches!(shown, Screen::Page(_)) {
             if tapped(&widgets::icon_button(ui, left, "back", Icon::Back, TEXT)) {
                 self.page = None;
             }
@@ -1258,25 +1356,20 @@ impl App {
         }
         let title_w = row.width() - 2.0 * TAP - 16.0;
         let band = Rect::from_min_max(pos2(left.right(), row.top()), pos2(right.left(), row.bottom()));
-        let cur = self.screen();
-        // a run's goal flying between its card and the header
-        let flying = nav.and_then(|n| match &n.top {
-            Screen::Run(id) => self.anchors.get(&Anchor::Run(id.clone())).and_then(|s| s.title).map(|t| (id.clone(), t, n.drive.value())),
-            _ => None,
-        });
-        let fly_id = flying.as_ref().map(|f| f.0.clone());
-        match nav {
-            Some(n) => {
-                let k = motion::ease_in_out(n.toward());
-                let dir = if cur == n.top { 1.0 } else { -1.0 };
-                let other = if cur == n.top { n.base.clone() } else { n.top.clone() };
-                let h = band.height() * 0.6;
-                self.bar_title(ui, &p, &cur, band, title_w, (1.0 - k) * h * dir, fly_id.as_deref(), time);
-                self.bar_title(ui, &p, &other, band, title_w, -k * h * dir, fly_id.as_deref(), time);
+        // a run's goal flying between the card it was opened from and the header: only out of a card that was on
+        // Home when the run opened (a run opened another way, or another tab, never borrows a stale card)
+        let flying = nav.and_then(|n| self.flying_goal(n).map(|(id, t)| (id, t, n.drive.value())));
+        match &flying {
+            // the goal is the run's title: the run's line shows under it once the goal has landed above it
+            Some((id, _, t)) => {
+                if matches!(shown, Screen::Run(_)) && *t >= 0.97 {
+                    self.bar_title(ui, &p, shown, band, title_w, Some(id.as_str()), time);
+                }
             }
-            None => self.bar_title(ui, &p, &cur, band, title_w, 0.0, None, time),
+            None => self.bar_title(ui, &p, shown, band, title_w, None, time),
         }
         if let Some((id, (from, size), t)) = flying
+            && t < 0.97
             && let Some(run) = self.snap.as_ref().and_then(|s| s.runs.iter().find(|r| r.id == id))
         {
             let e = motion::ease_in_out(t);
@@ -1285,13 +1378,24 @@ impl App {
             let sub = self.bar_text(&Screen::Run(id)).1;
             let sh = elided(ui, &sub, caption(), MUTED, title_w).size().y;
             let to = pos2(band.center().x - g.size().x / 2.0, band.center().y - (g.size().y + sh) / 2.0);
-            ui.painter().galley(from + (to - from) * e, g, TEXT);
+            // it rides the container's top edge, as the title of the card the container grew out of: its height
+            // over that edge goes from the card's to the bar's while the edge itself leads up to the bar
+            let at = match self.last_grow {
+                Some(grow) => {
+                    let over = (from.y - grow.from.rect.top()) + ((to.y - grow.to.rect.top()) - (from.y - grow.from.rect.top())) * e;
+                    pos2(from.x + (to.x - from.x) * e, grow.at(t).rect.top() + over)
+                }
+                None => from + (to - from) * e,
+            };
+            ui.painter().galley(at, g, TEXT);
+            #[cfg(test)]
+            FLEW.with(|f| f.set(true));
         }
-        if bare || matches!(cur, Screen::Run(_)) {
+        if bare || matches!(shown, Screen::Run(_)) {
             if tapped(&widgets::icon_button(ui, right, "compose", Icon::Compose, TEXT)) {
                 self.new_run();
             }
-        } else if cur == Screen::Agents {
+        } else if *shown == Screen::Agents {
             let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
             let resp = widgets::icon_button(ui, right, "refresh", Icon::Dot, Color32::TRANSPARENT);
             let spin = if refreshing && !motion::reduced() { time as f32 * 6.0 } else { 0.0 };
@@ -1317,11 +1421,13 @@ impl App {
         }
     }
 
-    /// Draws `s`'s bar title moved `dy` points inside `band` (a mask: it shows only inside the bar's middle).
+    /// Draws `s`'s bar title in the middle of `band` (the run whose goal is `flying` draws only its line).
     #[allow(clippy::too_many_arguments)]
-    fn bar_title(&mut self, ui: &Ui, p: &egui::Painter, s: &Screen, band: Rect, title_w: f32, dy: f32, flying: Option<&str>, time: f64) {
-        let p = p.with_clip_rect(band.intersect(p.clip_rect()));
-        let center = band.center() + vec2(0.0, dy);
+    fn bar_title(&mut self, ui: &Ui, p: &egui::Painter, s: &Screen, band: Rect, title_w: f32, flying: Option<&str>, time: f64) {
+        #[cfg(test)]
+        BAR_TITLES.with(|b| b.borrow_mut().push(format!("{s:?}")));
+        let p = p.clone();
+        let center = band.center();
         let (title, sub, always) = self.bar_text(s);
         if !always {
             // the small title takes over as the large one scrolls away
@@ -1418,9 +1524,7 @@ impl App {
             let at = Rect::from_center_size(cell.center(), vec2(cw - 4.0, inner.height()));
             self.anchor(Anchor::Tab(tab), at, at.height() / 2.0, RAISED, None, time);
             let resp = ui.interact(cell, Id::unique(("tab", i)), Sense::click());
-            if tab == Tab::More {
-                screens::spot("tab-more", cell);
-            }
+            screens::spot(["tab-home", "tab-agents", "tab-more"][i], cell);
             // selection colour follows the indicator, so icons cross-fade as it passes
             let near = (1.0 - (x - i as f32).abs()).clamp(0.0, 1.0);
             let color = FAINT.lerp_to_gamma(TEXT, near);
@@ -1789,7 +1893,7 @@ impl App {
             morph::Shape::new(Rect::from_center_size(pos2(rest.center().x, rest.bottom() - 40.0), vec2(160.0, 48.0)), 24.0),
             |s| s.shape,
         );
-        let grow = morph::Grow { from, to: morph::Shape::new(rest, 28.0) };
+        let grow = morph::Grow::new(from, morph::Shape::new(rest, 28.0));
         let shape = grow.at(m);
         egui::Area::new(Id::unique("sheet-panel")).fade_in(false).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             let p = ui.painter().clone();
@@ -1868,14 +1972,29 @@ impl App {
                 }
             },
         };
-        let grow = morph::Grow { from: target.shape, to: morph::Shape::new(screen, 0.0) };
+        // the cover is an iris: a circle around where the mark lands, covering the screen, closing in on it and
+        // turning into its tile (no edge, no frame: only the pair screen showing more and more around it)
+        let tc = target.shape.rect.center();
+        let far = [screen.left_top(), screen.right_top(), screen.left_bottom(), screen.right_bottom()].into_iter().map(|q| q.distance(tc)).fold(0.0, f32::max) + 2.0;
+        let grow = morph::Grow::new(target.shape, morph::Shape::new(Rect::from_center_size(tc, Vec2::splat(2.0 * far)), far));
         let cover = grow.at(1.0 - out);
-        grow.fill(&p, 1.0 - out, target.fill, |q| ground.at(screen, q));
-        let clip = cover.rect.intersect(screen);
+        if target.fill.a() == 0 {
+            // Home's mark has no tile: the iris (a circle all the way) closes as the background itself, lit by the
+            // same glow the mark sits on, so it meets the screen under it without an edge
+            let lit = |d: f32| {
+                let a = if d < 33.3 { 1.0 - 0.45 * d / 33.3 } else { 0.55 * (1.0 - (d - 33.3) / 40.7).max(0.0) };
+                (0.22 * a).clamp(0.0, 1.0)
+            };
+            disc(&p, tc, cover.rect.width() / 2.0, |q| ground.at(screen, q).lerp_to_gamma(ACCENT, lit(q.distance(tc))).to_opaque());
+        } else {
+            grow.fill(&p, 1.0 - out, target.fill, |q| ground.at(screen, q));
+        }
+        // what shows inside the iris: the square inside its round corners
+        let clip = cover.rect.shrink(cover.radius.min(cover.rect.width() / 2.0) * (1.0 - std::f32::consts::FRAC_1_SQRT_2)).intersect(screen);
         let p = p.with_clip_rect(clip);
         let m = morph::lerp_rect(big, mark, out);
         paint::gradient_mark(&p, m, draw, 1.8 - 0.6 * out, 1.0);
-        // the wordmark rises through a mask the size of its final line, and is covered up by the shrinking cover
+        // the wordmark rises through a mask the size of its final line, and is covered up by the closing iris
         let rise = motion::ease_out(((s - 0.2) / 0.35) as f32);
         let g = p.layout_job(theme::job("Medusa", display_bold(32.0), TEXT, -0.02, f32::INFINITY));
         let pos = pos2(c.x - g.size().x / 2.0, big.bottom() + 18.0);
@@ -1893,11 +2012,18 @@ impl App {
         let k = motion::tween(time, t.at, 0.32) * (1.0 - out);
         let (msg, color) = (t.msg.clone(), t.color);
         let kind = if color == ERR { Icon::Alert } else if color == OK { Icon::Check } else { Icon::Info };
-        egui::Area::new(Id::unique("toast")).fade_in(false).order(egui::Order::Tooltip).anchor(Align2::CENTER_TOP, vec2(0.0, top + 64.0)).interactable(false).show(ctx, |ui| {
+        // in the paired app it floats just above the composer or the tab bar, so it never lands on the first rows
+        // of a screen (a run's own message sits right under the bar); on the pair screen it hangs under the top
+        let (align, at) = match self.toast_floor {
+            Some(floor) => (Align2::CENTER_BOTTOM, vec2(0.0, floor - ctx.content_rect().bottom() - 12.0)),
+            None => (Align2::CENTER_TOP, vec2(0.0, top + 64.0)),
+        };
+        egui::Area::new(Id::unique("toast")).fade_in(false).order(egui::Order::Tooltip).anchor(align, at).interactable(false).show(ctx, |ui| {
             let max = (ctx.content_rect().width() - 48.0).max(120.0);
             let g = widgets::wrapped(ui, &msg, medium(14.0), TEXT, max - 56.0, 3);
             let size = vec2(g.size().x + 56.0, (g.size().y + 22.0).max(44.0));
             let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+            screens::spot("toast", r);
             let a = motion::ease_out(k / 0.4);
             let b = motion::ease_in_out((k - 0.3) / 0.7);
             let dot = Rect::from_center_size(r.center(), Vec2::splat(r.height() * a));
@@ -2065,27 +2191,83 @@ pub(crate) fn displaced(tf: TSTransform, rect: Rect) -> bool {
 /// Draws `add` in its own scope (stable ids under `salt`), inside a growing container when `grow` is given: the
 /// content is scaled and moved with it (visuals only: the caller blocks its taps while it is `displaced`) and
 /// clipped to the container's shape.
-fn layer(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, full: Rect, grow: Option<(morph::Grow, f32)>, add: impl FnOnce(&mut Ui)) {
+fn layer(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, full: Rect, mask: Option<Mask>, add: impl FnOnce(&mut Ui)) {
     #[cfg(test)]
     LAYER_OPACITY.with(|o| o.set(o.get().min(ui.opacity())));
-    ui.scope_builder(UiBuilder::new().max_rect(full).id_salt(salt), |ui| match grow {
+    ui.scope_builder(UiBuilder::new().max_rect(full).id_salt(salt), |ui| match mask {
         None => add(ui),
-        Some((g, t)) => {
+        Some(Mask::Clip(clip)) => {
+            // whole and in place, only cut to the part a sweep has uncovered (taps outside it miss it too)
+            ui.set_clip_rect(clip.intersect(ui.clip_rect()));
+            add(ui);
+        }
+        Some(Mask::Grow(g, t)) => {
             let tf = g.content(t);
-            let shape = g.at(t);
             // the clip is given in layout space; the visual transform moves it onto the container. The content
-            // shows through a window opening from the container's middle, so it is uncovered, never faded in.
-            let clip = (tf.inverse() * shape.rect.intersect(g.reveal(t))).intersect(ui.clip_rect());
+            // shows through the fill's opening from the first frame (held at its top), so it is never an empty
+            // box, and never over the card it grows out of: that card shows only outside the opening.
+            let mut clip = (tf.inverse() * g.iris(t).rect).intersect(ui.clip_rect());
+            if let Some(y) = g.first_row() {
+                // nothing that lies under the bar at rest (on a run: what has scrolled up) shows in the container,
+                // over its first rows or in the room kept there for the card's title
+                clip.min.y = clip.min.y.max(y);
+            }
             ui.set_clip_rect(clip);
             ui.with_visual_transform(tf, add);
         }
     });
 }
 
-// Tests: the lowest opacity any screen was drawn at (a screen is never faded, so it stays 1).
+/// A filled circle whose colour is given point by point (rings close enough to follow a radial glow).
+fn disc(p: &egui::Painter, c: Pos2, r: f32, color: impl Fn(Pos2) -> Color32) {
+    if r <= 0.5 {
+        return;
+    }
+    const N: u32 = 64;
+    let rings: Vec<f32> = [8.0, 20.0, 33.3, 50.0, 74.0, 110.0, 180.0, 300.0, 500.0, 800.0, 1300.0].into_iter().filter(|&d| d < r).chain([r]).collect();
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(c, color(c));
+    for &d in &rings {
+        for i in 0..N {
+            let q = c + Vec2::angled(i as f32 / N as f32 * std::f32::consts::TAU) * d;
+            m.colored_vertex(q, color(q));
+        }
+    }
+    for i in 0..N {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % N);
+    }
+    for k in 1..rings.len() as u32 {
+        let (a0, b0) = (1 + (k - 1) * N, 1 + k * N);
+        for i in 0..N {
+            let j = (i + 1) % N;
+            m.add_triangle(a0 + i, a0 + j, b0 + i);
+            m.add_triangle(a0 + j, b0 + j, b0 + i);
+        }
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// How a screen drawn inside a transition is masked.
+#[derive(Clone, Copy, Debug)]
+enum Mask {
+    /// Inside a container growing out of a card or row, at that progress.
+    Grow(morph::Grow, f32),
+    /// Whole and in place, showing only inside this rectangle (a tab sweep).
+    Clip(Rect),
+}
+
+/// Where a tab sweep's front is at `e` (eased): from `start` (the tab bar) up to the top of `full`.
+fn sweep_front(full: Rect, start: f32, e: f32) -> f32 {
+    start + (full.top() - start) * e.clamp(0.0, 1.0)
+}
+
+// Tests: the lowest opacity any screen was drawn at (a screen is never faded, so it stays 1), and the screens
+// whose bar titles were drawn.
 #[cfg(test)]
 thread_local! {
     static LAYER_OPACITY: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+    static BAR_TITLES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static FLEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Home's slowly turning arcs (the backdrop under them is the shared one).
@@ -2096,6 +2278,27 @@ fn arcs(p: &egui::Painter, rect: Rect, drift: f64) {
     motion::arc(p, c, s * 0.46, t * 0.12, 1.9, ACCENT.gamma_multiply(0.26));
     motion::arc(p, c, s * 0.62, -t * 0.08 + 2.4, 1.3, TEAL.gamma_multiply(0.21));
     motion::arc(p, c, s * 0.78, t * 0.05 + 4.0, 0.9, ACCENT.gamma_multiply(0.14));
+}
+
+/// The width, in points, the layout is designed for: the UI is zoomed so the screen is about this wide, so it keeps
+/// its proportions from a small phone to a large one.
+const DESIGN_W: f32 = 392.0;
+
+/// The zoom for a screen `w` points wide at zoom 1 (Android's own density already applied): it maps the width to
+/// [`DESIGN_W`], held between 0.9 (a very narrow phone keeps its text readable) and 1.3 (a tablet or a phone
+/// turned sideways does not blow up).
+fn design_zoom(w: f32) -> f32 {
+    if !w.is_finite() || w <= 0.0 { 1.0 } else { (w / DESIGN_W).clamp(0.9, 1.3) }
+}
+
+/// Keeps the zoom at [`design_zoom`] for the screen as it is now: on start, on rotation and on any resize. The
+/// insets, the keyboard and every layout read points, so they follow it on the next frame.
+fn fit_zoom(ctx: &egui::Context) {
+    let z = ctx.zoom_factor();
+    let want = design_zoom(ctx.viewport_rect().width() * z);
+    if (want - z).abs() > 0.004 {
+        ctx.set_zoom_factor(want);
+    }
 }
 
 /// Status bar / navigation bar (and soft keyboard) insets in points.

@@ -257,7 +257,8 @@ impl App {
         let (greet_h, head_h, row_h) = ui.ctx().data(|d| d.get_temp::<(f32, f32, f32)>(mid)).unwrap_or((GREETING_H, RESUME_HEAD, RESUME_ROW));
         let open = &open[..resume_cards_with(view_h - pad.top - pad.bottom, open.len(), greet_h, head_h, row_h)];
         let hello = greeting(local_hour());
-        let at = *self.greet_at.get_or_insert(self.enter_at());
+        // typed once the launch cover has closed onto the mark, so the cover never cuts through half a line
+        let at = *self.greet_at.get_or_insert(self.enter_at().max(self.splash.map_or(0.0, |s| s + crate::SPLASH - 0.1)));
         let typed_end = at + widgets::TYPE_STEP * hello.len() as f64;
         let enter = self.enter_at().max(typed_end);
         let out = ScrollArea::vertical().auto_shrink(false).id_salt("home").show(ui, |ui| {
@@ -270,7 +271,7 @@ impl App {
                 // the mark, breathing softly over its own glow
                 // (the splash lands here when the app opens on Home, already drawn)
                 let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-                self.anchor(Anchor::Mark, r.shrink(4.0), 12.0, BG, None, time);
+                self.anchor(Anchor::Mark, r.shrink(4.0), r.width() / 2.0, Color32::TRANSPARENT, None, time); // the launch iris closes on it as a circle of background
                 let breathe = if motion::reduced() { 0.0 } else { ((self.drift * 1.1).sin() as f32) * 0.5 + 0.5 };
                 let fresh = self.splash.is_some_and(|sp| self.enter_at() <= sp + 0.56);
                 let trace = if fresh { 1.0 } else { motion::ease_in_out(motion::linear(time, self.enter_at(), 0.8)) };
@@ -300,11 +301,14 @@ impl App {
                 measured.1 = ui.cursor().top() - head_top;
                 let rows_top = ui.cursor().top();
                 let w = ui.available_width().min(520.0);
+                // a card whose goal is flying to or from the bar leaves its own goal out: it is the one flying
+                let flying = self.nav.as_ref().and_then(|n| self.flying_goal(n)).map(|(id, _)| id);
                 ui.vertical_centered(|ui| {
                     ui.set_max_width(w);
                     for (i, run) in open.iter().enumerate() {
                         let k = motion::stagger(time, enter + 0.2, i, 0.35);
-                        let resp = rise(ui, k, |ui| tap_card(ui, ("open", &run.id), |ui| open_run_row(ui, run, time)));
+                        let goal = flying.as_deref() != Some(run.id.as_str());
+                        let resp = rise(ui, k, |ui| tap_card(ui, ("open", &run.id), |ui| open_run_row(ui, run, goal, time)));
                         // the run grows out of its card, its goal flying up into the bar
                         self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, Some((resp.rect.min + vec2(39.0, 18.0), 15.0)), time);
                         if tapped(&resp) {
@@ -356,6 +360,7 @@ impl App {
                 let size = g.size() + vec2(32.0, 24.0);
                 let (row, _) = ui.allocate_exact_size(vec2(w, size.y), Sense::hover());
                 let bubble = Rect::from_min_size(pos2(row.right() - size.x, row.top()), size);
+                spot("goal-bubble", bubble);
                 let p = ui.painter();
                 p.rect_filled(bubble, egui::CornerRadius { nw: 22, ne: 22, sw: 22, se: 6 }, RAISED);
                 p.galley(bubble.min + vec2(16.0, 12.0), g, TEXT);
@@ -854,12 +859,14 @@ fn ago_long(ms: f64) -> String {
 }
 
 /// The Home list of open runs: status dot, goal, progress caption, chevron.
-fn open_run_row(ui: &mut Ui, run: &Run, time: f64) {
+fn open_run_row(ui: &mut Ui, run: &Run, goal: bool, time: f64) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
     let p = ui.painter();
     widgets::status_dot(p, pos2(r.left() + 6.0, r.top() + 10.0), run_color(&run.status), working(&run.status), time);
-    let g = elided(ui, &run.goal, semibold(15.0), TEXT, r.width() - 44.0);
-    p.galley(pos2(r.left() + 22.0, r.top() + 1.0), g, TEXT);
+    if goal {
+        let g = elided(ui, &run.goal, semibold(15.0), TEXT, r.width() - 44.0);
+        p.galley(pos2(r.left() + 22.0, r.top() + 1.0), g, TEXT);
+    }
     let sub = format!("{} · {}", widgets::sentence(&run.status), task_count(run));
     let s = elided(ui, &sub, caption(), MUTED, r.width() - 44.0);
     p.galley(pos2(r.left() + 22.0, r.top() + 21.0), s, MUTED);

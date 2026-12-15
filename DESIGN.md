@@ -75,10 +75,13 @@ Press: scale to 0.97. Lists: 35 ms stagger, capped at 8 items, once per visit. L
 blinking. Everything snaps to its end state when the system asks for reduced motion.
 
 On the phone, screens never fade or slide into each other: they **morph**. A screen grows out of the shape that
-opened it (a card, a row, a tab's pill, the pairing tile, a button) as an opaque container whose rectangle, corner
-radius and colour (the origin's colour into the background) follow one spring; its content is uncovered through a
-window opening from the middle, never faded in, and going back runs the same geometry in reverse from wherever it
-is. Behind every screen one gradient background blends between each screen's own palette target. The signature
+opened it (a card, a row, the pairing tile, a button) as an opaque container with no outline, whose rectangle, corner
+radius and colour (the origin's colour into the background) follow one spring; its content shows from the first frame
+through an opening that spreads from the origin's middle (a page and a run are held at their first rows, a run's goal
+rides the container's top as the card's title), never faded in, and going back runs the same geometry in reverse from
+wherever it is. Switching tabs uncovers the new screen whole and in place behind a thin signature-gradient front that
+rises from the tab bar (brightest over the tapped tab) while the background blends to its palette. The phone's UI is
+zoomed to a design width of about 392 points (between 0.9 and 1.3 times), so every phone shows the same proportions. Behind every screen one gradient background blends between each screen's own palette target. The signature
 move: opening the scanner turns the pairing tile into the viewfinder (the outline grows and splits into four
 brackets, the Medusa mark becomes the QR code's finder squares, the camera opens through an iris and the dimmed
 surround is uncovered behind a lime-to-teal wavefront that sweeps the halo's dashes outward).

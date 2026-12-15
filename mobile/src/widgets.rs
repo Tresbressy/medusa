@@ -422,7 +422,7 @@ pub fn reveal(ui: &mut Ui, text: &str, font: FontId, color: Color32, time: f64, 
 
 pub const TYPE_STEP: f64 = 0.045;
 
-/// Types `text` once from `start` with a gradient caret that blinks a few times, in the space of the finished text.
+/// Types `text` once from `start` with a gradient caret that goes once the line is typed, in the space of the finished text.
 pub fn typed(ui: &mut Ui, text: &str, font: FontId, time: f64, start: f64) {
     let p = ui.painter().clone();
     let full = p.layout_job(job(text, font.clone(), TEXT, -0.02, f32::INFINITY));
@@ -433,17 +433,18 @@ pub fn typed(ui: &mut Ui, text: &str, font: FontId, time: f64, start: f64) {
     let shown = p.layout_job(job(&shown_text, font, TEXT, -0.02, f32::INFINITY));
     let caret_x = rect.left() + shown.size().x + 3.0;
     p.galley(rect.min, shown, TEXT);
-    let done = start + TYPE_STEP * count as f64;
-    let caret = if motion::reduced() || time > done + 1.6 {
-        false
-    } else {
-        motion::busy();
-        time < done || ((time - done) / 0.4) as i32 % 2 == 1
-    };
+    let caret = caret_shows(time, start, count);
     if caret {
+        motion::busy();
         let r = Rect::from_min_size(pos2(caret_x, rect.top() + 6.0), vec2(3.0, rect.height() - 12.0));
         paint::gradient_rect(&p, r, 1.5, 1.0);
     }
+}
+
+/// Whether the typing caret shows: only while the letters are still coming (never under reduced motion). Once
+/// the line is typed it goes, rather than blinking on after the text is complete.
+pub fn caret_shows(time: f64, start: f64, count: usize) -> bool {
+    !motion::reduced() && time < start + TYPE_STEP * count as f64
 }
 
 /// A soft ring that swells out of a live dot. Callers keep the live repaint on while it shows.

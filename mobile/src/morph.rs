@@ -74,12 +74,43 @@ impl Shape {
 pub struct Grow {
     pub from: Shape,
     pub to: Shape,
+    /// Where the content is held while it grows: `None` keeps its middle in the container's middle (a screen
+    /// whose content sits in the middle); `Some(lead)` holds the content's top, just under the bar (`lead`
+    /// points down), at the container's top edge, so a page or a run shows its first rows from the first frame
+    /// instead of an empty middle.
+    pub pin: Option<f32>,
+    /// Room left above the held content at the start, shrinking to none at the end: where the title of the card
+    /// it grew out of rides along the container's top (a run's goal flying to the bar).
+    pub head: f32,
 }
 
 impl Grow {
+    pub fn new(from: Shape, to: Shape) -> Self {
+        Grow { from, to, pin: None, head: 0.0 }
+    }
+
+    /// The same, holding the content's top `lead` points down at the container's top edge.
+    pub fn pinned(self, lead: f32) -> Self {
+        Grow { pin: Some(lead), ..self }
+    }
+
+    /// The same, with `head` points of room over the held content at the start (none at the end).
+    pub fn headed(self, head: f32) -> Self {
+        Grow { head, ..self }
+    }
+
     /// The container at `t` (0 = the shape it came from, 1 = full size).
     pub fn at(&self, t: f32) -> Shape {
-        self.from.lerp(&self.to, t.clamp(0.0, 1.0))
+        let t = t.clamp(0.0, 1.0);
+        let mut s = self.from.lerp(&self.to, t);
+        if self.pin.is_some() && self.head == 0.0 {
+            // a page held at its top leads with that edge: it reaches the bar early, so the screen under it is
+            // never left as a sliver between the bar and the container (one with a card's title riding its top
+            // keeps that edge in step with the rest, so the title lands back on the card's own)
+            let k = 1.0 - (1.0 - t) * (1.0 - t);
+            s.rect.min.y = self.from.rect.top() + (self.to.rect.top() - self.from.rect.top()) * k;
+        }
+        s
     }
 
     /// How the incoming content (laid out for `to`) is placed at `t`: scaled about the container's centre, from
@@ -88,16 +119,39 @@ impl Grow {
         let t = t.clamp(0.0, 1.0);
         let s0 = (self.from.rect.width() / self.to.rect.width().max(1.0)).clamp(0.55, 1.0);
         let s = s0 + (1.0 - s0) * t;
-        let c = self.from.rect.center() + (self.to.rect.center() - self.from.rect.center()) * t;
-        TSTransform::new(c.to_vec2() - self.to.rect.center().to_vec2() * s, s)
+        let box_ = self.at(t).rect;
+        match self.pin {
+            None => {
+                let c = box_.center();
+                TSTransform::new(c.to_vec2() - self.to.rect.center().to_vec2() * s, s)
+            }
+            Some(lead) => {
+                // the content point held at the container's top: `lead` down at first, the very top at the end
+                let held = pos2(self.to.rect.center().x, self.to.rect.top() + lead * (1.0 - t));
+                let at = pos2(box_.center().x, box_.top() + self.head * (1.0 - t));
+                TSTransform::new(at.to_vec2() - held.to_vec2() * s, s)
+            }
+        }
     }
 
-    /// The opening the container's fill spreads through over the shape it came from: it grows out of that
-    /// shape's centre and covers it by 30 % of the way. Until then the shape under it (the card, the tile) still
-    /// shows, so neither end of the transition jumps.
+    /// Where the content held at its top starts (in its own layout): just under the bar. What is above it lies
+    /// under the bar at rest, so it is never shown in the container either.
+    pub fn first_row(&self) -> Option<f32> {
+        self.pin.map(|lead| self.to.rect.top() + lead)
+    }
+
+    /// The opening the container's fill and its content spread through: it opens out of the middle of the shape
+    /// the container came from and reaches the container's own edges 35 % of the way. Until it has passed over
+    /// that shape (the card, the tile), the part of the shape outside it still shows, uncut, so neither end of the
+    /// transition jumps and the card's own words never sit under the incoming content.
     pub fn iris(&self, t: f32) -> Shape {
-        let k = motion::ease_out(t / 0.3);
-        Shape::new(Rect::from_center_size(self.from.rect.center(), self.from.rect.size() * k), self.from.radius * k)
+        let s = self.at(t);
+        if !self.opens(&s) {
+            return s;
+        }
+        let k = motion::ease_out(t / IRIS);
+        let dot = Shape::new(Rect::from_center_size(self.from.rect.center(), Vec2::ZERO), 0.0);
+        dot.lerp(&s, k)
     }
 
     /// Where the incoming content shows at `t` (a mask, not a fade): a window opening from the container's
@@ -108,6 +162,13 @@ impl Grow {
         Rect::from_center_size(s.rect.center(), s.rect.size() * k)
     }
 
+    /// Whether the container at `s` opens over its origin rather than covering it at once: not when it does not
+    /// hold it, nor when the origin's title rides its top (a run out of its card: the card's lines would show
+    /// beside the run's, so the container covers the card and stands in for it).
+    fn opens(&self, s: &Shape) -> bool {
+        self.head == 0.0 && s.rect.expand(0.5).contains_rect(self.from.rect)
+    }
+
     /// Fills the container: the origin's colour blending into the background (`ground`) as it grows. Opaque.
     /// When the container holds the shape it came from (a card growing into a screen), the fill spreads around
     /// that shape and through it from its middle, instead of covering it at once.
@@ -115,7 +176,7 @@ impl Grow {
         let s = self.at(t);
         let k = motion::ease_in_out(t);
         let col = |q: Pos2| blend(from_color, ground(q), k);
-        if s.rect.expand(0.5).contains_rect(self.from.rect) {
+        if self.opens(&s) && t < IRIS {
             band(p, &self.from.ring(), &s.ring(), 6, None, &col);
             let iris = self.iris(t);
             if iris.rect.width() > 0.5 && iris.rect.height() > 0.5 {
@@ -124,13 +185,12 @@ impl Grow {
         } else {
             paint::fill_outline(p, &s.outline(), col);
         }
-        // a fine gradient edge that thins away as the container reaches the screen's edges
-        let w = 1.4 * (1.0 - t);
-        if w > 0.05 {
-            paint::stroke_outline(p, &s.outline(), w, |q| medusa(along(s.rect, 135.0, q)).gamma_multiply(0.55));
-        }
+        // no outline: a drawn edge made the container read as a box laid over the screen
     }
 }
+
+/// How far into a grow its opening reaches the container's edges.
+pub const IRIS: f32 = 0.35;
 
 /// The container's colour: the origin's colour turning into the background's, never see-through.
 pub fn blend(from: Color32, ground: Color32, k: f32) -> Color32 {
@@ -369,58 +429,92 @@ impl ScanMorph {
         self.paint_mark(p, t, look);
     }
 
-    /// The mark, the finder squares and the QR's scattered modules between them.
+    /// The mark, the finder squares and the QR's scattered modules between them. Every frame of it is made of
+    /// clean shapes: the mark undraws along its own strokes while the finder squares draw themselves in at their
+    /// places (the way the paired check replaces the mark), the data modules pop up in place, and then the
+    /// squares are absorbed into the brackets. No outline is ever bent between two shapes.
     fn paint_mark(&self, p: &Painter, t: f32, look: Look) {
+        let f = self.frame(t);
+        let (a, b) = phases(t);
+        let side = f.rect.width();
+        let qr = lerp_rect(f.rect.shrink(side * 0.19), f.rect, b);
+        let module = qr.width() / 21.0;
+        let colour = |q: Pos2| medusa(along(f.rect, 135.0, q)).lerp_to_gamma(OK, look.ok);
+        // the mark goes in the first part, the squares come in over the second (they overlap a little)
+        let draw = motion::ease_in_out((a - 0.35) / 0.65);
+        // the QR's data modules pop up in place once the squares are coming, and shrink away into the brackets
+        let grow = (draw * (1.0 - b) * 1.4).min(1.0);
+        if grow > 0.01 {
+            for (i, &(x, y)) in MODULES.iter().enumerate() {
+                let at = qr.min + vec2(x + 0.5, y + 0.5) * module;
+                let pop = ((grow * 1.6) - i as f32 * 0.04).clamp(0.0, 1.0);
+                let s = module * 0.82 * pop;
+                if s > 0.2 {
+                    paint::fill_outline(p, &paint::rounded_outline(Rect::from_center_size(at, vec2(s, s)), [s * 0.25; 4]), colour);
+                }
+            }
+        }
+        for line in self.mark_lines(t, look) {
+            if line.glow {
+                paint::color_line(p, &line.pts, line.width * 3.5, |q| colour(q).gamma_multiply(0.10));
+            }
+            paint::color_line(p, &line.pts, line.width, colour);
+        }
+    }
+
+    /// The strokes of the mark and of the finder squares at `t`: each one a stretch of the mark's own outline or
+    /// of a square's own outline (moved and scaled whole, never bent between the two).
+    pub fn mark_lines(&self, t: f32, look: Look) -> Vec<MarkLine> {
         let f = self.frame(t);
         let (a, b) = phases(t);
         let side = f.rect.width();
         let mark_rect = f.rect.shrink(side * 0.17);
         let qr = lerp_rect(f.rect.shrink(side * 0.19), f.rect, b);
         let module = qr.width() / 21.0;
-        let tile_side = self.tile.width();
-        let mark_w = (tile_side / 60.0).max(1.1);
-        let colour = |q: Pos2| medusa(along(f.rect, 135.0, q)).lerp_to_gamma(OK, look.ok);
-        // the QR's scattered modules spill out of the mark's centre, hold, and shrink away into their places
-        let grow = (a * (1.0 - b) * 1.4).min(1.0);
-        if grow > 0.01 {
-            for &(x, y) in &MODULES {
-                let at = qr.min + vec2(x + 0.5, y + 0.5) * module;
-                let c = mark_rect.center() + (at - mark_rect.center()) * a;
-                let s = module * 0.82 * grow;
-                paint::fill_outline(p, &paint::rounded_outline(Rect::from_center_size(c, vec2(s, s)), [s * 0.25; 4]), colour);
-            }
-        }
+        let mark_w = (self.tile.width() / 60.0).max(1.1);
+        let keep = 1.0 - motion::ease_in_out(a / 0.6);
+        let draw = motion::ease_in_out((a - 0.35) / 0.65);
+        let traced = if look.mark >= 1.0 { 1.0 } else { look.mark.max(0.0) };
+        let take = |n: f32| if n >= 1.0 { N } else { (N as f32 * n).round() as usize };
+        let mut out = Vec::new();
+        let mut drawn = [false; 8];
         for pair in pairs() {
-            let corner = [qr.left_top(), qr.right_top(), qr.left_bottom()][pair.corner];
-            let inward = [vec2(1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0)][pair.corner];
-            let anchor = corner + inward * f.radius * 0.29;
-            let traced = if look.mark >= 1.0 { N } else { (N as f32 * look.mark.max(0.0)).round() as usize };
-            let mut pts: Vec<Pos2> = pair
-                .src
-                .iter()
-                .zip(&pair.dst)
-                .take(traced)
-                .map(|(s, d)| {
-                    let from = mark_rect.min + s.to_vec2() * mark_rect.width();
-                    let cell = qr.min + d.to_vec2() * module;
-                    let to = anchor + (cell - anchor) * (1.0 - b);
-                    from + (to - from) * a
-                })
-                .collect();
-            if look.mark >= 1.0 && pts.len() > 1 {
-                pts.push(pts[0]); // closed
+            // the mark: each of its strokes once (one stroke feeds two inner squares), shortening from its end
+            let shown = traced * keep;
+            if shown > 0.0 && !std::mem::replace(&mut drawn[pair.mark.min(7)], true) {
+                let mut pts: Vec<Pos2> = pair.src.iter().take(take(shown)).map(|s| mark_rect.min + s.to_vec2() * mark_rect.width()).collect();
+                if shown >= 1.0 && pts.len() > 1 {
+                    pts.push(pts[0]); // closed
+                }
+                if pts.len() > 1 {
+                    out.push(MarkLine { pts, width: mark_w, glow: true });
+                }
             }
-            let w = (mark_w + (pair.width * module - mark_w) * a) * (1.0 - b);
-            if pts.len() < 2 || w < 0.15 {
-                continue;
+            // the finder square: drawn in along its own outline, then drawn into its bracket's corner
+            let w = pair.width * module * (1.0 - b);
+            if draw > 0.0 && w >= 0.15 {
+                let corner = [qr.left_top(), qr.right_top(), qr.left_bottom()][pair.corner];
+                let inward = [vec2(1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0)][pair.corner];
+                let anchor = corner + inward * f.radius * 0.29;
+                let mut pts: Vec<Pos2> = pair.dst.iter().take(take(draw)).map(|d| anchor + (qr.min + d.to_vec2() * module - anchor) * (1.0 - b)).collect();
+                if draw >= 1.0 && pts.len() > 1 {
+                    pts.push(pts[0]);
+                }
+                if pts.len() > 1 {
+                    out.push(MarkLine { pts, width: w, glow: false });
+                }
             }
-            if a < 1.0 {
-                // the mark's own soft glow stroke, tightening as it turns into a square
-                paint::color_line(p, &pts, w * (3.5 - 2.5 * a), |q| colour(q).gamma_multiply(0.10 * (1.0 - a)));
-            }
-            paint::color_line(p, &pts, w, colour);
         }
+        out
     }
+}
+
+/// One stroke of the tile's mark or of a finder square.
+pub struct MarkLine {
+    pub pts: Vec<Pos2>,
+    pub width: f32,
+    /// The mark's strokes carry its soft glow.
+    pub glow: bool,
 }
 
 /// How far behind the wavefront its glow trails, in points.
@@ -433,6 +527,8 @@ const N: usize = 160;
 /// QR modules (21 to a side), `corner` the finder it belongs to (top left, top right, bottom left) and `width` its
 /// stroke in modules.
 struct Pair {
+    /// Which of the mark's strokes `src` is.
+    mark: usize,
     src: Vec<Pos2>,
     dst: Vec<Pos2>,
     corner: usize,
@@ -520,7 +616,7 @@ fn pairs() -> &'static [Pair] {
                     })
                     .unwrap_or(0);
                 src.rotate_left(best);
-                Pair { src, dst, corner, width: if inner { 1.5 } else { 1.0 } }
+                Pair { mark: m, src, dst, corner, width: if inner { 1.5 } else { 1.0 } }
             })
             .collect()
     })
@@ -579,7 +675,7 @@ mod tests {
     fn a_grown_screen_starts_as_its_card_and_ends_full_size() {
         let card = Shape::new(Rect::from_min_size(pos2(20.0, 400.0), vec2(360.0, 80.0)), 16.0);
         let full = Shape::new(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0)), 0.0);
-        let g = Grow { from: card, to: full };
+        let g = Grow::new(card, full);
         assert_eq!(g.at(0.0), card);
         assert_eq!(g.at(1.0), full);
         assert_eq!(g.content(1.0), TSTransform::IDENTITY);
@@ -594,12 +690,89 @@ mod tests {
             assert_eq!(blend(see_through, see_through, k).a(), 255, "never see-through at {k}");
         }
         let card = Shape::new(Rect::from_min_size(pos2(20.0, 400.0), vec2(360.0, 80.0)), 16.0);
-        let g = Grow { from: card, to: Shape::new(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0)), 0.0) };
+        let g = Grow::new(card, Shape::new(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0)), 0.0));
         assert_eq!(g.iris(0.0).rect.width(), 0.0, "at rest the card itself shows");
-        assert_eq!(g.iris(0.3).rect, card.rect, "covered a third of the way in");
+        assert!(g.iris(0.25).rect.contains_rect(card.rect), "covered a quarter of the way in");
+        assert_eq!(g.iris(IRIS), g.at(IRIS), "and the opening is the whole container from then on");
         assert!(g.reveal(0.05).width() <= 0.0, "the content is masked, not faded, at the start");
         assert_eq!(g.reveal(1.0), g.at(1.0).rect);
         // the outlines match point for point whatever the shapes
         assert_eq!(card.ring().len(), g.to.ring().len());
+    }
+
+    #[test]
+    fn a_page_grows_with_its_first_rows_in_view_from_the_first_frame() {
+        // a page grown out of a row showed as a box, empty while its middle (blank on a list) was in view
+        let row = Shape::new(Rect::from_min_size(pos2(16.0, 520.0), vec2(368.0, 52.0)), 16.0);
+        let full = Shape::new(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0)), 0.0);
+        let lead = 92.0;
+        let g = Grow::new(row, full).pinned(lead);
+        assert_eq!(g.content(1.0), TSTransform::IDENTITY, "it lands exactly in place");
+        for t in [0.0, 0.1, 0.25, 0.5, 0.75, 0.9] {
+            let tf = g.content(t);
+            let box_ = g.at(t).rect;
+            // the page's first row (just under the bar) is at the container's top edge, inside it
+            let first = tf * pos2(200.0, lead * (1.0 - t));
+            assert!((first.y - box_.top()).abs() < 1e-3 && box_.x_range().contains(first.x), "at {t}: {first:?} in {box_:?}");
+            let row_below = tf * pos2(200.0, lead + 40.0);
+            assert!(box_.contains(row_below) || t < 0.05, "at {t} the first rows show inside the container");
+        }
+        // the container leads with its top edge, so no sliver of the screen under it stays below the bar
+        assert!(g.at(0.5).rect.top() < g.from.rect.top() * 0.3);
+    }
+
+    #[test]
+    fn a_run_grows_out_of_its_card_as_that_card_with_its_title_on_top() {
+        // the run shrinking back into its card showed its rows over the card's own lines and the flying goal
+        // over the run's rows; the container now covers the card from the first frame and keeps room over the
+        // run's rows for the goal, in step with the card's edges so it lands back on the card's title
+        let card = Shape::new(Rect::from_min_size(pos2(20.0, 360.0), vec2(352.0, 72.0)), 16.0);
+        let full = Shape::new(Rect::from_min_size(Pos2::ZERO, vec2(392.0, 800.0)), 0.0);
+        let (lead, head) = (60.0, 47.0);
+        let g = Grow::new(card, full).pinned(lead).headed(head);
+        assert_eq!(g.at(0.0), card);
+        assert_eq!(g.at(1.0), full);
+        assert_eq!(g.content(1.0), TSTransform::IDENTITY);
+        for i in 0..=20 {
+            let t = i as f32 / 20.0;
+            assert_eq!(g.iris(t), g.at(t), "at {t} the card never shows beside the run's rows");
+            assert_eq!(g.at(t), card.lerp(&full, t), "at {t} the edges move together");
+            let first = g.content(t) * pos2(196.0, g.first_row().unwrap());
+            let room = head * (1.0 - t);
+            assert!(first.y >= g.at(t).rect.top() + room - 1e-3, "at {t} the first row is under the room for the title");
+        }
+        let first = g.content(0.0) * pos2(196.0, lead);
+        assert!((first.y - (card.rect.top() + head)).abs() < 1e-3, "at rest the run's rows start under the card's title");
+    }
+
+    #[test]
+    fn the_mark_turns_into_the_finder_squares_through_clean_shapes_only() {
+        // half way the mark's outlines were bent toward the squares: a broken, distorted mark
+        let g = geo();
+        let look = Look { ok: 0.0, mark: 1.0, breathe: 0.0 };
+        for i in 0..=40 {
+            let t = i as f32 / 40.0;
+            let f = g.frame(t);
+            let (_, b) = phases(t);
+            let mark_rect = f.rect.shrink(f.rect.width() * 0.17);
+            let qr = lerp_rect(f.rect.shrink(f.rect.width() * 0.19), f.rect, b);
+            let module = qr.width() / 21.0;
+            for line in g.mark_lines(t, look) {
+                let on_mark = |q: &Pos2| pairs().iter().any(|p| p.src.iter().any(|s| (mark_rect.min + s.to_vec2() * mark_rect.width()).distance(*q) < 1e-3));
+                let on_square = |q: &Pos2| {
+                    pairs().iter().any(|p| {
+                        let corner = [qr.left_top(), qr.right_top(), qr.left_bottom()][p.corner];
+                        let inward = [vec2(1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0)][p.corner];
+                        let anchor = corner + inward * f.radius * 0.29;
+                        p.dst.iter().any(|d| (anchor + (qr.min + d.to_vec2() * module - anchor) * (1.0 - b)).distance(*q) < 1e-3)
+                    })
+                };
+                let ok = if line.glow { line.pts.iter().all(on_mark) } else { line.pts.iter().all(on_square) };
+                assert!(ok, "at {t} every stroke is a stretch of the mark or of a square, never a blend");
+            }
+        }
+        // the ends: the whole mark at rest, the squares (then the brackets alone) at the far end
+        assert!(g.mark_lines(0.0, look).iter().all(|l| l.glow));
+        assert!(g.mark_lines(0.5, look).iter().all(|l| !l.glow), "half way it reads as the finder squares");
     }
 }

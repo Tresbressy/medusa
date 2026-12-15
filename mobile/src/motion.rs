@@ -103,18 +103,26 @@ pub struct Drive {
     target: f32,
     /// Angular frequency (1/s): about 5 / `omega` seconds to settle.
     omega: f32,
+    /// A glide instead of a spring: seconds to cross 0..1 at an even pace (0 = spring). The caller eases it,
+    /// so a turn-around mid-way retraces the same curve back from wherever it is.
+    secs: f32,
     last: Option<f64>,
 }
 
 impl Drive {
     /// Resting at `x`, settling in about 0.45 s once moved.
     pub const fn at(x: f32) -> Self {
-        Drive { x, v: 0.0, target: x, omega: 12.0, last: None }
+        Drive { x, v: 0.0, target: x, omega: 12.0, secs: 0.0, last: None }
+    }
+
+    /// Resting at `x`, gliding at an even pace that crosses 0..1 in `secs` once moved (the caller eases it).
+    pub const fn glide(x: f32, secs: f32) -> Self {
+        Drive { x, v: 0.0, target: x, omega: 12.0, secs, last: None }
     }
 
     /// The same, with its own speed (`omega`, 1/s).
     pub const fn with_speed(x: f32, omega: f32) -> Self {
-        Drive { x, v: 0.0, target: x, omega, last: None }
+        Drive { x, v: 0.0, target: x, omega, secs: 0.0, last: None }
     }
 
     /// Heads for `target`, from wherever it is now.
@@ -129,7 +137,17 @@ impl Drive {
             return self.value();
         }
         let last = self.last.replace(now).unwrap_or(now);
-        let mut dt = ((now - last) as f32).clamp(0.0, 1.0 / 30.0);
+        // a slow phone still lands on time: frames up to 10 fps count in full (the small steps keep the
+        // spring stable), only a longer stall is cut short
+        let mut dt = ((now - last) as f32).clamp(0.0, 0.1);
+        if self.secs > 0.0 {
+            let step = dt / self.secs;
+            self.x = if self.target > self.x { (self.x + step).min(self.target) } else { (self.x - step).max(self.target) };
+            if self.x != self.target {
+                busy();
+            }
+            return self.value();
+        }
         while dt > 0.0 {
             let h = dt.min(1.0 / 240.0);
             let w = self.omega;

@@ -378,6 +378,12 @@ impl Scanner {
         self.last_frame.is_some_and(|t| time - t < 0.5)
     }
 
+    /// Whether a camera picture would show (a frame arrived and is still kept).
+    #[cfg(test)]
+    pub fn has_picture(&self) -> bool {
+        self.texture.is_some()
+    }
+
     #[cfg(test)]
     pub fn message(&self) -> Option<&'static str> {
         self.message.map(|(m, _, _)| m)
@@ -434,6 +440,11 @@ impl App {
                 Ok(t) => {
                     android::haptic(android::Haptic::Confirm);
                     self.close_scanner();
+                    // the success morph shrinks back over the scanner's own dark ground: the last camera frame
+                    // (the desktop's screen, caught at an angle) would ride the iris into the tile as a ghost
+                    if let Some(sc) = self.scan_last.as_mut() {
+                        sc.texture = None;
+                    }
                     self.cancel_pair(); // a scan wins over an exchange still in flight
                     (self.pair_host, self.pair_port, self.code) = (t.host.clone(), t.port.clone(), t.code.clone());
                     (self.advanced, self.drawer, self.sheet) = (false, false, None);
@@ -573,8 +584,27 @@ impl App {
             let shown = |r: Rect| morph::circle_clip(fc, fr - 12.0, r.expand(2.0));
             let revealed = |r: Rect| shown(r).width() >= r.width() + 3.0;
 
-            // top bar: close on the left, the title centred
+            // scrims under the chrome: the title, the instructions and the buttons sit on a dark gradient, so they
+            // read over any picture the camera shows (deepest at the screen's edges, clear over the viewfinder)
             let bar_y = screen.top() + top + 12.0 + TAP / 2.0;
+            let deep = if picture.is_some() { 1.0 } else { 0.6 };
+            let ink = |a: f32| Color32::from_black_alpha((255.0 * a * deep).clamp(0.0, 255.0) as u8);
+            let top_scrim = Rect::from_min_max(screen.min, pos2(screen.right(), (bar_y + TAP / 2.0 + 34.0).min(vf.top() - 4.0)));
+            let knee = vf.bottom() + 22.0;
+            let low_scrim = Rect::from_min_max(pos2(screen.left(), vf.bottom() + 4.0), screen.max);
+            for (r, f) in [
+                (top_scrim, Box::new(|q: Pos2| ink(0.8 * (1.0 - ((q.y - top_scrim.top()) / top_scrim.height().max(1.0)).clamp(0.0, 1.0)).powf(0.8))) as Box<dyn Fn(Pos2) -> Color32>),
+                (Rect::from_min_max(low_scrim.min, pos2(low_scrim.right(), knee)), Box::new(|q: Pos2| ink(0.78 * ((q.y - low_scrim.top()) / (knee - low_scrim.top()).max(1.0)).clamp(0.0, 1.0)))),
+                (Rect::from_min_max(pos2(low_scrim.left(), knee), low_scrim.max), Box::new(|_| ink(0.78))),
+            ] {
+                if r.height() > 0.0 {
+                    paint::fill_outline(&p.with_clip_rect(shown(r)), &paint::rounded_outline(r, [0.0; 4]), f);
+                }
+            }
+            crate::screens::spot("scan-scrim-top", top_scrim);
+            crate::screens::spot("scan-scrim-low", low_scrim);
+
+            // top bar: close on the left, the title centred
             let close = Rect::from_center_size(pos2(screen.left() + 16.0 + TAP / 2.0, bar_y), Vec2::splat(TAP));
             ui.scope(|ui| {
                 ui.set_clip_rect(shown(close));
@@ -598,6 +628,7 @@ impl App {
             };
             let text_w = (screen.width() - 2.0 * GUTTER).min(400.0);
             let mut y = vf.bottom() + 28.0;
+            crate::screens::spot("scan-title", title_rect);
             let tg = centered_galley(ui, title, semibold(19.0), TEXT, text_w, 2);
             let bg = centered_galley(ui, help, body(), MUTED, text_w, 3);
             // only while the camera can read a code: the states with a fix of their own need the room for its button
@@ -605,6 +636,7 @@ impl App {
             let wg = (replaces && reads).then(|| centered_galley(ui, REPLACES, medium(14.0), WARN, text_w, 2));
             let wh = wg.as_ref().map_or(0.0, |g| 8.0 + g.size().y);
             let text_rect = Rect::from_min_size(pos2(screen.center().x - text_w / 2.0, y), vec2(text_w, tg.size().y + 4.0 + bg.size().y + wh));
+            crate::screens::spot("scan-help", text_rect);
             let tp = p.with_clip_rect(shown(text_rect));
             let th = tg.size().y;
             tp.galley(pos2(screen.center().x, y), tg, TEXT);

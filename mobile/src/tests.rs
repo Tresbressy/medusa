@@ -1134,3 +1134,317 @@ fn scanning_over_a_paired_phone_says_it_replaces_the_desktop() {
     let text = phone.shown();
     assert!(!text.contains(PAIR) && !text.contains(SCAN), "a phone paired with nothing replaces nothing");
 }
+
+// ---------------------------------------------------------------- glitches seen on a phone
+
+/// One painted thing, in paint order: text (its string, where it sits, the clip it was cut to) or a filled mesh
+/// (its bounds and clip).
+#[derive(Debug)]
+enum Painted {
+    Text(String, Rect, Rect),
+    Mesh(Rect, Rect),
+}
+
+impl Phone {
+    /// Runs one frame and returns what it painted, in paint order (bar titles and the flying goal are recorded too).
+    fn painted(&mut self) -> Vec<Painted> {
+        fn walk(s: &egui::Shape, clip: Rect, out: &mut Vec<Painted>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, out)),
+                egui::Shape::Text(t) => out.push(Painted::Text(t.galley.text().to_string(), t.visual_bounding_rect(), clip)),
+                egui::Shape::Mesh(m) => out.push(Painted::Mesh(m.calc_bounds(), clip)),
+                _ => {}
+            }
+        }
+        BAR_TITLES.with(|b| b.borrow_mut().clear());
+        FLEW.with(|f| f.set(false));
+        self.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let mut got = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, c.clip_rect, &mut got));
+        out.drop_without_applying_deltas();
+        got
+    }
+
+    /// The texts a settled frame shows, by string (the first place each is drawn).
+    fn texts(&mut self) -> std::collections::HashMap<String, Rect> {
+        let mut map = std::collections::HashMap::new();
+        for p in self.painted() {
+            if let Painted::Text(s, r, _) = p {
+                map.entry(s).or_insert(r);
+            }
+        }
+        map
+    }
+
+    fn bar_titles() -> Vec<String> {
+        BAR_TITLES.with(|b| b.borrow().clone())
+    }
+}
+
+#[test]
+fn switching_tabs_sweeps_the_whole_new_screen_up_from_the_tab_bar_and_never_grows_a_box() {
+    // the phone showed tab changes as a rounded box growing out of the tab's pill, its content shrunk and partly
+    // shown, sometimes large and empty: a tab now comes in whole and in place, uncovered from the bottom up
+    let mut phone = Phone::paired();
+    let home = phone.texts();
+    phone.app.tab = Tab::Agents;
+    phone.idle(1.5);
+    let agents: std::collections::HashMap<String, Rect> = phone.texts().into_iter().filter(|(s, _)| !home.contains_key(s)).collect();
+    assert!(!agents.is_empty(), "Agents shows something Home does not");
+    phone.app.tab = Tab::Home;
+    phone.idle(1.5);
+    phone.app.last_grow = None;
+    LAYER_OPACITY.with(|o| o.set(1.0));
+    phone.tap(Phone::spot("tab-agents").center());
+    assert_eq!(phone.app.tab, Tab::Agents);
+    assert!(phone.app.nav.as_ref().is_some_and(|n| n.sweep), "a tab change sweeps");
+    let (mut frames, mut cut, mut last) = (0, false, 0.0);
+    while phone.app.nav.is_some() {
+        frames += 1;
+        assert!(frames < 40, "the sweep lands");
+        let (mut shown, mut hidden) = (false, false);
+        for p in phone.painted() {
+            if let Painted::Text(s, r, clip) = p
+                && let Some(at) = agents.get(&s)
+            {
+                if clip.intersects(r) {
+                    assert!((r.min - at.min).length() < 0.75, "{s:?} is drawn where it rests ({:?}), at its own size, not at {:?}", at.min, r.min);
+                    shown = true;
+                } else {
+                    hidden = true;
+                }
+            }
+        }
+        cut |= shown && hidden;
+        let e = phone.app.nav.as_ref().map_or(1.0, |n| n.eased());
+        assert!(e >= last, "the front only rises");
+        last = e;
+    }
+    assert!(cut, "mid-way the front cuts across the new screen (it is uncovered, not faded or scaled in)");
+    assert!(frames <= 26, "about a third of a second at 60 fps, not {frames} frames");
+    assert!(phone.app.last_grow.is_none(), "no container grew: there is no box");
+    assert_eq!(LAYER_OPACITY.with(|o| o.get()), 1.0, "no screen was faded");
+    assert_eq!(phone.app.shown, Screen::Agents);
+}
+
+#[test]
+fn tapping_the_old_tab_mid_sweep_takes_the_front_back_down() {
+    let mut phone = Phone::paired();
+    phone.tap(Phone::spot("tab-more").center());
+    phone.until(0.3, |a| a.nav.as_ref().map(|n| n.eased()));
+    phone.tap(Phone::spot("tab-home").center());
+    let nav = phone.app.nav.clone().expect("still in flight, turned around");
+    assert_eq!(nav.drive.target(), 0.0);
+    let was = nav.eased();
+    assert!(was > 0.1, "it had come some way: {was}");
+    phone.frame(vec![]);
+    let now = phone.app.nav.as_ref().unwrap().eased();
+    assert!(now < was && now > was - 0.25, "it goes back down from where it was: {was} then {now}");
+    phone.idle(1.0);
+    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Home);
+    // with animations removed it is a plain swap
+    motion::reduce_here(true);
+    phone.tap(Phone::spot("tab-agents").center());
+    phone.frame(vec![]);
+    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Agents, "snapped");
+    motion::reduce_here(false);
+}
+
+#[test]
+fn the_bar_shows_one_screens_title_at_a_time_and_never_a_runs_goal_on_another_tab() {
+    // the bar slid two titles through a mask ("• Live" without its name, "hello" over "• Live") and showed a
+    // run's goal on Agents and More
+    let mut phone = Phone::paired();
+    let run = Run { id: "r7".into(), goal: "Add dark mode".into(), status: "ready".into(), ..Default::default() };
+    phone.app.snap = Some(Snapshot { runs: vec![run], ..Default::default() });
+    phone.idle(1.5);
+    let card = phone.app.anchors.get(&Anchor::Run("r7".into())).expect("Home shows the run's card").shape;
+    phone.tap(card.rect.center());
+    let mut flew = false;
+    while phone.app.nav.is_some() {
+        phone.painted();
+        let titles = Phone::bar_titles();
+        assert!(titles.len() <= 1, "one title at a time: {titles:?}");
+        let fly = FLEW.with(|f| f.get());
+        assert!(!(fly && titles.iter().any(|t| t == "Home")), "the goal never flies over Home's title");
+        flew |= fly;
+    }
+    assert!(flew, "opened from its card, the goal flies up into the bar");
+    phone.painted();
+    assert_eq!(Phone::bar_titles(), [format!("{:?}", Screen::Run("r7".into()))]);
+
+    // the run, then another tab: the run's goal stays with the run
+    for tab in ["tab-agents", "tab-more"] {
+        phone.tap(Phone::spot(tab).center());
+        let (mut seen, mut frames) = (Vec::new(), 0);
+        while phone.app.nav.is_some() {
+            frames += 1;
+            assert!(frames < 40);
+            phone.painted();
+            assert!(!FLEW.with(|f| f.get()), "no goal flies between tabs");
+            let titles = Phone::bar_titles();
+            assert!(titles.len() <= 1, "one title at a time: {titles:?}");
+            if seen.last() != titles.first() {
+                seen.extend(titles);
+            }
+        }
+        assert!(seen.len() <= 2, "the bar changes once, from the old screen's to the new one's: {seen:?}");
+        phone.painted();
+        let now = Phone::bar_titles();
+        assert_eq!(now, [format!("{:?}", phone.app.screen())], "settled, the bar is the screen's own");
+    }
+    // opened from anywhere but its card (the drawer, the Runs page), nothing flies either
+    phone.app.open_run("r7");
+    while phone.app.nav.is_some() {
+        phone.painted();
+        assert!(!FLEW.with(|f| f.get()));
+    }
+}
+
+#[test]
+fn the_suggestion_cards_sit_above_the_bottom_fade() {
+    // a grey band (the list's fade under the bottom chrome) was painted over the suggestions
+    let mut phone = Phone::paired();
+    phone.idle(1.0);
+    let painted = phone.painted();
+    let at = painted.iter().position(|p| matches!(p, Painted::Text(s, _, _) if s == "Fix a bug")).expect("Home shows its suggestions");
+    let Painted::Text(_, card_text, _) = &painted[at] else { unreachable!() };
+    for p in &painted[at..] {
+        if let Painted::Mesh(r, clip) = p {
+            let shown = r.intersect(*clip);
+            assert!(!shown.contains(card_text.center()), "nothing is painted over the suggestion after it: {r:?}");
+        }
+    }
+    // and the fade is still there, under them
+    let fade = painted[..at].iter().any(|p| matches!(p, Painted::Mesh(r, _) if r.top() < card_text.top() && r.bottom() >= phone.size.y - 1.0 && r.width() >= phone.size.x - 1.0));
+    assert!(fade, "the list still dissolves under the bottom chrome");
+}
+
+#[test]
+fn the_greeting_caret_goes_once_the_line_is_typed() {
+    use widgets::{TYPE_STEP, caret_shows};
+    let done = 10.0 + TYPE_STEP * 14.0;
+    assert!(caret_shows(10.0, 10.0, 14) && caret_shows(done - 0.01, 10.0, 14), "it leads the letters while they come");
+    assert!(!caret_shows(done + 0.01, 10.0, 14) && !caret_shows(done + 0.5, 10.0, 14) && !caret_shows(done + 1.0, 10.0, 14), "and goes with the last one, no blinking on");
+    motion::reduce_here(true);
+    assert!(!caret_shows(10.0, 10.0, 14), "never under reduced motion");
+    motion::reduce_here(false);
+}
+
+#[test]
+fn the_ui_zooms_so_any_phone_is_about_the_design_width() {
+    assert!((design_zoom(DESIGN_W) - 1.0).abs() < 1e-6);
+    assert!((design_zoom(411.0) * DESIGN_W - 411.0).abs() < 0.01, "a 411 pt phone lays out at the design width");
+    assert_eq!(design_zoom(300.0), 0.9, "a very narrow phone keeps readable text");
+    assert_eq!(design_zoom(800.0), 1.3, "a tablet or a sideways phone does not blow up");
+    assert_eq!(design_zoom(f32::NAN), 1.0);
+    // the app follows the screen as the platform reports it (its size in points at the current zoom)
+    let ctx = egui::Context::default();
+    let mut app = App::blank();
+    app.fit_zoom = true;
+    let mut time = 0.0;
+    for (w, h) in [(412.0f32, 915.0f32), (360.0, 800.0), (915.0, 412.0), (440.0, 956.0)] {
+        for _ in 0..4 {
+            time += 1.0 / 60.0;
+            let z = ctx.zoom_factor();
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h) / z)), time: Some(time), ..Default::default() };
+            let mut frame = eframe::Frame::_new_kittest();
+            ctx.run_ui(raw, |ui| eframe::App::ui(&mut app, ui, &mut frame)).drop_without_applying_deltas();
+        }
+        let z = ctx.zoom_factor();
+        assert!((z - design_zoom(w)).abs() < 0.005, "{w} wide: zoom {z}");
+        let laid = w / z;
+        assert!(w > 700.0 || (laid - DESIGN_W).abs() < 1.0, "{w} wide lays out {laid} wide");
+    }
+}
+
+#[test]
+fn a_good_scan_shrinks_back_without_the_last_camera_frame() {
+    // the success morph showed the desktop's screen, caught by the camera, ghosting inside the circle
+    let (mut phone, cam) = Phone::scanning(false, scanner::CamState::Running);
+    cam.frames.lock().unwrap().push(qr_frame("WIFI:S:home;;"));
+    phone.idle(0.1);
+    assert!(phone.app.scanner.as_ref().is_some_and(|s| s.has_picture()), "the camera shows");
+    let at = phone.time;
+    phone.app.on_scanned(&phone.ctx.clone(), &["medusa://pair?host=10.255.255.1:47821&code=ABCDEF".into()], at);
+    assert!(phone.app.scanner.is_none());
+    assert!(phone.app.scan_last.as_ref().is_some_and(|s| !s.has_picture()), "the morph back carries no camera picture");
+    // closed by hand, the scanner still shrinks away over its last frame
+    let (mut phone, cam) = Phone::scanning(false, scanner::CamState::Running);
+    cam.frames.lock().unwrap().push(qr_frame("WIFI:S:home;;"));
+    phone.idle(0.1);
+    phone.back();
+    assert!(phone.app.scan_last.as_ref().is_some_and(|s| s.has_picture()));
+}
+
+#[test]
+fn the_scanners_words_sit_on_a_scrim() {
+    let (mut phone, _) = Phone::scanning(false, scanner::CamState::Running);
+    phone.idle(0.5);
+    let (top, low) = (Phone::spot("scan-scrim-top"), Phone::spot("scan-scrim-low"));
+    assert!(top.contains_rect(Phone::spot("scan-title")), "the title reads over any picture");
+    assert!(low.contains_rect(Phone::spot("scan-help")), "and so do the instructions");
+}
+
+#[test]
+fn a_toast_floats_clear_of_a_runs_first_message() {
+    // "Run started" sat on the same row as the run's own message under the bar
+    let mut phone = Phone::paired();
+    let run = Run { id: "r7".into(), goal: "hello".into(), status: "planning".into(), ..Default::default() };
+    phone.app.snap = Some(Snapshot { runs: vec![run], ..Default::default() });
+    phone.app.open_run("r7");
+    phone.idle(1.0);
+    let now = phone.time;
+    phone.app.say("Run started", OK, now, 2.0);
+    phone.idle(0.5);
+    let (toast, bubble) = (Phone::spot("toast"), Phone::spot("goal-bubble"));
+    assert!(!toast.intersects(bubble), "toast {toast:?} and the message {bubble:?} do not share a row");
+    assert!(toast.bottom() <= phone.app.anchors.get(&Anchor::Composer).unwrap().shape.rect.top(), "it floats above the composer");
+}
+
+#[test]
+fn a_run_opens_out_of_its_card_with_one_goal_and_shrinks_back_into_it() {
+    // closing a run showed its goal twice (the flying one and the card's own) and the run's rows over the card's
+    let mut phone = Phone::paired();
+    let run = Run { id: "r7".into(), goal: "Add dark mode".into(), status: "ready".into(), ..Default::default() };
+    phone.app.snap = Some(Snapshot { runs: vec![run], ..Default::default() });
+    phone.idle(1.5);
+    let card = phone.app.anchors.get(&Anchor::Run("r7".into())).expect("Home shows the run's card").shape;
+    let goals = |p: &[Painted]| p.iter().filter(|p| matches!(p, Painted::Text(s, r, clip) if s == "Add dark mode" && r.intersects(*clip))).count();
+    // settled on the run, the goal shows in the bar and as the chat's first message
+    let shown_on_run = |phone: &mut Phone| {
+        phone.tap(card.rect.center());
+        let mut most = 0;
+        let mut frames = 0;
+        while phone.app.nav.is_some() {
+            frames += 1;
+            assert!(frames < 120);
+            let p = phone.painted();
+            most = most.max(goals(&p));
+            if FLEW.with(|f| f.get()) {
+                let grow = phone.app.last_grow.expect("a run out of its card grows out of it");
+                let t = phone.app.nav.as_ref().map_or(1.0, |n| n.drive.value());
+                assert_eq!(grow.iris(t), grow.at(t), "the container covers its card whole");
+            }
+        }
+        most
+    };
+    let opening = shown_on_run(&mut phone);
+    let at_rest = goals(&phone.painted());
+    assert!(opening <= at_rest, "opening, the goal shows no more often than on the run itself: {opening} > {at_rest}");
+    phone.tap(Phone::spot("tab-home").center());
+    let mut most = 0;
+    let mut frames = 0;
+    while phone.app.nav.is_some() {
+        frames += 1;
+        assert!(frames < 120);
+        most = most.max(goals(&phone.painted()));
+    }
+    assert!(frames > 5, "it shrinks back over a few frames");
+    assert!(most <= at_rest, "closing, the card leaves its own goal to the flying one: {most} > {at_rest}");
+    assert_eq!(goals(&phone.painted()), 1, "back on Home, the card shows its goal again");
+}
