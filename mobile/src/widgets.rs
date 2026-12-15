@@ -373,13 +373,19 @@ pub fn centered(ui: &Ui, rect: Rect, text: &str, font: FontId, color: Color32, r
     r
 }
 
-/// Enters from 12 pt below while fading in; `k` is its 0..1 progress. Always the same scope, so widget ids stay stable.
+/// Enters from 12 pt below while fading in; `k` is its 0..1 progress. Always the same scope, so widget ids stay
+/// stable. Until it is in place it takes no taps: its controls are hit where they will land, not where they show.
 pub fn rise<R>(ui: &mut Ui, k: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.with_visual_transform(TSTransform::from_translation(vec2(0.0, (1.0 - k) * 12.0)), |ui| {
+    let tf = TSTransform::from_translation(vec2(0.0, (1.0 - k) * 12.0));
+    let out = ui.with_visual_transform(tf, |ui| {
         ui.multiply_opacity(k);
         add(ui)
-    })
-    .inner
+    });
+    let laid = out.response.rect;
+    if crate::displaced(tf, laid) {
+        let _ = ui.interact(laid.union(tf * laid), out.response.id.with("rising"), Sense::click_and_drag());
+    }
+    out.inner
 }
 
 /// A one-line heading revealed word by word: each word rises 6 pt and fades in, 55 ms apart. Centred.

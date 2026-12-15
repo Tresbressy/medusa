@@ -134,6 +134,11 @@ impl App {
                 if let Some(e) = error {
                     error_line(ui, e);
                 }
+                if self.paired {
+                    // a scanned code pairs straight away, so say so before Scan code, as Enter code does before Pair
+                    replaces_line(ui);
+                    ui.add_space(6.0);
+                }
                 if self.pair == PairState::Pairing {
                     // a link or a scanned code is being traded for the token
                     pair_button(ui, &self.pair, time, "Pair");
@@ -175,7 +180,7 @@ impl App {
             error_line(ui, e);
         }
         if self.paired {
-            ui.label(RichText::new("This replaces the desktop this phone is paired with now.").font(medium(14.0)).color(WARN));
+            replaces_line(ui);
         }
         ui.add_space(6.0);
         let label = if self.paired { "Replace and pair" } else { "Pair" };
@@ -716,6 +721,7 @@ impl App {
                             (self.pair_host, self.pair_port, self.pair_open, self.pair) = (self.host.clone(), self.port.clone(), true, PairState::Idle);
                         }
                         let unpair = list_row(ui, Icon::Close, ERR, "Unpair this phone", "", false, true);
+                        spot("unpair", unpair.rect);
                         if tapped(&unpair) {
                             self.hint(Anchor::PairRow, unpair.rect, 0.0, SURFACE, time); // the pair screen grows out of it
                             self.unpair();
@@ -1147,13 +1153,18 @@ fn error_line(ui: &mut Ui, e: &str) {
     });
 }
 
+/// Over a paired phone: pairing with another desktop replaces this one.
+fn replaces_line(ui: &mut Ui) {
+    ui.label(RichText::new("This replaces the desktop this phone is paired with now.").font(medium(14.0)).color(WARN));
+}
+
 // Tests find the pair screen's controls by name.
 #[cfg(test)]
 thread_local! {
     pub(crate) static SPOTS: std::cell::RefCell<std::collections::HashMap<&'static str, Rect>> = Default::default();
 }
 
-fn spot(_name: &'static str, _rect: Rect) {
+pub(crate) fn spot(_name: &'static str, _rect: Rect) {
     #[cfg(test)]
     SPOTS.with(|s| s.borrow_mut().insert(_name, _rect));
 }

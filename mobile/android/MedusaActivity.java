@@ -27,6 +27,8 @@ import android.view.Surface;
 import android.view.View;
 import java.nio.ByteBuffer;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * NativeActivity plus deep links (medusa://pair?...) for cold and warm starts, the system "remove animations" switch,
@@ -54,9 +56,13 @@ public class MedusaActivity extends NativeActivity {
 
     // Camera state, touched only on the UI thread. Camera callbacks run on cameraThread and hop over with
     // runOnUiThread; a callback from an older open (cameraGen moved on) closes what it was given and stops.
-    // The camera thread lives until the activity is destroyed, so a late callback always has a thread to run on.
+    // The camera thread lives until the activity is destroyed and every open still in flight has answered
+    // (`opening`), so a late onOpened always has a thread to run on and closes the device it was handed.
     private boolean cameraWanted, resumed, asking;
-    private int cameraGen;
+    private volatile int cameraGen; // written on the UI thread only; also read on the camera thread
+    private volatile boolean destroyed;
+    private final AtomicInteger opening = new AtomicInteger();
+    private volatile HandlerThread quitLater; // the camera thread, once onDestroy has let go of it
     private HandlerThread cameraThread;
     private Handler cameraHandler;
     private ImageReader reader;
@@ -100,8 +106,12 @@ public class MedusaActivity extends NativeActivity {
     protected void onDestroy() {
         cameraWanted = false;
         closeCamera();
+        destroyed = true;
         if (cameraThread != null) {
-            cameraThread.quitSafely(); // after the reader's close, which closeCamera queued
+            // after the reader's close, which closeCamera queued. An open still in flight keeps the thread until it
+            // answers (see openResolved): a quit thread would never deliver onOpened, and the device would stay open.
+            quitLater = cameraThread;
+            if (opening.get() == 0) cameraThread.quitSafely();
             cameraThread = null;
             cameraHandler = null;
         }
@@ -167,7 +177,11 @@ public class MedusaActivity extends NativeActivity {
         if (code != REQUEST_CAMERA) return;
         asking = false;
         if (!cameraWanted) return;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+        if (results.length == 0) {
+            // the request was interrupted (Android 11+ also does this when the dialog is dismissed): a plain no,
+            // so "Allow camera" asks again instead of sending the user to settings
+            onCamera(CAM_DENIED);
+        } else if (results[0] == PackageManager.PERMISSION_GRANTED) {
             if (resumed) openCamera(); // usually onResume, which follows the system dialog, opens it
         } else {
             onCamera(deniedState());
@@ -243,33 +257,60 @@ public class MedusaActivity extends NativeActivity {
                 }
             }, cameraHandler);
             onCamera(CAM_STARTING);
-            manager.openCamera(id, new CameraDevice.StateCallback() {
-                @Override
-                public void onOpened(CameraDevice d) {
-                    runOnUiThread(() -> {
+            final AtomicBoolean answered = new AtomicBoolean();
+            opening.incrementAndGet();
+            try {
+                manager.openCamera(id, new CameraDevice.StateCallback() {
+                    @Override
+                    public void onOpened(CameraDevice d) {
                         if (gen != cameraGen) {
-                            d.close(); // closed or reopened meanwhile
-                            return;
+                            d.close(); // closed, reopened or destroyed meanwhile: close it here, the UI may be gone
+                        } else {
+                            runOnUiThread(() -> {
+                                if (gen != cameraGen) {
+                                    d.close(); // closed or reopened on the way over
+                                    return;
+                                }
+                                device = d;
+                                startSession(gen);
+                            });
                         }
-                        device = d;
-                        startSession(gen);
-                    });
-                }
+                        openResolved(answered);
+                    }
 
-                @Override
-                public void onDisconnected(CameraDevice d) {
-                    d.close(); // another app with higher priority took it
-                    runOnUiThread(() -> fail(gen));
-                }
+                    @Override
+                    public void onDisconnected(CameraDevice d) {
+                        d.close(); // another app with higher priority took it
+                        runOnUiThread(() -> fail(gen));
+                        openResolved(answered);
+                    }
 
-                @Override
-                public void onError(CameraDevice d, int error) {
-                    d.close(); // in use by another app, disabled by policy, or a device error
-                    runOnUiThread(() -> fail(gen));
-                }
-            }, cameraHandler);
+                    @Override
+                    public void onError(CameraDevice d, int error) {
+                        d.close(); // in use by another app, disabled by policy, or a device error
+                        runOnUiThread(() -> fail(gen));
+                        openResolved(answered);
+                    }
+                }, cameraHandler);
+            } catch (CameraAccessException | SecurityException | IllegalArgumentException | IllegalStateException e) {
+                openResolved(answered); // refused outright: no callback will come
+                throw e;
+            }
         } catch (CameraAccessException | SecurityException | IllegalArgumentException | IllegalStateException e) {
             fail(gen);
+        }
+    }
+
+    /**
+     * An open has had its first answer (opened, or failed before or instead of opening; a later disconnect of an
+     * opened device does not count twice). Once the activity is destroyed and no open is in flight, the camera
+     * thread quits. Camera thread, or the UI thread when openCamera threw.
+     */
+    private void openResolved(AtomicBoolean answered) {
+        if (!answered.compareAndSet(false, true)) return;
+        if (opening.decrementAndGet() == 0 && destroyed) {
+            HandlerThread t = quitLater;
+            if (t != null) t.quitSafely(); // a second quit (onDestroy's, racing this one) does no harm
         }
     }
 

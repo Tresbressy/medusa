@@ -477,6 +477,7 @@ impl App {
             self.scan_last = None; // back in the tile
         }
         let open = self.scanner.is_some();
+        let replaces = self.paired; // a code scanned here replaces the desktop this phone is paired with
         let state = if open { Some(self.camera.state()) } else { None };
         let sc = match self.scanner.as_mut() {
             Some(sc) => sc,
@@ -591,7 +592,7 @@ impl App {
                     ("Point at the QR code", "On your computer: Medusa › Settings › Phone remote.")
                 }
                 CamState::Denied => ("Camera access is off", "Medusa uses the camera only to read the pairing code. Allow it, or enter the code instead."),
-                CamState::DeniedForever => ("Camera access is off", "Turn on Camera for Medusa Remote in Android settings, or enter the code instead."),
+                CamState::DeniedForever => ("Camera access is off", "Turn on Camera for Medusa in Android settings, or enter the code instead."),
                 CamState::NoCamera => ("No camera available", "This device has no camera Medusa can use. Enter the code shown under the QR code instead."),
                 CamState::Failed => ("The camera stopped", "Another app may be using it. Try again, or enter the code instead."),
             };
@@ -599,7 +600,11 @@ impl App {
             let mut y = vf.bottom() + 28.0;
             let tg = centered_galley(ui, title, semibold(19.0), TEXT, text_w, 2);
             let bg = centered_galley(ui, help, body(), MUTED, text_w, 3);
-            let text_rect = Rect::from_min_size(pos2(screen.center().x - text_w / 2.0, y), vec2(text_w, tg.size().y + 4.0 + bg.size().y));
+            // only while the camera can read a code: the states with a fix of their own need the room for its button
+            let reads = matches!(state, CamState::Off | CamState::Starting | CamState::Running);
+            let wg = (replaces && reads).then(|| centered_galley(ui, REPLACES, medium(14.0), WARN, text_w, 2));
+            let wh = wg.as_ref().map_or(0.0, |g| 8.0 + g.size().y);
+            let text_rect = Rect::from_min_size(pos2(screen.center().x - text_w / 2.0, y), vec2(text_w, tg.size().y + 4.0 + bg.size().y + wh));
             let tp = p.with_clip_rect(shown(text_rect));
             let th = tg.size().y;
             tp.galley(pos2(screen.center().x, y), tg, TEXT);
@@ -607,6 +612,10 @@ impl App {
             let bh = bg.size().y;
             tp.galley(pos2(screen.center().x, y), bg, MUTED);
             y += bh + 14.0;
+            if let Some(g) = wg {
+                tp.galley(pos2(screen.center().x, y - 6.0), g, WARN);
+                y += wh;
+            }
 
             // a code that is not a Medusa pairing code: a pill grows out of its icon under the instructions
             if let Some((msg, since, until)) = sc.message {
@@ -665,6 +674,9 @@ impl App {
         sc.message.map(|(_, _, until)| if time < until { until - time } else { 0.0 })
     }
 }
+
+/// Under the instructions when the phone is paired already: a code read here pairs straight away.
+const REPLACES: &str = "Scanning a code replaces the desktop this phone is paired with now.";
 
 /// Wrapped text whose rows are centred on x = 0 (paint it at the centre line), at most `rows` rows.
 fn centered_galley(ui: &egui::Ui, text: &str, font: FontId, color: Color32, max_w: f32, rows: usize) -> Arc<Galley> {

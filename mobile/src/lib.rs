@@ -1059,6 +1059,9 @@ impl App {
         timer |= self.draw_root(ui, ctx, nav.top, nav.top == cur, top, bottom, now, time, Some((grow, t)), ground);
         if nav.top != cur {
             block(ui, grow.at(t).rect, "root-top-block");
+        } else if displaced(grow.content(t), full) {
+            // still growing: its controls are hit where they will land, not where they are drawn
+            block(ui, full, "root-top-moving");
         }
         // a finished pairing: the green check rides the growing app to its middle, undrawing as it goes
         if nav.top == Root::Main && nav.base == Root::Pair && matches!(self.pair, PairState::Success(_)) {
@@ -1152,6 +1155,10 @@ impl App {
                 timer |= self.draw_screen(ui, ctx, &n.top, n.top == cur, top, bottom, now, time, banner, Some((grow, t)), !shared);
                 if n.top != cur {
                     block(ui, grow.at(t).rect, "nav-top-block");
+                } else if displaced(grow.content(t), full) {
+                    // still growing: its controls are hit where they will land, not where they are drawn (the
+                    // chrome drawn after this stays tappable)
+                    block(ui, full, "nav-top-moving");
                 }
             }
         }
@@ -1411,6 +1418,9 @@ impl App {
             let at = Rect::from_center_size(cell.center(), vec2(cw - 4.0, inner.height()));
             self.anchor(Anchor::Tab(tab), at, at.height() / 2.0, RAISED, None, time);
             let resp = ui.interact(cell, Id::unique(("tab", i)), Sense::click());
+            if tab == Tab::More {
+                screens::spot("tab-more", cell);
+            }
             // selection colour follows the indicator, so icons cross-fade as it passes
             let near = (1.0 - (x - i as f32).abs()).clamp(0.0, 1.0);
             let color = FAINT.lerp_to_gamma(TEXT, near);
@@ -1816,7 +1826,9 @@ impl App {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         let bw = (ui.available_width() - 8.0) / 2.0;
-                        if tapped(&pill(ui, no, None, Kind::Secondary, bw)) {
+                        let keep = pill(ui, no, None, Kind::Secondary, bw);
+                        screens::spot("sheet-no", keep.rect);
+                        if tapped(&keep) {
                             self.sheet = None;
                         }
                         if tapped(&pill(ui, yes, None, yes_kind, bw)) {
@@ -1825,6 +1837,10 @@ impl App {
                     });
                 });
             });
+            if displaced(tf, rest) {
+                // growing or shrinking: its buttons are hit where they rest, not where they are drawn
+                ui.interact(rest, Id::unique("sheet-moving"), Sense::click_and_drag());
+            }
         });
     }
 
@@ -2038,9 +2054,17 @@ fn block(ui: &mut Ui, rect: Rect, salt: &str) {
     let _ = ui.interact(rect, Id::unique(salt), Sense::click_and_drag());
 }
 
+/// Whether content drawn through `tf` sits anywhere in `rect` more than a point and a half from where it is laid
+/// out. A visual transform moves only what is painted: the content is still hit where it is laid out, so while
+/// this holds, its taps must be blocked (they would land on whatever is laid out under the finger).
+pub(crate) fn displaced(tf: TSTransform, rect: Rect) -> bool {
+    // scale and move: a point's displacement is linear in the point, so the corners bound it
+    [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom()].into_iter().any(|p| (tf * p).distance(p) > 1.5)
+}
+
 /// Draws `add` in its own scope (stable ids under `salt`), inside a growing container when `grow` is given: the
-/// content is scaled and moved with it (visuals only, taps are blocked by the caller while it moves) and clipped
-/// to the container's shape.
+/// content is scaled and moved with it (visuals only: the caller blocks its taps while it is `displaced`) and
+/// clipped to the container's shape.
 fn layer(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, full: Rect, grow: Option<(morph::Grow, f32)>, add: impl FnOnce(&mut Ui)) {
     #[cfg(test)]
     LAYER_OPACITY.with(|o| o.set(o.get().min(ui.opacity())));

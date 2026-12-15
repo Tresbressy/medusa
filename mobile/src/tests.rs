@@ -998,3 +998,139 @@ fn a_run_grows_out_of_its_card_and_shrinks_back_into_it() {
     assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Home);
     assert_eq!(LAYER_OPACITY.with(|o| o.get()), 1.0, "no screen was ever faded");
 }
+
+// ---------------------------------------------------------------- taps while things move
+
+impl Phone {
+    /// Runs one frame and returns every piece of text it painted, one per line.
+    fn shown(&mut self) -> String {
+        fn walk(s: &egui::Shape, out: &mut String) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Text(t) => {
+                    out.push_str(t.galley.text());
+                    out.push('\n');
+                }
+                _ => {}
+            }
+        }
+        self.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let mut text = String::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut text));
+        out.drop_without_applying_deltas();
+        text
+    }
+
+    /// Frames until `progress` (read after each frame) passes `at`.
+    fn until(&mut self, at: f32, progress: impl Fn(&App) -> Option<f32>) {
+        for _ in 0..120 {
+            self.frame(vec![]);
+            if progress(&self.app).is_some_and(|t| t >= at) {
+                return;
+            }
+        }
+        panic!("never got {at} of the way");
+    }
+}
+
+#[test]
+fn a_tap_mid_transition_never_lands_on_a_control_that_is_not_there_yet() {
+    // a growing screen is only drawn smaller: its controls are laid out (and hit) where they will land. A tap
+    // there mid-way used to reach a control drawn somewhere else, e.g. Unpair while Settings grew out of More.
+    let mut phone = Phone::paired();
+    phone.app.tab = Tab::More;
+    phone.idle(1.0);
+    phone.app.page = Some(Page::Settings);
+    phone.until(0.45, |a| a.nav.as_ref().map(|n| n.drive.value()));
+    phone.tap(Phone::spot("unpair").center());
+    assert!(phone.app.paired, "a tap where Unpair will land does nothing while it is drawn elsewhere");
+    phone.idle(1.0);
+    assert!(phone.app.nav.is_none(), "landed");
+    phone.tap(Phone::spot("unpair").center());
+    assert!(!phone.app.paired, "once it is there, the same tap unpairs");
+
+    // the pair screen growing out of its row in Settings
+    let mut phone = Phone::paired();
+    (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+    phone.idle(1.5);
+    phone.app.pair_open = true;
+    phone.until(0.8, |a| a.root_nav.as_ref().map(|n| n.drive.value()));
+    phone.tap(Phone::spot("scan").center());
+    assert!(phone.app.scanner.is_none(), "Scan code is not there yet");
+    phone.idle(1.5);
+    phone.tap(Phone::spot("scan").center());
+    assert!(phone.app.scanner.is_some(), "and opens the scanner once it is");
+
+    // Home growing out of the tile after a pairing
+    let mut phone = Phone::unpaired();
+    phone.idle(1.5);
+    phone.app.pair_to = Some(api::pair_target("192.168.1.20", "47821", "K7MW3P").unwrap());
+    let now = phone.time;
+    phone.app.on_pair(&phone.ctx.clone(), Ok("new-token".into()), now);
+    phone.app.link = None; // no real desktop here
+    // late enough that the window it shows through already covers the tab bar's place
+    phone.until(0.8, |a| a.root_nav.as_ref().filter(|n| n.top == Root::Main).map(|n| n.drive.value()));
+    phone.tap(Phone::spot("tab-more").center());
+    assert_eq!(phone.app.tab, Tab::Home, "the tab bar is still growing in");
+    phone.idle(1.5);
+    phone.tap(Phone::spot("tab-more").center());
+    assert_eq!(phone.app.tab, Tab::More);
+}
+
+#[test]
+fn a_growing_sheet_takes_no_taps_until_it_is_open() {
+    let mut phone = Phone::paired();
+    phone.app.open_sheet(Sheet::Cancel("r1".into()));
+    phone.until(0.45, |a| Some(a.sheet_m.value()));
+    phone.tap(Phone::spot("sheet-no").center());
+    assert!(phone.app.sheet.is_some(), "Keep running is not under the finger yet");
+    phone.idle(1.0);
+    phone.tap(Phone::spot("sheet-no").center());
+    assert!(phone.app.sheet.is_none(), "once open, it closes the sheet");
+}
+
+#[test]
+fn content_rising_into_place_takes_no_taps_until_it_is_there() {
+    let ctx = egui::Context::default();
+    let mut time = 0.0;
+    let mut run = |k: f32, events: Vec<egui::Event>| {
+        time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))), time: Some(time), events, ..Default::default() };
+        let mut got = (Rect::NOTHING, false);
+        ctx.run_ui(raw, |ui| {
+            let r = widgets::rise(ui, k, |ui| ui.add_sized([200.0, 40.0], egui::Button::new("Go")));
+            got = (r.rect, r.clicked());
+        })
+        .drop_without_applying_deltas();
+        got
+    };
+    let tap = |run: &mut dyn FnMut(f32, Vec<egui::Event>) -> (Rect, bool), k: f32| {
+        let at = run(k, vec![]).0.center();
+        run(k, vec![egui::Event::PointerMoved(at), Phone::button(at, true)]);
+        let clicked = run(k, vec![Phone::button(at, false)]).1;
+        run(k, vec![egui::Event::PointerGone]);
+        clicked
+    };
+    assert!(!tap(&mut run, 0.5), "half way up it is drawn 6 pt below where it is hit");
+    assert!(tap(&mut run, 1.0), "in place it takes the tap");
+}
+
+#[test]
+fn scanning_over_a_paired_phone_says_it_replaces_the_desktop() {
+    const PAIR: &str = "This replaces the desktop this phone is paired with now.";
+    const SCAN: &str = "Scanning a code replaces the desktop this phone is paired with now.";
+    let mut phone = Phone::paired();
+    phone.app.pair_open = true;
+    phone.idle(1.5);
+    assert_eq!(phone.app.pair_mode, PairMode::Scan);
+    assert!(phone.shown().contains(PAIR), "by Scan code, as by Replace and pair");
+    let (mut phone, _) = Phone::scanning(true, scanner::CamState::Running);
+    assert!(phone.shown().contains(SCAN), "and in the scanner opened from it");
+    let (mut phone, _) = Phone::scanning(false, scanner::CamState::Running);
+    let text = phone.shown();
+    assert!(!text.contains(PAIR) && !text.contains(SCAN), "a phone paired with nothing replaces nothing");
+}
