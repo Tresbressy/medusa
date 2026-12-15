@@ -40,18 +40,21 @@ Enter in the mock's window for a new code. `CODE=K7MW3P` fixes the code, `PAIR_T
 Debug builds only (not in release):
 
 - `MEDUSA_SHOT=C:/tmp/shot` saves `shot_N.bmp` at 0.15, 0.4, 0.8, 1.6, 3 and 5 s (or at `MEDUSA_SHOT_AT=0.2,1,4`), then quits.
-- `MEDUSA_SCREEN=new | home | pair | pair-code | pair-new | pair-ok | agents | more | settings | runs | activity | about | drawer | <run id> | <run id>!`
+- `MEDUSA_SCREEN=new | home | pair | pair-code | pair-new | pair-ok | tasks | search | outputs | desktop | settings | runs | activity | history | about | drawer | <run id> | <run id>!`
   opens that screen first (`!` = the cancel sheet showing; with nothing saved it pairs with the mock at
   `127.0.0.1`, token `test-token`). `pair-code` opens the pair screen on Enter code, `pair-new` opens it over the
-  paired app, `pair-ok` shows the paired check from 0.6 to 1.9 s.
+  paired app, `pair-ok` shows the paired check from 0.6 to 1.9 s. `MEDUSA_SEARCH=login` types into Tasks' search.
+- `MEDUSA_DEMO=1` shows a made-up desktop (`devshot::demo`: a working run with a seven-step checklist in every
+  state, a blocked one, one ready to merge, a merged one, two agents) instead of connecting, for screenshots.
 - `MEDUSA_SIZE=360x740` opens that window size instead of 440x860 (and does not restore the saved size), for layout
   checks on small and large phones. `MEDUSA_GOAL=...` prefills the composer.
 - `MEDUSA_LINK=medusa://pair?host=192.168.1.20:47821&code=K7MW3P` acts like a deep link at startup.
 - `MEDUSA_SCREEN=scan` opens the QR scanner (the desktop has no camera, so it shows "No camera available");
   add `MEDUSA_SCAN=photo.ppm` (binary PPM or PGM) to play that still image as the camera, QR decoding included.
 - `MEDUSA_REDUCED=1` acts like Android's "remove animations".
-- `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;agents@5;home@6;settings@7` changes the screen at those seconds
-  as the matching tap would, so `MEDUSA_SHOT_AT` can catch transitions mid-way.
+- `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;desktop@5;chat@6;settings@7` changes the screen at those seconds
+  as the matching tap would, so `MEDUSA_SHOT_AT` can catch transitions mid-way (also `tasks`, `outputs`, `search`,
+  `runs`, and `tick`, which has the demo desktop accept the running step so its checklist row ticks off).
 
 ## Motion
 
@@ -81,13 +84,14 @@ and the pulses, dots, the halo and its drops stop.
 | Scanner | the pairing tile morphs into the viewfinder: its outline grows and splits into four brackets, the mark undraws while the three QR finder squares draw in along their own outlines (no bent in-between shapes), the camera opens through an iris, and the dimmed camera around it is uncovered behind a gradient wavefront that sweeps the halo's dashes away; the title, steps and buttons are uncovered by the same front and sit on dark scrims over the camera. Close, Back, "Enter the code instead" and a good scan run it backwards from where it is (a good scan drops the last camera frame first) |
 | Home | the white mark traces itself once as Home enters, then holds still; the greeting and question are simply there; open runs and suggestion cards rise in (the bottom fade sits under the cards, never over them). Nothing else moves |
 | Run (chat) | the goal rises in as your message, then Medusa's reply; while agents work, three dots bounce beside the current step and the running task's arc turns (live status, nothing else); the progress bar is a flat lime fill (green once ready) |
-| Composer | grows with the text up to five lines; a flat accent focus ring fades in; the send button turns from grey to accent once there is something to send. A sent goal leaves the composer at once and shows as your message, with "Starting the run on your desktop…" under it; when the run arrives Home simply becomes it (no transition), and a refused start puts the goal back in the composer |
-| Tab bar | a floating capsule; the selected tab's pill slides on a spring and its icon cross-fades to the filled one; the new tab's screen is uncovered whole and in place by a gradient front that rises from the tab bar to the top (brightest over the tapped tab) while the background blends to its palette, and the bar's title changes as the front reaches it. Tapping the old tab mid-way sends the front back down |
+| Composer | grows with the text up to five lines; a flat accent focus ring fades in; the round send button turns from grey to near-white (dark arrow) once there is something to send; the mic focuses the composer and brings the keyboard up, so its voice key is one tap away. A sent goal leaves the composer at once and shows as your message, with "Starting the run on your desktop…" under it; when the run arrives Home simply becomes it (no transition), and a refused start puts the goal back in the composer |
+| Checklist | a step's mark turns only while it runs or is reviewed; when the desktop accepts it, its tick draws in with a short pop (at once with reduced motion), the bar under "3 of 7 done" eases to the new count and the header's status line cross-fades |
+| Tab bar | a floating capsule of Chat, Tasks and Outputs with the Desktop's round button at its end; the selected tab's pill slides on a spring (onto the round button too) and its icon cross-fades to the filled one; the new tab's screen is uncovered whole and in place by a gradient front that rises from the tab bar to the top (brightest over the tapped tab) while the background blends to its palette, and the bar's title changes as the front reaches it. Tapping the old tab mid-way sends the front back down |
 | Drawer | follows a swipe from the left edge (just inside Android's back-gesture strip, see below; or the menu button) and settles by flick speed, else by halfway; swipe left or tap the scrim to close |
 | Sheets | Cancel and Merge confirmations, and the composer's + (goals to start from), grow out of the button that asked, over a dimmed screen, and shrink back into it (their words blend into the sheet and its hairline thins out before it lands on the button); drag down to dismiss |
-| Pull to refresh | on Agents, pull down past the threshold to refresh usage (the only way: no refresh button); on Runs, Activity and History it reconnects when offline; the arrow turns with the pull, then spins until the desktop answers |
+| Pull to refresh | on Desktop, pull down past the threshold to refresh usage (the only way: no refresh button); on Runs, Activity and History it reconnects when offline; the arrow turns with the pull, then spins until the desktop answers |
 | Loading | a fast connection shows nothing; after 300 ms the screen shows its shape in still blocks (no shimmer, no spinner) and says "Connecting to your desktop…"; offline it says it can't reach the desktop, with **Reconnect** |
-| Navigation | no fades or slides: a run grows out of its card (the container stands in for the card, the goal riding its top edge up into the bar), a More page out of its row with its first rows in view from the first frame, the pair screen out of the row that opened it; tabs switch by the front above. The container is opaque with no outline, its colour turns from the card's into the background, and the content shows through an opening that spreads from the card's middle; Back reverses it from wherever it is. The screen left behind blends into the background as the container grows; going back, the outgoing screen blends into its container before the container cuts it, so nothing of the old screen shows past about 65 % of the way and nothing pops out at the end. The bar shows one screen's title at a time; its old title and buttons fade out over a few frames. The background is one gradient that blends to each screen's palette as the screen changes, and holds still at rest. Banner and toasts grow out of their own icon; toasts float just above the composer or the tab bar |
+| Navigation | no fades or slides: a run grows out of its card or row (from Home, the overview, Outputs or a list; Back shrinks it back there), a page out of its row with its first rows in view from the first frame, the pair screen out of the row that opened it; tabs switch by the front above. The container is opaque with no outline, its colour turns from the card's into the background, and the content shows through an opening that spreads from the card's middle; Back reverses it from wherever it is. The screen left behind blends into the background as the container grows; going back, the outgoing screen blends into its container before the container cuts it, so nothing of the old screen shows past about 65 % of the way and nothing pops out at the end. The header shows one screen's title at a time; pieces that change fade out over a few frames and its words (the project's status line too) cross-fade when they change. The background is one gradient that blends to each screen's palette as the screen changes, and holds still at rest. Banner and toasts grow out of their own icon; toasts float just above the composer or the tab bar |
 | Buttons and cards | ease down to 97% while pressed, with a light haptic tick; toggles and picks use the selection tick |
 | Size | the whole UI is zoomed so the screen is about 392 points wide (zoom held between 0.9 and 1.3), so a small and a large phone show the same layout in proportion |
 
@@ -123,7 +127,7 @@ would send.
 
 **Back.** NativeActivity hands every key to Rust before the activity sees it, and winit marks it handled, so Back
 (the button, or the edge swipe, which Android turns into the same key) arrives as egui's `BrowserBack`. It steps back
-one layer: the scanner, else the drawer, else a sheet, else a More page or the open run, else another tab to Home.
+one layer: the scanner, else the drawer, else a sheet, else Tasks' search, else a page or the open run (back to the tab it was opened from), else another tab to Chat.
 On Home with nothing open (or the first pair screen) Rust calls `MedusaActivity.toBackground()`, which moves the
 task to the background like any app's first screen; finishing the activity would end winit's event loop, which
 cannot start again in the same process. A keyboard that is up takes the first Back itself, as usual. The app does
@@ -202,14 +206,17 @@ Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound 
 ## Layout
 
 - `src/api.rs`: API.md types, the SSE reader thread (reconnects with backoff 1 s to 30 s), POST actions.
-- `src/lib.rs`: the egui app and its chrome: state, actions, the frame loop and repaint tiers, a top bar (large title
-  that collapses as the list scrolls, solid with a soft fade under it), the floating tab bar (Home, Agents, More), the
-  composer, suggestion cards, the connection-lost banner, the side drawer, bottom sheets, toasts, gestures, the
+- `src/lib.rs`: the egui app and its chrome: state, actions, the frame loop and repaint tiers, the floating header
+  (round menu or Back, the project's capsule with its name and live status, the chat's New run and desktop avatar or
+  Tasks' search), the floating tab bar (Chat, Tasks, Outputs, and the Desktop's round button), the composer (+, text,
+  mic, send), suggestion cards, the connection-lost banner, the side drawer, bottom sheets, toasts, gestures, the
   splash and `android_main`. Bars are drawn over the screen, which gets top and bottom padding so nothing hides under them.
-- `src/screens.rs`: the screens: Pair, Home (greeting or the open run as a chat: your goal on the right, Medusa's
-  reply with status, progress and a task timeline), Agents (quota rings with each agent's 5-hour and weekly windows and when they reset), More and its pages (Runs, Activity,
-  History, Settings, About), and the offline and loading states.
-- `src/usage.rs`: an agent's usage windows on Agents: the 5-hour and weekly bars side by side (a quiet "—" when a
+- `src/screens.rs`: the screens: Pair; Chat (greeting, or the open run as a chat: your goal on the right, Medusa's
+  reply as a wide panel with a link to the step it is on and a short list, then the plan as a checklist the desktop
+  ticks off: each step's mark, agent, live step, result or reason, and "3 of 7 done"); Tasks (Important, All runs,
+  Made here, a grouped list, and search); Outputs (result cards); Desktop (the link, the agents with their 5-hour and
+  weekly windows, and its pages: Settings, Activity, History, About); Runs; and the offline and loading states.
+- `src/usage.rs`: an agent's usage windows on Desktop: the 5-hour and weekly bars side by side (a quiet "—" when a
   window is unknown) and when each resets ("resets in 2h 10m", "resets Mon").
 - `src/theme.rs`: DESIGN.md's tokens (the desktop's Grove palette, dark; radii, the 44 pt target) and type scale. Inter is bundled
   (`assets/fonts`, SIL Open Font License in `OFL.txt`) with egui's fonts as fallback for other scripts and emoji.

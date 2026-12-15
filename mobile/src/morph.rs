@@ -95,6 +95,7 @@ impl Grow {
     }
 
     /// The same, with `head` points of room over the held content at the start (none at the end).
+    #[cfg(test)]
     pub fn headed(self, head: f32) -> Self {
         Grow { head, ..self }
     }

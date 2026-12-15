@@ -134,6 +134,54 @@ pub struct Run {
     pub branch: String,
     #[serde(deserialize_with = "nullable")]
     pub tasks: Vec<Task>,
+    /// How far the plan is, when the desktop counts it itself (`runs[].progress`, newer desktops). Missing, null
+    /// or malformed reads as None, and the phone counts the accepted tasks instead.
+    #[serde(deserialize_with = "progress")]
+    pub progress: Option<Progress>,
+}
+
+/// A run's plan counted by the desktop: `done` of `total` steps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub done: u32,
+    pub total: u32,
+}
+
+/// `{done, total}` with whole numbers, `done` at most `total`; anything else reads as None.
+fn progress<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Progress>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let n = |k: &str| v.get(k).and_then(|x| x.as_f64()).filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0 && *n < 1e6).map(|n| n as u32);
+    Ok(match (n("done"), n("total")) {
+        (Some(done), Some(total)) if done <= total => Some(Progress { done, total }),
+        _ => None,
+    })
+}
+
+/// A short line from the desktop (a step's result, why it is blocked, what it is doing): trimmed, one line, at
+/// most `max` characters (cut with "…"), None when missing, null, empty or not a string.
+fn line(v: serde_json::Value, max: usize) -> Option<String> {
+    let s = v.as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.is_empty() {
+        return None;
+    }
+    Some(if s.chars().count() > max { format!("{}…", s.chars().take(max - 1).collect::<String>().trim_end()) } else { s })
+}
+
+fn line_140<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(line(serde_json::Value::deserialize(d)?, 140))
+}
+
+fn line_200<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(line(serde_json::Value::deserialize(d)?, 200))
+}
+
+fn line_40<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(line(serde_json::Value::deserialize(d)?, 40))
+}
+
+/// A time in epoch milliseconds: a positive finite number, else None.
+fn epoch<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_f64().filter(|n| n.is_finite() && *n > 0.0))
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
@@ -151,7 +199,30 @@ pub struct Task {
     pub skill: String,
     #[serde(deserialize_with = "nullable")]
     pub attempts: u32,
+    #[serde(deserialize_with = "epoch")]
     pub started: Option<f64>,
+    /// What the step came to, once it is done (at most 140 characters).
+    #[serde(deserialize_with = "line_140")]
+    pub result: Option<String>,
+    /// Why it is blocked.
+    #[serde(deserialize_with = "line_200")]
+    pub reason: Option<String>,
+    /// The live progress line while it runs or is reviewed ("Writing the theme tokens").
+    #[serde(deserialize_with = "line_140")]
+    pub step: Option<String>,
+    /// When it was done, in epoch milliseconds.
+    #[serde(deserialize_with = "epoch")]
+    pub finished: Option<f64>,
+    /// Who has it ("Codex"); older desktops only send `worker`.
+    #[serde(deserialize_with = "line_40")]
+    pub agent: Option<String>,
+}
+
+impl Task {
+    /// Who has the step: `agent`, else the older `worker`.
+    pub fn who(&self) -> Option<&str> {
+        self.agent.as_deref().or(Some(self.worker.trim()).filter(|w| !w.is_empty()))
+    }
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
@@ -694,6 +765,48 @@ mod tests {
         // the run's note: the reason a blocked run stopped
         assert_eq!(s.runs[0].note, "No eligible lead.");
         assert_eq!((s.runs[1].note.as_str(), s.runs[2].note.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn checklist_fields_parse_and_tolerate_old_and_broken_desktops() {
+        let long = "x".repeat(300);
+        let json = format!(r#"{{"runs":[
+            {{"id":"r1","status":"active","progress":{{"done":3,"total":7}},"tasks":[
+                {{"id":"t1","title":"Theme tokens","status":"accepted","agent":"Codex","result":"  Added   12 tokens\nand a dark map ","finished":1797240200000,"step":null,"reason":null}},
+                {{"id":"t2","title":"Switch","status":"running","agent":"Claude Code","step":"Wiring the toggle","started":1797240100000}},
+                {{"id":"t3","title":"Docs","status":"blocked","reason":"No eligible lead","worker":"Codex"}},
+                {{"id":"t4","title":"Tests","status":"queued","result":"{long}","agent":""}}]}},
+            {{"id":"r2","progress":{{"done":9,"total":2}},"tasks":[{{"id":"a","result":17,"reason":["x"],"step":{{}},"finished":"soon","agent":42,"started":"now"}}]}},
+            {{"id":"r3","progress":"half"}},
+            {{"id":"r4","progress":null}},
+            {{"id":"r5","progress":{{"done":1.5,"total":3}}}},
+            {{"id":"r6","progress":{{"done":-1,"total":3}}}},
+            {{"id":"r7"}}]}}"#);
+        let s: Snapshot = serde_json::from_str(&json).expect("checklist fields never drop the update");
+        let r1 = &s.runs[0];
+        assert_eq!(r1.progress, Some(Progress { done: 3, total: 7 }));
+        let t = &r1.tasks;
+        assert_eq!(t[0].result.as_deref(), Some("Added 12 tokens and a dark map"), "one trimmed line");
+        assert_eq!((t[0].finished, t[0].step.as_deref(), t[0].reason.as_deref()), (Some(1797240200000.0), None, None));
+        assert_eq!((t[0].who(), t[1].who()), (Some("Codex"), Some("Claude Code")));
+        assert_eq!(t[1].step.as_deref(), Some("Wiring the toggle"));
+        assert_eq!(t[2].reason.as_deref(), Some("No eligible lead"));
+        assert_eq!(t[2].who(), Some("Codex"), "an older desktop's worker stands in for the agent");
+        let r = t[3].result.as_deref().unwrap();
+        assert!(r.chars().count() == 140 && r.ends_with('…'), "a long result is cut to 140 characters: {}", r.chars().count());
+        assert_eq!(t[3].who(), None, "an empty agent is nobody");
+        // garbage reads as missing, and the run still arrives
+        let junk = &s.runs[1];
+        assert_eq!(junk.progress, None, "done past total is not a count");
+        let a = &junk.tasks[0];
+        assert_eq!((a.result.as_ref(), a.reason.as_ref(), a.step.as_ref(), a.finished, a.agent.as_ref(), a.started), (None, None, None, None, None, None));
+        for r in &s.runs[2..] {
+            assert_eq!(r.progress, None, "{}", r.id);
+        }
+        // a desktop from before the checklist: nothing new is set
+        let old: Snapshot = serde_json::from_str(r#"{"runs":[{"id":"r1","tasks":[{"id":"t1","status":"running","worker":"Codex"}]}]}"#).unwrap();
+        let t = &old.runs[0].tasks[0];
+        assert_eq!((t.result.as_ref(), t.step.as_ref(), t.finished, t.agent.as_ref(), old.runs[0].progress), (None, None, None, None, None));
     }
 
     /// Runs `read_sse` over `bytes` fed `chunk` bytes at a time; returns the goals of the snapshots and the end reason.

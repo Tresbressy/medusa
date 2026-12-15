@@ -8,9 +8,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 pub enum Icon {
     Menu,
     Compose,
-    Home,
     Agents,
-    More,
     Plus,
     Send,
     Gear,
@@ -41,6 +39,16 @@ pub enum Icon {
     Doc,
     Flask,
     Alert,
+    /// The Chat tab: a speech bubble.
+    Chat,
+    /// The Tasks tab: a checklist.
+    Tasks,
+    /// The Outputs tab: two pages, one over the other.
+    Outputs,
+    /// The Desktop tab: a laptop.
+    Laptop,
+    Search,
+    Mic,
 }
 
 /// Draws `kind` centred on `c`, `size` points tall, as lines.
@@ -85,10 +93,6 @@ pub fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
             line(&[(7.5, 4.5), (7.5, -0.5)]);
             closed(&[(-2.0, 2.0), (-1.4, -1.0), (6.2, -8.6), (8.6, -6.2), (1.0, 1.4)]);
         }
-        Icon::Home => {
-            closed(&[(-8.0, -0.5), (0.0, -8.0), (8.0, -0.5), (8.0, 8.0), (-8.0, 8.0)]);
-            line(&[(-2.5, 8.0), (-2.5, 3.0), (2.5, 3.0), (2.5, 8.0)]);
-        }
         Icon::Agents => {
             rrect(-8.5, -4.0, 8.5, 8.5, 4.0);
             dot(-3.5, 2.0, 1.6);
@@ -97,11 +101,6 @@ pub fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
             dot(0.0, -8.8, 1.7);
             line(&[(-11.0, 1.0), (-11.0, 3.5)]);
             line(&[(11.0, 1.0), (11.0, 3.5)]);
-        }
-        Icon::More => {
-            for (x, y) in [(-4.75, -4.75), (4.75, -4.75), (-4.75, 4.75), (4.75, 4.75)] {
-                rrect(x - 3.4, y - 3.4, x + 3.4, y + 3.4, 2.2);
-            }
         }
         Icon::Plus => {
             line(&[(-7.0, 0.0), (7.0, 0.0)]);
@@ -244,7 +243,47 @@ pub fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
             line(&[(0.0, -2.5), (0.0, 2.5)]);
             dot(0.0, 5.3, 1.2);
         }
+        Icon::Chat => {
+            // a round bubble, its tail at the lower left
+            arc(0.5, -0.5, 8.5, 2.6, TAU - 0.6);
+            line(&[(-3.04, 7.23), (-8.8, 8.8), (-6.78, 3.88)]);
+        }
+        Icon::Tasks => {
+            line(&[(-9.0, -5.5), (-7.0, -3.5), (-3.5, -7.5)]);
+            line(&[(1.0, -5.5), (9.0, -5.5)]);
+            ring(-6.2, 5.0, 2.8);
+            line(&[(1.0, 5.0), (9.0, 5.0)]);
+        }
+        Icon::Outputs => {
+            rrect(-8.5, -3.5, 3.5, 8.5, 2.5);
+            outputs_back(p, &at, s);
+        }
+        Icon::Laptop => {
+            rrect(-7.5, -7.5, 7.5, 3.5, 2.0);
+            line(&[(-7.5, 3.5), (-10.0, 7.5), (10.0, 7.5), (7.5, 3.5)]);
+        }
+        Icon::Search => {
+            ring(-1.5, -1.5, 6.5);
+            line(&[(3.3, 3.3), (8.5, 8.5)]);
+        }
+        Icon::Mic => {
+            rrect(-3.5, -9.0, 3.5, 3.0, 3.5);
+            arc(0.0, -1.0, 6.5, 0.0, PI);
+            line(&[(0.0, 5.5), (0.0, 9.0)]);
+            line(&[(-3.5, 9.0), (3.5, 9.0)]);
+        }
     }
+}
+
+/// The back page of the Outputs icon: only its top and right edges show past the front page.
+fn outputs_back(p: &Painter, at: &dyn Fn(f32, f32) -> Pos2, s: Stroke) {
+    let k = (at(1.0, 0.0) - at(0.0, 0.0)).x;
+    let mut pts = vec![at(-3.5, -3.5)];
+    pts.extend(arc_points(at(-1.0, -6.0), 2.5 * k, PI, FRAC_PI_2));
+    pts.extend(arc_points(at(6.0, -6.0), 2.5 * k, -FRAC_PI_2, FRAC_PI_2));
+    pts.extend(arc_points(at(6.0, 1.0), 2.5 * k, 0.0, FRAC_PI_2));
+    pts.push(at(3.5, 3.5));
+    round_line(p, &pts, s);
 }
 
 /// The filled variant for the selected tab. `cut` is the colour behind the icon, used for details cut out of it.
@@ -252,12 +291,6 @@ pub fn icon_filled(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32, 
     let k = size / 24.0;
     let at = |x: f32, y: f32| c + vec2(x, y) * k;
     match kind {
-        Icon::Home => {
-            let house: Vec<Pos2> = [(-8.9, -0.1), (0.0, -8.9), (8.9, -0.1), (8.9, 8.9), (-8.9, 8.9)].iter().map(|&(x, y)| at(x, y)).collect();
-            p.add(Shape::convex_polygon(house.clone(), color, Stroke::new(1.0 * k, color)));
-            round_line(p, &[house[0], house[1], house[2]], Stroke::new(1.75 * k, color));
-            p.rect_filled(Rect::from_min_max(at(-2.4, 2.8), at(2.4, 8.9)), 1.5 * k, cut);
-        }
         Icon::Agents => {
             p.rect_filled(Rect::from_min_max(at(-9.4, -4.9), at(9.4, 9.4)), 5.0 * k, color);
             p.circle_filled(at(-3.5, 2.2), 1.9 * k, cut);
@@ -267,10 +300,24 @@ pub fn icon_filled(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32, 
             round_line(p, &[at(-11.6, 1.0), at(-11.6, 3.5)], Stroke::new(1.75 * k, color));
             round_line(p, &[at(11.6, 1.0), at(11.6, 3.5)], Stroke::new(1.75 * k, color));
         }
-        Icon::More => {
-            for (x, y) in [(-4.75, -4.75), (4.75, -4.75), (-4.75, 4.75), (4.75, 4.75)] {
-                p.rect_filled(Rect::from_center_size(at(x, y), Vec2::splat(7.6 * k)), 2.4 * k, color);
-            }
+        Icon::Chat => {
+            p.circle_filled(at(0.5, -0.5), 9.4 * k, color);
+            p.add(Shape::convex_polygon(vec![at(-3.3, 7.6), at(-9.2, 9.2), at(-7.2, 3.5)], color, Stroke::new(1.0 * k, color)));
+        }
+        Icon::Tasks => {
+            let s = Stroke::new(2.4 * k, color);
+            round_line(p, &[at(-9.0, -5.5), at(-7.0, -3.5), at(-3.5, -7.5)], s);
+            round_line(p, &[at(1.0, -5.5), at(9.0, -5.5)], s);
+            p.circle_filled(at(-6.2, 5.0), 3.7 * k, color);
+            round_line(p, &[at(1.0, 5.0), at(9.0, 5.0)], s);
+        }
+        Icon::Outputs => {
+            p.rect_filled(Rect::from_min_max(at(-9.4, -4.4), at(4.4, 9.4)), 3.2 * k, color);
+            outputs_back(p, &at, Stroke::new(1.75 * k, color));
+        }
+        Icon::Laptop => {
+            p.rect_filled(Rect::from_min_max(at(-8.4, -8.4), at(8.4, 4.4)), 2.6 * k, color);
+            round_line(p, &[at(-7.5, 3.5), at(-10.0, 7.5), at(10.0, 7.5), at(7.5, 3.5)], Stroke::new(1.75 * k, color));
         }
         _ => icon(p, kind, c, size, color),
     }
@@ -326,12 +373,10 @@ fn rrect_rot(p: &Painter, c: Pos2, len: f32, w: f32, s: Stroke) {
 
 /// Every icon, for the icon test.
 #[cfg(test)]
-const ALL: [Icon; 35] = [
+const ALL: [Icon; 39] = [
     Icon::Menu,
     Icon::Compose,
-    Icon::Home,
     Icon::Agents,
-    Icon::More,
     Icon::Plus,
     Icon::Send,
     Icon::Gear,
@@ -362,6 +407,12 @@ const ALL: [Icon; 35] = [
     Icon::Doc,
     Icon::Flask,
     Icon::Alert,
+    Icon::Chat,
+    Icon::Tasks,
+    Icon::Outputs,
+    Icon::Laptop,
+    Icon::Search,
+    Icon::Mic,
 ];
 
 #[cfg(test)]

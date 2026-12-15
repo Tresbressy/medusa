@@ -34,10 +34,12 @@ const COMPOSER: &str = "composer";
 const SPLASH: f64 = 0.95;
 /// How long the green check stays up after a pairing succeeds, before Home.
 const PAIRED_HOLD: f64 = 1.3;
-/// Height of the floating tab bar.
-const TAB_H: f32 = 64.0;
-/// Height of the top bar under the status bar.
-const BAR_H: f32 = 56.0;
+/// Height of the floating tab bar (its capsule, and the round Desktop button beside it).
+const TAB_H: f32 = 60.0;
+/// Height of the floating header under the status bar: its capsules and the room around them.
+const BAR_H: f32 = 64.0;
+/// Height of the header's capsules and round buttons.
+const CAPSULE_H: f32 = 52.0;
 /// Pull distance that triggers a refresh.
 const PULL: f32 = 64.0;
 
@@ -51,11 +53,37 @@ struct Saved {
     token: String,
 }
 
+/// The tab bar: Chat (Home and the open run), Tasks (every run and its checklist), Outputs (what the runs made)
+/// in the capsule, and Desktop (the paired desktop, its agents and usage, settings) as the round button beside it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Tab {
-    Home,
-    Agents,
-    More,
+    Chat,
+    Tasks,
+    Outputs,
+    Desktop,
+}
+
+impl Tab {
+    const ALL: [Tab; 4] = [Tab::Chat, Tab::Tasks, Tab::Outputs, Tab::Desktop];
+
+    fn icon(self) -> Icon {
+        match self {
+            Tab::Chat => Icon::Chat,
+            Tab::Tasks => Icon::Tasks,
+            Tab::Outputs => Icon::Outputs,
+            Tab::Desktop => Icon::Laptop,
+        }
+    }
+
+    /// The test name of its button.
+    fn spot(self) -> &'static str {
+        match self {
+            Tab::Chat => "tab-chat",
+            Tab::Tasks => "tab-tasks",
+            Tab::Outputs => "tab-outputs",
+            Tab::Desktop => "tab-desktop",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -161,6 +189,16 @@ struct App {
     focus: bool,
     /// A goal just sent: it shows at once as the user's message (Home turns into its run) until the run arrives.
     pending: Option<String>,
+    /// The Tasks tab's search, while open: what is typed (runs filter as it changes).
+    search: Option<String>,
+    /// The search field takes the focus on its next frame (it just opened).
+    focus_search: bool,
+    /// The Tasks tab's "Important" section is open.
+    important_open: bool,
+    /// A task link tapped in a run's chat: the run, the task, and when (its checklist row lights up briefly).
+    task_focus: Option<(String, String, f64)>,
+    /// Where a run opened from the Tasks or Outputs tab came from: Back (and its shrink) returns there.
+    run_from: Option<(Tab, Option<Page>)>,
     /// After a start: the newest run id before it, so the new run opens once it shows up.
     await_new: Option<String>,
     sheet: Option<Sheet>,
@@ -279,38 +317,51 @@ enum PairMode {
 enum Screen {
     Home,
     Run(String),
-    Agents,
-    More,
-    Page(Page),
+    Tasks,
+    Outputs,
+    Desktop,
+    /// A page, one level into a tab (All runs and Settings from Tasks; Settings, Activity, History and About from
+    /// Desktop).
+    Page(Tab, Page),
 }
 
 impl Screen {
-    /// Pages and open runs sit one level in: going to one grows it out of its row or card, leaving it shrinks it back.
+    /// Pages sit one level in and open runs one more (a run opens from a page's list too): going in grows the
+    /// screen out of its row or card, coming out shrinks it back.
     fn depth(&self) -> u8 {
-        matches!(self, Screen::Run(_) | Screen::Page(_)) as u8
+        match self {
+            Screen::Run(_) => 2,
+            Screen::Page(..) => 1,
+            _ => 0,
+        }
     }
 
     fn is_home(&self) -> bool {
         matches!(self, Screen::Home | Screen::Run(_))
     }
 
+    /// Screens with the composer at the bottom: the chat (Home and a run) and the Tasks overview.
+    fn has_composer(&self) -> bool {
+        matches!(self, Screen::Home | Screen::Run(_) | Screen::Tasks)
+    }
+
     /// The tab this screen belongs to: moving between tabs sweeps, moving within one grows.
     fn tab(&self) -> Tab {
         match self {
-            Screen::Home | Screen::Run(_) => Tab::Home,
-            Screen::Agents => Tab::Agents,
-            Screen::More | Screen::Page(_) => Tab::More,
+            Screen::Home | Screen::Run(_) => Tab::Chat,
+            Screen::Tasks => Tab::Tasks,
+            Screen::Outputs => Tab::Outputs,
+            Screen::Desktop => Tab::Desktop,
+            Screen::Page(t, _) => *t,
         }
     }
 
     /// The thing this screen grows out of when nothing more specific opened it.
     fn anchor(&self) -> Anchor {
         match self {
-            Screen::Home => Anchor::Tab(Tab::Home),
             Screen::Run(id) => Anchor::Run(id.clone()),
-            Screen::Agents => Anchor::Tab(Tab::Agents),
-            Screen::More => Anchor::Tab(Tab::More),
-            Screen::Page(p) => Anchor::Page(*p),
+            Screen::Page(_, p) => Anchor::Page(*p),
+            s => Anchor::Tab(s.tab()),
         }
     }
 
@@ -319,12 +370,13 @@ impl Screen {
         match self {
             Screen::Home => B::HOME,
             Screen::Run(_) => B::RUN,
-            Screen::Agents => B::AGENTS,
-            Screen::More => B::MORE,
-            Screen::Page(Page::Settings) => B::SETTINGS,
-            Screen::Page(Page::Runs | Page::Activity) => B::LIST,
-            Screen::Page(Page::History) => B::HISTORY,
-            Screen::Page(Page::About) => B::ABOUT,
+            Screen::Tasks => B::LIST,
+            Screen::Outputs => B::HISTORY,
+            Screen::Desktop => B::AGENTS,
+            Screen::Page(_, Page::Settings) => B::SETTINGS,
+            Screen::Page(_, Page::Runs | Page::Activity) => B::MORE,
+            Screen::Page(_, Page::History) => B::HISTORY,
+            Screen::Page(_, Page::About) => B::ABOUT,
         }
     }
 }
@@ -353,14 +405,12 @@ enum Anchor {
     Sheet,
 }
 
-/// Where an anchor was last drawn: its shape, its fill colour, when, and where its title sits (a run card's goal
-/// moves up into the header).
+/// Where an anchor was last drawn: its shape, its fill colour, and when.
 #[derive(Clone, Copy, Debug)]
 struct Spot {
     shape: morph::Shape,
     fill: Color32,
     at: f64,
-    title: Option<(Pos2, f32)>,
 }
 
 /// A screen change in flight: `top` grows out of an anchor on `base` (progress 1) or shrinks back into it (0).
@@ -376,8 +426,6 @@ struct Nav<S> {
     drive: motion::Drive,
     hint: Option<Anchor>,
     sweep: bool,
-    /// When it started (a run's goal flies up from its card only if the card was there then).
-    at: f64,
     /// How far the screen being left has gone into the background (0..1), in a grow: the screen underneath as
     /// the new one grows over it, or the content of the one shrinking back into its card. Nothing of the old
     /// screen stays in view once the new one owns the screen, and nothing of it vanishes in one frame.
@@ -421,11 +469,11 @@ impl Leave {
 }
 
 impl<S: PartialEq + Clone> Nav<S> {
-    fn new(from: S, to: S, back: bool, hint: Option<Anchor>, sweep: bool, at: f64) -> Self {
+    fn new(from: S, to: S, back: bool, hint: Option<Anchor>, sweep: bool) -> Self {
         let mut drive = if sweep { motion::Drive::glide(0.0, SWEEP_SECS) } else { motion::Drive::brisk(if back { 1.0 } else { 0.0 }) };
         drive.set(if back { 0.0 } else { 1.0 });
         let leave = Leave::default();
-        if back { Nav { base: to, top: from, drive, hint, sweep, at, leave } } else { Nav { base: from, top: to, drive, hint, sweep, at, leave } }
+        if back { Nav { base: to, top: from, drive, hint, sweep, leave } } else { Nav { base: from, top: to, drive, hint, sweep, leave } }
     }
 
     /// Steps the transition to `now`; returns its progress.
@@ -462,7 +510,7 @@ impl App {
             port: "47821".into(),
             token: String::new(),
             paired: false,
-            tab: Tab::Home,
+            tab: Tab::Chat,
             run: None,
             page: None,
             drawer: false,
@@ -473,6 +521,11 @@ impl App {
             goal: String::new(),
             focus: false,
             pending: None,
+            search: None,
+            focus_search: false,
+            important_open: true,
+            task_focus: None,
+            run_from: None,
             await_new: None,
             sheet: None,
             sheet_last: None,
@@ -544,8 +597,10 @@ impl App {
         if let Some(s) = saved {
             (app.host, app.port, app.token) = (s.host, s.port, s.token);
         }
-        // dev only, with devshot: MEDUSA_SCREEN=pair | pair-code | pair-new | pair-ok | home | new | agents | more | settings | runs | activity | about
-        // | drawer | <run id> | <run id>! (`!` = the cancel sheet); MEDUSA_GOAL=<text> types into the composer.
+        // dev only, with devshot: MEDUSA_SCREEN=pair | pair-code | pair-new | pair-ok | home | new | tasks | search | outputs
+        // | desktop | settings | runs | activity | history | about | drawer | <run id> | <run id>! (`!` = the cancel
+        // sheet); MEDUSA_GOAL=<text> types into the composer, MEDUSA_SEARCH=<text> into the search; MEDUSA_DEMO=1
+        // shows a made-up desktop (devshot.rs) instead of connecting.
         #[cfg(debug_assertions)]
         if let Ok(s) = std::env::var("MEDUSA_SCREEN") {
             if app.host.is_empty() {
@@ -562,12 +617,15 @@ impl App {
                 "pair-ok" => app.pair = PairState::Success(0.6), // the check, held from 0.6 s to 1.9 s
                 "home" => {}
                 "new" => app.focus = true,
-                "agents" => app.tab = Tab::Agents,
-                "more" => app.tab = Tab::More,
-                "settings" => (app.tab, app.page) = (Tab::More, Some(Page::Settings)),
-                "runs" => (app.tab, app.page) = (Tab::More, Some(Page::Runs)),
-                "activity" => (app.tab, app.page) = (Tab::More, Some(Page::Activity)),
-                "about" => (app.tab, app.page) = (Tab::More, Some(Page::About)),
+                "tasks" => app.tab = Tab::Tasks,
+                "search" => (app.tab, app.search) = (Tab::Tasks, Some(std::env::var("MEDUSA_SEARCH").unwrap_or_default())),
+                "outputs" => app.tab = Tab::Outputs,
+                "desktop" | "agents" | "more" => app.tab = Tab::Desktop,
+                "settings" => (app.tab, app.page) = (Tab::Desktop, Some(Page::Settings)),
+                "runs" => (app.tab, app.page) = (Tab::Tasks, Some(Page::Runs)),
+                "activity" => (app.tab, app.page) = (Tab::Desktop, Some(Page::Activity)),
+                "history" => (app.tab, app.page) = (Tab::Desktop, Some(Page::History)),
+                "about" => (app.tab, app.page) = (Tab::Desktop, Some(Page::About)),
                 "drawer" => app.drawer = true,
                 "scan" => {
                     app.host.clear();
@@ -585,6 +643,10 @@ impl App {
         (app.pair_host, app.pair_port, app.pair_token) = (app.host.clone(), app.port.clone(), app.token.clone());
         if !app.host.is_empty() && !app.token.is_empty() {
             app.connect(&cc.egui_ctx);
+        }
+        #[cfg(debug_assertions)]
+        if std::env::var("MEDUSA_DEMO").is_ok() && app.paired {
+            (app.link, app.snap, app.conn) = (None, Some(devshot::demo(now_ms())), Conn::Live);
         }
         app
     }
@@ -620,7 +682,7 @@ impl App {
                 (self.host, self.port, self.token) = (t.host, t.port, token);
                 self.pair_token = self.token.clone();
                 self.code.clear();
-                (self.pair_open, self.advanced, self.tab, self.page, self.run) = (false, false, Tab::Home, None, None);
+                (self.pair_open, self.advanced, self.tab, self.page, self.run) = (false, false, Tab::Chat, None, None);
                 self.connect(ctx);
                 self.pair = PairState::Success(now);
                 android::haptic(android::Haptic::Confirm);
@@ -636,7 +698,7 @@ impl App {
     /// saved state (written on the next save, at the latest when Android suspends the app) no longer
     /// reconnects on launch. The host stays typed into the pair screen for an easy re-pair; the token does not.
     fn unpair(&mut self) {
-        (self.link, self.paired, self.page, self.run, self.tab) = (None, false, None, None, Tab::Home);
+        (self.link, self.paired, self.page, self.run, self.tab, self.search) = (None, false, None, None, Tab::Chat, None);
         (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
         (self.await_new, self.pending) = (None, None); // a run started before unpairing must not open later
         self.host.clear();
@@ -664,11 +726,12 @@ impl App {
     /// The main area's screen for the current state.
     fn screen(&self) -> Screen {
         match (self.tab, self.page, &self.run) {
-            (Tab::Home, _, Some(id)) => Screen::Run(id.clone()),
-            (Tab::Home, _, None) => Screen::Home,
-            (Tab::Agents, _, _) => Screen::Agents,
-            (Tab::More, Some(p), _) => Screen::Page(p),
-            (Tab::More, None, _) => Screen::More,
+            (Tab::Chat, _, Some(id)) => Screen::Run(id.clone()),
+            (Tab::Chat, _, None) => Screen::Home,
+            (t, Some(p), _) => Screen::Page(t, p),
+            (Tab::Tasks, None, _) => Screen::Tasks,
+            (Tab::Outputs, None, _) => Screen::Outputs,
+            (Tab::Desktop, None, _) => Screen::Desktop,
         }
     }
 
@@ -676,11 +739,10 @@ impl App {
     fn show_as(&mut self, s: &Screen) -> (Tab, Option<Page>, Option<String>, f32, Pull, bool) {
         let saved = (self.tab, self.page, self.run.clone(), self.scroll, self.pull, self.still);
         match s {
-            Screen::Home => (self.tab, self.run) = (Tab::Home, None),
-            Screen::Run(id) => (self.tab, self.run) = (Tab::Home, Some(id.clone())),
-            Screen::Agents => self.tab = Tab::Agents,
-            Screen::More => (self.tab, self.page) = (Tab::More, None),
-            Screen::Page(p) => (self.tab, self.page) = (Tab::More, Some(*p)),
+            Screen::Home => (self.tab, self.run) = (Tab::Chat, None),
+            Screen::Run(id) => (self.tab, self.run) = (Tab::Chat, Some(id.clone())),
+            Screen::Page(t, p) => (self.tab, self.page) = (*t, Some(*p)),
+            s => (self.tab, self.page) = (s.tab(), None),
         }
         self.still = true;
         saved
@@ -692,15 +754,15 @@ impl App {
 
     /// Remembers where `anchor` is drawn this frame (only for the screen as it really sits, not one being
     /// scaled inside a transition).
-    fn anchor(&mut self, anchor: Anchor, rect: Rect, radius: f32, fill: Color32, title: Option<(Pos2, f32)>, time: f64) {
+    fn anchor(&mut self, anchor: Anchor, rect: Rect, radius: f32, fill: Color32, time: f64) {
         if !self.still && !self.scaled {
-            self.anchors.insert(anchor, Spot { shape: morph::Shape::new(rect, radius), fill, at: time, title });
+            self.anchors.insert(anchor, Spot { shape: morph::Shape::new(rect, radius), fill, at: time });
         }
     }
 
     /// The tap that changes the screen names what the next screen grows out of.
     fn hint(&mut self, anchor: Anchor, rect: Rect, radius: f32, fill: Color32, time: f64) {
-        self.anchors.insert(anchor.clone(), Spot { shape: morph::Shape::new(rect, radius), fill, at: time, title: None });
+        self.anchors.insert(anchor.clone(), Spot { shape: morph::Shape::new(rect, radius), fill, at: time });
         self.nav_hint = Some(anchor);
     }
 
@@ -711,24 +773,11 @@ impl App {
 
     /// The shape a transition grows out of: its hint, else the screen's own anchor, else a card-sized shape in
     /// the middle of `full`.
-    /// A run's goal flying between the card it was opened from and the bar: only out of a card that was on Home
-    /// when the run opened (a run opened another way, or from another tab, never borrows a stale card). The
-    /// run's id, and where the card's title sat and its size.
-    fn flying_goal(&self, n: &Nav<Screen>) -> Option<(String, (Pos2, f32))> {
-        if n.sweep || n.base != Screen::Home {
-            return None;
-        }
-        let Screen::Run(id) = &n.top else { return None };
-        let spot = self.anchors.get(&Anchor::Run(id.clone())).filter(|s| s.at >= n.at - 0.35)?;
-        Some((id.clone(), spot.title?))
-    }
-
     fn origin(&self, hint: Option<&Anchor>, own: Anchor, full: Rect, time: f64) -> Spot {
         hint.and_then(|h| self.spot(h, time)).or_else(|| self.spot(&own, time)).unwrap_or(Spot {
             shape: morph::Shape::new(Rect::from_center_size(full.center(), full.size() * vec2(0.8, 0.4)), R_SHEET),
             fill: SURFACE,
             at: time,
-            title: None,
         })
     }
 
@@ -749,9 +798,12 @@ impl App {
         }
         if self.nav.is_none() && cur != self.shown {
             let old = std::mem::replace(&mut self.shown, cur.clone());
-            let sweep = old.tab() != cur.tab();
+            // a run opened from (or closed back into) another tab's row or card grows out of it like one in its own
+            // tab; every other change of tab sweeps
+            let into_run = |a: &Screen, b: &Screen| matches!(b, Screen::Run(_)) && !matches!(a, Screen::Home | Screen::Run(_));
+            let sweep = old.tab() != cur.tab() && !into_run(&old, &cur) && !into_run(&cur, &old);
             let back = !sweep && cur.depth() < old.depth();
-            self.nav = Some(Nav::new(old, cur, back, self.nav_hint.take(), sweep, time));
+            self.nav = Some(Nav::new(old, cur, back, self.nav_hint.take(), sweep));
             // a tab sweeps in whole: its entrances do not replay under the front (they would show it half there)
             self.screen_changed(time, back || sweep);
         }
@@ -780,7 +832,7 @@ impl App {
             // grows the app out of the pairing tile instead
             let back = cur == Root::Main && !paired_now;
             let hint = if paired_now { Anchor::Tile } else { Anchor::PairRow };
-            self.root_nav = Some(Nav::new(self.root_shown, cur, back, Some(hint), false, time));
+            self.root_nav = Some(Nav::new(self.root_shown, cur, back, Some(hint), false));
             self.root_shown = cur;
             if let Some(nav) = self.nav.take() {
                 self.shown = nav.heading().clone();
@@ -887,22 +939,54 @@ impl App {
     fn start(&mut self, ctx: &egui::Context) {
         self.await_new = Some(self.snap.as_ref().and_then(|s| s.runs.first()).map(|r| r.id.clone()).unwrap_or_default());
         let goal = self.goal.trim().to_string();
-        // optimistic: the goal is the user's message at once, and the composer is free again
+        // optimistic: the goal is the user's message at once, and the composer is free again; sent from the Tasks
+        // tab, the chat comes forward to show it
         self.pending = Some(goal.clone());
         self.goal.clear();
+        if self.tab != Tab::Chat {
+            self.nav_hint = Some(Anchor::Composer);
+            (self.tab, self.run, self.page, self.search) = (Tab::Chat, None, None, None);
+        }
+        self.run_from = None;
         android::haptic(android::Haptic::Select);
         self.act(ctx, serde_json::json!({ "op": "start", "goal": goal }));
         ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER))); // closes the soft keyboard
     }
 
+    /// Whether run `id` is growing out of its card or row right now (or shrinking back into it): the card leaves its
+    /// goal to the run's own, so the goal never shows twice.
+    fn growing(&self, id: &str) -> bool {
+        self.nav.as_ref().is_some_and(|n| !n.sweep && matches!(&n.top, Screen::Run(r) if r == id))
+    }
+
     /// Opens a run as the Home chat, from anywhere; closes whatever floats over it.
     fn open_run(&mut self, id: &str) {
-        (self.tab, self.run, self.page, self.sheet, self.drawer) = (Tab::Home, Some(id.into()), None, None, false);
+        (self.tab, self.run, self.page, self.sheet, self.drawer, self.run_from) = (Tab::Chat, Some(id.into()), None, None, false, None);
+    }
+
+    /// Opens a run from a row or card on another tab (Tasks, Outputs, a page's list): it grows out of it, and Back
+    /// shrinks it back there.
+    fn open_run_from(&mut self, id: &str) {
+        let from = (self.tab != Tab::Chat).then_some((self.tab, self.page));
+        self.open_run(id);
+        self.run_from = from;
+    }
+
+    /// Switches to `tab` as its button does: a tab opens at its top, and tapping the open tab goes back to its top.
+    fn go_tab(&mut self, tab: Tab) {
+        self.run_from = None;
+        if self.tab == tab && tab == Tab::Chat {
+            self.run = None;
+        }
+        if self.tab == tab {
+            self.search = None;
+        }
+        (self.tab, self.page) = (tab, None);
     }
 
     /// A fresh Home with the composer focused.
     fn new_run(&mut self) {
-        (self.tab, self.run, self.page, self.sheet, self.drawer, self.focus) = (Tab::Home, None, None, None, false, true);
+        (self.tab, self.run, self.page, self.sheet, self.drawer, self.focus, self.run_from) = (Tab::Chat, None, None, None, false, true, None);
         self.pending = None; // a goal on its way still opens its run once it arrives
     }
 
@@ -923,19 +1007,25 @@ impl App {
         self.act(ctx, serde_json::json!({ "op": op, "run": id }));
     }
 
-    /// One step back: the drawer, else the sheet, else a More page, else the open run, else to Home. Returns
-    /// false on Home with nothing open: there Back belongs to Android, which puts the app in the background.
+    /// One step back: the drawer, else the sheet, else the Tasks search, else a page, else the open run, else to
+    /// the Chat tab. Returns false on Home with nothing open: there Back belongs to Android, which puts the app in
+    /// the background.
     fn back(&mut self) -> bool {
         if self.swipe.is_some() || self.drawer {
             (self.drawer, self.swipe) = (false, None);
         } else if self.sheet.is_some() {
             self.sheet = None;
-        } else if self.tab == Tab::More && self.page.is_some() {
+        } else if self.tab == Tab::Tasks && self.page.is_none() && self.search.is_some() {
+            self.search = None;
+        } else if self.tab != Tab::Chat && self.page.is_some() {
             self.page = None;
-        } else if self.tab == Tab::Home && self.run.is_some() {
+        } else if self.tab == Tab::Chat && self.run.is_some() {
+            if let Some((tab, page)) = self.run_from.take() {
+                (self.tab, self.page) = (tab, page);
+            }
             self.run = None;
-        } else if self.tab != Tab::Home {
-            self.tab = Tab::Home;
+        } else if self.tab != Tab::Chat {
+            (self.tab, self.search) = (Tab::Chat, None);
         } else {
             return false;
         }
@@ -952,7 +1042,7 @@ impl App {
 
     /// The connection-lost banner, everywhere except screens that show the offline state themselves.
     fn shows_banner(&self) -> bool {
-        let offline_screen = self.snap.is_none() && (self.tab == Tab::Agents || (self.tab == Tab::Home && self.run.is_some()));
+        let offline_screen = self.snap.is_none() && (self.tab == Tab::Desktop && self.page.is_none() || (self.tab == Tab::Chat && self.run.is_some()));
         self.down().is_some() && !offline_screen
     }
 
@@ -1260,7 +1350,7 @@ impl App {
     fn layout(&self, s: &Screen, full: Rect, top: f32, bottom: f32, banner: f32) -> Lay {
         // a tall bottom inset means the soft keyboard is up: hide the tabs, keep the composer above it
         let keyboard = bottom > 120.0;
-        let home = s.is_home();
+        let home = s.has_composer();
         let bar_bottom = full.top() + top + BAR_H;
         let tabs_top = if keyboard { full.bottom() - bottom } else { full.bottom() - bottom.max(10.0) - 10.0 - TAB_H };
         let composer_bottom = if keyboard { full.bottom() - bottom - 8.0 } else { tabs_top - 10.0 };
@@ -1298,11 +1388,11 @@ impl App {
         }
         let banner = self.banner_m.step(time);
         let nav = if frozen { None } else { self.nav.clone() };
-        // Home and an open run share the composer: between the two it stays put as chrome; to or from another
-        // tab it belongs to the Home side and moves with it
+        // the screens with a composer (Home, an open run, Tasks) share it: between two of them it stays put as
+        // chrome; to or from another screen it belongs to its own side and moves with it
         let shared = match &nav {
-            Some(n) => n.base.is_home() && n.top.is_home(),
-            None => cur.is_home(),
+            Some(n) => n.base.has_composer() && n.top.has_composer(),
+            None => cur.has_composer(),
         };
         let mut timer = false;
         let lay = self.layout(&cur, full, top, bottom, banner);
@@ -1362,9 +1452,7 @@ impl App {
                 let from = self.origin(n.hint.as_ref(), n.top.anchor(), full, time);
                 // the page or run grows with its first rows (just under the bar) held at the container's top
                 let lead = self.layout(&n.top, full, top, bottom, banner).pad.top;
-                // a run out of its card keeps room over its rows for the card's title, which rides up with it
-                let head = self.flying_goal(n).map_or(0.0, |(_, (at, size))| (at.y - from.shape.rect.top() + size * 1.4 + 8.0).max(0.0));
-                let grow = morph::Grow::new(from.shape, morph::Shape::new(full, 0.0)).pinned(lead).headed(head);
+                let grow = morph::Grow::new(from.shape, morph::Shape::new(full, 0.0)).pinned(lead);
                 self.last_grow = Some(grow);
                 // shrinking back with its content gone, the container lets the card it stands in for come through
                 // as it lands
@@ -1387,9 +1475,9 @@ impl App {
 
         if !frozen {
             // toasts float just above the bottom chrome, clear of the bar and of the first rows under it
-            self.toast_floor = Some(if lay.keyboard || cur.is_home() { lay.composer.top() } else { lay.tabs.top() });
+            self.toast_floor = Some(if lay.keyboard || cur.has_composer() { lay.composer.top() } else { lay.tabs.top() });
         }
-        if shared && cur.is_home() {
+        if shared && cur.has_composer() {
             self.composer(ui, ctx, lay.composer, time);
         }
         if let Some((y, _, _)) = front
@@ -1401,7 +1489,7 @@ impl App {
             ground.paint(&ui.painter().with_clip_rect(rest.intersect(ui.clip_rect())), full);
         }
         ui.scope_builder(UiBuilder::new().max_rect(full).id_salt("top-bar"), |ui| {
-            self.top_bar(ui, ctx, lay.bar, top, &bar_screen, (bar_k, bar_other.as_ref()), time, ground, nav.as_ref());
+            self.top_bar(ui, ctx, lay.bar, top, &bar_screen, (bar_k, bar_other.as_ref()), time, ground);
         });
         if let Some((y, e, x)) = front {
             paint::sweep_front(ui.painter(), full.x_range(), y, x, e);
@@ -1432,13 +1520,18 @@ impl App {
         let mut timer = false;
         layer(ui, ("screen", format!("{s:?}")), full, mask, |ui| {
             ui.scope_builder(UiBuilder::new().max_rect(content).id_salt("content"), |ui| {
-                timer = match self.tab {
-                    Tab::Home => self.home(ui, ctx, now, time, lay.pad),
-                    Tab::Agents => {
-                        self.agents(ui, ctx, time, lay.pad);
+                timer = match (self.tab, self.page) {
+                    (Tab::Chat, _) => self.home(ui, ctx, now, time, lay.pad),
+                    (_, Some(p)) => self.more_page(ui, ctx, now, p, time, lay.pad),
+                    (Tab::Tasks, None) => self.tasks(ui, ctx, now, time, lay.pad),
+                    (Tab::Outputs, None) => {
+                        self.outputs(ui, ctx, now, time, lay.pad);
                         false
                     }
-                    Tab::More => self.more(ui, ctx, now, time, lay.pad),
+                    (Tab::Desktop, None) => {
+                        self.desktop(ui, ctx, time, lay.pad);
+                        false
+                    }
                 };
             });
             // the list dissolves into the bottom chrome through a fade painted over it, under this screen's own
@@ -1451,7 +1544,7 @@ impl App {
             if let Some(r) = lay.suggest {
                 self.suggestions(ui, r, time);
             }
-            if home_chrome && s.is_home() {
+            if home_chrome && s.has_composer() {
                 self.composer(ui, ctx, lay.composer, time);
             }
         });
@@ -1462,185 +1555,254 @@ impl App {
         timer
     }
 
-    /// The top bar of screen `shown`: menu or back, the title (for Home the repo and the connection, for a run its
-    /// goal) and an action. During a screen change it shows one screen's bar at a time (the caller switches it
-    /// as a sweep's front passes it, or half way through a grow), so two titles never overlap and none is ever
-    /// cut; a run's goal travels up from the card it was opened from.
+    /// The floating header of screen `shown`: rounded capsules over the content, which scrolls under them (only
+    /// the status bar's strip blends into the background). On the left a round menu button (back on a page); in
+    /// the middle a capsule with the project's mark, its name and a live status line (the chat: tap it for the
+    /// project's overview), the mark and name alone (Tasks; its search field while searching), or a page's title
+    /// once its large title has scrolled away; on the right the chat's capsule with New run (in a run) and the
+    /// desktop's avatar, or Tasks' round search button. During a screen change it shows one screen's header at a
+    /// time: a piece both headers have stays put, one that changes shrinks away and the new one grows in (`hand`:
+    /// how much of this header's own pieces show, and the screen it hands over to or takes over from).
     #[allow(clippy::too_many_arguments)]
-    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, shown: &Screen, hand: (f32, Option<&Screen>), time: f64, ground: &backdrop::Backdrop, nav: Option<&Nav<Screen>>) {
-        // `hand`: how much of this bar's own title and buttons shows, and the screen it hands over to (or takes
-        // over from); a button the two bars share stays put
-        // the list dissolves into it through a short fade; a hairline appears once the list scrolls under
-        let bare = *shown == Screen::Home;
-        let scrolled = if *shown == self.screen() { (self.scroll / 12.0).clamp(0.0, 1.0) } else { 0.0 };
+    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, shown: &Screen, hand: (f32, Option<&Screen>), time: f64, ground: &backdrop::Backdrop) {
         let p = ui.painter().clone();
         let full = ui.max_rect();
-        if !bare {
-            // egui has no backdrop blur, and see-through text under the title reads as a glitch,
-            // so the material is opaque and the translucency lives in the fade below it
-            paint::fill_outline(&p, &paint::rounded_outline(rect, [0.0; 4]), |q| ground.at(full, q));
-            let fade = Rect::from_min_size(rect.left_bottom(), vec2(rect.width(), 20.0));
-            paint::fill_outline(&p, &paint::rounded_outline(fade, [0.0; 4]), |q| ground.at(full, q).gamma_multiply((1.0 - (q.y - fade.top()) / 20.0).clamp(0.0, 1.0)));
-            p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, LINE.gamma_multiply(scrolled)));
+        // the status bar's strip, then a short fade: the list never runs into the clock, and shows between the
+        // capsules (egui has no backdrop blur, and see-through text under a capsule would read as a glitch, so the
+        // capsules themselves are opaque)
+        let solid = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + top));
+        if solid.height() > 0.0 {
+            paint::fill_outline(&p, &paint::rounded_outline(solid, [0.0; 4]), |q| ground.at(full, q));
         }
+        let fade = Rect::from_min_size(solid.left_bottom(), vec2(rect.width(), 22.0));
+        paint::fill_outline(&p, &paint::rounded_outline(fade, [0.0; 4]), |q| ground.at(full, q).gamma_multiply((1.0 - (q.y - fade.top()) / 22.0).clamp(0.0, 1.0)));
         let _ = ui.interact(rect, Id::unique("top-bar-blocker"), Sense::click()); // taps never fall through to the list
-        let row = Rect::from_min_max(pos2(rect.left() + 8.0, rect.top() + top + 6.0), pos2(rect.right() - 8.0, rect.bottom() - 6.0));
-        let left = Rect::from_center_size(pos2(row.left() + TAP / 2.0, row.center().y), vec2(TAP, TAP));
-        let right = Rect::from_center_size(pos2(row.right() - TAP / 2.0, row.center().y), vec2(TAP, TAP));
+        let row = Rect::from_min_size(pos2(rect.left() + 12.0, rect.top() + top + (BAR_H - CAPSULE_H) / 2.0), vec2(rect.width() - 24.0, CAPSULE_H));
+        let left = Rect::from_min_size(row.min, Vec2::splat(CAPSULE_H));
         let (k, other) = hand;
-        // which button each side shows: a button both bars have stays whole; one that changes shrinks away and
-        // the new one grows in (a small piece, so a short fade goes with it)
-        let left_of = |s: &Screen| matches!(s, Screen::Page(_));
-        let right_of = |s: &Screen| matches!(s, Screen::Run(_));
-        let lk = if other.is_some_and(|o| left_of(o) != left_of(shown)) { k } else { 1.0 };
-        let rk = if other.is_some_and(|o| right_of(o) != right_of(shown)) { k } else { 1.0 };
+        let searching = *shown == Screen::Tasks && self.search.is_some();
+        let right_kind = |s: &Screen| match s {
+            Screen::Home => Right::Avatar,
+            Screen::Run(_) => Right::ComposeAvatar,
+            Screen::Tasks if searching => Right::CloseSearch,
+            Screen::Tasks => Right::Search,
+            _ => Right::None,
+        };
+        let rk_kind = right_kind(shown);
+        let right = Rect::from_min_max(pos2(row.right() - rk_kind.width(), row.top()), row.max);
+        // a piece both headers have stays whole; one that changes shrinks away while the other grows in
+        let changes = |f: &dyn Fn(&Screen) -> u8| other.is_some_and(|o| f(o) != f(shown));
+        let lk = if changes(&|s| matches!(s, Screen::Page(..)) as u8) { k } else { 1.0 };
+        let rk = if changes(&|s| right_kind(s) as u8) { k } else { 1.0 };
+        let ck = if changes(&|s| centre_kind(s) as u8) { k } else { 1.0 };
         let leaving = |ui: &mut Ui, at: Rect, kk: f32, add: &mut dyn FnMut(&mut Ui, Rect)| {
             if kk <= 0.01 {
                 return;
             }
             ui.scope(|ui| {
                 ui.multiply_opacity(kk);
-                add(ui, Rect::from_center_size(at.center(), at.size() * (0.6 + 0.4 * kk)));
+                add(ui, Rect::from_center_size(at.center(), at.size() * (0.7 + 0.3 * kk)));
             });
         };
-        if matches!(shown, Screen::Page(_)) {
-            leaving(ui, left, lk, &mut |ui, r| {
-                if tapped(&widgets::icon_button(ui, r, "back", Icon::Back, TEXT)) {
+
+        // left: back on a page, the drawer elsewhere
+        let back = matches!(shown, Screen::Page(..));
+        leaving(ui, left, lk, &mut |ui, r| {
+            capsule(ui.painter(), r);
+            let resp = widgets::icon_button(ui, r, if back { "back" } else { "menu" }, if back { Icon::Back } else { Icon::Menu }, TEXT);
+            screens::spot("header-left", r);
+            if tapped(&resp) {
+                if back {
                     self.page = None;
-                }
-            });
-        } else {
-            leaving(ui, left, lk, &mut |ui, r| {
-                if tapped(&widgets::icon_button(ui, r, "menu", Icon::Menu, TEXT)) {
+                } else {
                     self.drawer = true;
                     ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER)));
                 }
-            });
-        }
-        let title_w = row.width() - 2.0 * TAP - 16.0;
-        let band = Rect::from_min_max(pos2(left.right(), row.top()), pos2(right.left(), row.bottom()));
-        // a run's goal flying between the card it was opened from and the header: only out of a card that was on
-        // Home when the run opened (a run opened another way, or another tab, never borrows a stale card)
-        let flying = nav.and_then(|n| self.flying_goal(n).map(|(id, t)| (id, t, n.drive.value())));
-        // Home's title, under a goal setting off: it leaves over about five frames from the tap (the spring
-        // would take it in two), and comes back as the goal lands in its card
-        let home_k = nav.map_or(1.0, |n| {
-            if n.drive.target() >= 0.5 { 1.0 - smooth(0.0, 0.085, (time - n.at) as f32) } else { 1.0 - smooth(0.0, 0.3, n.drive.value()) }
+            }
         });
-        // the run's line under its goal: in as the goal arrives; out over four frames as it sets off back down
-        // (it falls through where the line sits)
-        let sub_k = |t: f32| {
-            nav.map_or(1.0, |n| if n.drive.target() >= 0.5 { smooth(0.8, 0.97, t) } else { 1.0 - smooth(0.0, 0.07, (time - n.at) as f32) })
-        };
-        match &flying {
-            // the goal is the run's title: once it has landed the run's own title takes its place, and the run's
-            // line comes in under it as the goal arrives; Home's title leaves as soon as the goal sets off (it
-            // would sit where the goal lands)
-            Some((id, _, t)) => match shown {
-                Screen::Run(_) if *t >= 0.97 => self.bar_title(ui, &p, shown, band, title_w, None, (1.0, 1.0), time),
-                // (its line only once the goal is all but there: the goal rises past where the line sits)
-                Screen::Run(_) => self.bar_title(ui, &p, shown, band, title_w, Some(id.as_str()), (0.0, sub_k(*t)), time),
-                _ => {
-                    if home_k > 0.01 {
-                        self.bar_title(ui, &p, shown, band, title_w, None, (home_k, home_k), time);
+
+        // right
+        leaving(ui, right, rk, &mut |ui, r| {
+            match rk_kind {
+                Right::None => {}
+                Right::Search | Right::CloseSearch => {
+                    capsule(ui.painter(), r);
+                    let close = rk_kind == Right::CloseSearch;
+                    let resp = widgets::icon_button(ui, r, "search", if close { Icon::Close } else { Icon::Search }, TEXT);
+                    screens::spot("search", r);
+                    if tapped(&resp) {
+                        if close {
+                            self.search = None;
+                        } else {
+                            (self.search, self.focus_search) = (Some(String::new()), true);
+                        }
                     }
                 }
-            },
-            None if k > 0.01 => self.bar_title(ui, &p, shown, band, title_w, None, (k, k), time),
-            None => {}
-        }
-        if let Some((id, (from, size), t)) = flying
-            && t < 0.97
-            && let Some(run) = self.snap.as_ref().and_then(|s| s.runs.iter().find(|r| r.id == id))
-        {
-            let e = motion::ease_in_out(t);
-            let font = semibold(size + (16.0 - size) * e);
-            let g = elided(ui, &run.goal, font, TEXT, title_w);
-            let sub = self.bar_text(&Screen::Run(id)).1;
-            let sh = elided(ui, &sub, caption(), MUTED, title_w).size().y;
-            let to = pos2(band.center().x - g.size().x / 2.0, band.center().y - (g.size().y + sh) / 2.0);
-            // it rides the container's top edge, as the title of the card the container grew out of: its height
-            // over that edge goes from the card's to the bar's while the edge itself leads up to the bar
-            let at = match self.last_grow {
-                Some(grow) => {
-                    let over = (from.y - grow.from.rect.top()) + ((to.y - grow.to.rect.top()) - (from.y - grow.from.rect.top())) * e;
-                    pos2(from.x + (to.x - from.x) * e, grow.at(t).rect.top() + over)
+                Right::Avatar | Right::ComposeAvatar => {
+                    capsule(ui.painter(), r);
+                    if rk_kind == Right::ComposeAvatar {
+                        // a run has New run in its corner; Home is already a new run
+                        let b = Rect::from_center_size(pos2(r.left() + 6.0 + TAP / 2.0, r.center().y), Vec2::splat(TAP));
+                        screens::spot("compose", b);
+                        if tapped(&widgets::icon_button(ui, b, "compose", Icon::Compose, TEXT)) {
+                            self.new_run();
+                        }
+                    }
+                    // the desktop this phone drives: its avatar opens the Desktop tab
+                    let a = Rect::from_center_size(pos2(r.right() - CAPSULE_H / 2.0, r.center().y), Vec2::splat(TAP));
+                    screens::spot("avatar", a);
+                    let resp = ui.interact(a, Id::unique("header-avatar"), Sense::click());
+                    let s = widgets::press(&resp, a).width() / a.width();
+                    paint::avatar(ui.painter(), a.center(), 18.0 * s);
+                    if tapped(&resp) {
+                        self.hint(Anchor::Tab(Tab::Desktop), a, a.width() / 2.0, MARK_GROUND, time);
+                        self.go_tab(Tab::Desktop);
+                    }
                 }
-                None => from + (to - from) * e,
-            };
-            ui.painter().galley(at, g, TEXT);
-            #[cfg(test)]
-            FLEW.with(|f| f.set(true));
-        }
-        // a run has New run in the corner; Home is already a new run, and Agents refreshes with a pull
-        if matches!(shown, Screen::Run(_)) {
-            leaving(ui, right, rk, &mut |ui, r| {
-                if tapped(&widgets::icon_button(ui, r, "compose", Icon::Compose, TEXT)) {
-                    self.new_run();
+            }
+        });
+
+        // the middle
+        let band = Rect::from_min_max(pos2(left.right() + 8.0, row.top()), pos2(if rk_kind == Right::None { row.right() - CAPSULE_H - 8.0 } else { right.left() - 8.0 }, row.bottom()));
+        let (title, sub, always) = self.bar_text(shown);
+        match centre_kind(shown) {
+            Centre::Chat if ck > 0.01 => {
+                let mut c = ui.painter().clone();
+                c.multiply_opacity(ck);
+                capsule(&c, band);
+                let resp = ui.interact(band, Id::unique("header-project"), Sense::click());
+                screens::spot("header-project", band);
+                project_mark(&c, pos2(band.left() + CAPSULE_H / 2.0, band.center().y), 18.0, &title);
+                let text = Rect::from_min_max(pos2(band.left() + CAPSULE_H + 2.0, band.top()), pos2(band.right() - 14.0, band.bottom()));
+                self.bar_title(ui, &c, shown, text, false, (1.0, 1.0));
+                if tapped(&resp) {
+                    self.hint(Anchor::Tab(Tab::Tasks), band, CAPSULE_H / 2.0, RAISED, time);
+                    self.go_tab(Tab::Tasks); // the project's overview
                 }
-            });
+            }
+            Centre::Project if searching => {
+                capsule(ui.painter(), band);
+                icon(ui.painter(), Icon::Search, pos2(band.left() + 24.0, band.center().y), 18.0, MUTED);
+                let field = Rect::from_min_max(pos2(band.left() + 40.0, band.top()), pos2(band.right() - 10.0, band.bottom()));
+                screens::spot("search-field", band);
+                let mut q = self.search.clone().unwrap_or_default();
+                ui.scope_builder(UiBuilder::new().max_rect(field).layout(Layout::left_to_right(Align::Center)).id_salt("search-field"), |ui| {
+                    let out = egui::TextEdit::singleline(&mut q)
+                        .id(Id::unique("search"))
+                        .frame(Frame::NONE.inner_margin(Margin::symmetric(4, 14)))
+                        .hint_text(RichText::new("Search runs").color(FAINT))
+                        .font(egui::FontId::proportional(16.0))
+                        .desired_width(field.width() - 8.0)
+                        .show(ui);
+                    if ime::sync(ctx, &out.response, &mut q, ime::Field::Search).is_some() {
+                        out.response.surrender_focus(); // its Search key puts the keyboard away: the results are there
+                    }
+                    if std::mem::take(&mut self.focus_search) {
+                        out.response.request_focus();
+                    }
+                });
+                if self.search.is_some() {
+                    self.search = Some(q);
+                }
+            }
+            Centre::Project if ck > 0.01 => {
+                // the project's mark and name, as one capsule hugging them
+                let g = elided(ui, &title, semibold(17.0), TEXT, band.width() - CAPSULE_H - 18.0);
+                let w = (CAPSULE_H + g.size().x + 20.0).min(band.width());
+                let cap = Rect::from_center_size(pos2(row.center().x, row.center().y), vec2(w, CAPSULE_H));
+                let mut c = ui.painter().clone();
+                c.multiply_opacity(ck);
+                capsule(&c, cap);
+                project_mark(&c, pos2(cap.left() + CAPSULE_H / 2.0, cap.center().y), 18.0, &title);
+                let text = Rect::from_min_max(pos2(cap.left() + CAPSULE_H + 2.0, cap.top()), pos2(cap.right() - 8.0, cap.bottom()));
+                self.bar_title(ui, &c, shown, text, false, (1.0, 1.0));
+            }
+            Centre::Title if !always => {
+                // a page's own title takes over in a small capsule as its large title scrolls away
+                let sk = if *shown == self.screen() { ((self.scroll - 26.0) / 18.0).clamp(0.0, 1.0) } else { 0.0 };
+                let kk = sk * k;
+                if kk > 0.0 {
+                    let g = elided(ui, &title, headline(), TEXT, band.width() - 32.0);
+                    let cap = Rect::from_center_size(pos2(row.center().x, row.center().y + (1.0 - sk) * 4.0), vec2(g.size().x + 36.0, CAPSULE_H - 8.0));
+                    let mut c = ui.painter().clone();
+                    c.multiply_opacity(kk);
+                    capsule(&c, cap);
+                    self.bar_title(ui, &c, shown, cap.shrink2(vec2(18.0, 0.0)), true, (1.0, 1.0));
+                } else {
+                    #[cfg(test)]
+                    BAR_TITLES.with(|b| b.borrow_mut().push(format!("{shown:?}")));
+                }
+            }
+            _ => {}
         }
+        let _ = sub;
     }
 
-    /// A screen's title in the bar, its line under it, and whether the title only shows once the large title has
-    /// scrolled away.
+    /// A screen's title in the header, its status line under it, and whether the title always shows (the chat and
+    /// Tasks) or only once the screen's large title has scrolled away.
     fn bar_text(&self, s: &Screen) -> (String, String, bool) {
+        let repo = repo_name(self.snap.as_ref());
         match s {
-            Screen::Home => (repo_name(self.snap.as_ref()), self.conn_label().0.to_string(), true),
-            Screen::Run(id) => match self.snap.as_ref().and_then(|sn| sn.runs.iter().find(|r| &r.id == id)) {
-                Some(run) => (run.goal.clone(), format!("{} · {}", repo_name(self.snap.as_ref()), widgets::sentence(&run.status)), true),
-                None => (repo_name(self.snap.as_ref()), self.conn_label().0.to_string(), true),
-            },
-            Screen::Agents => ("Agents".into(), String::new(), false),
-            Screen::More => ("More".into(), String::new(), false),
-            Screen::Page(p) => (page_title(*p).into(), String::new(), false),
+            Screen::Home | Screen::Run(_) => (repo, self.header_status(s).0, true),
+            Screen::Tasks => (repo, String::new(), true),
+            Screen::Outputs => ("Outputs".into(), String::new(), false),
+            Screen::Desktop => ("Desktop".into(), String::new(), false),
+            Screen::Page(_, p) => (page_title(*p).into(), String::new(), false),
         }
     }
 
-    /// Draws `s`'s bar title in the middle of `band` (the run whose goal is `flying` draws only its line).
-    #[allow(clippy::too_many_arguments)]
-    /// `k`: how much of the title and of the line under it shows (they leave and arrive with the bar's change).
-    fn bar_title(&mut self, ui: &Ui, p: &egui::Painter, s: &Screen, band: Rect, title_w: f32, flying: Option<&str>, k: (f32, f32), time: f64) {
+    /// The chat header's live line and its colour: what the open run is doing ("Planning the tasks…", "3 of 7
+    /// done", "Ready to merge"), on Home how many runs work ("Idle" when none), and the link while it is not live.
+    fn header_status(&self, s: &Screen) -> (String, Color32) {
+        match self.conn {
+            Conn::Connecting => return ("Connecting…".into(), WARN),
+            Conn::Down(_) => return ("Offline".into(), ERR),
+            Conn::Live => {}
+        }
+        let runs = self.snap.as_ref().map(|s| s.runs.as_slice()).unwrap_or_default();
+        match s {
+            Screen::Run(id) => match runs.iter().find(|r| &r.id == id) {
+                Some(run) => (run_status(run), MUTED),
+                None => ("Idle".into(), MUTED),
+            },
+            _ => match runs.iter().filter(|r| working(&r.status)).count() {
+                0 => ("Idle".into(), MUTED),
+                1 => ("1 run working".into(), MUTED),
+                n => (format!("{n} runs working"), MUTED),
+            },
+        }
+    }
+
+    /// Draws `s`'s title (and its status line, for the chat) in `text`, left-aligned or centred (`centred`).
+    /// `k`: how much of the title and of the line under it shows.
+    fn bar_title(&mut self, ui: &Ui, p: &egui::Painter, s: &Screen, text: Rect, centred: bool, k: (f32, f32)) {
         #[cfg(test)]
         BAR_TITLES.with(|b| b.borrow_mut().push(format!("{s:?}")));
-        let (title_k, sub_k) = k;
-        let under = p.clone();
-        let mut p = p.clone();
-        p.multiply_opacity(title_k);
-        let center = band.center();
-        let (title, sub, always) = self.bar_text(s);
-        if !always {
-            // the small title takes over as the large one scrolls away
-            let k = ((self.scroll - 26.0) / 18.0).clamp(0.0, 1.0);
-            if k > 0.0 && s == &self.screen() {
-                let g = elided(ui, &title, headline(), TEXT, title_w);
-                p.galley(pos2(center.x - g.size().x / 2.0, center.y - g.size().y / 2.0 + (1.0 - k) * 4.0), g, TEXT);
-            }
-            return;
+        let (title, _, _) = self.bar_text(s);
+        let (sub, color) = if s.is_home() { self.header_status(s) } else { (String::new(), MUTED) };
+        let time = ui.input(|i| i.time);
+        let fit = |t: &str, font: egui::FontId, c: Color32| elided(ui, t, font, c, text.width().max(1.0));
+        // new words (another screen's, or the run's status moving on: "3 of 7 done" to "4 of 7 done") cross-fade
+        let titles = crossfade(ui.ctx(), "bar-title", &title, time);
+        let subs = crossfade(ui.ctx(), "bar-sub", &sub, time);
+        let g = fit(&title, semibold(17.0), TEXT);
+        let has_sub = subs.iter().any(|(t, _)| !t.is_empty());
+        let sh = if has_sub { fit("Ag", medium(13.5), color).size().y } else { 0.0 };
+        let h = g.size().y + sh;
+        let x = |w: f32| if centred { text.center().x - w / 2.0 } else { text.left() };
+        let y = text.center().y - h / 2.0;
+        for (t, o) in titles {
+            let g = fit(&t, semibold(17.0), TEXT);
+            let mut tp = p.clone();
+            tp.multiply_opacity(k.0 * o);
+            tp.galley(pos2(x(g.size().x), y), g, TEXT);
         }
-        let (_, color) = self.conn_label();
-        let g = elided(ui, &title, headline(), TEXT, title_w);
-        let sg = elided(ui, &sub, caption(), MUTED, title_w - 12.0);
-        let h = g.size().y + sg.size().y;
-        let is_flying = matches!(s, Screen::Run(id) if Some(id.as_str()) == flying);
-        if !is_flying {
-            p.galley(pos2(center.x - g.size().x / 2.0, center.y - h / 2.0), g.clone(), TEXT);
+        for (t, o) in subs.into_iter().filter(|(t, _)| !t.is_empty()) {
+            let sg = fit(&t, medium(13.5), color);
+            let mut sp = p.clone();
+            sp.multiply_opacity(k.1 * o);
+            sp.galley(pos2(x(sg.size().x), y + g.size().y), sg, color);
         }
-        if sub_k <= 0.01 {
-            return;
-        }
-        let mut p = under;
-        p.multiply_opacity(sub_k);
-        let sy = center.y - h / 2.0 + g.size().y;
-        let sx = center.x - (sg.size().x + 10.0) / 2.0;
-        let live = self.live() && self.snap.as_ref().is_some_and(|sn| sn.runs.iter().any(|r| working(&r.status)));
-        let dot = pos2(sx + 3.0, sy + sg.size().y / 2.0);
-        if live {
-            widgets::pulse(&p, dot, 3.0, color, time);
-            self.ambient = true;
-        }
-        p.circle_filled(dot, 3.0, color);
-        p.galley(pos2(sx + 10.0, sy), sg, MUTED);
     }
 
     /// Connection state for the bar: label and dot colour.
@@ -1690,60 +1852,73 @@ impl App {
         }
     }
 
+    /// The floating tab bar: a capsule of icon-only tabs (Chat, Tasks, Outputs) whose selected one sits in a
+    /// darker pill that springs between them, and the round Desktop button at its right end.
     fn tab_bar(&mut self, ui: &mut Ui, strip: Rect, time: f64) {
-        let w = (strip.width() - 40.0).min(340.0);
-        let rect = Rect::from_center_size(strip.center(), vec2(w, TAB_H));
+        let side = 16.0;
+        let round = Rect::from_min_size(pos2(strip.right() - side - TAB_H, strip.top()), Vec2::splat(TAB_H));
+        let rect = Rect::from_min_max(pos2(strip.left() + side, strip.top()), pos2(round.left() - 10.0, strip.bottom()));
         let p = ui.painter().clone();
-        paint::shadow(&p, rect, TAB_H / 2.0, 22.0, 0.55);
-        p.rect(rect, TAB_H / 2.0, SURFACE.gamma_multiply(0.97), Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
-        let _ = ui.interact(rect, Id::unique("tabs-blocker"), Sense::click());
-        let inner = rect.shrink(6.0);
+        for r in [rect, round] {
+            paint::shadow(&p, r, TAB_H / 2.0, 18.0, 0.5);
+            p.rect(r, TAB_H / 2.0, SURFACE, Stroke::new(1.0, LINE_STRONG), egui::StrokeKind::Inside);
+            let _ = ui.interact(r, Id::unique(("tabs-blocker", r.left() as i32)), Sense::click());
+        }
+        let inner = rect.shrink(5.0);
         let cw = inner.width() / 3.0;
-        // the selected indicator springs to its tab and settles after a small overshoot
+        // the selected pill springs to its tab and settles after a small overshoot; past the capsule's last tab it
+        // hands over to the round button, which darkens as it arrives
         let x = motion::spring(ui.ctx(), Id::unique("tab-pill"), self.tab as usize as f32, time);
-        let pill_rect = Rect::from_center_size(pos2(inner.left() + cw * (x + 0.5), inner.center().y), vec2(cw - 4.0, inner.height()));
-        p.rect_filled(pill_rect, pill_rect.height() / 2.0, RAISED);
-        for (i, (tab, kind, label)) in [(Tab::Home, Icon::Home, "Home"), (Tab::Agents, Icon::Agents, "Agents"), (Tab::More, Icon::More, "More")].into_iter().enumerate() {
-            let cell = Rect::from_min_size(pos2(inner.left() + cw * i as f32, inner.top()), vec2(cw, inner.height()));
-            // each tab's screen grows out of its cell, shaped like the indicator
-            let at = Rect::from_center_size(cell.center(), vec2(cw - 4.0, inner.height()));
-            self.anchor(Anchor::Tab(tab), at, at.height() / 2.0, RAISED, None, time);
+        let pill_k = (3.0 - x).clamp(0.0, 1.0);
+        let pill_rect = Rect::from_center_size(pos2(inner.left() + cw * (x.min(2.0) + 0.5), inner.center().y), vec2(cw - 2.0, inner.height()));
+        if pill_k > 0.0 {
+            p.rect(pill_rect, pill_rect.height() / 2.0, RAISED.gamma_multiply(pill_k), Stroke::new(1.0, LINE_STRONG.gamma_multiply(pill_k)), egui::StrokeKind::Inside);
+        }
+        let round_k = (x - 2.0).clamp(0.0, 1.0);
+        if round_k > 0.0 {
+            let r = round.shrink(5.0);
+            p.rect(r, r.height() / 2.0, RAISED.gamma_multiply(round_k), Stroke::new(1.0, LINE_STRONG.gamma_multiply(round_k)), egui::StrokeKind::Inside);
+        }
+        for (i, tab) in Tab::ALL.into_iter().enumerate() {
+            let (cell, at) = if tab == Tab::Desktop {
+                (round, round.shrink(5.0))
+            } else {
+                let cell = Rect::from_min_size(pos2(inner.left() + cw * i as f32, inner.top()), vec2(cw, inner.height()));
+                (cell, Rect::from_center_size(cell.center(), vec2(cw - 2.0, inner.height())))
+            };
+            // each tab's screen grows out of its cell, shaped like the pill
+            self.anchor(Anchor::Tab(tab), at, at.height() / 2.0, RAISED, time);
             let resp = ui.interact(cell, Id::unique(("tab", i)), Sense::click());
-            screens::spot(["tab-home", "tab-agents", "tab-more"][i], cell);
-            // selection colour follows the indicator, so icons cross-fade as it passes
+            screens::spot(tab.spot(), cell);
+            // the selection colour follows the pill, so icons cross-fade as it passes
             let near = (1.0 - (x - i as f32).abs()).clamp(0.0, 1.0);
-            let color = FAINT.lerp_to_gamma(TEXT, near);
-            let ic = pos2(cell.center().x, cell.top() + 19.0);
+            let color = MUTED.lerp_to_gamma(TEXT, near);
             let s = widgets::press(&resp, cell).height() / cell.height();
             if near > 0.5 {
-                icon_filled(&p, kind, ic, 22.0 * s, color, RAISED);
+                icon_filled(&p, tab.icon(), cell.center(), 24.0 * s, color, RAISED);
             } else {
-                icon(&p, kind, ic, 22.0 * s, color);
+                icon(&p, tab.icon(), cell.center(), 24.0 * s, color);
             }
-            p.text(pos2(cell.center().x, cell.bottom() - 11.0), Align2::CENTER_CENTER, label, medium(11.5), color);
             if resp.clicked() {
                 android::haptic(android::Haptic::Select);
-                if self.tab == tab {
-                    self.page = None; // tapping the open tab goes back to its top
-                    if tab == Tab::Home {
-                        self.run = None;
-                    }
-                }
-                self.tab = tab;
+                self.go_tab(tab);
             }
         }
     }
 
-    /// Rounded multi-line composer: + (ways to start a goal), the text, and a send button that turns accent
-    /// once there is something to send. A sent goal leaves at once (it shows as the run's first message). Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line.
+    /// The pill composer: + (goals to start from), the text, the mic and the round send button (a near-white disc
+    /// with a dark arrow once there is something to send). A sent goal leaves at once (it shows as the run's first
+    /// message). Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line. The mic brings up
+    /// the keyboard for the composer, whose own mic is then one tap away (voice typing goes through the same
+    /// Android text field as typing, see ime.rs).
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
         let id = Id::unique(COMPOSER);
-        self.anchor(Anchor::Composer, rect, COMPOSER_R, SURFACE, None, time); // a run it starts grows out of it
+        self.anchor(Anchor::Composer, rect, COMPOSER_R, SURFACE, time); // a run it starts grows out of it
         let focused = ctx.memory(|m| m.has_focus(id));
         let p = ui.painter().clone();
         let fk = ctx.animate_bool_with_time(id.with("focus"), focused, 0.2);
         paint::shadow(&p, rect, COMPOSER_R, 18.0, 0.45);
-        p.rect(rect, COMPOSER_R, SURFACE, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+        p.rect(rect, COMPOSER_R, SURFACE, Stroke::new(1.0, LINE_STRONG), egui::StrokeKind::Inside);
         if fk > 0.0 {
             let mut fp = p.clone();
             fp.multiply_opacity(fk);
@@ -1752,8 +1927,8 @@ impl App {
         let _ = ui.interact(rect, Id::unique("composer-blocker"), Sense::click());
         let base_y = rect.bottom() - 26.0;
 
-        let plus = Rect::from_center_size(pos2(rect.left() + 26.0, base_y), vec2(TAP, TAP));
-        let plus_resp = widgets::icon_button(ui, plus, "plus", Icon::Plus, MUTED);
+        let plus = Rect::from_center_size(pos2(rect.left() + 28.0, base_y), vec2(TAP, TAP));
+        let plus_resp = widgets::icon_button(ui, plus, "plus", Icon::Plus, TEXT);
         screens::spot("plus", plus);
         if tapped(&plus_resp) {
             // a sheet of goals to start from grows out of the button; a pick fills the composer
@@ -1762,23 +1937,37 @@ impl App {
         }
 
         let can = !self.goal.trim().is_empty() && !self.busy && self.live();
-        let send = Rect::from_center_size(pos2(rect.right() - 26.0, base_y), vec2(TAP, TAP));
+        let send = Rect::from_center_size(pos2(rect.right() - 27.0, base_y), vec2(TAP, TAP));
+        let mic = Rect::from_center_size(pos2(send.left() - TAP / 2.0 + 2.0, base_y), vec2(TAP, TAP));
         screens::spot("send", send);
+        screens::spot("mic", mic);
         screens::spot("composer", rect);
         let send_resp = ui.interact(send, Id::unique("send"), if can { Sense::click() } else { Sense::hover() });
         let ke = ctx.animate_bool_with_time_and_easing(id.with("can"), can, 0.2, motion::ease_out);
         let down = send_resp.is_pointer_button_down_on();
-        let r = 17.0 * if down { 0.92 } else { 1.0 };
-        p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { ACCENT_DOWN } else { ACCENT }, ke));
+        let r = 18.0 * if down { 0.92 } else { 1.0 };
+        p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { MUTED } else { TEXT }, ke));
         icon(&p, Icon::Send, send.center(), 18.0, FAINT.lerp_to_gamma(ON_ACCENT, ke));
+        let mic_resp = widgets::icon_button(ui, mic, "mic", Icon::Mic, MUTED);
+        if tapped(&mic_resp) {
+            // the keyboard comes up for the composer (or back up, if it was put away): its own mic is one tap away
+            if focused {
+                ime::show(ctx);
+            } else {
+                self.focus = true;
+            }
+        }
 
         // the text: grows to five lines, then scrolls
-        let text_rect = Rect::from_min_max(pos2(plus.right() - 2.0, rect.top()), pos2(send.left() - 2.0, rect.bottom()));
+        let text_rect = Rect::from_min_max(pos2(plus.right() - 4.0, rect.top()), pos2(mic.left() - 2.0, rect.bottom()));
         let enter = focused && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
         if enter {
             ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         }
-        let hint = if self.run.is_some() { "Start another run" } else { "Ask Medusa to build something" };
+        // the hint stays on one line: the long one where it fits, a shorter one on a narrow phone
+        let hints: &[&str] = if self.run.is_some() && self.tab == Tab::Chat { &["Start another run", "New run"] } else { &["Ask Medusa to build something", "What should Medusa build?", "Build something"] };
+        let fits = |h: &str| ui.painter().layout_no_wrap(h.into(), egui::FontId::proportional(16.5), FAINT).size().x <= text_rect.width() - 12.0;
+        let hint = hints.iter().copied().find(|h| fits(h)).unwrap_or(hints[hints.len() - 1]);
         let mut text_h = 20.0;
         let mut ime_action = None;
         ui.scope_builder(UiBuilder::new().max_rect(text_rect).layout(Layout::top_down(Align::Min)).id_salt("composer-text"), |ui| {
@@ -1788,7 +1977,7 @@ impl App {
                     // a custom frame replaces the theme's, so the padding lives on the frame
                     .frame(Frame::NONE.inner_margin(Margin { left: 4, right: 4, top: 15, bottom: 13 }))
                     .hint_text(RichText::new(hint).color(FAINT))
-                    .font(egui::FontId::proportional(16.0))
+                    .font(egui::FontId::proportional(16.5))
                     .desired_rows(1)
                     .desired_width(text_rect.width() - 8.0)
                     .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
@@ -1999,10 +2188,10 @@ impl App {
                 }
                 ScrollArea::vertical().auto_shrink(false).id_salt("drawer-runs").show(ui, |ui| {
                     for (i, run) in runs.iter().enumerate() {
-                        let open = self.tab == Tab::Home && self.run.as_deref() == Some(run.id.as_str());
+                        let open = self.tab == Tab::Chat && self.run.as_deref() == Some(run.id.as_str());
                         let k = motion::stagger(time, self.drawer_at + 0.06, i, 0.3);
                         let resp = widgets::rise(ui, k, |ui| run_row(ui, run, open, time));
-                        self.anchor(Anchor::Run(run.id.clone()), resp.rect, 14.0, RAISED, Some((resp.rect.min + vec2(32.0, 11.0), 15.0)), time);
+                        self.anchor(Anchor::Run(run.id.clone()), resp.rect, 14.0, RAISED, time);
                         if resp.clicked() {
                             android::haptic(android::Haptic::Tap);
                             self.open_run(&run.id);
@@ -2028,7 +2217,7 @@ impl App {
             icon(&p, Icon::Chevron, pos2(row.right() - 18.0, row.center().y), 14.0, FAINT);
             if tapped(&resp) {
                 self.hint(Anchor::Page(Page::Settings), row, 14.0, RAISED, time);
-                (self.tab, self.page, self.drawer) = (Tab::More, Some(Page::Settings), false);
+                (self.tab, self.page, self.drawer) = (Tab::Desktop, Some(Page::Settings), false);
             }
         });
     }
@@ -2199,7 +2388,7 @@ impl App {
                 Some(m) => (m, m.shape.rect),
                 None => {
                     let r = Rect::from_center_size(c, Vec2::splat(40.0));
-                    (Spot { shape: morph::Shape::new(r, 12.0), fill: SURFACE, at: time, title: None }, r)
+                    (Spot { shape: morph::Shape::new(r, 12.0), fill: SURFACE, at: time }, r)
                 }
             },
         };
@@ -2332,6 +2521,87 @@ impl App {
         icons::refresh(&ip, c, 18.0, if k >= 1.0 { TEXT } else { MUTED }, spin);
     }
 }
+
+/// What sits on the right of the header.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Right {
+    None,
+    /// Home: the desktop's avatar.
+    Avatar,
+    /// A run: New run and the avatar.
+    ComposeAvatar,
+    /// Tasks: search.
+    Search,
+    /// Tasks while searching: close the search.
+    CloseSearch,
+}
+
+impl Right {
+    fn width(self) -> f32 {
+        match self {
+            Right::None => 0.0,
+            Right::ComposeAvatar => CAPSULE_H + TAP + 4.0,
+            _ => CAPSULE_H,
+        }
+    }
+}
+
+/// What sits in the middle of the header.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Centre {
+    /// The chat: the project's mark, name and live status line, stretched between the buttons.
+    Chat,
+    /// Tasks: the project's mark and name.
+    Project,
+    /// A list page: its title, once its large title has scrolled away.
+    Title,
+}
+
+fn centre_kind(s: &Screen) -> Centre {
+    match s {
+        Screen::Home | Screen::Run(_) => Centre::Chat,
+        Screen::Tasks => Centre::Project,
+        _ => Centre::Title,
+    }
+}
+
+/// A floating capsule of the header: opaque, flat, with a hairline.
+/// How long the header's words take to cross-fade when they change.
+const CROSSFADE: f64 = 0.16;
+
+/// The header's words under `key` as they show this frame: the words before a change fading out, then the new
+/// ones fading in (at once with reduced motion), each with its opacity.
+fn crossfade(ctx: &egui::Context, key: &'static str, text: &str, time: f64) -> Vec<(String, f32)> {
+    let id = Id::unique(("crossfade", key));
+    let (mut cur, mut prev, mut at) = ctx.data(|d| d.get_temp::<(String, String, f64)>(id)).unwrap_or((text.to_string(), String::new(), f64::NEG_INFINITY));
+    if cur != text {
+        (prev, cur, at) = (cur, text.to_string(), time);
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (cur.clone(), prev.clone(), at)));
+    let t = time - at;
+    if motion::reduced() || t >= 2.0 * CROSSFADE {
+        return vec![(cur, 1.0)];
+    }
+    motion::busy();
+    let out = (1.0 - t / CROSSFADE).clamp(0.0, 1.0) as f32;
+    let inn = ((t - CROSSFADE * 0.5) / CROSSFADE).clamp(0.0, 1.0) as f32;
+    vec![(prev, out), (cur, inn)]
+}
+
+fn capsule(p: &egui::Painter, r: Rect) {
+    paint::shadow(p, r, r.height() / 2.0, 14.0, 0.35);
+    p.rect(r, r.height() / 2.0, RAISED, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+}
+
+/// The project's own mark: its name's first letter on a dark jade disc.
+fn project_mark(p: &egui::Painter, c: Pos2, r: f32, name: &str) {
+    p.circle_filled(c, r, PROJECT_GROUND);
+    let letter: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "M".into());
+    p.text(c, Align2::CENTER_CENTER, letter, semibold(r * 0.95), ACCENT);
+}
+
+/// The ground of the project's mark: jade at a fifth over the capsule, flat.
+const PROJECT_GROUND: Color32 = Color32::from_rgb(0x1f, 0x3a, 0x2c);
 
 fn sheet_run(s: &Sheet) -> Option<&String> {
     match s {
@@ -2547,7 +2817,6 @@ fn sweep_front(full: Rect, start: f32, e: f32) -> f32 {
 thread_local! {
     static LAYER_OPACITY: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
     static BAR_TITLES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-    static FLEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Nobody can see the window: minimised, covered, or (on Android, and in tests) not in front. Nothing that
@@ -2646,6 +2915,40 @@ fn accepted(run: &Run) -> usize {
     run.tasks.iter().filter(|t| t.status == "accepted").count()
 }
 
+/// How far the run's plan is: the desktop's own count when it sends one (`runs[].progress`), else the accepted
+/// steps of the plan.
+fn progress_of(run: &Run) -> (usize, usize) {
+    match run.progress {
+        Some(p) if p.total > 0 || run.tasks.is_empty() => (p.done as usize, p.total as usize),
+        _ => (accepted(run), run.tasks.len()),
+    }
+}
+
+/// "3 of 7 done": the checklist's summary.
+fn done_line(run: &Run) -> String {
+    let (done, total) = progress_of(run);
+    format!("{done} of {total} done")
+}
+
+/// The run's live status in a few words, for the chat header and the Tasks rows: "Planning the tasks…",
+/// "3 of 7 done", "Ready to merge".
+fn run_status(run: &Run) -> String {
+    let (_, total) = progress_of(run);
+    match run.status.as_str() {
+        "planning" => "Planning the tasks…".into(),
+        "active" if total == 0 => "Starting…".into(),
+        "active" => done_line(run),
+        "testing" => "Running the tests…".into(),
+        "paused" if total == 0 => "Paused".into(),
+        "paused" => format!("Paused · {}", done_line(run)),
+        "blocked" => "Blocked".into(),
+        "ready" => "Ready to merge".into(),
+        "merged" => "Merged".into(),
+        "cancelled" => "Cancelled".into(),
+        s => widgets::sentence(s),
+    }
+}
+
 /// "2 of 4 tasks", "No tasks yet".
 fn task_count(run: &Run) -> String {
     match run.tasks.len() {
@@ -2701,15 +3004,6 @@ fn run_color(status: &str) -> Color32 {
         "paused" | "planning" => WARN,
         "blocked" => ERR,
         _ => MUTED,
-    }
-}
-
-fn task_color(status: &str) -> Color32 {
-    match status {
-        "running" | "reviewing" => LIME,
-        "accepted" => OK,
-        "blocked" => ERR,
-        _ => FAINT,
     }
 }
 

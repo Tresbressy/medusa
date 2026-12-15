@@ -84,10 +84,10 @@ fn drawer_settles_by_flick_then_halfway() {
 #[test]
 fn navigation_closes_what_floats_over_it() {
     let mut app = App::blank();
-    (app.tab, app.page, app.drawer) = (Tab::More, Some(Page::Runs), true);
+    (app.tab, app.page, app.drawer) = (Tab::Desktop, Some(Page::Runs), true);
     app.sheet = Some(Sheet::Cancel("r1".into()));
     app.open_run("r2");
-    assert_eq!((app.tab, app.run.as_deref(), app.page, app.drawer), (Tab::Home, Some("r2"), None, false));
+    assert_eq!((app.tab, app.run.as_deref(), app.page, app.drawer), (Tab::Chat, Some("r2"), None, false));
     assert!(app.sheet.is_none(), "a cancel sheet for one run never shows over another");
     app.sheet = Some(Sheet::Merge("r2".into()));
     app.new_run();
@@ -160,9 +160,9 @@ fn connection_lost_shows_wherever_no_offline_screen_does() {
     let mut app = App::blank();
     app.conn = Conn::Down("Can't reach the desktop.".into());
     assert!(app.shows_banner(), "the empty Home greeting must say the desktop is offline");
-    app.tab = Tab::Agents;
+    app.tab = Tab::Desktop;
     assert!(!app.shows_banner(), "Agents shows its own offline screen");
-    app.tab = Tab::Home;
+    app.tab = Tab::Chat;
     app.run = Some("r1".into());
     assert!(!app.shows_banner(), "a run with nothing loaded shows the offline screen");
     app.snap = Some(Snapshot::default());
@@ -289,7 +289,7 @@ fn the_sheet_follows_the_finger_down_and_dismisses_past_a_distance_or_on_a_flick
 #[test]
 fn a_toast_waiting_to_fade_does_not_keep_the_app_repainting() {
     let mut phone = Phone::paired();
-    phone.app.tab = Tab::More; // a still screen: no ambient backdrop
+    phone.app.tab = Tab::Desktop; // a still screen: no ambient backdrop
     phone.idle(1.5);
     assert!(phone.frame(vec![]) > Duration::ZERO, "the still screen itself is idle");
     let now = phone.time;
@@ -391,23 +391,23 @@ fn android_back_steps_back_one_layer_at_a_time_then_leaves_the_app() {
     phone.back();
     assert!(phone.app.sheet.is_none() && phone.app.run.is_some(), "then the sheet");
     phone.back();
-    assert!(phone.app.run.is_none() && phone.app.tab == Tab::Home, "then the open run");
+    assert!(phone.app.run.is_none() && phone.app.tab == Tab::Chat, "then the open run");
     assert_eq!(phone.app.went_background, 0, "the app has not been left yet");
     phone.back();
-    assert!(phone.app.paired && phone.app.tab == Tab::Home, "Home with nothing open stays as it is");
+    assert!(phone.app.paired && phone.app.tab == Tab::Chat, "Home with nothing open stays as it is");
     assert_eq!(phone.app.went_background, 1, "and Back there hands the app to Android");
     // a page on More goes back to More, then to Home
-    (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+    (phone.app.tab, phone.app.page) = (Tab::Desktop, Some(Page::Settings));
     phone.idle(0.2);
     phone.back();
-    assert_eq!((phone.app.tab, phone.app.page), (Tab::More, None));
+    assert_eq!((phone.app.tab, phone.app.page), (Tab::Desktop, None));
     phone.back();
-    assert_eq!(phone.app.tab, Tab::Home);
+    assert_eq!(phone.app.tab, Tab::Chat);
     // another tab goes to Home (not to a run left open behind it); Escape (a desktop keyboard) does the same
-    (phone.app.tab, phone.app.run) = (Tab::Agents, Some("r2".into()));
+    (phone.app.tab, phone.app.run) = (Tab::Desktop, Some("r2".into()));
     phone.idle(0.2);
     phone.frame(Phone::key(Key::Escape));
-    assert_eq!((phone.app.tab, phone.app.run.as_deref()), (Tab::Home, Some("r2")));
+    assert_eq!((phone.app.tab, phone.app.run.as_deref()), (Tab::Chat, Some("r2")));
     phone.app.run = None;
     phone.idle(0.2);
     phone.frame(Phone::key(Key::Escape));
@@ -719,7 +719,7 @@ fn the_halo_stops_once_the_pair_screen_is_gone() {
     let mut phone = Phone::unpaired();
     phone.sleep(2.0);
     // paired: Home's backdrop settles after a few seconds and nothing of the halo keeps the app awake
-    (phone.app.host, phone.app.token, phone.app.paired, phone.app.tab) = ("127.0.0.1".into(), "t".into(), true, Tab::More);
+    (phone.app.host, phone.app.token, phone.app.paired, phone.app.tab) = ("127.0.0.1".into(), "t".into(), true, Tab::Desktop);
     phone.app.snap = Some(Snapshot::default());
     phone.app.conn = Conn::Live;
     let (_, delay) = phone.sleep(6.0);
@@ -837,7 +837,7 @@ fn typing_the_code_still_pairs() {
 fn a_working_run_on_the_runs_page_pulses_its_status_and_nothing_else() {
     let mut phone = Phone::paired();
     let snap = Snapshot { runs: vec![run_with("active", &["accepted", "running"])], ..Default::default() };
-    (phone.app.snap, phone.app.tab, phone.app.page) = (Some(snap), Tab::More, Some(Page::Runs));
+    (phone.app.snap, phone.app.tab, phone.app.page) = (Some(snap), Tab::Desktop, Some(Page::Runs));
     let (_, delay) = phone.sleep(3.0);
     // the live status dot pulses at the slow rate; no glint sweeps the progress bar (it was decoration)
     assert!(delay > Duration::from_millis(40) && delay <= Duration::from_millis(100), "the status pulses at about 11 fps, not {delay:?}");
@@ -856,7 +856,7 @@ fn the_address_and_port_fields_fit_a_very_narrow_window() {
         phone.idle(1.5);
         let mut phone = Phone::paired();
         phone.size = vec2(w, 700.0);
-        (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+        (phone.app.tab, phone.app.page) = (Tab::Desktop, Some(Page::Settings));
         phone.idle(1.0);
     }
 }
@@ -882,7 +882,7 @@ fn an_edge_swipe_over_the_suggestions_opens_only_the_drawer() {
 fn settings_edits_wait_for_save_and_reconnect() {
     let mut phone = Phone::paired();
     (phone.app.host, phone.app.port) = ("127.0.0.1".into(), "47821".into());
-    (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+    (phone.app.tab, phone.app.page) = (Tab::Desktop, Some(Page::Settings));
     phone.idle(1.0);
     let host_field = Id::unique(("settings", "host"));
     phone.ctx.memory_mut(|m| m.request_focus(host_field));
@@ -897,9 +897,9 @@ fn settings_edits_wait_for_save_and_reconnect() {
     let saved: Saved = eframe::get_value(&store, eframe::APP_KEY).expect("saved");
     assert_eq!(saved.host, "127.0.0.1", "an unsaved edit is not written to storage either");
     // leaving Settings discards the edit
-    phone.app.tab = Tab::Home;
+    phone.app.tab = Tab::Chat;
     phone.idle(0.5);
-    (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+    (phone.app.tab, phone.app.page) = (Tab::Desktop, Some(Page::Settings));
     phone.idle(0.5);
     assert_eq!(phone.app.edit_host, "127.0.0.1");
     // Save and reconnect commits it
@@ -1208,11 +1208,11 @@ fn with_animations_off_screens_and_the_scanner_snap_and_ask_for_no_frames() {
     assert!(phone.app.scan.settled_at(0.0) && phone.app.scan_last.is_none());
     // a screen change snaps too
     let mut phone = Phone::paired();
-    phone.app.tab = Tab::More;
+    phone.app.tab = Tab::Desktop;
     phone.idle(0.3);
     phone.app.page = Some(Page::About);
     phone.frame(vec![]);
-    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Page(Page::About), "no transition in flight");
+    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Page(Tab::Desktop, Page::About), "no transition in flight");
     let delay = phone.frame(vec![]);
     assert!(delay > Duration::from_millis(100), "{delay:?}");
     motion::reduce_here(false);
@@ -1221,7 +1221,7 @@ fn with_animations_off_screens_and_the_scanner_snap_and_ask_for_no_frames() {
 #[test]
 fn the_phone_sleeps_once_a_screen_change_has_landed() {
     let mut phone = Phone::paired();
-    phone.app.tab = Tab::More;
+    phone.app.tab = Tab::Desktop;
     phone.sleep(6.0);
     phone.app.page = Some(Page::About);
     let busy = phone.frame(vec![]);
@@ -1302,7 +1302,7 @@ fn a_tap_mid_transition_never_lands_on_a_control_that_is_not_there_yet() {
     // a growing screen is only drawn smaller: its controls are laid out (and hit) where they will land. A tap
     // there mid-way used to reach a control drawn somewhere else, e.g. Unpair while Settings grew out of More.
     let mut phone = Phone::paired();
-    phone.app.tab = Tab::More;
+    phone.app.tab = Tab::Desktop;
     phone.idle(1.0);
     phone.app.page = Some(Page::Settings);
     phone.until(0.45, |a| a.nav.as_ref().map(|n| n.drive.value()));
@@ -1315,7 +1315,7 @@ fn a_tap_mid_transition_never_lands_on_a_control_that_is_not_there_yet() {
 
     // the pair screen growing out of its row in Settings
     let mut phone = Phone::paired();
-    (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+    (phone.app.tab, phone.app.page) = (Tab::Desktop, Some(Page::Settings));
     phone.idle(1.5);
     phone.app.pair_open = true;
     phone.until(0.8, |a| a.root_nav.as_ref().map(|n| n.drive.value()));
@@ -1334,11 +1334,11 @@ fn a_tap_mid_transition_never_lands_on_a_control_that_is_not_there_yet() {
     phone.app.link = None; // no real desktop here
     // late enough that the window it shows through already covers the tab bar's place
     phone.until(0.8, |a| a.root_nav.as_ref().filter(|n| n.top == Root::Main).map(|n| n.drive.value()));
-    phone.tap(Phone::spot("tab-more").center());
-    assert_eq!(phone.app.tab, Tab::Home, "the tab bar is still growing in");
+    phone.tap(Phone::spot("tab-desktop").center());
+    assert_eq!(phone.app.tab, Tab::Chat, "the tab bar is still growing in");
     phone.idle(1.5);
-    phone.tap(Phone::spot("tab-more").center());
-    assert_eq!(phone.app.tab, Tab::More);
+    phone.tap(Phone::spot("tab-desktop").center());
+    assert_eq!(phone.app.tab, Tab::Desktop);
 }
 
 #[test]
@@ -1406,7 +1406,7 @@ enum Painted {
 }
 
 impl Phone {
-    /// Runs one frame and returns what it painted, in paint order (bar titles and the flying goal are recorded too).
+    /// Runs one frame and returns what it painted, in paint order (bar titles are recorded too).
     fn painted(&mut self) -> Vec<Painted> {
         fn walk(s: &egui::Shape, clip: Rect, out: &mut Vec<Painted>) {
             match s {
@@ -1417,7 +1417,6 @@ impl Phone {
             }
         }
         BAR_TITLES.with(|b| b.borrow_mut().clear());
-        FLEW.with(|f| f.set(false));
         self.time += 1.0 / 60.0;
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), ..Default::default() };
         let mut frame = eframe::Frame::_new_kittest();
@@ -1451,16 +1450,16 @@ fn switching_tabs_sweeps_the_whole_new_screen_up_from_the_tab_bar_and_never_grow
     // shown, sometimes large and empty: a tab now comes in whole and in place, uncovered from the bottom up
     let mut phone = Phone::paired();
     let home = phone.texts();
-    phone.app.tab = Tab::Agents;
+    phone.app.tab = Tab::Desktop;
     phone.idle(1.5);
     let agents: std::collections::HashMap<String, Rect> = phone.texts().into_iter().filter(|(s, _)| !home.contains_key(s)).collect();
     assert!(!agents.is_empty(), "Agents shows something Home does not");
-    phone.app.tab = Tab::Home;
+    phone.app.tab = Tab::Chat;
     phone.idle(1.5);
     phone.app.last_grow = None;
     LAYER_OPACITY.with(|o| o.set(1.0));
-    phone.tap(Phone::spot("tab-agents").center());
-    assert_eq!(phone.app.tab, Tab::Agents);
+    phone.tap(Phone::spot("tab-desktop").center());
+    assert_eq!(phone.app.tab, Tab::Desktop);
     assert!(phone.app.nav.as_ref().is_some_and(|n| n.sweep), "a tab change sweeps");
     let (mut frames, mut cut, mut last) = (0, false, 0.0);
     while phone.app.nav.is_some() {
@@ -1488,15 +1487,15 @@ fn switching_tabs_sweeps_the_whole_new_screen_up_from_the_tab_bar_and_never_grow
     assert!(frames <= 26, "about a third of a second at 60 fps, not {frames} frames");
     assert!(phone.app.last_grow.is_none(), "no container grew: there is no box");
     assert_eq!(LAYER_OPACITY.with(|o| o.get()), 1.0, "no screen was faded");
-    assert_eq!(phone.app.shown, Screen::Agents);
+    assert_eq!(phone.app.shown, Screen::Desktop);
 }
 
 #[test]
 fn tapping_the_old_tab_mid_sweep_takes_the_front_back_down() {
     let mut phone = Phone::paired();
-    phone.tap(Phone::spot("tab-more").center());
+    phone.tap(Phone::spot("tab-outputs").center());
     phone.until(0.3, |a| a.nav.as_ref().map(|n| n.eased()));
-    phone.tap(Phone::spot("tab-home").center());
+    phone.tap(Phone::spot("tab-chat").center());
     let nav = phone.app.nav.clone().expect("still in flight, turned around");
     assert_eq!(nav.drive.target(), 0.0);
     let was = nav.eased();
@@ -1508,62 +1507,47 @@ fn tapping_the_old_tab_mid_sweep_takes_the_front_back_down() {
     assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Home);
     // with animations removed it is a plain swap
     motion::reduce_here(true);
-    phone.tap(Phone::spot("tab-agents").center());
+    phone.tap(Phone::spot("tab-desktop").center());
     phone.frame(vec![]);
-    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Agents, "snapped");
+    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Desktop, "snapped");
     motion::reduce_here(false);
 }
 
 #[test]
-fn the_bar_shows_one_screens_title_at_a_time_and_never_a_runs_goal_on_another_tab() {
+fn the_header_shows_one_screens_title_at_a_time() {
     // the bar slid two titles through a mask ("• Live" without its name, "hello" over "• Live") and showed a
-    // run's goal on Agents and More
+    // run's goal on other tabs; the header now names the project with the run's live status, and nothing flies
     let mut phone = Phone::paired();
     let run = Run { id: "r7".into(), goal: "Add dark mode".into(), status: "ready".into(), ..Default::default() };
-    phone.app.snap = Some(Snapshot { runs: vec![run], ..Default::default() });
+    phone.app.snap = Some(Snapshot { root: "C:/code/idea".into(), runs: vec![run], ..Default::default() });
     phone.idle(1.5);
     let card = phone.app.anchors.get(&Anchor::Run("r7".into())).expect("Home shows the run's card").shape;
     phone.tap(card.rect.center());
-    let mut flew = false;
     while phone.app.nav.is_some() {
         phone.painted();
         let titles = Phone::bar_titles();
         assert!(titles.len() <= 1, "one title at a time: {titles:?}");
-        let fly = FLEW.with(|f| f.get());
-        // Home's title only leaves (it does not vanish in one frame) while the goal is still down by its card
-        let t = phone.app.nav.as_ref().map_or(1.0, |n| n.drive.value());
-        assert!(!(fly && titles.iter().any(|t| t == "Home") && t > 0.5), "the goal never flies over Home's title");
-        flew |= fly;
     }
-    assert!(flew, "opened from its card, the goal flies up into the bar");
     phone.painted();
     assert_eq!(Phone::bar_titles(), [format!("{:?}", Screen::Run("r7".into()))]);
+    let texts = phone.texts();
+    assert!(texts.contains_key("idea") && texts.contains_key("Ready to merge"), "the project's name and the run's status: {:?}", texts.keys());
 
-    // the run, then another tab: the run's goal stays with the run
-    for tab in ["tab-agents", "tab-more"] {
+    // the run, then other tabs: one title at a time, and the header changes once
+    for tab in ["tab-desktop", "tab-tasks"] {
         phone.tap(Phone::spot(tab).center());
         let (mut seen, mut frames) = (Vec::new(), 0);
         while phone.app.nav.is_some() {
             frames += 1;
             assert!(frames < 40);
             phone.painted();
-            assert!(!FLEW.with(|f| f.get()), "no goal flies between tabs");
             let titles = Phone::bar_titles();
             assert!(titles.len() <= 1, "one title at a time: {titles:?}");
-            if seen.last() != titles.first() {
+            if !titles.is_empty() && seen.last() != titles.first() {
                 seen.extend(titles);
             }
         }
         assert!(seen.len() <= 2, "the bar changes once, from the old screen's to the new one's: {seen:?}");
-        phone.painted();
-        let now = Phone::bar_titles();
-        assert_eq!(now, [format!("{:?}", phone.app.screen())], "settled, the bar is the screen's own");
-    }
-    // opened from anywhere but its card (the drawer, the Runs page), nothing flies either
-    phone.app.open_run("r7");
-    while phone.app.nav.is_some() {
-        phone.painted();
-        assert!(!FLEW.with(|f| f.get()));
     }
 }
 
@@ -1676,18 +1660,13 @@ fn a_run_opens_out_of_its_card_with_one_goal_and_shrinks_back_into_it() {
             assert!(frames < 120);
             let p = phone.painted();
             most = most.max(goals(&p));
-            if FLEW.with(|f| f.get()) {
-                let grow = phone.app.last_grow.expect("a run out of its card grows out of it");
-                let t = phone.app.nav.as_ref().map_or(1.0, |n| n.drive.value());
-                assert_eq!(grow.iris(t), grow.at(t), "the container covers its card whole");
-            }
         }
         most
     };
     let opening = shown_on_run(&mut phone);
     let at_rest = goals(&phone.painted());
     assert!(opening <= at_rest, "opening, the goal shows no more often than on the run itself: {opening} > {at_rest}");
-    phone.tap(Phone::spot("tab-home").center());
+    phone.tap(Phone::spot("tab-chat").center());
     let mut most = 0;
     let mut frames = 0;
     while phone.app.nav.is_some() {
@@ -1718,7 +1697,7 @@ fn agents_phone(agents: Vec<api::Agent>) -> Phone {
     let mut phone = Phone::paired();
     phone.size = vec2(360.0, 1400.0);
     phone.app.snap = Some(Snapshot { agents, ..Default::default() });
-    phone.app.tab = Tab::Agents;
+    phone.app.tab = Tab::Desktop;
     phone.idle(1.5);
     phone
 }
@@ -2039,18 +2018,18 @@ fn every_transition_takes_the_old_screen_away_in_time_and_nothing_pops_as_it_lan
     // tab sweeps, both ways
     let mut phone = Phone::paired();
     let home = phone.looks();
-    let lift = phone.press(Phone::spot("tab-agents").center());
+    let lift = phone.press(Phone::spot("tab-desktop").center());
     let (frames, agents) = phone.film(lift, busy_nav);
     leaves_cleanly("Home to Agents", &home, &frames, &agents);
     phone.idle(1.0);
     let agents = phone.looks();
-    let lift = phone.press(Phone::spot("tab-home").center());
+    let lift = phone.press(Phone::spot("tab-chat").center());
     let (frames, home) = phone.film(lift, busy_nav);
     leaves_cleanly("Agents to Home", &agents, &frames, &home);
 
     // a More row growing into its page, and the page shrinking back
     let mut phone = Phone::paired();
-    phone.app.tab = Tab::More;
+    phone.app.tab = Tab::Desktop;
     phone.idle(1.5);
     let more = phone.looks();
     phone.app.page = Some(Page::Settings);
@@ -2168,17 +2147,19 @@ fn resting_screens() -> Vec<(&'static str, Phone)> {
     add("home sending", &|a| a.pending = Some("Add a dark theme".into()));
     add("run working", &|a| a.run = Some("r1".into()));
     add("run ready", &|a| a.run = Some("r2".into()));
-    add("agents", &|a| a.tab = Tab::Agents);
-    add("more", &|a| a.tab = Tab::More);
+    add("tasks", &|a| a.tab = Tab::Tasks);
+    add("search", &|a| (a.tab, a.search) = (Tab::Tasks, Some("dark".into())));
+    add("outputs", &|a| a.tab = Tab::Outputs);
+    add("desktop", &|a| a.tab = Tab::Desktop);
     for p in [Page::Runs, Page::Activity, Page::History, Page::Settings, Page::About] {
-        add("page", &move |a| (a.tab, a.page) = (Tab::More, Some(p)));
+        add("page", &move |a| (a.tab, a.page) = (Tab::Desktop, Some(p)));
     }
     add("drawer", &|a| a.drawer = true);
     add("cancel sheet", &|a| (a.run, a.sheet) = (Some("r1".into()), Some(Sheet::Cancel("r1".into()))));
     add("merge sheet", &|a| (a.run, a.sheet) = (Some("r2".into()), Some(Sheet::Merge("r2".into()))));
     add("starters sheet", &|a| a.sheet = Some(Sheet::Prompts));
-    add("connecting", &|a| (a.snap, a.conn, a.tab) = (None, Conn::Connecting, Tab::Agents));
-    add("offline", &|a| (a.snap, a.conn, a.tab) = (None, Conn::Down("gone".into()), Tab::Agents));
+    add("connecting", &|a| (a.snap, a.conn, a.tab) = (None, Conn::Connecting, Tab::Desktop));
+    add("offline", &|a| (a.snap, a.conn, a.tab) = (None, Conn::Down("gone".into()), Tab::Desktop));
     add("connection lost", &|a| a.conn = Conn::Down("gone".into()));
     out
 }
@@ -2222,7 +2203,7 @@ fn buttons_say_what_pressing_them_does() {
     assert!(!phone.shown().contains("Pausing run"), "another run's action does not relabel this run's button");
     // offline: Reconnect, not Retry or Try again
     phone.app.busy = false;
-    (phone.app.snap, phone.app.conn, phone.app.tab) = (None, Conn::Down("gone".into()), Tab::Agents);
+    (phone.app.snap, phone.app.conn, phone.app.tab) = (None, Conn::Down("gone".into()), Tab::Desktop);
     phone.idle(1.0);
     let text = phone.shown();
     assert!(text.contains("Reconnect") && !text.contains("Retry") && !text.contains("Try again"), "{text}");
@@ -2235,7 +2216,7 @@ fn buttons_say_what_pressing_them_does() {
 #[test]
 fn a_fast_connection_shows_no_loading_and_a_slow_one_a_still_skeleton() {
     let mut phone = Phone::paired();
-    phone.app.tab = Tab::Agents;
+    phone.app.tab = Tab::Desktop;
     phone.idle(1.0);
     // the link starts over (Settings saved a new address, say): for 300 ms nothing says loading
     let ctx = phone.ctx.clone();
@@ -2250,7 +2231,7 @@ fn a_fast_connection_shows_no_loading_and_a_slow_one_a_still_skeleton() {
     assert!(!phone.shown().contains("Connecting"), "still nothing at 100 ms");
     phone.idle(0.3);
     let text = phone.shown();
-    assert!(text.contains("Agents") && text.contains("Connecting to your desktop…"), "then it says what is happening:\n{text}");
+    assert!(text.contains("Desktop") && text.contains("Connecting to your desktop…"), "then it says what is happening:\n{text}");
     // the skeleton stands still (no shimmer, no spinner), so a slow desktop does not keep the phone awake
     let (frames, delay) = phone.sleep(3.0);
     assert!(delay >= Duration::from_secs(1) && frames <= 3, "{frames} frames, then {delay:?}");
@@ -2327,4 +2308,264 @@ fn reduced_motion_holds_the_pair_field_still() {
     let (frames, delay) = phone.sleep(4.0);
     motion::reduce_here(false);
     assert!(delay >= Duration::from_secs(1) && frames <= 4, "{frames} frames, then {delay:?}");
+}
+
+// ---------------------------------------------------------------- the shell: header, tabs, overview, checklist
+
+/// A step of a plan, as a desktop with the checklist fields sends it.
+fn step(id: &str, title: &str, status: &str) -> Task {
+    Task { id: id.into(), title: title.into(), status: status.into(), agent: Some("Codex".into()), ..Default::default() }
+}
+
+/// A project with a run in every state the overview sorts: a working run with a seven-step plan (three done, one
+/// running, one under review, two queued), a blocked one, one ready to merge with results, a merged and a cancelled one.
+fn project() -> Snapshot {
+    let mut s1 = step("t1", "Theme tokens for dark", "accepted");
+    s1.result = Some("Added 14 dark tokens".into());
+    let mut s2 = step("t2", "Read the system setting", "accepted");
+    s2.result = Some("Follows the system theme".into());
+    let mut s3 = step("t3", "Settings toggle", "accepted");
+    s3.result = Some("Toggle in Settings".into());
+    let mut s4 = step("t4", "Switch themes without a reload", "running");
+    s4.step = Some("Wiring the toggle to the theme store".into());
+    let mut s5 = step("t5", "Review contrast", "reviewing");
+    (s5.step, s5.agent) = (Some("Checking contrast on every screen".into()), Some("Claude Code".into()));
+    let dark = Run {
+        id: "r1".into(),
+        goal: "Add a dark theme".into(),
+        status: "active".into(),
+        branch: "medusa/dark-theme".into(),
+        created: 3_000.0,
+        tasks: vec![s1, s2, s3, s4, s5, step("t6", "Screenshot tests", "queued"), step("t7", "Document the tokens", "queued")],
+        ..Default::default()
+    };
+    let mut b = step("b1", "Switch to the new flow", "blocked");
+    b.reason = Some("No agent with usage left".into());
+    let blocked = Run { id: "r3".into(), goal: "Upgrade the API client".into(), status: "blocked".into(), created: 2_000.0, tasks: vec![b], ..Default::default() };
+    let mut l = step("l1", "Find the race", "accepted");
+    l.result = Some("The cookie was read too early".into());
+    let ready = Run { id: "r2".into(), goal: "Fix the flaky login test".into(), status: "ready".into(), branch: "medusa/login-flake".into(), created: 1_000.0, tasks: vec![l], ..Default::default() };
+    let merged = Run { id: "r4".into(), goal: "Write a README".into(), status: "merged".into(), created: 500.0, ..Default::default() };
+    let cancelled = Run { id: "r5".into(), goal: "Try a new font".into(), status: "cancelled".into(), created: 400.0, ..Default::default() };
+    Snapshot { root: "C:/code/idea".into(), runs: vec![dark, blocked, ready, merged, cancelled], ..Default::default() }
+}
+
+fn with_project() -> Phone {
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(project());
+    phone.idle(1.0);
+    phone
+}
+
+#[test]
+fn the_chat_header_names_the_project_and_says_what_is_happening() {
+    let mut phone = with_project();
+    let text = phone.shown();
+    assert!(text.contains("idea\n") && text.contains("1 run working"), "Home: the project and how many runs work:\n{text}");
+    for spot in ["header-left", "header-project", "avatar"] {
+        assert!(Phone::spot(spot).is_positive(), "{spot} is in the header");
+    }
+    phone.app.open_run("r1");
+    phone.idle(1.0);
+    assert!(phone.shown().contains("3 of 7 done"), "in a run, its progress");
+    assert!(Phone::spot("compose").is_positive(), "a run's header has New run");
+    phone.app.open_run("r2");
+    phone.idle(1.0);
+    assert!(phone.shown().contains("Ready to merge"));
+    // the link's state wins over the run's
+    phone.app.conn = Conn::Down("gone".into());
+    phone.idle(0.5);
+    assert!(phone.shown().contains("Offline"));
+    phone.app.conn = Conn::Live;
+    phone.app.snap.as_mut().unwrap().runs.retain(|r| r.status != "active");
+    phone.app.run = None;
+    phone.idle(1.0);
+    assert!(phone.shown().contains("Idle"), "nothing working");
+    // the project's capsule opens its overview, the avatar the desktop
+    phone.tap(Phone::spot("header-project").center());
+    assert_eq!(phone.app.tab, Tab::Tasks);
+    phone.idle(1.0);
+    phone.app.go_tab(Tab::Chat);
+    phone.idle(1.0);
+    phone.tap(Phone::spot("avatar").center());
+    assert_eq!(phone.app.tab, Tab::Desktop);
+}
+
+#[test]
+fn the_tab_bar_holds_chat_tasks_outputs_and_the_desktop() {
+    let mut phone = with_project();
+    for (spot, tab, screen) in [("tab-tasks", Tab::Tasks, Screen::Tasks), ("tab-outputs", Tab::Outputs, Screen::Outputs), ("tab-desktop", Tab::Desktop, Screen::Desktop), ("tab-chat", Tab::Chat, Screen::Home)] {
+        phone.tap(Phone::spot(spot).center());
+        assert_eq!(phone.app.tab, tab, "{spot}");
+        phone.idle(1.0);
+        assert_eq!(phone.app.shown, screen);
+        let text = phone.shown();
+        let composer = text.contains("Ask Medusa to build something") || text.contains("What should Medusa build?");
+        assert_eq!(composer, screen.has_composer(), "{spot}: the composer shows on the chat and the overview only");
+    }
+    assert!(Phone::spot("tab-desktop").left() > Phone::spot("tab-outputs").right() + 4.0, "the desktop's button stands apart, at the end");
+    // the chat's tab on an open run goes back to the chat's start
+    phone.app.open_run("r1");
+    phone.idle(1.0);
+    phone.tap(Phone::spot("tab-chat").center());
+    assert!(phone.app.run.is_none());
+}
+
+#[test]
+fn the_overview_shows_what_needs_you_every_run_what_was_made_and_the_rest() {
+    let snap = project();
+    let ids: Vec<&str> = screens::important_runs(&snap).iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["r3", "r2", "r1"], "blocked, then ready, then working; nothing finished");
+    let made: Vec<&str> = screens::made_runs(&snap).iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(made, ["r2", "r1", "r4"], "ready first, then anything with results or merged; never a cancelled run");
+
+    let mut phone = with_project();
+    phone.app.go_tab(Tab::Tasks);
+    phone.idle(1.0);
+    let text = phone.shown();
+    for want in ["Important · 3", "All runs", "Made here", "Agents & usage", "Settings", "History", "Blocked", "Ready", "Working", "Wiring the toggle to the theme store"] {
+        assert!(text.contains(want), "{want:?} on the overview:\n{text}");
+    }
+    assert!(!text.contains("Try a new font"), "a cancelled run is neither important nor made");
+    assert!(text.contains("The cookie was read too early"), "a result shows on its card");
+    // Important folds away and back
+    phone.tap(Phone::spot("important").center());
+    phone.idle(0.6);
+    assert!(!phone.app.important_open && !phone.shown().contains("Upgrade the API client"), "folded");
+    phone.tap(Phone::spot("important").center());
+    phone.idle(0.6);
+    assert!(phone.shown().contains("Upgrade the API client"), "open again");
+    // every run, one level in; Back comes out
+    phone.tap(Phone::spot("all-runs").center());
+    assert_eq!((phone.app.tab, phone.app.page), (Tab::Tasks, Some(Page::Runs)));
+    phone.idle(1.0);
+    assert!(phone.shown().contains("3 of 7 done"), "the runs list shows each run's progress");
+    phone.back();
+    assert_eq!((phone.app.tab, phone.app.page), (Tab::Tasks, None));
+    phone.idle(1.0);
+    phone.tap(Phone::spot("row-agents").center());
+    assert_eq!(phone.app.tab, Tab::Desktop, "agents and usage live on the desktop's tab");
+}
+
+#[test]
+fn a_run_opened_from_the_overview_grows_out_of_its_row_and_back_returns_there() {
+    let mut phone = with_project();
+    phone.app.go_tab(Tab::Tasks);
+    phone.idle(1.0);
+    let row = phone.app.anchors.get(&Anchor::Run("r3".into())).expect("the blocked run's row").shape.rect;
+    phone.tap(row.center());
+    assert_eq!((phone.app.tab, phone.app.run.as_deref()), (Tab::Chat, Some("r3")));
+    phone.frame(vec![]);
+    assert!(phone.app.nav.as_ref().is_some_and(|n| !n.sweep), "it grows out of its row, not a tab sweep");
+    phone.idle(1.0);
+    phone.back();
+    assert_eq!((phone.app.tab, phone.app.run.as_deref()), (Tab::Tasks, None), "Back goes to the overview it came from");
+    phone.frame(vec![]);
+    assert!(phone.app.nav.as_ref().is_some_and(|n| !n.sweep), "and shrinks back into its row");
+    phone.idle(1.0);
+    phone.back();
+    assert_eq!(phone.app.tab, Tab::Chat, "then to the chat, as any tab");
+}
+
+#[test]
+fn the_checklist_marks_every_step_and_sums_up_the_progress() {
+    let mut phone = with_project();
+    phone.app.open_run("r1");
+    phone.idle(1.5);
+    let text = phone.shown();
+    for want in ["Plan", "3 of 7 done", "Added 14 dark tokens", "Wiring the toggle to the theme store", "Reviewing · Checking contrast on every screen", "Codex", "Claude Code", "Document the tokens"] {
+        assert!(text.contains(want), "{want:?} in the run's chat:\n{text}");
+    }
+    assert!(text.contains("Branch: ") && text.contains("medusa/dark-theme"), "the reply lists the branch with a bold label");
+    // a blocked step says why, in the desktop's words
+    phone.app.open_run("r3");
+    phone.idle(1.5);
+    let text = phone.shown();
+    assert!(text.contains("Blocked · No agent with usage left") && text.contains("0 of 1 done"), "{text}");
+    // the desktop's own count wins when it sends one
+    phone.app.snap.as_mut().unwrap().runs[0].progress = Some(api::Progress { done: 4, total: 7 });
+    phone.app.open_run("r1");
+    phone.idle(1.0);
+    assert!(phone.shown().contains("4 of 7 done"));
+}
+
+#[test]
+fn a_step_ticks_off_live_when_the_desktop_says_it_is_done() {
+    let mut phone = with_project();
+    screens::TICKED.with(|t| t.borrow_mut().clear());
+    phone.app.open_run("r1");
+    phone.idle(1.5);
+    assert!(screens::TICKED.with(|t| t.borrow().is_empty()), "steps already done when the run opens do not tick again");
+    // the desktop's next snapshot: the running step is accepted
+    let mut snap = project();
+    let t = &mut snap.runs[0].tasks[3];
+    (t.status, t.result, t.step) = ("accepted".into(), Some("Themes switch at once".into()), None);
+    phone.app.snap = Some(snap.clone());
+    let delay = phone.frame(vec![]);
+    assert_eq!(screens::TICKED.with(|t| t.borrow().clone()), ["t4"], "it ticks off as it arrives");
+    assert_eq!(delay, Duration::ZERO, "and its tick draws in over the next frames");
+    phone.idle(0.6);
+    let text = phone.shown();
+    assert!(text.contains("4 of 7 done") && text.contains("Themes switch at once"), "the header and the summary move on, the result shows:\n{text}");
+    // with reduced motion the tick is simply there
+    motion::reduce_here(true);
+    snap.runs[0].tasks[4].status = "accepted".into();
+    phone.app.snap = Some(snap);
+    let delay = phone.frame(vec![]);
+    assert_eq!(screens::TICKED.with(|t| t.borrow().len()), 2);
+    assert!(delay > Duration::ZERO, "nothing animates");
+    assert!(phone.shown().contains("5 of 7 done"));
+    motion::reduce_here(false);
+}
+
+#[test]
+fn the_replys_link_opens_its_step_in_the_checklist() {
+    let mut phone = with_project();
+    phone.size = vec2(400.0, 1400.0); // the whole chat in view (it opens scrolled to its end)
+    phone.app.open_run("r1");
+    phone.idle(1.5);
+    let text = phone.shown();
+    assert!(text.contains("Now on Switch themes without a reload."), "the step it is on, in the reply:\n{text}");
+    phone.tap(Phone::spot("task-link").center());
+    let focus = phone.app.task_focus.clone().map(|(r, t, _)| (r, t));
+    assert_eq!(focus, Some(("r1".to_string(), "t4".to_string())));
+}
+
+#[test]
+fn searching_the_runs_filters_them_as_you_type() {
+    let r = &project().runs[0];
+    assert!(screens::matches_query(r, "DARK theme") && screens::matches_query(r, "contrast") && screens::matches_query(r, "medusa/dark"));
+    assert!(!screens::matches_query(r, "dark login"), "every word has to match");
+    assert!(screens::matches_query(r, "  "), "nothing typed matches everything");
+
+    let mut phone = with_project();
+    phone.app.go_tab(Tab::Tasks);
+    phone.idle(1.0);
+    phone.tap(Phone::spot("search").center());
+    assert_eq!(phone.app.search.as_deref(), Some(""));
+    phone.idle(0.3);
+    phone.frame(vec![egui::Event::Text("login".into())]);
+    assert_eq!(phone.app.search.as_deref(), Some("login"), "typed into the header's search field");
+    phone.idle(0.3);
+    let text = phone.shown();
+    assert!(text.contains("Fix the flaky login test") && !text.contains("Add a dark theme") && text.contains("1 of 5 runs"), "{text}");
+    phone.app.search = Some("nothing like this".into());
+    phone.idle(0.3);
+    assert!(phone.shown().contains("No runs match"));
+    phone.back();
+    assert!(phone.app.search.is_none() && phone.app.tab == Tab::Tasks, "Back closes the search first");
+}
+
+#[test]
+fn the_mic_brings_the_keyboard_up_for_the_composer() {
+    // no speech recogniser of our own: the mic focuses the composer, so the keyboard's own voice key is one tap away
+    let mut phone = Phone::paired();
+    ime::enable(&phone.ctx);
+    phone.idle(0.3);
+    phone.tap(Phone::spot("mic").center());
+    phone.idle(0.3);
+    assert!(phone.ctx.memory(|m| m.has_focus(Id::unique(COMPOSER))), "the composer takes the focus");
+    assert!(phone.ime().iter().any(|c| matches!(c, ime::Cmd::Open { field: ime::Field::Prose, .. })), "and the keyboard opens for it");
+    phone.tap(Phone::spot("mic").center());
+    assert!(phone.ime().iter().any(|c| matches!(c, ime::Cmd::Show { .. })), "tapped again (the keyboard put away), the keyboard comes back");
 }
