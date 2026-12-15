@@ -4,6 +4,7 @@ import { mkdirSync, existsSync } from 'node:fs'
 import { Store } from './store'
 import { currentPlan } from './plan'
 import { invoke, probe, promptLimit } from './providers'
+import { agentName, resultLine, stepLine } from './checklist'
 import { clean, commit, git, head, inspect, integrate, parse, plan, ranked, recover, rules, RULES_BUDGET, verify } from './work'
 import {
   providers,
@@ -250,7 +251,8 @@ export class Engine {
     s.minutes += (Date.now() - started) / 60000
     this.store.put('model_scores', id, s)
   }
-  async ask(r: Run, p: Profile, path: string, prompt: string, read: boolean, signal: AbortSignal) {
+  // `task` is the checklist step the call works on: its meaningful progress lines become the step's live line.
+  async ask(r: Run, p: Profile, path: string, prompt: string, read: boolean, signal: AbortSignal, task?: Task) {
     signal.throwIfAborted()
     const q = this.state.probes[p.provider]
     const reason = reasonUnavailable(p, q, r.settings.reserve)
@@ -264,6 +266,8 @@ export class Engine {
             updated: Date.now(),
             limits: [...live.limits.filter((l) => l.name !== limit.name), limit],
           })
+        const line = task?.status === 'running' ? stepLine(text) : undefined
+        if (line) task!.step = line
         this.save(r, p.provider + ' · ' + text)
       })
       signal.throwIfAborted()
@@ -294,6 +298,8 @@ export class Engine {
           t.status = 'accepted'
           t.feedback = undefined
           t.reviewPending = undefined
+          t.step = undefined
+          t.finished ??= Date.now()
         }
         r.pending = undefined
         this.save(r, landed ? 'Recovered accepted · ' + t.title : undefined)
@@ -382,7 +388,10 @@ export class Engine {
           if (chosen.p.id !== t.worker) t.reviewPending = undefined
           t.reason = chosen.why
           t.worker = chosen.p.id
+          t.agent = agentName(chosen.p)
           t.status = 'running'
+          t.step = 'Starting work'
+          t.result = t.finished = undefined
           t.started = Date.now()
           t.attempts++
           batch.push({ t, p: chosen.p })
@@ -395,6 +404,7 @@ export class Engine {
         r.note = 'Working on ' + batch.length + ' task' + (batch.length > 1 ? 's' : '')
         this.save(r, r.note)
         const base = r.head
+        const reviewing = lead!.provider + ' is reviewing the change'
         const results = await Promise.allSettled(
           batch.map(async ({ t, p }) => {
             const reviewed = t.reviewPending
@@ -403,6 +413,7 @@ export class Engine {
             if (reviewed !== undefined && existsSync(t.path!) && (await inspect(t, base).catch(() => '')) === t.diff) {
               signal.throwIfAborted()
               t.status = 'reviewing'
+              t.step = reviewing
               this.save(r, 'Review requested again · ' + t.title)
               return reviewed
             }
@@ -417,10 +428,13 @@ export class Engine {
               `Implement only your task. Follow AGENTS.md. Stay inside this worktree. Do not commit, push, change Git state, install dependencies or edit other paths. Test your change where possible and summarize results.\nOverall goal: ${r.goal}\nTask: ${t.title}\nAllowed paths: ${JSON.stringify(t.files)}\nAcceptance: ${t.check}\nPrevious feedback: ${t.feedback || ''}`,
               false,
               signal,
+              t,
             )
+            t.step = 'Checking the change'
             t.diff = await inspect(t, base)
             signal.throwIfAborted()
             t.status = 'reviewing'
+            t.step = reviewing
             this.save(r, 'Review requested · ' + t.title)
             return summary
           }),
@@ -449,9 +463,12 @@ export class Engine {
             if (review.pass !== true) throw Error('Review: ' + String(review.reason || 'Rejected'))
             signal.throwIfAborted()
             t.commit = await commit(t, base)
+            // Written before the cherry-pick so a crash recovered on resume keeps it; shown once accepted.
+            t.result = resultLine(result.value, typeof review.reason === 'string' ? review.reason : '')
           } catch (e) {
             signal.throwIfAborted()
             t.feedback = msg(e)
+            t.step = undefined
             if (leadFault) {
               // The worker is not at fault: keep its attempt and stop until the lead can review.
               t.attempts--
@@ -475,6 +492,8 @@ export class Engine {
           // Once the cherry-pick ran, record it even if the run was cancelled meanwhile.
           t.status = 'accepted'
           t.feedback = undefined
+          t.step = undefined
+          t.finished = Date.now()
           this.score(p, t.skill, true, t.started!)
           this.save(r, 'Accepted · ' + t.title)
         }
@@ -505,7 +524,11 @@ export class Engine {
         r.status = 'blocked'
         r.note = msg(e)
       }
-      for (const t of r.tasks) if (['running', 'reviewing'].includes(t.status)) t.status = 'blocked'
+      for (const t of r.tasks)
+        if (['running', 'reviewing'].includes(t.status)) {
+          t.status = 'blocked'
+          t.step = undefined
+        }
       // The failure may be the store itself (disk full, database locked). A second throw here would reject a
       // promise nobody awaits, an unhandled rejection in the main process; the run stays blocked in memory and
       // the UI still hears about it below.

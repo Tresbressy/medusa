@@ -63,6 +63,53 @@ test('the snapshot has the documented shape', async () => {
   }
 })
 
+// Each task is a checklist step (API.md "Run checklist"): every field is present, null when it does not apply.
+const stepShape = (t) => {
+  const str = (v) => v === null || (typeof v === 'string' && v.length > 0)
+  for (const k of ['agent', 'step', 'result', 'reason', 'finished']) assert.ok(k in t, `${t.id} has ${k}`)
+  assert.ok(str(t.agent) && str(t.step) && str(t.result) && str(t.reason), JSON.stringify(t))
+  assert.ok(t.finished === null || (Number.isInteger(t.finished) && t.finished > 0), `${t.id} finished`)
+  const live = t.status === 'running' || t.status === 'reviewing'
+  assert.equal(t.step !== null, live, `${t.id}: step only while running or reviewing`)
+  assert.equal(t.result !== null, t.status === 'accepted', `${t.id}: result once accepted`)
+  assert.equal(t.finished !== null, t.status === 'accepted', `${t.id}: finished once accepted`)
+  if (t.result) {
+    assert.ok(t.result.length <= 140, 'a result is at most 140 characters')
+    assert.ok(!/\n|diff --git|@@ -\d/.test(t.result), 'a result is one plain line, never a diff')
+  }
+  if (t.status === 'blocked') assert.ok(t.reason, `${t.id}: a blocked step says why`)
+  if (t.status === 'accepted' || live) assert.ok(t.agent, `${t.id}: says who has it`)
+  if (t.status === 'queued') assert.equal(t.agent, null, `${t.id}: nobody has a step to do`)
+  assert.ok(Number.isInteger(t.attempts) && t.attempts >= 0)
+}
+
+test('each run carries its checklist: progress and a step per task', async () => {
+  const s = await (await fetch(base + '/api/state', { headers: auth })).json()
+  assert.ok(Number.isInteger(s.rev) && s.rev > 0, 'rev')
+  for (const r of s.runs) {
+    assert.deepEqual(r.progress, { done: r.tasks.filter((t) => t.status === 'accepted').length, total: r.tasks.length })
+    for (const t of r.tasks) stepShape(t)
+  }
+  // The mock serves one run with every kind of step, so the phone can show them all.
+  const seen = new Set(s.runs.flatMap((r) => r.tasks.map((t) => t.status)))
+  for (const status of ['queued', 'running', 'accepted', 'blocked']) assert.ok(seen.has(status), status)
+})
+
+test('a long-poll wakes on the next change, and the checklist advances over time', async () => {
+  const first = await (await fetch(base + '/api/state', { headers: auth })).json()
+  const live = (s) => s.runs.find((r) => r.status === 'active')
+  const before = JSON.stringify(live(first)?.tasks.map((t) => [t.status, t.step]))
+  // A stale or missing `since` answers at once.
+  const t0 = Date.now()
+  await (await fetch(`${base}/api/state?since=${first.rev - 1}`, { headers: auth })).json()
+  assert.ok(Date.now() - t0 < 1000, 'stale since answers at once')
+  // The current one is held until the mock's next tick (every 2 s).
+  const next = await (await fetch(`${base}/api/state?since=${first.rev}`, { headers: auth, signal: AbortSignal.timeout(5000) })).json()
+  assert.ok(next.rev > first.rev, 'woke with a newer rev')
+  for (const r of next.runs) for (const t of r.tasks) stepShape(t)
+  assert.notEqual(JSON.stringify(live(next)?.tasks.map((t) => [t.status, t.step])), before, 'a step moved')
+})
+
 test('events stream a snapshot right away, also with ?token=', async () => {
   const ctl = new AbortController()
   const res = await fetch(`${base}/api/events?token=${token}`, { signal: ctl.signal })

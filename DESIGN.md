@@ -103,6 +103,13 @@ the container's radius minus the padding (menu rows 16 âˆ’ 6, palette rows 22 âˆ
 Related items share one card split by hairlines (History totals, working agents in a run) rather than a card per
 item, and a card never sits inside another card or a sheet.
 
+A run's checklist is one such grouped list inside the run card: a row per step, split by hairlines, led by a
+20 px state mark (an empty `line-strong` ring to do; a ring with a dot while working, `accent` running and `violet`
+in review; a solid `ok` disc with a check once done; lucide's alert circle in `err` when blocked), then the title
+with one line under it (the live progress line, the result, or the reason in `err`; a retry's reason in `warn`), and
+who has it on the right (under the lines in a column narrower than 560 px). Above it, "3 of 7 done" and a progress
+track. A row opens into the step's details; there is no card per step.
+
 Desktop surfaces: centered dialogs only for decisions (Confirm run); forms and settings (Run settings, a profile,
 Phone remote) open as a side sheet docked to the right edge, full height, so the page stays in view; menus (More,
 the composer's +) are dropdowns anchored to their button with arrow keys, Home/End, Enter and Escape.
@@ -113,7 +120,10 @@ Ease out `cubic-bezier(.22,1,.36,1)`; 160 ms for presses, 240 ms for enters, 320
 Press: scale to 0.97. Lists: 35 ms stagger, capped at 8 items, once per visit. Live state: gentle pulse, never
 blinking. Everything snaps to its end state when the system asks for reduced motion.
 
-Desktop: the pulse on live status (a working run or agent) is the only loop, and it stops when the work does.
+Desktop: the pulse on live status (a working run or agent, a running checklist step's dot) is the only loop, and it
+stops when the work does. A step that is ticked off while it is on screen pops its mark from 0.4 to full size and
+fades its result line in (240 ms, ease out); steps already done when the list appears hold still, and with reduced
+motion nothing moves.
 No launch splash, typed placeholder, word reveal, 3D tilt or rolling numbers. Loaders wait 300 ms, so a fast load
 shows none; past that the window shows its shape in flat blocks (no shimmer, no spinner), and progress is written
 as what is happening ("Refreshing usage", "Starting the phone remote", "Syncing the workspace"), never "Loading".

@@ -216,6 +216,56 @@ export async function probe(provider: Provider, cwd: string, old?: Probe): Promi
   }
   return q
 }
+const base = (path: unknown) => String(path ?? '').split(/[\\/]/).filter(Boolean).pop() || 'files'
+const files = (paths: unknown[]) => {
+  const names = [...new Set(paths.map(base))]
+  return names.slice(0, 2).join(', ') + (names.length > 2 ? ' and ' + (names.length - 2) + ' more' : '')
+}
+// A shell command as the user would read it: no "bash -lc" or "powershell -Command" wrapper, no outer quotes.
+function shown(command: unknown) {
+  let s = (Array.isArray(command) ? command.join(' ') : String(command ?? '')).replace(/\s+/g, ' ').trim()
+  s = s.replace(/^(?:\S*[\\/])?(?:bash|sh|zsh|pwsh|powershell|cmd)(?:\.exe)?\s+(?:-\w+\s+)*(?:-c|-lc|-Command|\/c)\s+/i, '')
+  s = s.replace(/^(['"])(.*)\1$/, '$2')
+  return s.length > 60 ? s.slice(0, 59) + '…' : s
+}
+// One progress line for what an agent CLI's stream says it is doing now, or undefined for anything else:
+// Codex's `item.started` events and Claude Code's tool calls.
+export function activity(m: any): string | undefined {
+  if (!m || typeof m !== 'object') return
+  if (m.type === 'item.started' || (m.type === 'item.completed' && m.item?.type === 'file_change')) {
+    const item = m.item || {}
+    switch (item.type) {
+      case 'command_execution':
+        return item.command ? 'Running ' + shown(item.command) : 'Running a command'
+      case 'file_change':
+        return Array.isArray(item.changes) && item.changes.length
+          ? 'Editing ' + files(item.changes.map((c: any) => c?.path))
+          : 'Editing files'
+      case 'web_search':
+        return 'Searching the web'
+      case 'mcp_tool_call':
+        return 'Using ' + (item.tool || 'a tool')
+      case 'todo_list':
+        return 'Planning the steps'
+      default:
+        return m.type === 'item.started' ? String(item.type || 'Working').replaceAll('_', ' ') : undefined
+    }
+  }
+  if (m.type === 'assistant' && Array.isArray(m.message?.content)) {
+    const use = m.message.content.filter((c: any) => c?.type === 'tool_use').pop()
+    if (!use) return
+    const input = use.input || {}
+    const name = String(use.name || '')
+    if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(name)) return 'Editing ' + files([input.file_path ?? input.notebook_path])
+    if (name === 'Read') return 'Reading ' + files([input.file_path])
+    if (name === 'Bash') return input.command ? 'Running ' + shown(input.command) : 'Running a command'
+    if (/^(Grep|Glob|LS)$/.test(name)) return 'Searching the code'
+    if (/^Web(Fetch|Search)$/.test(name)) return 'Searching the web'
+    if (name === 'TodoWrite') return 'Planning the steps'
+    if (name === 'Task' || name === 'Agent') return 'Handing a part to a subagent'
+    return name ? 'Using ' + name.replace(/^mcp__\w+__/, '').replaceAll('_', ' ') : undefined
+  }
+}
 export async function invoke(
   p: Profile,
   cwd: string,
@@ -236,7 +286,8 @@ export async function invoke(
       return
     }
     if (m.type === 'item.completed' && m.item?.type === 'agent_message') result = m.item.text
-    if (m.type === 'item.started') progress(String(m.item?.type || 'Working').replaceAll('_', ' '))
+    const doing = activity(m)
+    if (doing) progress(doing)
     if (m.type === 'result') {
       result = m.result || ''
       if (m.is_error) failure = result || 'Agent failed'

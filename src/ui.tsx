@@ -48,6 +48,7 @@ import {
   Check,
 } from 'lucide-react'
 import { Feed } from './feed'
+import { Checklist } from './checklist-view'
 import { Palette, usePaletteHotkey, type Command as PaletteCommand } from './palette'
 import { History, leftLabel } from './history'
 import { RemoteSettings } from './remote-settings'
@@ -464,7 +465,6 @@ function App() {
         active.find((p) => p.provider === name) ||
         s.profiles.find((p) => p.provider === name)!,
     )
-  const tasks = run?.tasks || []
   const refresh = (
     <button
       className="border"
@@ -635,50 +635,46 @@ function App() {
         {controls(run)}
       </div>
       <small>
-        {run.branch} · {run.settings.test} · {tasks.filter((t) => t.status === 'accepted').length} of{' '}
-        {tasks.length} tasks accepted
+        {run.branch} · {run.settings.test}
       </small>
-      {tasks.map((t) => (
-        <details key={t.id}>
-          <summary>
-            <span className="pill" data-status={t.status}>
-              {t.status}
-            </span>{' '}
-            {t.title}{' '}
-            <em>{taskMeta(run.profiles.find((p) => p.id === t.worker)?.provider, t.minutes)}</em>
-          </summary>
-          <p>{t.check}</p>
-          <p>
-            {t.files.join(' · ')} {t.depends.length ? ' · After ' + t.depends.join(', ') : ''}
-          </p>
-          <p>{t.reason}</p>
-          {t.feedback && <pre>{t.feedback}</pre>}
-          <div className="row">
-            {t.path && (
-              <button className="border" onClick={() => send('open', { run: run.id, task: t.id })}>
-                Open task in editor <ArrowUpRight />
-              </button>
-            )}
-            {['queued', 'blocked'].includes(t.status) && (
-              <select
-                aria-label="Assign task"
-                value={t.pin || ''}
-                onChange={(e) => send('pin', { run: run.id, task: t.id, profile: e.target.value })}
-              >
-                <option value="">Auto assign</option>
-                {run.profiles
-                  .filter((p) => run.settings.enabled.includes(p.id))
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.provider} · {p.label}
-                    </option>
-                  ))}
-              </select>
-            )}
-          </div>
-          {t.diff && <pre>{t.diff}</pre>}
-        </details>
-      ))}
+      <Checklist
+        run={run}
+        detail={(t) => (
+          <>
+            <p>{t.check}</p>
+            <p>
+              {t.files.join(' · ')} {t.depends.length ? ' · After ' + t.depends.join(', ') : ''}
+            </p>
+            <p>{taskMeta(t.agent ?? run.profiles.find((p) => p.id === t.worker)?.provider, t.minutes)}</p>
+            {t.reason && <p>{t.reason}</p>}
+            {t.feedback && <pre>{t.feedback}</pre>}
+            <div className="row">
+              {t.path && (
+                <button className="border" onClick={() => send('open', { run: run.id, task: t.id })}>
+                  Open task in editor <ArrowUpRight />
+                </button>
+              )}
+              {['queued', 'blocked'].includes(t.status) && (
+                <select
+                  aria-label="Assign task"
+                  value={t.pin || ''}
+                  onChange={(e) => send('pin', { run: run.id, task: t.id, profile: e.target.value })}
+                >
+                  <option value="">Auto assign</option>
+                  {run.profiles
+                    .filter((p) => run.settings.enabled.includes(p.id))
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.provider} · {p.label}
+                      </option>
+                    ))}
+                </select>
+              )}
+            </div>
+            {t.diff && <pre>{t.diff}</pre>}
+          </>
+        )}
+      />
       {run.testLog && <pre>{run.testLog}</pre>}
     </section>
   )

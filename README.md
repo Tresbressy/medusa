@@ -34,11 +34,11 @@ Medusa defaults to Astra Low for a default Codex profile when discovered. Local 
 
 ## Shortcuts, history and notifications
 
-Press **Ctrl+K** for the command palette: go to any page, start a new task, switch theme, refresh usage or open a recent run. **History** lists past runs with duration, agent calls and success rate per provider. A run's live activity feed shows each working agent, its elapsed time and remaining quota. Windows notifies you when a run is ready to merge, is blocked or has merged while Medusa is in the background.
+Press **Ctrl+K** for the command palette: go to any page, start a new task, switch theme, refresh usage or open a recent run. **History** lists past runs with duration, agent calls and success rate per provider. A run's checklist has a step per planned task: who has it and what it is doing right now while it runs, a one-sentence result and the time once the lead accepts the work, and the reason in plain words when it is blocked, with a running count such as "3 of 7 done". Open a step for its files, acceptance check, assignment and diff. A run's live activity feed shows each working agent, its elapsed time and remaining quota. Windows notifies you when a run is ready to merge, is blocked or has merged while Medusa is in the background.
 
 ## Phone remote
 
-Open **Settings > Phone remote** and turn it on. Medusa listens on port 47821 of your local network. Pair the Android app in [mobile](mobile/README.md) with the address and token shown there. The phone sees runs of the selected repository only and can start, pause, resume, cancel and merge them. It is plain HTTP: use it only on a network you trust. A new token disconnects paired phones. The API is documented in [mobile/API.md](mobile/API.md).
+Open **Settings > Phone remote** and turn it on. Medusa listens on port 47821 of your local network. Pair the Android app in [mobile](mobile/README.md) with the address and token shown there. The phone sees runs of the selected repository only, with the same live checklist (each step reaches it within about a quarter second of changing), and can start, pause, resume, cancel and merge them. It is plain HTTP: use it only on a network you trust. A new token disconnects paired phones. The API is documented in [mobile/API.md](mobile/API.md).
 
 ## Development
 

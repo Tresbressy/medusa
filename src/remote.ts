@@ -2,6 +2,7 @@ import { createServer, type Server, type ServerResponse } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { randomInt, timingSafeEqual } from 'node:crypto'
 import { reasonUnavailable, remaining, type Limit, type State } from './types'
+import { progress, step } from './checklist'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
@@ -84,15 +85,25 @@ export function snapshot(s: State) {
       note: r.note,
       created: r.created,
       branch: r.branch,
-      tasks: r.tasks.map((t) => ({
-        id: t.id,
-        title: t.title,
-        status: t.status,
-        worker: r.profiles.find((p) => p.id === t.worker)?.provider,
-        skill: t.skill,
-        attempts: t.attempts,
-        started: t.started,
-      })),
+      progress: progress(r),
+      // The run's checklist: one entry per planned task, ticked off as the lead accepts each (checklist.ts).
+      tasks: r.tasks.map((t) => {
+        const c = step(r, t)
+        return {
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          worker: r.profiles.find((p) => p.id === t.worker)?.provider,
+          skill: t.skill,
+          attempts: t.attempts,
+          started: t.started,
+          agent: c.agent,
+          step: c.step,
+          result: c.result,
+          reason: c.reason,
+          finished: c.finished,
+        }
+      }),
     })),
     events: s.events
       .filter((e) => ids.has(e.run))
@@ -133,10 +144,20 @@ small{display:block;margin-top:16px;color:#6b6961}</style></head>
 <a href="intent://pair?host=${host}&amp;code=${code}#Intent;scheme=medusa;package=dev.medusa.remote;end">Open Medusa</a>
 <small>No button? Open the Medusa app, choose Pair, and enter the address and code above.</small></main></body></html>`
 
+// How long GET /api/state?since=<rev> holds a request open when nothing has changed.
+export const holdFor = 25_000
+
 export class Remote {
   server?: Server
-  clients = new Set<ServerResponse>()
+  // Open event streams, each with the `rev` it last received.
+  clients = new Map<ServerResponse, number>()
+  // Long-polls (GET /api/state?since=<rev>) waiting for the next change: called on every push, on timeout and with
+  // 'off' when the remote stops.
+  waiters = new Set<(why?: 'push' | 'timeout' | 'off') => void>()
   timer?: NodeJS.Timeout
+  // `rev` counts snapshots whose content changed; `last` is the content it was counted for.
+  rev = 0
+  last = ''
   challenge?: { id: number; code: string; expires: number; misses: number }
   constructor(
     public state: () => State,
@@ -167,6 +188,16 @@ export class Remote {
     this.challenge = undefined
     this.onPair({ id: c.id, status: 'locked' })
     return { status: 429, body: { error: 'too_many_attempts' } }
+  }
+  // The snapshot as sent: its JSON with `rev` added at the end. `rev` only moves when the content changed, so a
+  // phone can tell a new snapshot from a repeat and a long-poll never wakes for nothing.
+  body() {
+    const core = JSON.stringify(snapshot(this.state()))
+    if (core !== this.last) {
+      this.last = core
+      this.rev++
+    }
+    return core.slice(0, -1) + ',"rev":' + this.rev + '}'
   }
   authorized(header: string | undefined, query: string | null) {
     const given = Buffer.from((header?.replace(/^Bearer /, '') || query || '').trim())
@@ -232,17 +263,44 @@ export class Remote {
       const query = url.pathname === '/api/events' ? url.searchParams.get('token') : null
       if (!this.authorized(req.headers.authorization, query))
         return send(401, { error: 'Pair with the token shown in Medusa settings' })
-      if (req.method === 'GET' && url.pathname === '/api/state')
-        return send(200, snapshot(this.state()))
+      if (req.method === 'GET' && url.pathname === '/api/state') {
+        const json = { 'content-type': 'application/json', 'cache-control': 'no-store' }
+        const body = this.body()
+        const since = url.searchParams.get('since')
+        // Long-poll: a phone that already has `since` waits here until the next change, or holdFor at most.
+        if (since === null || !/^\d{1,15}$/.test(since) || Number(since) !== this.rev) {
+          res.writeHead(200, json)
+          return res.end(body)
+        }
+        const wake = (why: 'push' | 'timeout' | 'off' = 'push') => {
+          if (why === 'push' && this.rev === Number(since)) return
+          clearTimeout(timer)
+          this.waiters.delete(wake)
+          if (res.writableEnded || res.destroyed) return
+          if (why === 'off') {
+            res.writeHead(503, { ...json, connection: 'close' })
+            return res.end(JSON.stringify({ error: 'Phone remote is off' }))
+          }
+          res.writeHead(200, json)
+          res.end(this.body())
+        }
+        const timer = setTimeout(() => wake('timeout'), holdFor)
+        this.waiters.add(wake)
+        req.on('close', () => {
+          clearTimeout(timer)
+          this.waiters.delete(wake)
+        })
+        return
+      }
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, {
           'content-type': 'text/event-stream',
           'cache-control': 'no-cache',
           connection: 'keep-alive',
         })
-        res.write('data: ' + JSON.stringify(snapshot(this.state())) + '\n\n')
+        res.write('data: ' + this.body() + '\n\n')
         const ping = setInterval(() => res.write(': ping\n\n'), 15000)
-        this.clients.add(res)
+        this.clients.set(res, this.rev)
         req.on('close', () => {
           clearInterval(ping)
           this.clients.delete(res)
@@ -281,19 +339,27 @@ export class Remote {
   }
   stop() {
     this.challenge = undefined
-    for (const c of this.clients) c.end()
+    for (const wake of [...this.waiters]) wake('off')
+    for (const c of this.clients.keys()) c.end()
     this.clients.clear()
     this.server?.close()
     this.server = undefined
   }
-  // Throttled to one push per 250 ms however often the engine changes.
+  // Throttled to one push per 250 ms however often the engine changes, so a ticked step reaches a connected phone
+  // within about a quarter second; a push whose snapshot did not change sends nothing.
   push() {
-    if (!this.clients.size || this.timer) return
+    if ((!this.clients.size && !this.waiters.size) || this.timer) return
     this.timer = setTimeout(() => {
       this.timer = undefined
-      const line = 'data: ' + JSON.stringify(snapshot(this.state())) + '\n\n'
-      // A phone that stops reading is dropped; it reconnects and gets a fresh snapshot.
-      for (const c of this.clients) if (c.writableNeedDrain || !c.write(line)) c.destroy()
+      const body = this.body()
+      for (const wake of [...this.waiters]) wake()
+      const line = 'data: ' + body + '\n\n'
+      for (const [c, rev] of this.clients) {
+        if (rev === this.rev) continue
+        this.clients.set(c, this.rev)
+        // A phone that stops reading is dropped; it reconnects and gets a fresh snapshot.
+        if (c.writableNeedDrain || !c.write(line)) c.destroy()
+      }
     }, 250)
   }
 }

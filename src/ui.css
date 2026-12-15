@@ -128,6 +128,7 @@ body,
 h1,
 h2,
 h3,
+h4,
 p,
 dialog {
   margin: 0;
@@ -1202,6 +1203,157 @@ details > .row,
 details > pre {
   margin-top: var(--s3);
 }
+/* Run checklist: one grouped list with a step per task, split by hairlines (no card per step). The mark carries
+   the state: an empty ring to do, a ring with a dot while working (only a running step's dot pulses), a filled check
+   when the lead accepted it, an alert when blocked. */
+.checklist-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.checklist-head h4 {
+  font: 600 14px/1.4 var(--sans);
+}
+.checklist-head span {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.steps {
+  margin: var(--s3) 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.step {
+  border-bottom: 1px solid var(--line);
+}
+.step:last-child {
+  border-bottom: 0;
+}
+.step details {
+  padding: 0;
+  border-bottom: 0;
+}
+.step summary,
+.step-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: var(--s3);
+  min-height: 0;
+  padding: 10px 30px 10px 2px;
+  font-weight: 400;
+}
+.step-row {
+  padding-right: 2px;
+}
+/* The disclosure chevron moves to the end of the row; the state mark leads it. */
+.step summary::before {
+  left: auto;
+  right: 10px;
+  top: 17px;
+}
+.check-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 50%;
+}
+.check-mark[data-status='queued'] {
+  border: 1.5px solid var(--line-strong);
+}
+.check-mark[data-status='running'] {
+  border: 1.5px solid currentColor;
+  color: var(--accent-ink);
+}
+.check-mark[data-status='reviewing'] {
+  border: 1.5px solid currentColor;
+  color: var(--violet-ink);
+}
+.check-mark i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.check-mark[data-status='accepted'] {
+  background: var(--ok);
+  color: var(--surface);
+}
+.check-mark[data-status='accepted'] svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 3;
+}
+.check-mark[data-status='blocked'] {
+  color: var(--err-ink);
+}
+.check-mark[data-status='blocked'] svg {
+  width: 20px;
+  height: 20px;
+}
+.step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.step-title {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+}
+.step[data-status='accepted'] .step-title {
+  color: var(--muted);
+}
+.step-line {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.step-line[data-kind='reason'] {
+  color: var(--err-ink);
+}
+.step[data-status='queued'] .step-line[data-kind='reason'] {
+  color: var(--warn-ink);
+}
+.step-meta {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 22px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.step-detail {
+  padding: 0 2px var(--s3) calc(20px + var(--s3) + 2px);
+}
+/* In a narrow column who has a step moves under its lines, so the title keeps the width. */
+.checklist {
+  container-type: inline-size;
+}
+@container (max-width: 560px) {
+  .step summary,
+  .step-row {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+  .step-meta {
+    grid-column: 2;
+    line-height: 1.45;
+    white-space: normal;
+  }
+}
+.step-detail > p:first-child {
+  margin-top: 0;
+}
+.step-detail > .row,
+.step-detail > pre {
+  margin-top: var(--s3);
+}
 pre {
   max-height: 400px;
   overflow: auto;
@@ -1696,7 +1848,8 @@ h2 svg {
   .dot[data-status='testing'],
   .busy i,
   .pill[data-status='running'] i,
-  .pill[data-status='active'] i {
+  .pill[data-status='active'] i,
+  .check-mark[data-status='running'] i {
     animation: pulse 1.8s ease-in-out infinite;
   }
   details::details-content {

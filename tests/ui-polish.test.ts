@@ -65,7 +65,7 @@ describe('cut the AI look', () => {
   })
 
   it('loops nothing but live status', () => {
-    const live = /^\.dot\[data-status='(active|planning|testing)'\]$|^\.busy i$|^\.pill\[data-status='(running|active)'\] i$/
+    const live = /^\.dot\[data-status='(active|planning|testing)'\]$|^\.busy i$|^\.pill\[data-status='(running|active)'\] i$|^\.check-mark\[data-status='running'\] i$/
     const looping = all.filter((r) => /animation[^;]*infinite/.test(r.body))
     expect(looping.length).toBeGreaterThan(0)
     for (const r of looping)
