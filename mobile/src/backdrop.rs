@@ -1,5 +1,5 @@
-//! The one background layer under every screen: the Grove background with two soft light pools in the signature
-//! colours. Each screen has its own target (where the pools sit, how big, which colour, how bright); during a
+//! The one background layer under every screen: a dark base with two soft light pools.
+//! Each screen has its own target (where the pools sit, how big, which colour, how bright); during a
 //! transition the shown backdrop is the blend of the two screens' targets at the transition's progress, so the
 //! light flows across the screen with the change instead of cutting. It is always opaque: nothing fades.
 use crate::theme::{BG, JADE, LIME, OK, SKY, TEAL};
@@ -27,12 +27,12 @@ const fn pool(x: f32, y: f32, r: f32, color: Color32, k: f32) -> Pool {
     Pool { at: Vec2 { x, y }, r, color, k }
 }
 
-/// The darker ground under the scanner's camera (the camera covers it once frames arrive).
-const DEEP: Color32 = Color32::from_rgb(0x0b, 0x10, 0x0d);
+/// The ground under the scanner's camera (the camera covers it once frames arrive).
+const DEEP: Color32 = BG;
 
 impl Backdrop {
     pub const PAIR: Backdrop = Backdrop { top: BG, bottom: BG, pools: [pool(0.5, 0.2, 1.0, JADE, 0.13), pool(0.95, 0.9, 0.8, TEAL, 0.06)] };
-    /// The pair screen's light turns green while the check shows.
+    /// The pair screen's mint pools brighten while the check shows.
     pub const PAIRED: Backdrop = Backdrop { top: BG, bottom: BG, pools: [pool(0.5, 0.22, 1.1, OK, 0.2), pool(0.95, 0.9, 0.8, JADE, 0.08)] };
     pub const SCAN: Backdrop = Backdrop { top: DEEP, bottom: DEEP, pools: [pool(0.2, 0.05, 0.9, LIME, 0.07), pool(1.0, 0.85, 0.9, TEAL, 0.07)] };
     pub const HOME: Backdrop = Backdrop { top: BG, bottom: BG, pools: [pool(0.22, 0.2, 0.95, LIME, 0.12), pool(0.84, 0.72, 0.85, TEAL, 0.1)] };

@@ -73,12 +73,12 @@
   background: currentColor;
 }
 .feed-phase[data-phase='running'] {
-  background: color-mix(in srgb, var(--rose) 13%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent-ink);
 }
 .feed-phase[data-phase='reviewing'] {
-  background: color-mix(in srgb, var(--violet) 13%, transparent);
-  color: var(--violet-ink);
+  background: var(--high);
+  color: var(--text);
 }
 .feed-elapsed {
   min-width: 56px;
@@ -110,10 +110,7 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--grad);
-}
-.feed-track[data-low='true'] > i {
-  background: var(--err);
+  background: var(--accent-ink);
 }
 .feed-track[data-unknown='true'] {
   background: repeating-linear-gradient(-45deg, var(--raised) 0 4px, var(--line) 4px 6px);
@@ -158,8 +155,7 @@
   justify-content: center;
   align-items: flex-start;
   padding-top: 18vh;
-  /* Ink is near-white in dark mode, so tinting with it washed the page out; dim with black instead. */
-  background: var(--scrim, #0000004d);
+  background: var(--scrim);
   backdrop-filter: blur(3px);
 }
 .palette {
@@ -403,17 +399,19 @@
 .history-chip[data-status='active'],
 .history-chip[data-status='planning'],
 .history-chip[data-status='testing'] {
-  background: color-mix(in srgb, var(--rose) 13%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent-ink);
 }
 .history-chip[data-status='merged'],
 .history-chip[data-status='ready'] {
-  background: color-mix(in srgb, var(--ok) 14%, transparent);
-  color: var(--ok-ink);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-ink);
+  color: var(--on-accent);
 }
 .history-chip[data-status='blocked'],
 .history-chip[data-status='cancelled'] {
-  background: color-mix(in srgb, var(--err) 12%, transparent);
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--mark);
   color: var(--err-ink);
 }
 

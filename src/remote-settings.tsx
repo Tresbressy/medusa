@@ -60,7 +60,7 @@ export function RemoteSettings() {
         width: 168,
         margin: 4,
         errorCorrectionLevel: 'M',
-        color: { dark: '#141413ff', light: '#ffffffff' },
+        color: { dark: '#080e0bff', light: '#ffffffff' },
       }).catch((e) => setError(e.message))
   }, [url, pair?.status])
   // Each new code, and the paired tick, fades in once; nothing loops.

@@ -293,7 +293,7 @@ function windowFor(small: boolean) {
     resizable: !small,
     skipTaskbar: small,
     icon,
-    backgroundColor: '#fcf9f3',
+    backgroundColor: '#080E0B',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),

@@ -1,0 +1,673 @@
+import React, { useRef, useState } from 'react'
+import {
+  Boxes,
+  GitPullRequest,
+  ChartNoAxesCombined,
+  ArrowUpRight,
+  Plus,
+  Activity,
+  ExternalLink,
+  Command,
+  Orbit,
+  Pencil,
+  ChevronRight,
+  ChevronDown,
+  Check,
+  Search,
+  ListChecks,
+  Smartphone,
+  Settings as Gear,
+} from 'lucide-react'
+import { useMotion, stagger } from './motion'
+import { leftLabel } from './history'
+import { suggestions } from './shell'
+import { RunMark } from './run-view'
+import { currentPlan } from './plan'
+import { progress, progressLabel } from './checklist'
+import {
+  destinations,
+  desktopPages,
+  greeting,
+  importantRuns,
+  matchesRun,
+  statusWords,
+  type EditProfile,
+  type Page,
+  type Navigate,
+  type OpenRun,
+  type Send,
+} from './navigation'
+import {
+  providers,
+  remaining,
+  percentLeft,
+  reasonUnavailable,
+  modelKey,
+  type State,
+  type Settings,
+  type Run,
+  type Profile,
+  type Provider,
+  type Probe,
+} from './types'
+import './pages.css'
+const time = (n: number) => new Date(n).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const date = (n: number) =>
+  new Date(n).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+// The command each provider's native CLI answers to.
+const cli: Record<Provider, string> = {
+  Codex: 'codex',
+  'Claude Code': 'claude',
+  Antigravity: 'agy',
+  Cursor: 'cursor-agent',
+  ChatGPT: 'web',
+}
+// The profiles a run with these settings can use right now.
+export const readyProfiles = (state: State, cfg: Settings) =>
+  state.profiles.filter(
+    (p) => cfg.enabled.includes(p.id) && !reasonUnavailable(p, state.probes[p.provider], cfg.reserve),
+  )
+function Logo({ name }: { name: Provider }) {
+  return (
+    <span className={'logo l' + providers.indexOf(name)}>
+      {name === 'Claude Code' ? (
+        <svg viewBox="0 0 32 32">
+          {Array.from({ length: 13 }, (_, i) => (
+            <path
+              key={i}
+              stroke="currentColor"
+              strokeWidth="3"
+              d="M16 16L16 2"
+              transform={'rotate(' + (i * 360) / 13 + ' 16 16)'}
+            />
+          ))}
+        </svg>
+      ) : name === 'Antigravity' ? (
+        <svg viewBox="0 0 32 32">
+          <path
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="4.5"
+            strokeLinecap="round"
+            d="M4 24C10 23 11 7 16 7S22 23 28 24"
+          />
+        </svg>
+      ) : name === 'Cursor' ? (
+        <Boxes />
+      ) : name === 'Codex' ? (
+        <Command />
+      ) : (
+        <Orbit />
+      )}
+    </span>
+  )
+}
+// At 20 % left or less the reading says so in words; the bar itself stays one treatment.
+const isLow = (left: number | null) => left !== null && left <= 20
+function Low({ left }: { left: number | null }) {
+  return isLow(left) ? <span className="low">Low</span> : null
+}
+function Meter({ q }: { q?: Probe }) {
+  const left = remaining(q?.limits || [])
+  return (
+    <div className="meter">
+      <div className="line small">
+        <span>Quota left</span>
+        <b>
+          {percentLeft(q?.limits || [])}
+          <Low left={left} />
+        </b>
+      </div>
+      <div className={'track ' + (left === null ? 'unknown' : '')}>
+        <i style={{ width: (left || 0) + '%' }} />
+      </div>
+    </div>
+  )
+}
+function Limits({ q }: { q?: Probe }) {
+  return (
+    <>
+      {q?.limits.length ? (
+        q.limits.map((l, i) => (
+          <div key={i} className="limit">
+            <div className="line">
+              <b>{l.name}</b>
+              <span>
+                {l.left !== null ? l.left + '% left' : l.detail || 'Unknown'}
+                <Low left={l.left} />
+              </span>
+            </div>
+            <div className={'track ' + (l.left === null ? 'unknown' : '')}>
+              <i style={{ width: (l.left || 0) + '%' }} />
+            </div>
+            {!!l.reset && <small>Resets {date(l.reset)}</small>}
+          </div>
+        ))
+      ) : (
+        <p>Usage unavailable</p>
+      )}
+    </>
+  )
+}
+function Account({ p, state, send, edit }: { p: Profile; state: State; send: Send; edit: EditProfile }) {
+  const q = state.probes[p.provider],
+    matched = p.identity ? p.identity === q?.identity : !q?.identity
+  return (
+    <article className="account">
+      <div className="line">
+        <div className="row">
+          <Logo name={p.provider} />
+          <div>
+            <b>
+              {p.provider} · {p.label}
+            </b>
+            <small>{p.identity || 'Identity unverified'}</small>
+          </div>
+        </div>
+        <button
+          className="border"
+          aria-label={'Edit ' + p.provider + ' profile'}
+          title={'Edit ' + p.provider + ' profile'}
+          onClick={() => edit(p)}
+        >
+          <Pencil />
+        </button>
+      </div>
+      <div className="line info">
+        <span>{matched ? q?.status || 'Not checked' : 'Inactive profile'}</span>
+        <span>{p.monitor ? 'Monitor only' : p.model || 'Native default'}</span>
+      </div>
+      <Limits q={matched ? q : undefined} />
+      <div className="line">
+        <small>{matched && q ? 'Checked ' + time(q.updated) : 'No active reading'}</small>
+        <button className="link" onClick={() => send('dashboard', p.provider)}>
+          Open usage page <ExternalLink />
+        </button>
+      </div>
+    </article>
+  )
+}
+// Every profile in one grouped card, split by hairlines.
+function AccountCards(props: { state: State; send: Send; edit: EditProfile }) {
+  return (
+    <div className="accounts group card">
+      {props.state.profiles.map((p) => (
+        <Account key={p.id} p={p} {...props} />
+      ))}
+    </div>
+  )
+}
+// A page's heading: its name, what it is for and its own actions.
+export function Title({ page, children }: { page: Page; children?: React.ReactNode }) {
+  return (
+    <div className="line title">
+      <div>
+        <h1>{page}</h1>
+        <p>{destinations.find((p) => p.name === page)?.blurb}</p>
+      </div>
+      {children}
+    </div>
+  )
+}
+// What a run row says after its state word: the step it is on, why it stopped, its branch or how far it got.
+const detail = (r: Run) => {
+  const live = r.tasks.find((t) => ['running', 'reviewing'].includes(t.status))
+  const done = r.tasks.length ? progressLabel(progress(r)) : ''
+  if (r.status === 'active') return live?.title || done
+  if (r.status === 'blocked') return r.tasks.find((t) => t.status === 'blocked')?.reason || r.note || done
+  if (r.status === 'ready' || r.status === 'merged') return r.branch || done
+  return ['planning', 'testing'].includes(r.status) ? '' : done
+}
+// A run as one row of a grouped card. Opens the run from this very button, so the run can grow out of it.
+function RunRow({ run, openRun }: { run: Run; openRun: OpenRun }) {
+  const rest = detail(run)
+  return (
+    <button className="row-link" data-run-id={run.id} onClick={(e) => openRun(run.id, e.currentTarget)}>
+      <RunMark status={run.status} />
+      <span className="grow">
+        <span className="goal" title={run.goal}>
+          {run.goal}
+        </span>
+        <small>
+          <b>{statusWords[run.status]}</b>
+          {rest && ' · ' + rest}
+        </small>
+      </span>
+      <ChevronRight className="go" aria-hidden />
+    </button>
+  )
+}
+const newest = (a: Run, b: Run) => b.created - a.created
+export function Home({ runs, suggestions: show, openRun, append }: HomeProps) {
+  const [more, setMore] = useState(false)
+  const open = runs
+    .filter((r) => !['merged', 'cancelled'].includes(r.status))
+    .sort(newest)
+    .slice(0, 3)
+  return (
+    <div className="welcome">
+      <div className="greet">
+        <img src="medusa.svg" width="56" height="56" alt="" />
+        <h1>{greeting(new Date().getHours())}</h1>
+        <p className="ask">What should your agents work on?</p>
+      </div>
+      {open.length > 0 && (
+        <section className="pickup" aria-labelledby="pickup">
+          <h2 id="pickup">Pick up where you left off</h2>
+          <div className="group card">
+            {open.map((r) => (
+              <RunRow key={r.id} run={r} openRun={openRun} />
+            ))}
+          </div>
+        </section>
+      )}
+      {show && (
+        <div className="suggestions">
+          {suggestions.slice(0, more ? 5 : 3).map(({ icon: Icon, label, prompt }) => (
+            <button key={label} onClick={() => append(prompt)}>
+              <Icon />
+              {label}
+            </button>
+          ))}
+          {!more && <button onClick={() => setMore(true)}>More suggestions</button>}
+        </div>
+      )}
+    </div>
+  )
+}
+export function Tasks({ runs, query, setQuery, expanded, setExpanded, openRun }: TasksProps) {
+  const important = importantRuns(runs)
+  const everything = [...runs].sort(newest)
+  const hits = query.trim() ? everything.filter((r) => matchesRun(r, query)) : []
+  const list = (rs: Run[]) => (
+    <div className="group card">
+      {rs.map((r) => (
+        <RunRow key={r.id} run={r} openRun={openRun} />
+      ))}
+    </div>
+  )
+  return (
+    <>
+      <Title page="Tasks" />
+      <div className="search">
+        <Search aria-hidden />
+        <input
+          type="search"
+          aria-label="Search runs"
+          placeholder="Search goals, branches and steps"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+      {!runs.length ? (
+        <div className="empty card">
+          <ListChecks />
+          <b>No runs yet</b>
+          <small>Start one from Chat and it will show up here.</small>
+        </div>
+      ) : query.trim() ? (
+        <section>
+          <h2 className="head" role="status">
+            {hits.length} of {runs.length} runs
+          </h2>
+          {hits.length ? (
+            list(hits)
+          ) : (
+            <div className="empty card">
+              <Search />
+              <b>No runs match</b>
+              <small>Try fewer words, a branch name or a step.</small>
+            </div>
+          )}
+        </section>
+      ) : (
+        <>
+          <section>
+            <h2 className="head">
+              <button
+                className="fold"
+                aria-expanded={expanded}
+                aria-controls="important"
+                onClick={() => setExpanded(!expanded)}
+              >
+                Important · {important.length}
+                <ChevronDown aria-hidden />
+              </button>
+            </h2>
+            {expanded &&
+              (important.length ? (
+                <div id="important">{list(important)}</div>
+              ) : (
+                <p id="important" className="none">
+                  Nothing needs you right now.
+                </p>
+              ))}
+          </section>
+          <section>
+            <h2 className="head">All runs · {runs.length}</h2>
+            {list(everything)}
+          </section>
+        </>
+      )}
+    </>
+  )
+}
+// Ready results first, one selected below or beside the list with its full review.
+export function Outputs({ runs, selected, select, openRun, panel }: OutputsProps) {
+  const ready = runs.filter((r) => r.status === 'ready').length
+  return (
+    <>
+      <Title page="Outputs">{ready > 0 && <span className="count-line">{ready} ready to merge</span>}</Title>
+      {!runs.length ? (
+        <div className="empty card">
+          <GitPullRequest />
+          <b>Nothing made yet</b>
+          <small>Finished runs land here with their changes and test results.</small>
+        </div>
+      ) : (
+        <div className="outputs-fit">
+          <div className="outputs">
+            <div className="group card" role="group" aria-label="Results">
+              {runs.map((r) => {
+                const lines = r.tasks
+                  .flatMap((t) => (t.status === 'accepted' && t.result ? [t.result] : []))
+                  .slice(0, 3)
+                return (
+                  <button
+                    key={r.id}
+                    className="row-link"
+                    aria-current={r.id === selected?.id ? 'true' : undefined}
+                    onClick={() => select(r.id)}
+                  >
+                    <RunMark status={r.status} />
+                    <span className="grow">
+                      <span className="goal" title={r.goal}>
+                        {r.goal}
+                      </span>
+                      <small>
+                        <b>{statusWords[r.status]}</b>
+                        {r.branch && ' · ' + r.branch}
+                      </small>
+                      {lines.map((l, i) => (
+                        <span key={i} className="made-line">
+                          <Check aria-hidden />
+                          <span>{l}</span>
+                        </span>
+                      ))}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+            {selected && (
+              <div className="review">
+                <div className="line">
+                  <h2>Review</h2>
+                  <button
+                    className="border"
+                    data-run-id={selected.id}
+                    onClick={(e) => openRun(selected.id, e.currentTarget)}
+                  >
+                    Open run
+                    <ArrowUpRight />
+                  </button>
+                </div>
+                {panel}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+// Grouped rows, each straight to its destination.
+export function Desktop({ team, navigate, phone, settings }: DesktopProps) {
+  const pagesOn = desktopPages(team)
+  const row = (name: string, icon: React.ReactNode, blurb: string, go: () => void) => (
+    <button key={name} className="row-link" onClick={go}>
+      {icon}
+      <span className="grow">
+        <span className="goal">{name}</span>
+        <small>{blurb}</small>
+      </span>
+      <ChevronRight className="go" aria-hidden />
+    </button>
+  )
+  const page = (name: Page) => {
+    const d = destinations.find((x) => x.name === name)!
+    return row(name, <d.icon className="lead" />, d.blurb, () => navigate(name))
+  }
+  return (
+    <>
+      <Title page="Desktop" />
+      <small className="machine-line">Local workspace · Windows · v1.0 · {currentPlan().name}</small>
+      <div className="groups">
+        <div className="group card">{pagesOn.filter((p) => ['Agents', 'Accounts'].includes(p)).map(page)}</div>
+        <div className="group card">{pagesOn.filter((p) => !['Agents', 'Accounts'].includes(p)).map(page)}</div>
+        <div className="group card">
+          {row('Phone remote', <Smartphone className="lead" />, 'Pair a phone and manage remote access.', phone)}
+          {row('Settings', <Gear className="lead" />, 'Appearance, workspace and commands.', settings)}
+        </div>
+      </div>
+    </>
+  )
+}
+export function Agents({
+  state,
+  cfg,
+  current,
+  editProfile,
+  refresh,
+  panel,
+}: {
+  state: State
+  cfg: Settings
+  current?: Run
+  editProfile: EditProfile
+  refresh: React.ReactNode
+  panel: React.ReactNode
+}) {
+  const workerGrid = useRef<HTMLDivElement>(null)
+  useMotion(workerGrid, (el) => void stagger(el.children), [])
+  const active = readyProfiles(state, cfg)
+  const working = (t: { status: string }) => ['running', 'reviewing'].includes(t.status)
+  // Show the profile the current run actually assigned before falling back to the first eligible one.
+  const assigned = (name: Provider) => {
+    const id = current?.tasks.find(
+      (t) => working(t) && current.profiles.find((p) => p.id === t.worker)?.provider === name,
+    )?.worker
+    return id ? state.profiles.find((p) => p.id === id) || current!.profiles.find((p) => p.id === id) : undefined
+  }
+  const workers = providers
+    .slice(0, 4)
+    .map(
+      (name) =>
+        assigned(name) ||
+        active.find((p) => p.provider === name) ||
+        state.profiles.find((p) => p.provider === name)!,
+    )
+  return (
+    <>
+      <Title page="Agents">{refresh}</Title>
+      <div className="workers" ref={workerGrid}>
+        {workers.map((p) => {
+          const q = state.probes[p.provider],
+            t = current?.tasks.find((t) => t.worker === p.id && working(t))
+          const why = cfg.enabled.includes(p.id) ? reasonUnavailable(p, q, cfg.reserve) : 'Excluded'
+          return (
+            <button
+              className="card worker"
+              key={p.id}
+              title={'Configure ' + p.provider}
+              onClick={() => editProfile(p)}
+            >
+              <div className="line">
+                <Logo name={p.provider} />
+                <span
+                  key={t?.status || why || 'ready'}
+                  className={'pill ' + (t ? 'busy' : !why ? 'ok' : '')}
+                >
+                  <i />
+                  {t
+                    ? 'Working'
+                    : !q
+                      ? 'Not checked'
+                      : !q.installed
+                        ? 'Not installed'
+                        : why
+                          ? 'Needs setup'
+                          : 'Ready'}
+                </span>
+              </div>
+              <h3>
+                {p.provider} <code>{cli[p.provider]}</code>
+              </h3>
+              <small title={t?.title || why || modelKey(p)}>
+                {t?.title || why || p.model || 'Native default'}
+              </small>
+              <Meter q={p.identity === q?.identity ? q : undefined} />
+            </button>
+          )
+        })}
+      </div>
+      {panel && <div className="section">{panel}</div>}
+    </>
+  )
+}
+export function Accounts({
+  state,
+  send,
+  editProfile,
+  refresh,
+}: {
+  state: State
+  send: Send
+  editProfile: EditProfile
+  refresh: React.ReactNode
+}) {
+  return (
+    <>
+      <Title page="Accounts">
+        <div className="row">
+          {refresh}
+          <button className="primary" onClick={() => editProfile()}>
+            <Plus />
+            Add profile
+          </button>
+        </div>
+      </Title>
+      <AccountCards state={state} send={send} edit={editProfile} />
+      <p>
+        Sign in through each provider’s native application. Refresh after switching accounts.
+        Medusa keeps a masked identity and never imports login credentials.
+      </p>
+    </>
+  )
+}
+export function Intelligence({ state }: { state: State }) {
+  return (
+    <>
+      <Title page="Intelligence" />
+      <section className="panel card">
+        <h2>Model outcomes</h2>
+        <p>
+          Worker results reflect accepted patches. Architecture and review count valid structured
+          responses. These are operational signals, not general intelligence benchmarks.
+        </p>
+        {Object.keys(state.scores).length ? (
+          Object.entries(state.scores).map(([id, v]) => (
+            <div key={id} className="line runtime">
+              <b>{id}</b>
+              <span>
+                {v.passed}/{v.total} successful
+              </span>
+              <span>{(v.minutes / v.total).toFixed(1)} min avg.</span>
+            </div>
+          ))
+        ) : (
+          <div className="empty">
+            <ChartNoAxesCombined />
+            <b>No measured runs yet</b>
+            <small>Unmeasured models start equally ranked.</small>
+          </div>
+        )}
+      </section>
+      <section className="panel card section">
+        <h2>Usage history</h2>
+        {state.history.length ? (
+          state.history.map((h, i) => (
+            <div key={i} className="line runtime">
+              <span>{date(h.at)}</span>
+              <b>{h.provider}</b>
+              {h.identity && <span>{h.identity}</span>}
+              <span>{leftLabel(h.limits)}</span>
+            </div>
+          ))
+        ) : (
+          <div className="empty">
+            <Activity />
+            <b>No quota readings yet</b>
+            <small>Refresh on the Agents page to take one.</small>
+          </div>
+        )}
+      </section>
+    </>
+  )
+}
+export function Tray({
+  state,
+  send,
+  refresh,
+  toast,
+}: {
+  state: State
+  send: Send
+  refresh: React.ReactNode
+  toast: React.ReactNode
+}) {
+  return (
+    <div className="tray">
+      <div className="line">
+        <h2 className="row">
+          <img src="medusa.svg" width="30" height="30" alt="" />
+          Medusa <em>/ Usage</em>
+        </h2>
+        {refresh}
+      </div>
+      <AccountCards state={state} send={send} edit={() => void send('show', 'Accounts')} />
+      <button className="primary wide" onClick={() => send('show', 'Accounts')}>
+        Manage accounts <ArrowUpRight />
+      </button>
+      {toast}
+    </div>
+  )
+}
+// The pages' props, fixed so the shell and the pages can be built side by side.
+export type HomeProps = {
+  runs: Run[]
+  suggestions: boolean
+  openRun: OpenRun
+  append: (prompt: string) => void
+}
+export type TasksProps = {
+  runs: Run[]
+  query: string
+  setQuery: (q: string) => void
+  expanded: boolean
+  setExpanded: (open: boolean) => void
+  openRun: OpenRun
+}
+export type OutputsProps = {
+  runs: Run[]
+  selected?: Run
+  select: (id: string) => void
+  openRun: OpenRun
+  panel: React.ReactNode
+}
+export type DesktopProps = {
+  team: boolean
+  navigate: Navigate
+  phone: () => void
+  settings: () => void
+}

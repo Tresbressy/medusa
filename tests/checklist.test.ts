@@ -350,7 +350,12 @@ describe('desktop checklist', () => {
     expect(html).toMatch(/data-kind="reason">The lead turned it down: the banner never hides</)
     expect(html).toMatch(/Trying again: The agent ran out of time\./)
     expect(html).toMatch(/Codex · Work · try 2/)
-    expect(html).toMatch(/<span class="sr-only">Blocked: <\/span>/)
+    // Blocked and In review carry a visible word and their own icon, so neither rests on colour or on the ring alone.
+    expect(html).toMatch(/data-status="blocked" aria-hidden="true"><svg[^>]*lucide-circle-alert/)
+    expect(html).toMatch(/<span class="step-state">Blocked<\/span>Step d/)
+    expect(html).toMatch(/data-status="reviewing" aria-hidden="true"><svg[^>]*lucide-eye/)
+    expect(html).toMatch(/<span class="step-state">In review<\/span>Step c/)
+    expect(html).toMatch(/<h4>Plan<\/h4>/)
     expect(progressLabel({ done: 3, total: 7 })).toBe('3 of 7 done')
   })
 

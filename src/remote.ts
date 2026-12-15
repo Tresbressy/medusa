@@ -135,11 +135,11 @@ type Reply = { status: number; body: Record<string, string> }
 const landing = (host: string, code: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pair with Medusa</title><style>
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#faf9f5;color:#141413;font:16px/1.5 system-ui,sans-serif}
-main{width:min(360px,100% - 48px);text-align:center}h1{font:400 28px/1.2 Georgia,serif;margin:0 0 8px}p{color:#6b6961;margin:0 0 16px}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080e0b;color:#fff;font:16px/1.5 system-ui,sans-serif}
+main{width:min(360px,100% - 48px);text-align:center}h1{font:400 28px/1.2 Georgia,serif;margin:0 0 8px}p{color:#c4c5c4;margin:0 0 16px}
 code{display:block;margin:0 0 16px;font:600 32px/1.2 ui-monospace,monospace;letter-spacing:.2em}
-a{display:block;padding:14px;border-radius:12px;background:#d97757;color:#fff;font-weight:600;text-decoration:none}
-small{display:block;margin-top:16px;color:#6b6961}</style></head>
+a{display:block;padding:14px;border-radius:12px;background:#b2f0cb;color:#080e0b;font-weight:600;text-decoration:none}
+small{display:block;margin-top:16px;color:#c4c5c4}</style></head>
 <body><main><h1>Pair with Medusa</h1><p>Desktop ${host}</p><code>${code}</code>
 <a href="intent://pair?host=${host}&amp;code=${code}#Intent;scheme=medusa;package=dev.medusa.remote;end">Open Medusa</a>
 <small>No button? Open the Medusa app, choose Pair, and enter the address and code above.</small></main></body></html>`

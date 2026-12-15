@@ -2593,15 +2593,15 @@ fn capsule(p: &egui::Painter, r: Rect) {
     p.rect(r, r.height() / 2.0, RAISED, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
 }
 
-/// The project's own mark: its name's first letter on a dark jade disc.
+/// The project's own mark: its name's first letter on a dark disc.
 fn project_mark(p: &egui::Painter, c: Pos2, r: f32, name: &str) {
     p.circle_filled(c, r, PROJECT_GROUND);
     let letter: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "M".into());
     p.text(c, Align2::CENTER_CENTER, letter, semibold(r * 0.95), ACCENT);
 }
 
-/// The ground of the project's mark: jade at a fifth over the capsule, flat.
-const PROJECT_GROUND: Color32 = Color32::from_rgb(0x1f, 0x3a, 0x2c);
+/// The flat ground of the project's mark.
+const PROJECT_GROUND: Color32 = HIGH;
 
 fn sheet_run(s: &Sheet) -> Option<&String> {
     match s {

@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 
-// The signature gradient carries dark text (.submit, the composer's send button). The comment in ui.css promises
-// 4.5:1 across the whole gradient, in both themes and both palettes; this keeps that promise checked.
+// Medusa is black, white and mint (DESIGN.md). Text holds 4.5:1 and marks 3:1 on every surface in both modes; these
+// tests read the tokens straight out of ui.css so a palette edit that breaks contrast fails here.
 const css = readFileSync(join(import.meta.dirname, '..', 'src', 'ui.css'), 'utf8')
 
 /** The custom properties declared in the first rule whose selector is exactly `selector`. */
@@ -24,27 +24,6 @@ const contrast = (a: number[], b: number[]) => {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-const root = vars(':root')
-const themes = {
-  'warm light': root,
-  'warm dark': { ...root, ...vars(":root[data-theme='dark']") },
-  'grove light': { ...root, ...vars(":root[data-palette='grove']") },
-  'grove dark': { ...root, ...vars(":root[data-theme='dark']"), ...vars(":root[data-palette='grove']"), ...vars(":root[data-palette='grove'][data-theme='dark']") },
-}
-
-it.each(Object.entries(themes))('text on the %s gradient meets 4.5:1 at every stop and in between', (_, v) => {
-  expect(v['--grad']).toBe('linear-gradient(135deg, var(--apricot), var(--rose) 52%, var(--violet))')
-  const ink = rgb(v['--on-grad'])
-  const stops = [v['--apricot'], v['--rose'], v['--violet']].map(rgb)
-  for (let s = 0; s < stops.length - 1; s++) {
-    for (let i = 0; i <= 20; i++) {
-      // browsers blend gradient stops in sRGB, where the blend can be darker than both ends
-      const c = stops[s].map((x, k) => x + (stops[s + 1][k] - x) * (i / 20))
-      expect(contrast(ink, c), `stop ${s} + ${i * 5} %`).toBeGreaterThanOrEqual(4.5)
-    }
-  }
-})
-
 // Resolves a token to a hex colour: plain hex, var(--x), or color-mix(in srgb, A p%, B) as the stylesheet writes it.
 function resolve(v: Record<string, string>, value: string): number[] {
   const t = value.trim()
@@ -60,12 +39,78 @@ function resolve(v: Record<string, string>, value: string): number[] {
   return rgb(t)
 }
 
-it.each(Object.entries(themes))('the %s start action (flat accent) carries its ink at 4.5:1', (_, v) => {
-  expect(contrast(resolve(v, v['--on-grad']), resolve(v, v['--accent']))).toBeGreaterThanOrEqual(4.5)
+const root = vars(':root')
+const themes: Record<string, Record<string, string>> = {
+  'Medusa dark': root,
+  'Medusa light': { ...root, ...vars(":root[data-theme='light']") },
+}
+const surfaces = ['--bg', '--panel', '--surface', '--raised', '--high']
+const hex = (v: Record<string, string>, token: string) => resolve(v, v[token])
+
+it.each(Object.entries(themes))('%s text tokens meet 4.5:1 on every surface', (_, v) => {
+  for (const token of ['--text', '--muted', '--faint', '--accent-ink', '--warn-ink', '--err-ink', '--ok-ink'])
+    for (const surface of surfaces)
+      expect(contrast(hex(v, token), hex(v, surface)), `${token} on ${surface}`).toBeGreaterThanOrEqual(4.5)
 })
 
-it.each(Object.entries(themes))('the %s focus ring stands out at 3:1 on every surface', (_, v) => {
-  const ring = resolve(v, v['--focus'])
-  for (const surface of ['--bg', '--panel', '--surface', '--raised'])
-    expect(contrast(ring, resolve(v, v[surface])), surface).toBeGreaterThanOrEqual(3)
+it.each(Object.entries(themes))('%s ink on mint (buttons, pills, ticks) meets 4.5:1', (_, v) => {
+  expect(contrast(hex(v, '--on-accent'), hex(v, '--accent'))).toBeGreaterThanOrEqual(4.5)
+})
+
+it.each(Object.entries(themes))('%s focus ring and marks stand out at 3:1 on every surface', (_, v) => {
+  for (const token of ['--focus', '--mark'])
+    for (const surface of surfaces)
+      expect(contrast(hex(v, token), hex(v, surface)), `${token} on ${surface}`).toBeGreaterThanOrEqual(3)
+})
+
+it.each(Object.entries(themes))('%s progress fill stands out at 3:1 on its track and surfaces', (_, v) => {
+  // The fill is --accent-ink: mint on dark, near-black on white. Tracks and cards use the raised surfaces.
+  for (const surface of ['--raised', '--surface', '--high'])
+    expect(contrast(hex(v, '--accent-ink'), hex(v, surface)), surface).toBeGreaterThanOrEqual(3)
+})
+
+it('mint ticks and selected tabs get a dark boundary on white (3:1) and a dark tick on mint', () => {
+  const light = themes['Medusa light']
+  for (const surface of surfaces)
+    expect(contrast(hex(light, '--accent-ink'), hex(light, surface)), surface).toBeGreaterThanOrEqual(3)
+  for (const v of Object.values(themes))
+    expect(contrast(hex(v, '--on-accent'), hex(v, '--accent'))).toBeGreaterThanOrEqual(3)
+})
+
+it('holds the approved background, text and mint values', () => {
+  const [dark, light] = [themes['Medusa dark'], themes['Medusa light']]
+  expect([dark['--bg'], dark['--text'], dark['--accent']].map((x) => x.toUpperCase())).toEqual([
+    '#080E0B',
+    '#FFFFFF',
+    '#B2F0CB',
+  ])
+  expect([light['--bg'], light['--text'], light['--accent']].map((x) => x.toUpperCase())).toEqual([
+    '#FFFFFF',
+    '#080E0B',
+    '#B2F0CB',
+  ])
+  expect(dark['--on-accent'].toUpperCase()).toBe('#080E0B')
+})
+
+it('uses near-black for focus and accent ink on white, and mint on dark', () => {
+  const [dark, light] = [themes['Medusa dark'], themes['Medusa light']]
+  expect(light['--focus'].toUpperCase()).toBe('#080E0B')
+  expect(light['--accent-ink'].toUpperCase()).toBe('#080E0B')
+  expect(dark['--focus'].toUpperCase()).toBe('#B2F0CB')
+  expect(dark['--accent-ink'].toUpperCase()).toBe('#B2F0CB')
+})
+
+it('keeps blocked and failed in full-strength text, never a hue', () => {
+  for (const v of Object.values(themes)) {
+    expect(v['--warn']).toBe(v['--text'])
+    expect(v['--err']).toBe(v['--text'])
+    expect(hex(v, '--err-ink')).toEqual(hex(v, '--text'))
+    expect(hex(v, '--warn-ink')).toEqual(hex(v, '--text'))
+  }
+})
+
+it('has no removed palette selectors or signature gradient tokens', () => {
+  expect(css).not.toMatch(/data-palette|data-theme='dark'|--grad\b|--on-grad|--apricot|--rose|--violet|grove|warm/i)
+  const tokens = Object.keys(root).join(' ')
+  expect(tokens).not.toMatch(/--(canvas|ink|soft|green|red|orange)\b/)
 })

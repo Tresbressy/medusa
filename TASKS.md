@@ -1,3 +1,22 @@
+# Phone UI on the PC, black, white and green (2026-12-15)
+
+Design: `docs/superpowers/specs/2026-12-15-pc-phone-ui-design.md`. Plan: `docs/superpowers/plans/2026-12-15-pc-phone-ui.md`.
+One owner per file; the exact file lists are in section 4 of the plan.
+
+| Piece | Owner | Status |
+|---|---|---|
+| 0 Split `src/ui.tsx`, behaviour unchanged | Opus | done, verified |
+| A App and shell | Opus | done, reviewed |
+| B Pages and selectors | Sonnet | done, reviewed |
+| C Run view and checklist | Opus | done, reviewed |
+| D Run motion | Sol | done, reviewed |
+| E Shared colours, mark, DESIGN.md | Sonnet | done, reviewed |
+| F Smoke, fixtures, screenshots | Sonnet | done, smoke passes, 42 captures |
+| G Phone recolour | Sol | done, 137 tests pass |
+| Review, full verification, installer, APK | Claude, Astra reviews | Astra review done, 8 findings fixed; `verify.mjs` and packaged smoke pass; installer and APK in `release/phone-ui`; not run on a real phone |
+
+---
+
 # Launch motion + QR pairing (2026-12-15)
 
 Astra plan (gpt-6.3-astra, high, read-only). Desktop and phone halves built by Opus. Status: done, merged in PR 3 (62/62 vitest, 10/10 cargo, packaged smoke). Not yet run on a real phone.

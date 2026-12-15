@@ -1,11 +1,11 @@
 import React, { useLayoutEffect, useRef, type ReactNode } from 'react'
-import { Check, CircleAlert } from 'lucide-react'
+import { Check, CircleAlert, Eye } from 'lucide-react'
 import { gsap } from 'gsap'
 import { ease, moving, ms } from './motion'
 import { progress, progressLabel, step } from './checklist'
 import type { Run, Task } from './types'
 
-// What each state is called for screen readers; sighted users read it from the mark.
+// What each state is called. Blocked and In review are also visible words; the other marks speak for themselves.
 export const stateWords: Record<Task['status'], string> = {
   queued: 'To do',
   running: 'Running',
@@ -22,7 +22,9 @@ function Mark({ status }: { status: Task['status'] }) {
         <Check />
       ) : status === 'blocked' ? (
         <CircleAlert />
-      ) : status === 'running' || status === 'reviewing' ? (
+      ) : status === 'reviewing' ? (
+        <Eye />
+      ) : status === 'running' ? (
         <i />
       ) : null}
     </span>
@@ -56,7 +58,7 @@ export function Checklist({ run, detail }: { run: Run; detail?: (t: Task) => Rea
   return (
     <div className="checklist" ref={list}>
       <div className="checklist-head">
-        <h4>Checklist</h4>
+        <h4>Plan</h4>
         <span aria-live="polite">{progressLabel(count)}</span>
       </div>
       <div
@@ -79,12 +81,17 @@ export function Checklist({ run, detail }: { run: Run; detail?: (t: Task) => Rea
             c.attempts > 1 && t.status !== 'accepted' ? 'try ' + c.attempts : '',
             c.finished ? clock(c.finished) : '',
           ].filter(Boolean)
+          const worded = t.status === 'blocked' || t.status === 'reviewing'
           const row = (
             <>
               <Mark status={t.status} />
               <span className="step-body">
                 <span className="step-title">
-                  <span className="sr-only">{stateWords[t.status]}: </span>
+                  {worded ? (
+                    <span className="step-state">{stateWords[t.status]}</span>
+                  ) : (
+                    <span className="sr-only">{stateWords[t.status]}: </span>
+                  )}
                   {t.title}
                 </span>
                 {line && (

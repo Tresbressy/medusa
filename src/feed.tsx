@@ -65,7 +65,10 @@ export function Feed({ run, state }: { run: Run; state: State }) {
                 <span className="feed-elapsed">{t.started ? elapsed(now - t.started) : '--:--'}</span>
                 <div className="feed-quota">
                   <div className="feed-quota-head">
-                    <span>Quota left: {probe ? percentLeft(probe.limits) : 'Unknown'}</span>
+                    <span>
+                      Quota left: {probe ? percentLeft(probe.limits) : 'Unknown'}
+                      {left !== null && left <= 20 && ' · Low'}
+                    </span>
                     {probe && <span>Updated {clock(probe.updated)}</span>}
                   </div>
                   <div className="feed-track" data-unknown={left === null} data-low={left !== null && left <= 20}>

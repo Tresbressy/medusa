@@ -1,0 +1,404 @@
+/* A run: the conversation and its checklist. Loaded after ui.css. */
+/* Chat beside Plan and Activity when the run has the room, otherwise one column in reading order. The frame
+   is what gets measured: an element cannot query its own width. */
+.run-frame {
+  container: run / inline-size;
+  width: 100%;
+  min-width: 0;
+}
+.run-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  padding-bottom: var(--s2);
+  background: var(--bg);
+}
+.run-chat,
+.run-side,
+.run-side > * {
+  min-width: 0;
+}
+.run-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--s5);
+}
+@container run (min-width: 800px) {
+  .run-view {
+    grid-template: 'chat side' auto 'actions side' 1fr / minmax(0, 1fr) minmax(340px, 0.9fr);
+    column-gap: var(--s5);
+  }
+  .run-chat {
+    grid-area: chat;
+  }
+  .run-side {
+    grid-area: side;
+  }
+  .run-view > .run-actions {
+    grid-area: actions;
+    align-self: start;
+  }
+}
+.bubble {
+  width: fit-content;
+  max-width: 85%;
+  max-height: 40vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  margin-inline-start: auto;
+  padding: var(--s3) var(--s4);
+  border-radius: var(--r3) var(--r3) 6px var(--r3);
+  background: var(--raised);
+  font: 400 15px/1.5 var(--sans);
+  letter-spacing: 0;
+  white-space: pre-wrap;
+}
+.run-started {
+  margin-top: 6px;
+  color: var(--faint);
+  text-align: end;
+}
+.run-reply,
+.run-plan {
+  padding: var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+  background: var(--surface);
+}
+.run-reply {
+  margin-top: var(--s4);
+}
+.run-plan > p {
+  margin-top: var(--s2);
+}
+.run-plan > pre {
+  margin: var(--s3) 0 0;
+}
+.run-activity > h4 {
+  color: var(--muted);
+  font: 600 14px/1.4 var(--sans);
+}
+.run-activity > .feed {
+  margin-top: var(--s2);
+}
+.run-activity .feed-line span {
+  overflow-wrap: anywhere;
+}
+.byline {
+  font-size: 15px;
+  font-weight: 600;
+}
+.byline img {
+  border-radius: 50%;
+}
+.run-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+  color: var(--muted);
+  font: 500 13px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.run-timer svg {
+  width: 14px;
+  height: 14px;
+}
+.reply {
+  margin-top: var(--s3);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.reply p {
+  margin-top: var(--s1);
+}
+.run-said {
+  display: flex;
+  gap: var(--s2);
+}
+.run-said > div {
+  min-width: 0;
+}
+.run-said .run-mark {
+  margin-top: 2px;
+}
+/* The step it is on reads as a link at the end of the sentence. */
+.step-link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: var(--accent-ink);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.reply .step-link:enabled:hover {
+  background: none;
+  text-decoration-thickness: 2px;
+}
+.run-facts {
+  display: grid;
+  gap: var(--s1);
+  margin: var(--s3) 0 0;
+  font-size: 14px;
+}
+.run-facts dt,
+.run-facts dd {
+  display: inline;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.run-facts dt {
+  font-weight: 600;
+}
+.run-facts dd {
+  color: var(--muted);
+}
+.run-live {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s3);
+  color: var(--muted);
+  font-size: 14px;
+}
+.run-live span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Mint alone is too faint on white, so marks take the accent ink: mint in the dark, near-black in the light. */
+.run-live .dot[data-status],
+.run-mark .dot[data-status] {
+  background: var(--accent-ink);
+}
+.run-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+/* A run's state: ring and dot while working, a mint tick when ready or merged, else its own icon. */
+.run-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--text);
+}
+.run-mark svg {
+  width: 20px;
+  height: 20px;
+}
+.run-mark[data-status='planning'],
+.run-mark[data-status='active'],
+.run-mark[data-status='testing'] {
+  border: 1.5px solid var(--accent-ink);
+}
+.run-mark .dot {
+  margin: 0;
+}
+.run-mark[data-status='cancelled'] {
+  color: var(--mark);
+}
+/* Done, for a run or a step: a mint disc with a dark tick; on white its edge is dark too. */
+.run-mark[data-status='ready'],
+.run-mark[data-status='merged'],
+.check-mark[data-status='accepted'] {
+  border: 1.5px solid var(--ok-ink);
+  background: var(--ok);
+  color: var(--on-accent);
+}
+.run-mark[data-status='ready'] svg,
+.run-mark[data-status='merged'] svg,
+.check-mark[data-status='accepted'] svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 3;
+}
+/* Run checklist: one grouped list with a step per task, split by hairlines (no card per step). The mark carries
+   the state: an empty ring to do, a ring with a dot while running (the dot pulses), an eye in review, a filled
+   check when the lead accepted it, an alert when blocked. In review and Blocked are also written out. */
+.checklist-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.checklist-head h4 {
+  font: 600 14px/1.4 var(--sans);
+}
+.checklist-head span {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.steps {
+  margin: var(--s3) 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.step {
+  border-bottom: 1px solid var(--line);
+}
+.step:last-child {
+  border-bottom: 0;
+}
+/* Opened from the reply's link: lit, then fading back. */
+.step[data-lit] {
+  background: var(--press);
+}
+.step details {
+  padding: 0;
+  border-bottom: 0;
+}
+.step summary,
+.step-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: var(--s3);
+  min-height: 0;
+  padding: 10px 30px 10px 2px;
+  font-weight: 400;
+}
+.step-row {
+  padding-right: 2px;
+}
+/* The disclosure chevron moves to the end of the row; the state mark leads it. */
+.step summary::before {
+  left: auto;
+  right: 10px;
+  top: 17px;
+}
+.check-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 50%;
+}
+.check-mark[data-status='queued'] {
+  border: 1.5px solid var(--mark);
+}
+.check-mark[data-status='running'] {
+  border: 1.5px solid currentColor;
+  color: var(--accent-ink);
+}
+.check-mark[data-status='reviewing'] {
+  color: var(--accent-ink);
+}
+.check-mark i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.check-mark[data-status='blocked'] {
+  color: var(--err-ink);
+}
+.check-mark[data-status='reviewing'] svg,
+.check-mark[data-status='blocked'] svg {
+  width: 20px;
+  height: 20px;
+}
+.step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.step-title,
+.step-line {
+  overflow-wrap: anywhere;
+}
+.step-title {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+}
+.step[data-status='accepted'] .step-title {
+  color: var(--muted);
+}
+.step-state {
+  margin-inline-end: 6px;
+  padding: 1px 7px;
+  border: 1px solid var(--mark);
+  border-radius: var(--pill);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.step-line {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.step-line[data-kind='reason'] {
+  color: var(--err-ink);
+}
+.step[data-status='queued'] .step-line[data-kind='reason'] {
+  color: var(--warn-ink);
+}
+.step-meta {
+  color: var(--muted);
+  max-width: 200px;
+  padding: 0 9px;
+  overflow: hidden;
+  border-radius: var(--pill);
+  background: var(--raised);
+  font-size: 12.5px;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.step-detail {
+  padding: 0 2px var(--s3) calc(20px + var(--s3) + 2px);
+}
+/* In a narrow column who has a step moves under its lines, so the title keeps the width. */
+.checklist {
+  container-type: inline-size;
+}
+@container (max-width: 560px) {
+  .step summary,
+  .step-row {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+  .step-meta {
+    grid-column: 2;
+    width: fit-content;
+    max-width: 100%;
+    margin-top: var(--s1);
+  }
+}
+.step-detail > p:first-child {
+  margin-top: 0;
+}
+.step-detail > .row,
+.step-detail > pre {
+  margin-top: var(--s3);
+}
+/* A running step's dot pulses with the other live marks (the keyframes are in ui.css). */
+@media (prefers-reduced-motion: no-preference) {
+  .step {
+    transition: background-color 320ms var(--ease);
+  }
+  .check-mark[data-status='running'] i {
+    animation: pulse 1.8s ease-in-out infinite;
+  }
+}

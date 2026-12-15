@@ -2088,7 +2088,7 @@ fn every_transition_takes_the_old_screen_away_in_time_and_nothing_pops_as_it_lan
 
 #[test]
 fn the_medusa_mark_paints_in_neutral_colours_only() {
-    // the mark is monochrome everywhere, like the launcher icon: no green gradient and no glow
+    // the mark is monochrome everywhere, like the launcher icon
     let ctx = egui::Context::default();
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0));
     let geo = morph::ScanMorph { tile: Rect::from_center_size(pos2(200.0, 200.0), vec2(96.0, 96.0)), vf: scanner::viewfinder(screen, 0.0), screen };
@@ -2165,9 +2165,8 @@ fn resting_screens() -> Vec<(&'static str, Phone)> {
 }
 
 #[test]
-fn resting_screens_paint_in_flat_grove_colours() {
-    // the Medusa gradient belongs to moments of change (the tab sweep, the pairing tile's wavefront) and to the
-    // pair screen's field; a screen at rest paints none of it: no gradient buttons, rings, glows or shimmer
+fn resting_screens_paint_in_flat_medusa_colours() {
+    // Only transitions and the pair screen's field sample the sweep. Resting screens use flat fills.
     for (name, mut phone) in resting_screens() {
         paint::GRADIENT.with(|g| g.set(0));
         phone.idle(0.5);

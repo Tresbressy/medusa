@@ -44,6 +44,11 @@ export function usePaletteHotkey(toggle: () => void) {
   }, [])
 }
 
+// The highlighted row, held by command id: the list changes under an open palette when a run starts elsewhere.
+// Nothing is highlighted once the picked command is gone, so Enter never runs its neighbour.
+export const activeIndex = (items: Command[], picked: string) =>
+  items.findIndex((c) => !c.disabled && (!picked || c.id === picked))
+
 type Props = { open: boolean; close: () => void; commands: Command[] }
 // The body mounts fresh on every open, so the query and the highlighted row never carry over from last time.
 export function Palette(props: Props) {
@@ -52,12 +57,11 @@ export function Palette(props: Props) {
 
 function Sheet({ close, commands }: Props) {
   const [query, setQuery] = useState('')
-  const [index, setIndex] = useState(-1)
+  const [picked, pick] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const items = filterCommands(commands, query)
-  const first = items.findIndex((c) => !c.disabled)
-  const active = items[index] && !items[index].disabled ? index : first
+  const active = activeIndex(items, picked)
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
@@ -77,7 +81,7 @@ function Sheet({ close, commands }: Props) {
     if (e.nativeEvent.isComposing) return
     if (e.key === 'Escape') close()
     else if (e.key === 'Enter') choose(items[active])
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') setIndex(step(items, active, e.key === 'ArrowDown' ? 1 : -1))
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') pick(items[step(items, active, e.key === 'ArrowDown' ? 1 : -1)]?.id ?? '')
     else if (e.key !== 'Tab') return
     e.preventDefault()
   }
@@ -98,7 +102,7 @@ function Sheet({ close, commands }: Props) {
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)
-              setIndex(-1)
+              pick('')
             }}
             onKeyDown={key}
           />
@@ -113,7 +117,7 @@ function Sheet({ close, commands }: Props) {
                 role="option"
                 aria-selected={i === active}
                 aria-disabled={c.disabled || undefined}
-                onMouseMove={() => !c.disabled && setIndex(i)}
+                onMouseMove={() => !c.disabled && pick(c.id)}
                 onClick={() => choose(c)}
               >
                 {c.icon && <c.icon size={16} />}

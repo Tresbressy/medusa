@@ -1,0 +1,503 @@
+/* Home, the four places' pages, the Desktop pages, the tray window and the team workspace. Loaded after ui.css.
+   Colour comes from the tokens only: black, white and the mint accent with their tints. State is a mark plus a word. */
+/* Welcome: mark, greeting and question, the runs to pick up and the starters as one centred column. */
+.welcome {
+  width: 100%;
+  max-width: 560px;
+  margin: auto;
+  padding-bottom: 8vh;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+}
+.greet {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s2);
+  text-align: center;
+}
+.greet img {
+  margin-bottom: var(--s2);
+  border-radius: 14px;
+}
+.welcome h1 {
+  font-size: clamp(26px, 5vw, 30px);
+  text-wrap: balance;
+}
+.ask {
+  font-size: 17px;
+  text-wrap: balance;
+}
+.pickup h2 {
+  margin-bottom: var(--s2);
+  padding-inline: var(--s1);
+  color: var(--muted);
+  font: 600 14px/1.3 var(--sans);
+  letter-spacing: 0;
+}
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s2);
+}
+.suggestions button {
+  min-height: 34px;
+  padding: 0 14px;
+  border-color: var(--line-strong);
+  border-radius: var(--pill);
+  background: transparent;
+  font-weight: 450;
+}
+.suggestions svg {
+  width: 16px;
+  color: var(--muted);
+}
+
+/* One grouped card: rows split by hairlines, never a card inside a card. */
+.group {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.group > * + * {
+  border-top: 1px solid var(--line);
+}
+.row-link {
+  width: 100%;
+  min-height: 56px;
+  padding: var(--s3) var(--s4);
+  gap: var(--s3);
+  border-radius: 0;
+  justify-content: flex-start;
+  font-weight: 400;
+  text-align: start;
+}
+.row-link > .lead {
+  color: var(--muted);
+}
+.row-link .grow {
+  flex: 1;
+  min-width: 0;
+}
+.row-link .goal {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.row-link small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 2px;
+}
+.row-link small b {
+  color: var(--text);
+  font-weight: 600;
+}
+.row-link .go {
+  width: 16px;
+  color: var(--muted);
+}
+/* Inside the clipped card the ring sits inside the row. */
+.row-link:focus-visible {
+  outline-offset: -2px;
+}
+.row-link[aria-current='true'] {
+  background: var(--press);
+  box-shadow: inset 3px 0 0 var(--text);
+}
+.made-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  margin-top: var(--s2);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.made-line span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.made-line svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  color: var(--text);
+}
+
+/* Pages */
+.title {
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: var(--s4);
+  margin-bottom: var(--s4);
+}
+.title p {
+  margin-top: 6px;
+  font-size: 15px;
+}
+.title > div {
+  min-width: 0;
+}
+.account {
+  padding: 18px 20px;
+}
+.account > * + * {
+  margin-top: var(--s3);
+}
+.panel > .runtime,
+.account > .limit {
+  margin-top: 0;
+}
+/* Four workers fit one row of the 1080 column. */
+.workers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--s4);
+}
+.worker {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+  padding: 18px;
+  border-radius: var(--r2);
+  font-weight: 400;
+  text-align: start;
+}
+.worker small {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.worker > .line {
+  flex-wrap: wrap;
+}
+.worker h3 {
+  margin-top: var(--s3);
+}
+.worker h3 code {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.logo {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r1);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.logo svg {
+  width: 18px;
+  height: 18px;
+}
+.meter {
+  margin-top: auto;
+  padding-top: var(--s4);
+}
+.meter .line {
+  flex-wrap: wrap;
+  gap: 0 var(--s2);
+  color: var(--muted);
+  font-size: 13px;
+}
+.meter b {
+  color: var(--text);
+  font-weight: 600;
+}
+/* Low quota is said in words; the bar keeps its one treatment. */
+.low {
+  display: inline-block;
+  margin-left: var(--s2);
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: 1px;
+}
+.limit,
+.info,
+.runtime {
+  padding: var(--s3) 0;
+  font-size: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.runtime:last-child {
+  border-bottom: 0;
+}
+.info {
+  font-size: 13px;
+}
+.limit small {
+  margin-top: 6px;
+}
+.runtime {
+  gap: var(--s1) var(--s4);
+}
+.runtime > b {
+  flex: 1 1 140px;
+  font-weight: 550;
+}
+.runtime > span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.runtime > button {
+  min-height: 32px;
+  color: var(--muted);
+}
+.accounts + p {
+  display: block;
+  margin-top: var(--s4);
+}
+
+/* Tasks: search, the folding Important group and every run. */
+.search {
+  position: relative;
+  margin-bottom: var(--s4);
+}
+.search > svg {
+  position: absolute;
+  inset: 0 auto 0 var(--s3);
+  height: 100%;
+  color: var(--muted);
+  pointer-events: none;
+}
+.search input[type='search'] {
+  margin-top: 0;
+  padding-left: 40px;
+}
+.head {
+  margin: var(--s5) 0 var(--s2);
+  padding-inline: var(--s1);
+  color: var(--muted);
+  font: 600 14px/1.3 var(--sans);
+  letter-spacing: 0;
+}
+.fold {
+  min-height: 32px;
+  margin-left: calc(-1 * var(--s2));
+  padding: 0 var(--s2);
+  gap: var(--s2);
+  color: inherit;
+  font: inherit;
+}
+.fold svg {
+  width: 16px;
+  transition: transform 240ms var(--ease);
+}
+.fold[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.none {
+  padding: var(--s2) var(--s1) 0;
+}
+
+/* Outputs: the results beside their review where there is room, above it where there is not. The container
+   is the wrapper, so the sidebar's width counts, not the window's. */
+.outputs-fit {
+  container-type: inline-size;
+}
+.outputs {
+  display: grid;
+  gap: var(--s5);
+  align-items: start;
+}
+/* Stacked, the list scrolls in its own box, so the review below it is in sight. */
+.outputs > .group {
+  max-height: 40vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.outputs > .group > * {
+  flex: none;
+}
+@container (min-width: 820px) {
+  .outputs {
+    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  }
+  .outputs > .group {
+    max-height: none;
+  }
+}
+.review {
+  min-width: 0;
+}
+.review > .line {
+  margin-bottom: var(--s3);
+}
+.count-line {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* Desktop */
+.machine-line {
+  margin: calc(-1 * var(--s2)) 0 var(--s4);
+}
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+/* Tray window */
+.tray {
+  width: 100%;
+  padding: var(--s4);
+}
+.tray h2 {
+  gap: 10px;
+  font-size: 17px;
+}
+.tray h2 img {
+  border-radius: 8px;
+}
+.tray h2 em {
+  display: inline;
+  font-size: 14px;
+}
+.tray .card {
+  margin: var(--s3) 0;
+}
+.tray .wide {
+  position: sticky;
+  bottom: var(--s2);
+  box-shadow: var(--shadow-sheet);
+}
+
+/* History: the status chip carries the run's mark, and a narrow table drops Calls and tightens its cells. */
+.history-chip {
+  gap: 5px;
+}
+.history-chip svg {
+  width: 16px;
+  height: 16px;
+}
+@container (max-width: 420px) {
+  .history-table th:nth-child(5),
+  .history-table td:nth-child(5) {
+    display: none;
+  }
+  .history-table th,
+  .history-table td {
+    padding-inline: 8px;
+  }
+}
+
+/* Team workspace */
+.team {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.team .section {
+  margin-top: 0;
+}
+.team .pair {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+.team .line {
+  gap: var(--s3);
+  align-items: flex-end;
+}
+.team .line > label {
+  flex: 1 1 200px;
+}
+.team textarea {
+  height: auto;
+  min-height: 116px;
+  padding: 10px var(--s3);
+  resize: vertical;
+  line-height: 1.5;
+}
+.team .notice {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  justify-content: flex-start;
+  padding: var(--s3) var(--s4);
+  border-color: var(--line);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-weight: 400;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.key {
+  flex-wrap: nowrap;
+  padding: var(--s1) var(--s1) var(--s1) var(--s3);
+  border-radius: var(--r1);
+  background: var(--raised);
+}
+.key code {
+  flex: 1;
+}
+/* Says what the team workspace is doing; empty, it keeps its live region but takes no room. */
+.team-status:empty {
+  position: absolute;
+}
+.team-status {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+@media (max-height: 560px) {
+  .welcome {
+    padding-bottom: 0;
+    gap: var(--s3);
+  }
+  .greet img {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fold svg {
+    transition: none;
+  }
+}
+
+/* Hover: colour only. */
+@media (hover: hover) {
+  .worker:enabled:hover {
+    border-color: var(--line-strong);
+  }
+  .suggestions button:enabled:hover {
+    background: var(--hover);
+  }
+  .row-link:hover {
+    background: var(--hover);
+  }
+  .row-link:active {
+    background: var(--press);
+  }
+}

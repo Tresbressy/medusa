@@ -1,0 +1,527 @@
+/* The window: shell, sidebar, settings panel, header, composer and first load. Loaded after ui.css. */
+/* Shell */
+#root {
+  display: flex;
+  min-height: 100dvh;
+}
+main {
+  flex: 1;
+  min-width: 0;
+  height: 100dvh;
+  background: var(--bg);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* Floating capsules over the page, 12 px in from the edges like the sidebar. The project gives way first. */
+header {
+  gap: var(--s2);
+  padding: var(--s3);
+}
+.capsule {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 52px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--pill);
+  background: var(--raised);
+  box-shadow: var(--shadow-raised);
+}
+.capsule .round {
+  border-radius: var(--pill);
+  color: var(--muted);
+}
+.project {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 420px;
+  margin-inline-end: auto;
+  padding-inline-end: var(--s4);
+  gap: 10px;
+  text-align: start;
+}
+.project svg {
+  width: 14px;
+  color: var(--muted);
+}
+.initial {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--high);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.project-text {
+  min-width: 0;
+}
+.project-text > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* One centered column: 1080 px for grid pages, 760 px for the task view. */
+.body {
+  --col: 1080px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable both-edges;
+  padding: var(--s3) max(var(--gutter), calc((100% - var(--col)) / 2)) var(--s5);
+  outline: none;
+}
+/* The page and the open run share one cell; the run lies over the page while it grows or shrinks. It may draw
+   outside this cell then, out to a row in the sidebar, so nothing here clips. */
+.stage {
+  position: relative;
+  min-height: 0;
+}
+.stage > .body {
+  position: absolute;
+  inset: 0;
+}
+.run-layer {
+  z-index: 2;
+  background: var(--bg);
+}
+.home {
+  --col: 760px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Sidebar: a floating panel. The selected place is a mint pill that slides between rows. */
+aside {
+  width: 248px;
+  flex: none;
+  height: calc(100dvh - 2 * var(--s3));
+  margin: var(--s3) 0 var(--s3) var(--s3);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0 var(--s2);
+  outline: none;
+  z-index: 1;
+}
+.brand {
+  flex: none;
+  height: 52px;
+  padding-left: var(--s2);
+  gap: 10px;
+  font: 600 16px/1 var(--display);
+  letter-spacing: -0.01em;
+}
+.brand img {
+  border-radius: 8px;
+}
+/* The sidebar's own close button is for narrow windows, where it covers the page; wide windows use the
+   header's toggle. */
+@media (min-width: 760px) {
+  .close-nav {
+    display: none;
+  }
+}
+.brand button:last-child,
+footer button svg:last-child,
+.preferences button svg:last-child,
+aside kbd {
+  margin-inline-start: auto;
+}
+.brand button:last-child {
+  color: var(--muted);
+}
+aside button {
+  width: 100%;
+  min-height: 34px;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 0 10px;
+  font-weight: 450;
+  text-align: start;
+}
+aside button > svg {
+  color: var(--muted);
+}
+aside .round {
+  width: 32px;
+  min-height: 32px;
+  height: 32px;
+  justify-content: center;
+  padding: 0;
+}
+aside .new {
+  margin: var(--s1) 0 var(--s3);
+  min-height: 38px;
+  font-weight: 550;
+}
+aside .chosen {
+  font-weight: 600;
+}
+aside .chosen,
+aside .chosen svg {
+  color: var(--on-accent);
+}
+aside .chosen .count {
+  background: var(--on-accent);
+  color: var(--accent);
+}
+.pages {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.nav-pill {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 34px;
+  z-index: -1;
+  border-radius: var(--r1);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-ink);
+  pointer-events: none;
+}
+/* Runs waiting for review, as a number rather than a bare dot. */
+.count {
+  min-width: 20px;
+  height: 20px;
+  margin-inline-start: auto;
+  padding: 0 6px;
+  border-radius: var(--pill);
+  background: var(--press);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 20px;
+  text-align: center;
+}
+.navtitle {
+  padding: var(--s5) 10px var(--s2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+.recent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  /* The list scrolls on its own, so the footer stays put; a very short window scrolls the whole panel. */
+  flex: 0 1 auto;
+  min-height: 104px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-bottom: var(--s3);
+}
+.recent button {
+  min-height: 32px;
+  font-size: 13.5px;
+}
+/* Inside the row: the list clips what lies outside it. */
+.recent button:focus-visible {
+  outline-offset: -2px;
+}
+.recent small {
+  flex: none;
+  margin-inline-start: auto;
+}
+.recent .goal {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.recent > small {
+  padding-inline: 10px;
+}
+footer {
+  flex: none;
+  margin: auto calc(-1 * var(--s2)) 0;
+  padding: var(--s2) var(--s2) var(--s3);
+  border-top: 1px solid var(--line);
+}
+footer .row {
+  padding: var(--s2) 10px 0;
+  font-size: 13.5px;
+  gap: 10px;
+}
+footer .row > div:last-child {
+  min-width: 0;
+}
+footer small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.machine {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--r1);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.machine svg {
+  width: 16px;
+  color: var(--muted);
+}
+.preferences {
+  padding-bottom: var(--s5);
+}
+.preferences h3 {
+  padding: var(--s5) 10px var(--s2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.preferences h3:first-child {
+  padding-top: var(--s2);
+}
+.preferences [aria-pressed='true'] {
+  background: var(--press);
+  font-weight: 600;
+}
+.preferences label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 0 10px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.preferences small {
+  padding: 0 10px var(--s3);
+}
+.preferences .border {
+  margin-top: var(--s1);
+}
+.mode {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--press);
+  border-radius: var(--r1);
+}
+/* Inner radius = outer radius (10) minus the 3 px inset. */
+.mode button {
+  justify-content: center;
+  gap: var(--s2);
+  min-height: 30px;
+  border-radius: calc(var(--r1) - 3px);
+}
+.preferences .mode [aria-pressed='true'] {
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+}
+/* The one palette: a fact, not a choice. */
+.preferences .theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  color: var(--text);
+}
+
+/* Composer: one pill, 8 px around 36 px round controls; focus draws a 2 px ring (border plus one inset pixel). */
+.dock {
+  width: 100%;
+  max-width: calc(760px + 2 * var(--gutter));
+  margin: 0 auto;
+  padding: var(--s1) var(--gutter) var(--s4);
+}
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s1);
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 26px;
+  box-shadow: var(--shadow-raised);
+}
+.composer:has(textarea:focus-visible) {
+  border-color: var(--focus);
+  box-shadow:
+    inset 0 0 0 1px var(--focus),
+    var(--shadow-raised);
+}
+.composer textarea {
+  field-sizing: content;
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  max-height: 30vh;
+  padding: 6px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font-size: 16px;
+  line-height: 24px;
+  scrollbar-width: thin;
+}
+.composer .round {
+  border-radius: var(--pill);
+  color: var(--muted);
+}
+.composer .submit {
+  color: var(--on-accent);
+}
+.composer .submit svg {
+  stroke-width: 2.25;
+}
+.composer .submit:disabled {
+  color: var(--faint);
+}
+.availability {
+  display: flex;
+  min-height: 28px;
+  margin-inline: auto var(--s3);
+  padding: 0 var(--s2);
+  gap: 0;
+  border-radius: var(--pill);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 450;
+  white-space: pre;
+}
+.availability i {
+  width: 7px;
+  height: 7px;
+  margin-right: var(--s2);
+  border-radius: 50%;
+  background: var(--faint);
+}
+.availability i.online {
+  background: var(--ok-ink);
+}
+/* More lists every destination, so on a short window the menu scrolls. */
+.menu {
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* First load, only when it takes over 300 ms: the window's shape in flat blocks, no shimmer. */
+.opening {
+  display: flex;
+  width: 100%;
+  min-height: 100dvh;
+}
+.skeleton-side {
+  width: 248px;
+  flex: none;
+  margin: var(--s3) 0 var(--s3) var(--s3);
+  display: grid;
+  align-content: start;
+  gap: var(--s4);
+  padding: 64px var(--s4);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+}
+.skeleton-main {
+  flex: 1 1 auto;
+  display: grid;
+  align-content: start;
+  gap: var(--s4);
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 96px var(--gutter);
+}
+.opening i {
+  display: block;
+  height: 12px;
+  border-radius: var(--pill);
+  background: var(--raised);
+}
+.skeleton-side i {
+  background: var(--press);
+}
+.opening .skeleton-title {
+  width: 40%;
+  height: 28px;
+  border-radius: var(--r1);
+}
+.opening .skeleton-card {
+  height: 140px;
+  border-radius: var(--r2);
+}
+.opening .skeleton-card.short {
+  height: 88px;
+}
+
+/* Responsive */
+@media (max-width: 759px) {
+  /* The sidebar lies over the page, which stays mounted and inert behind the scrim. */
+  aside {
+    position: fixed;
+    inset: 0 auto auto 0;
+    z-index: 10;
+    width: min(280px, calc(100vw - 24px));
+    box-shadow: var(--shadow-sheet);
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 9;
+    background: var(--scrim);
+  }
+}
+@media (max-width: 599px) {
+  .body {
+    scrollbar-gutter: auto;
+  }
+  .availability .label {
+    display: none;
+  }
+  /* The live line needs the room more than the arrow does. */
+  .project > svg {
+    display: none;
+  }
+  /* Settings is in More and the sidebar too. */
+  .gear {
+    display: none;
+  }
+}
+/* Hover: colour only. */
+@media (hover: hover) {
+  /* A selected option keeps its selected fill under the pointer. */
+  .preferences [aria-pressed='true']:enabled:hover {
+    background: var(--press);
+  }
+  .preferences .mode [aria-pressed='true']:enabled:hover {
+    background: var(--surface);
+  }
+  .capsule .round:enabled:hover,
+  .composer .round:enabled:hover {
+    color: var(--text);
+    background: var(--press);
+  }
+  .composer .submit:enabled:hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--text));
+    color: var(--on-accent);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  aside button:enabled:active {
+    scale: 0.985;
+  }
+}

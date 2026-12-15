@@ -1,14 +1,13 @@
 //! Painting helpers egui does not have: fills and strokes with a colour per point (mesh vertex colours, with an
-//! anti-aliased feather), soft shadows, round-capped polylines, typing dots and ring gauges. The signature
-//! gradient lives here too, for the transitions and the pair screen's dash field.
+//! anti-aliased feather), soft shadows, round-capped polylines, typing dots and ring gauges. The mint sweep
+//! lives here too, for the transitions and the pair screen's dash field.
 use crate::motion;
 use crate::theme::{JADE, LIME, MARK, MARK_GROUND, SCRIM, TEAL};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-/// The signature gradient at `t` (0 lime, 0.5 jade, 1 teal), interpolated like CSS (gamma space). Only motion
-/// paints it (a tab sweep's front, the scanner's wavefront) and the pair screen's dash field; resting controls
-/// are flat Grove colours (tests count its uses per frame).
+/// The mint sweep at `t`. All three stops are mint and still use gamma-space interpolation.
+/// The tab sweep, scanner wavefront and pairing dash field use it. Resting controls use flat fills.
 pub fn medusa(t: f32) -> Color32 {
     #[cfg(test)]
     GRADIENT.with(|g| g.set(g.get() + 1));
@@ -313,7 +312,7 @@ pub fn sweep_front(p: &Painter, xs: eframe::egui::Rangef, y: f32, focus: f32, e:
     p.add(Shape::mesh(m));
 }
 
-// How many times the signature gradient was asked for since the counter was last reset (tests only).
+// How many times the mint sweep was sampled since the counter was last reset (tests only).
 #[cfg(test)]
 thread_local! {
     pub(crate) static GRADIENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -324,10 +323,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gradient_stops_and_axis() {
-        assert_eq!(medusa(0.0), LIME);
-        assert_eq!(medusa(0.5), JADE);
-        assert_eq!(medusa(1.0), TEAL);
+    fn mint_sweep_samples_and_axis() {
+        let mint = Color32::from_rgb(0xb2, 0xf0, 0xcb);
+        assert_eq!(medusa(0.0), mint);
+        assert_eq!(medusa(0.5), mint);
+        assert_eq!(medusa(1.0), mint);
         let r = Rect::from_min_size(Pos2::ZERO, vec2(100.0, 40.0));
         assert!(along(r, 135.0, r.left_top()).abs() < 1e-4, "135deg starts top-left");
         assert!((along(r, 135.0, r.right_bottom()) - 1.0).abs() < 1e-4, "and ends bottom-right");

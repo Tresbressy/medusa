@@ -1,0 +1,464 @@
+import React, { useRef } from 'react'
+import { gsap } from 'gsap'
+import {
+  SquarePen,
+  Ellipsis,
+  Bug,
+  CodeXml,
+  ListChecks,
+  Search,
+  Wrench,
+  ArrowLeft,
+  Sun,
+  Moon,
+  ChevronDown,
+  Plus,
+  X,
+  SlidersHorizontal,
+  ArrowUp,
+  Monitor,
+  ChevronRight,
+  Smartphone,
+  Search as SearchIcon,
+  Settings as Gear,
+  PanelLeft,
+  Check,
+} from 'lucide-react'
+import './shell.css' // before run-view, which brings its own sheet: shell, then run
+import { useMotion, moving, stagger, ease, ms } from './motion'
+import {
+  folder,
+  placeFor,
+  places,
+  statusWords,
+  type DraftGoal,
+  type Navigate,
+  type OpenRun,
+  type Page,
+  type PanelMode,
+} from './navigation'
+import { currentPlan } from './plan'
+import { reviewCount } from './labels'
+import { RunMark } from './run-view'
+import type { Run } from './types'
+export const suggestions = [
+  { label: 'Build a feature', icon: CodeXml, prompt: 'Build a feature that ' },
+  { label: 'Fix a bug', icon: Bug, prompt: 'Fix this bug: ' },
+  { label: 'Write tests', icon: ListChecks, prompt: 'Write tests for ' },
+  {
+    label: 'Refactor code',
+    icon: Wrench,
+
+    prompt: 'Refactor the following code while preserving its behavior: ',
+  },
+  {
+    label: 'Investigate',
+    icon: Search,
+
+    prompt: 'Find the cause of this issue and implement a fix: ',
+  },
+]
+// The navigation panel's contents; App owns the <aside> around them.
+export function Sidebar({
+  page,
+  runs,
+  recent,
+  readyCount,
+  navigate,
+  openRun,
+  draft,
+  settings,
+  close,
+}: {
+  page: Page
+  runs: Run[]
+  recent: boolean
+  readyCount: number
+  navigate: Navigate
+  openRun: OpenRun
+  draft: DraftGoal
+  settings: () => void
+  close: () => void
+}) {
+  // The selected background slides between places; a Desktop page keeps Desktop selected.
+  const place = placeFor(page)
+  const pill = useRef<HTMLSpanElement>(null)
+  const pillPage = useRef('')
+  React.useLayoutEffect(() => {
+    const el = pill.current
+    const to = el?.parentElement?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!el) return void (pillPage.current = '')
+    const at = { y: to?.offsetTop || 0, opacity: to ? 1 : 0 }
+    if (to && pillPage.current && pillPage.current !== place && moving())
+      gsap.to(el, { ...at, duration: ms.enter, ease, overwrite: true })
+    else gsap.set(el, { ...at, overwrite: true })
+    pillPage.current = to ? place : ''
+  }, [place])
+  const recentList = useRef<HTMLDivElement>(null)
+  useMotion(recentList, (el) => void stagger(el.children), [])
+  return (
+    <>
+      <div className="brand">
+        <img src="medusa.svg" width="26" height="26" alt="" />
+        <span className="wordmark">Medusa</span>
+        <button className="round close-nav" aria-label="Hide sidebar" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <button className="border new" onClick={() => draft()}>
+        <SquarePen />
+        New run
+      </button>
+      <div className="pages">
+        <span className="nav-pill" ref={pill} aria-hidden />
+        {places.map(({ name, icon: Icon }) => (
+          <button
+            key={name}
+            className={name === place ? 'chosen' : ''}
+            aria-current={name === place ? 'page' : undefined}
+            onClick={() => navigate(name)}
+          >
+            <Icon />
+            {name}
+            {name === 'Outputs' && readyCount > 0 && (
+              <>
+                <span className="count" aria-hidden>
+                  {readyCount}
+                </span>
+                <span className="sr-only">, {reviewCount(readyCount)}</span>
+              </>
+            )}
+          </button>
+        ))}
+      </div>
+      {recent && (
+        <>
+          <div className="navtitle">Recent runs</div>
+          <div className="recent" ref={recentList}>
+            {runs.length ? (
+              runs.map((r) => (
+                <button key={r.id} data-run-id={r.id} onClick={(e) => openRun(r.id, e.currentTarget)}>
+                  <RunMark status={r.status} />
+                  <span className="goal" title={r.goal}>
+                    {r.goal}
+                  </span>
+                  <small className={['blocked', 'paused', 'ready'].includes(r.status) ? '' : 'sr-only'}>
+                    {r.status === 'ready' ? 'Ready' : statusWords[r.status]}
+                  </small>
+                </button>
+              ))
+            ) : (
+              <small>No runs yet</small>
+            )}
+          </div>
+        </>
+      )}
+      <footer>
+        <button onClick={settings}>
+          <Gear />
+          Settings
+          <ChevronRight />
+        </button>
+        <div className="row">
+          <div className="machine">
+            <Monitor />
+          </div>
+          <div>
+            <b>Local workspace</b>
+            <small>Windows · v1.0 · {currentPlan().name}</small>
+          </div>
+        </div>
+      </footer>
+    </>
+  )
+}
+// The settings panel's contents, in the same <aside>.
+export function Preferences({
+  dark,
+  recent,
+  suggestions,
+  enter,
+  setTheme,
+  setRecent,
+  setSuggestions,
+  setEnter,
+  config,
+  phone,
+  commands,
+  back,
+  close,
+}: {
+  dark: boolean
+  recent: boolean
+  suggestions: boolean
+  enter: boolean
+  setTheme: (mode: 'light' | 'dark') => void
+  setRecent: (show: boolean) => void
+  setSuggestions: (show: boolean) => void
+  setEnter: (enabled: boolean) => void
+  config: () => void
+  phone: () => void
+  commands: () => void
+  back: () => void
+  close: () => void
+}) {
+  return (
+    <>
+      <div className="brand">
+        <button className="round" aria-label="Back to menu" onClick={back}>
+          <ArrowLeft />
+        </button>
+        Settings
+        <button className="round" aria-label="Close settings" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <div className="preferences">
+        <h3>Appearance</h3>
+        <div className="mode">
+          <button aria-pressed={!dark} onClick={() => setTheme('light')}>
+            <Sun />
+            Light
+          </button>
+          <button aria-pressed={dark} onClick={() => setTheme('dark')}>
+            <Moon />
+            Dark
+          </button>
+        </div>
+        <h3>Theme</h3>
+        <p className="theme">
+          Medusa
+          <Check aria-hidden />
+        </p>
+        <h3>Workspace</h3>
+        <label>
+          Show recent runs
+          <input
+            type="checkbox"
+            checked={recent}
+            onChange={(e) => setRecent(e.target.checked)}
+          />
+        </label>
+        <label>
+          Show task suggestions
+          <input
+            type="checkbox"
+            checked={suggestions}
+            onChange={(e) => setSuggestions(e.target.checked)}
+          />
+        </label>
+        <label>
+          Enter opens run review
+          <input
+            type="checkbox"
+            checked={enter}
+            onChange={(e) => setEnter(e.target.checked)}
+          />
+        </label>
+        <small>
+          {enter ? 'Shift+Enter adds a new line.' : 'Ctrl+Enter opens run review.'}
+        </small>
+        <h3>More</h3>
+        <button onClick={config}>
+          <SlidersHorizontal />
+          Run settings
+          <ChevronRight />
+        </button>
+        <button onClick={phone}>
+          <Smartphone />
+          Phone remote
+          <ChevronRight />
+        </button>
+        <button onClick={commands}>
+          <SearchIcon />
+          Commands
+          <kbd>Ctrl K</kbd>
+        </button>
+      </div>
+    </>
+  )
+}
+// Floating capsules: the sidebar toggle and Back, the project with its live line, then New run, Settings and More.
+export function Header({
+  root,
+  status,
+  panel,
+  toggle,
+  toggleRef,
+  choose,
+  back,
+  draft,
+  settings,
+  moreRef,
+  moreOpen,
+  toggleMore,
+}: {
+  root: string
+  status: string
+  panel: PanelMode
+  toggle: () => void
+  toggleRef: React.RefObject<HTMLButtonElement | null>
+  choose: () => Promise<boolean>
+  back?: () => void
+  draft: DraftGoal
+  settings: () => void
+  moreRef: React.RefObject<HTMLButtonElement | null>
+  moreOpen: boolean
+  toggleMore: () => void
+}) {
+  const name = folder(root)
+  return (
+    <header>
+      <div className="capsule">
+        <button
+          ref={toggleRef}
+          className="round"
+          title={panel ? 'Hide sidebar' : 'Show sidebar'}
+          aria-label={panel ? 'Hide sidebar' : 'Show sidebar'}
+          aria-expanded={!!panel}
+          onClick={toggle}
+        >
+          <PanelLeft />
+        </button>
+        {back && (
+          <button className="round" title="Back" aria-label="Back" onClick={back}>
+            <ArrowLeft />
+          </button>
+        )}
+      </div>
+      <button className="capsule project" title={root} aria-description="Change repository" onClick={choose}>
+        <span className="initial" aria-hidden>
+          {name?.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase() ?? 'M'}
+        </span>
+        <span className="project-text">
+          <b>{name || 'Select repository'}</b>
+          <small>{status}</small>
+        </span>
+        <ChevronDown />
+      </button>
+      <div className="capsule">
+        {/* With the sidebar open these live there; the header keeps only what the sidebar lacks. */}
+        {panel !== 'nav' && (
+          <button className="round" aria-label="New run" title="New run" onClick={() => draft()}>
+            <SquarePen />
+          </button>
+        )}
+        {!panel && (
+          <button className="round gear" aria-label="Open settings" title="Settings" onClick={settings}>
+            <Gear />
+          </button>
+        )}
+        <button
+          ref={moreRef}
+          className="round"
+          aria-label="More options"
+          title="More options"
+          aria-haspopup="menu"
+          aria-expanded={moreOpen}
+          onClick={toggleMore}
+        >
+          <Ellipsis />
+        </button>
+      </div>
+    </header>
+  )
+}
+// The one composer, docked under Chat and Tasks.
+export function Composer({
+  root,
+  goal,
+  write,
+  current,
+  ready,
+  lead,
+  submitKey,
+  input,
+  toolsRef,
+  toolsOpen,
+  toggleTools,
+  configure,
+  agents,
+  requestRun,
+}: {
+  root: string
+  goal: string
+  write: (goal: string) => void
+  current?: Run
+  ready: number
+  lead: string
+  submitKey: string
+  input: React.RefObject<HTMLTextAreaElement | null>
+  toolsRef: React.RefObject<HTMLButtonElement | null>
+  toolsOpen: boolean
+  toggleTools: () => void
+  configure: () => void
+  agents: () => void
+  requestRun: () => Promise<void>
+}) {
+  return (
+    <div className="dock">
+      <button className="availability" title="Go to Agents" onClick={agents}>
+        <i className={ready ? 'online' : ''} />
+        {ready}
+        <span className="label"> agent{ready === 1 ? '' : 's'}</span> ready
+      </button>
+      <div className="composer">
+        <button
+          ref={toolsRef}
+          className="round"
+          aria-label="Task tools"
+          title="Task tools"
+          aria-haspopup="menu"
+          aria-expanded={toolsOpen}
+          onClick={toggleTools}
+        >
+          <Plus />
+        </button>
+        <textarea
+          ref={input}
+          rows={1}
+          aria-label="Task for your agents"
+          placeholder={current ? 'Draft your next task' : 'Describe a task'}
+          maxLength={8000}
+          value={goal}
+          onChange={(e) => write(e.target.value)}
+          onKeyDown={(e) => {
+            if (
+              e.key === 'Enter' &&
+              (submitKey === 'Enter' || e.ctrlKey) &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault()
+              void requestRun()
+            }
+          }}
+        />
+        <button
+          className="round"
+          aria-label="Run settings"
+          aria-description={'Lead: ' + lead}
+          title={'Run settings · Lead: ' + lead}
+          onClick={configure}
+        >
+          <SlidersHorizontal />
+        </button>
+        <button
+          className="round submit"
+          aria-label="Review and start run"
+          title={
+            current
+              ? 'Wait for the current run to finish'
+              : root
+                ? 'Review and start run'
+                : 'Select a repository and review the run'
+          }
+          disabled={!!current || !goal.trim()}
+          onClick={requestRun}
+        >
+          <ArrowUp />
+        </button>
+      </div>
+    </div>
+  )
+}
