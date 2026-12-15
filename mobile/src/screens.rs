@@ -45,7 +45,7 @@ impl App {
             ui.add_space(18.0);
             rise(ui, motion::stagger(time, at + 0.6, 1, 0.4), |ui| {
                 card_with(ui, Margin::symmetric(16, 10), |ui| {
-                    for (i, step) in ["Open Medusa on your computer", "Go to Settings › Phone remote", "Scan the QR code with this phone's camera"].into_iter().enumerate() {
+                    for (i, step) in ["Open Medusa on your computer", "Go to Settings › Phone remote", "Tap Scan code and point this phone at the QR code"].into_iter().enumerate() {
                         // wraps on narrow phones instead of cutting the instruction short
                         let g = widgets::wrapped(ui, step, medium(15.0), TEXT, ui.available_width() - 40.0, 3);
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), (g.size().y + 20.0).max(40.0)), Sense::hover());
@@ -55,6 +55,12 @@ impl App {
                         let first = g.rows.first().map_or(g.size().y, |row| row.height());
                         ui.painter().galley(pos2(r.left() + 38.0, c.y - first / 2.0), g, TEXT);
                     }
+                    // the in-app scanner (scanner.rs); TODO(pair redesign): this button moves into the new layout
+                    ui.add_space(4.0);
+                    if tapped(&pill(ui, "Scan code", Some(Icon::Scan), Kind::Primary, ui.available_width())) {
+                        self.open_scanner();
+                    }
+                    ui.add_space(6.0);
                 });
             });
             ui.add_space(10.0);

@@ -58,7 +58,9 @@ Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`.
 ## Pairing
 
 The phone scans a QR code on the desktop, the browser opens a landing page, and its **Open Medusa** link hands
-host and code to the app, which trades the code for the token. No token is ever in a URL or QR code.
+host and code to the app, which trades the code for the token. The app's own scanner reads the same QR directly and
+skips the landing page; it accepts exactly `http://<LAN IPv4>:<port>/pair?code=<code>` (or the `medusa://pair` link
+below) under the same rules as the link. No token is ever in a URL or QR code.
 
 ### Pairing challenge
 

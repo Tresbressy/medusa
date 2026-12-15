@@ -8,6 +8,7 @@ mod devshot;
 mod icons;
 mod motion;
 mod paint;
+mod scanner;
 mod screens;
 mod theme;
 mod widgets;
@@ -182,6 +183,10 @@ struct App {
     edge_drag: bool,
     /// The composer's height last frame (it grows with the text).
     composer_h: f32,
+    /// The full-screen QR scanner, while open (scanner.rs).
+    scanner: Option<scanner::Scanner>,
+    /// The camera the scanner reads; a test swaps in its own.
+    camera: Box<dyn scanner::Camera>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -246,6 +251,8 @@ impl App {
             suggest_scroll: 0.0,
             edge_drag: false,
             composer_h: 52.0,
+            scanner: None,
+            camera: scanner::platform_camera(),
         }
     }
 
@@ -276,6 +283,10 @@ impl App {
                 "activity" => (app.tab, app.page) = (Tab::More, Some(Page::Activity)),
                 "about" => (app.tab, app.page) = (Tab::More, Some(Page::About)),
                 "drawer" => app.drawer = true,
+                "scan" => {
+                    app.host.clear();
+                    app.open_scanner(); // with MEDUSA_SCAN=<file.ppm> a still image plays as the camera
+                }
                 id => app.run = Some(id.into()),
             }
             if s.ends_with('!') {
@@ -299,6 +310,7 @@ impl App {
             return;
         };
         self.cancel_pair(); // a newer link wins over an exchange still in flight
+        self.close_scanner();
         (self.pair_host, self.pair_port, self.code) = (t.host.clone(), t.port.clone(), t.code.clone());
         (self.advanced, self.drawer, self.sheet) = (false, false, None);
         if self.paired {
@@ -601,8 +613,16 @@ impl eframe::App for App {
         // Android's Back button arrives as BrowserBack (winit marks it handled, so the system never closes the app
         // on it); a desktop keyboard's Escape does the same, unless it only leaves a text field
         let typing = ctx.memory(|m| m.focused().is_some());
-        let back = ctx.input(|i| (i.key_pressed(Key::Escape) && !typing) || i.key_pressed(Key::BrowserBack));
-        if pairing {
+        let mut back = ctx.input(|i| (i.key_pressed(Key::Escape) && !typing) || i.key_pressed(Key::BrowserBack));
+        if back && self.scanner.is_some() {
+            self.close_scanner(); // the scanner is the top layer: Back closes it and nothing else
+            back = false;
+        }
+        // once the scanner covers the screen, the screen under it is not drawn (or swiped) at all
+        let covered = self.scanner.as_ref().is_some_and(|s| s.covers(time));
+        if covered {
+            // the camera fills the screen; nothing under it needs painting
+        } else if pairing {
             if back && self.paired && self.pair_open {
                 self.cancel_pair(); // as the pair screen's Cancel
             }
@@ -621,6 +641,7 @@ impl eframe::App for App {
             self.drawer_ui(&ctx, top, bottom, time);
             self.sheet_ui(&ctx, bottom, time);
         }
+        let scan_wake = self.scanner_ui(&ctx, top, bottom, time);
         if !motion::reduced() && time < splash + 0.85 {
             splash_ui(&ctx, time - splash);
         }
@@ -645,6 +666,9 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_secs_f64((t.until - time).max(0.05)));
         } else {
             ctx.request_repaint_after(Duration::from_secs(30)); // keeps "ago" labels and the greeting fresh
+        }
+        if let Some(secs) = scan_wake {
+            ctx.request_repaint_after(Duration::from_secs_f64(secs.max(0.016))); // the scanner's message times out
         }
     }
 

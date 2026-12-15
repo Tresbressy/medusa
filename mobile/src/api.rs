@@ -357,6 +357,40 @@ pub fn parse_link(uri: &str) -> Option<Target> {
     pair_target(h, p, code?).ok()
 }
 
+/// Shown when a scanned QR code is something else (a web link, Wi-Fi details, another app's code).
+pub const SCAN_NOT_MEDUSA: &str = "That QR code isn't a Medusa pairing code.";
+/// A Medusa-shaped code whose address is not on a private network.
+pub const SCAN_OUTSIDE: &str = "That code points outside your Wi-Fi network, so it can't be used for pairing.";
+/// A Medusa-shaped code that breaks any other rule.
+pub const SCAN_BAD: &str = "That Medusa code can't be used. Make a new code on the desktop and scan again.";
+
+/// A QR code read by the in-app scanner. Accepts the desktop's QR, exactly `http://<LAN IPv4>:<port>/pair?code=<code>`
+/// (API.md), and the deep link `medusa://pair?host=<LAN IPv4>:<port>&code=<code>`. Both go through `parse_link`, so a
+/// scan is held to the deep link's rules: a private IPv4 literal with a port, a code from `CODE_CHARS`, nothing else.
+pub fn parse_scanned(text: &str) -> Result<Target, &'static str> {
+    let link = if text.starts_with("medusa://pair?") {
+        text.to_string()
+    } else if let Some(rest) = text.strip_prefix("http://") {
+        // authority, then exactly "/pair?code=<code>": no userinfo, no other path, no other parameter
+        let Some((authority, path)) = rest.split_once('/') else { return Err(SCAN_NOT_MEDUSA) };
+        let Some(query) = path.strip_prefix("pair?") else { return Err(SCAN_NOT_MEDUSA) };
+        let Some(code) = query.strip_prefix("code=") else { return Err(SCAN_BAD) };
+        // '%' (an escaped colon is fine in a deep link's query, never in an address) and '&' (a second parameter)
+        if authority.contains(['%', '&', '=']) || code.contains(['&', '=']) {
+            return Err(SCAN_BAD);
+        }
+        format!("medusa://pair?host={authority}&code={code}")
+    } else {
+        return Err(SCAN_NOT_MEDUSA);
+    };
+    parse_link(&link).ok_or_else(|| {
+        // say why when the only problem is where it points
+        let host = link.split(['?', '&']).find_map(|kv| kv.strip_prefix("host=")).unwrap_or_default();
+        let ip = host.split(':').next().unwrap_or_default().parse::<std::net::Ipv4Addr>();
+        if ip.is_ok_and(|ip| !ip.is_private()) { SCAN_OUTSIDE } else { SCAN_BAD }
+    })
+}
+
 /// What the user should do about a failed exchange (API.md status table).
 pub fn pair_error(status: u16, error: &str) -> String {
     match (status, error) {
@@ -438,6 +472,75 @@ mod tests {
             "medusa://pair?host=192.168.1.20:47821&code",
         ] {
             assert_eq!(parse_link(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn scanned_codes_accept_the_desktop_qr_and_the_deep_link_only() {
+        let ok = Target { host: "192.168.1.20".into(), port: "47821".into(), code: "K7MW3P".into() };
+        assert_eq!(parse_scanned("http://192.168.1.20:47821/pair?code=K7MW3P"), Ok(ok.clone()));
+        assert_eq!(parse_scanned("medusa://pair?host=192.168.1.20:47821&code=K7MW3P"), Ok(ok.clone()));
+        assert_eq!(parse_scanned("medusa://pair?code=K7MW3P&host=192.168.1.20%3A47821"), Ok(ok));
+        assert!(parse_scanned("http://10.0.0.5:80/pair?code=ABCDEF").is_ok());
+        assert!(parse_scanned("http://172.31.255.1:65535/pair?code=ABCDEF").is_ok());
+        let not_ours = [
+            "",
+            "hello",
+            "https://192.168.1.20:47821/pair?code=K7MW3P", // the desktop serves plain http only
+            "HTTP://192.168.1.20:47821/pair?code=K7MW3P",
+            "http://192.168.1.20:47821",
+            "http://192.168.1.20:47821/",
+            "http://192.168.1.20:47821/api/pair?code=K7MW3P",
+            "http://192.168.1.20:47821/pairing?code=K7MW3P",
+            "http://192.168.1.20:47821/pair/?code=K7MW3P",
+            "http://192.168.1.20:47821/x/pair?code=K7MW3P",
+            "medusa://evil?host=192.168.1.20:47821&code=K7MW3P",
+            "WIFI:S:home;T:WPA;P:secret;;",
+            " http://192.168.1.20:47821/pair?code=K7MW3P",
+        ];
+        for bad in not_ours {
+            assert_eq!(parse_scanned(bad), Err(SCAN_NOT_MEDUSA), "{bad:?}");
+        }
+        let outside = [
+            "http://8.8.8.8:47821/pair?code=K7MW3P",
+            "http://127.0.0.1:47821/pair?code=K7MW3P",
+            "http://172.32.0.1:47821/pair?code=K7MW3P",
+            "medusa://pair?host=8.8.8.8:47821&code=K7MW3P",
+        ];
+        for bad in outside {
+            assert_eq!(parse_scanned(bad), Err(SCAN_OUTSIDE), "{bad:?}");
+        }
+        let broken = [
+            "http://192.168.1.20:47821/pair?code=K7MW3P&host=10.0.0.1:1", // extra parameter
+            "http://192.168.1.20:47821/pair?code=K7MW3P&code=ABCDEF",
+            "http://192.168.1.20:47821/pair?token=abc",
+            "http://192.168.1.20:47821/pair?code=K7MW3P#x",
+            "http://192.168.1.20:47821/pair?code=k7mw3p",
+            "http://192.168.1.20:47821/pair?code=K7MW3O",
+            "http://192.168.1.20:47821/pair?code=K7MW3",
+            "http://192.168.1.20:47821/pair?code=K7MW3P/",
+            "http://192.168.1.20:47821/pair?code=K7MW3P ",
+            "http://192.168.1.20:47821/pair?code=K7MW3P\n",
+            "http://user@192.168.1.20:47821/pair?code=K7MW3P", // userinfo
+            "http://user:pw@192.168.1.20:47821/pair?code=K7MW3P",
+            "http://192.168.1.20/pair?code=K7MW3P", // no port
+            "http://192.168.1.20:0/pair?code=K7MW3P",
+            "http://192.168.1.20:65536/pair?code=K7MW3P",
+            "http://192.168.1.20:047821/pair?code=K7MW3P",
+            "http://192.168.001.20:47821/pair?code=K7MW3P",
+            "http://192.168.1.20%3A47821/pair?code=K7MW3P",
+            "http://desktop.local:47821/pair?code=K7MW3P",
+            "http://[fe80::1]:47821/pair?code=K7MW3P",
+            "http://192.168.1.20:47821:1/pair?code=K7MW3P",
+            "http://192.168.1.20:47821/pair?code=K7MW3P+",
+            "medusa://pair?host=192.168.1.20:47821&code=K7MW3P&token=x",
+            "medusa://pair?host=192.168.1.20&code=K7MW3P",
+        ];
+        for bad in broken {
+            assert_eq!(parse_scanned(bad), Err(SCAN_BAD), "{bad:?}");
+        }
+        for msg in [SCAN_NOT_MEDUSA, SCAN_OUTSIDE, SCAN_BAD] {
+            assert!(msg.ends_with('.') && msg.chars().next().is_some_and(char::is_uppercase), "a plain sentence: {msg}");
         }
     }
 
