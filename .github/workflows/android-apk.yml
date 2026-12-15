@@ -1,0 +1,39 @@
+# Builds the phone app's APK on GitHub's Linux runner, which has the Android SDK and NDK.
+# The APK is signed with a debug key made for this run, so it installs on any phone but cannot update
+# an app signed with another key. For store or long-lived installs, build on the PC with android/build.ps1.
+name: android-apk
+on:
+  push:
+    branches: [claude/android-apk]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: mobile }
+      - name: SDK parts
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+      - name: cargo-apk
+        run: cargo install cargo-apk --locked
+      - name: Build
+        env:
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: bash mobile/android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medusa-remote-apk
+          path: mobile/target/release/apk/medusa-remote.apk
+      - name: Keep the APK on the output branch
+        run: |
+          mkdir out && cp mobile/target/release/apk/medusa-remote.apk out/
+          cd out && git init -q -b apk && git add medusa-remote.apk
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "APK from ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" apk:claude/android-apk-output
