@@ -3,12 +3,15 @@
 //! Lets a script check the layout even when the desktop is locked and screen capture is black.
 //! `MEDUSA_TAP=x,y@s` (or several, `;`-separated) acts like a finger landing at x,y (points) s seconds after the
 //! first frame, on the pair screen's halo only, so a shot can catch a reversed drop mid-way.
+//! `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;agents@5;home@6;settings@7` changes the screen at those seconds as the
+//! matching tap would (`run` opens the first run from its card), so shots can catch transitions mid-way.
 use eframe::egui::{Context, Pos2, ViewportCommand, pos2};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static TAKEN: AtomicUsize = AtomicUsize::new(0);
 static TAPPED: AtomicUsize = AtomicUsize::new(0);
+static ACTED: AtomicUsize = AtomicUsize::new(0);
 static START: OnceLock<f64> = OnceLock::new();
 
 pub fn tick(ctx: &Context) {
@@ -63,4 +66,47 @@ pub fn tap(ctx: &Context) -> Option<Pos2> {
         return Some(pos);
     }
     None
+}
+
+/// Runs the next scripted screen change that is due, once.
+pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
+    use crate::{Anchor, Page, Tab};
+    let Ok(spec) = std::env::var("MEDUSA_ACT") else { return };
+    let acts: Vec<(&str, f64)> = spec.split(';').filter_map(|a| a.split_once('@')).filter_map(|(w, at)| Some((w.trim(), at.trim().parse().ok()?))).collect();
+    let n = ACTED.load(Ordering::SeqCst);
+    let start = *START.get_or_init(|| ctx.input(|i| i.time));
+    let Some(&(what, at)) = acts.get(n) else { return };
+    ctx.request_repaint();
+    if ctx.input(|i| i.time) - start < at {
+        return;
+    }
+    ACTED.store(n + 1, Ordering::SeqCst);
+    let tab = |app: &mut crate::App, tab: Tab| {
+        app.nav_hint = Some(Anchor::Tab(tab));
+        (app.tab, app.page, app.run) = (tab, None, None);
+    };
+    match what {
+        "scan" => app.open_scanner(),
+        "close" => app.close_scanner(),
+        "back" => app.back(),
+        "run" => {
+            if let Some(id) = app.snap.as_ref().and_then(|s| s.runs.first()).map(|r| r.id.clone()) {
+                app.nav_hint = Some(Anchor::Run(id.clone()));
+                app.open_run(&id);
+            }
+        }
+        "cancel" => {
+            if let Some(id) = app.run.clone() {
+                app.open_sheet(crate::Sheet::Cancel(id));
+            }
+        }
+        "home" => tab(app, Tab::Home),
+        "agents" => tab(app, Tab::Agents),
+        "more" => tab(app, Tab::More),
+        "settings" => {
+            app.nav_hint = Some(Anchor::Page(Page::Settings));
+            app.page = Some(Page::Settings);
+        }
+        _ => {}
+    }
 }

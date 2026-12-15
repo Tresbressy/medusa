@@ -50,12 +50,17 @@ Debug builds only (not in release):
 - `MEDUSA_SCREEN=scan` opens the QR scanner (the desktop has no camera, so it shows "No camera available");
   add `MEDUSA_SCAN=photo.ppm` (binary PPM or PGM) to play that still image as the camera, QR decoding included.
 - `MEDUSA_REDUCED=1` acts like Android's "remove animations".
+- `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;agents@5;home@6;settings@7` changes the screen at those seconds
+  as the matching tap would, so `MEDUSA_SHOT_AT` can catch transitions mid-way.
 
 ## Motion
 
 `src/motion.rs` holds the kit: ease-out/in-out curves, time-based tweens and a 35 ms stagger (capped at 8 items), a
-damped spring (small overshoot, interruptible, and one that carries a finger's flick), and the ambient art (soft orbs,
-thin arcs, the Medusa mark traced from the desktop's `medusa.svg`); `src/halo.rs` is the pair screen's dash halo and
+damped spring (small overshoot, interruptible, and one that carries a finger's flick), the critically damped `Drive`
+every screen transition runs on (it turns around mid-way from where it is), and the ambient art (soft orbs, thin arcs,
+the Medusa mark traced from the desktop's `medusa.svg`); `src/morph.rs` is the shape-morph geometry both sides of a
+transition draw from (container transform, iris and reveal masks, the tile-to-viewfinder morph);
+`src/backdrop.rs` is the one gradient background, blended between each screen's target; `src/halo.rs` is the pair screen's dash halo and
 its reversed drops. Timings follow DESIGN.md: 160 ms presses, 240 ms
 entrances, 320 ms sheets. Everything reads egui's clock.
 
@@ -68,24 +73,27 @@ shimmer, glint, breathing, the halo and its drops stop.
 
 | Where | What moves |
 |---|---|
-| Launch | the Medusa mark traces itself in the signature gradient over drifting orbs, "Medusa" rises through a mask, then it fades into the real screen |
+| Launch | the Medusa mark traces itself in the signature gradient, "Medusa" rises through a mask, then the cover shrinks into the first screen's own mark (the pairing tile, or Home's mark) |
 | Pair screen | fine dashes on rings around the Medusa tile turn and breathe; a tap anywhere sends a drop in reverse (rings close in on the finger, lighting and pulling the dashes, and end in a bead); the Scan QR / Enter code toggle slides on a spring and the halo folds down for the code entry; the token way opens with a turning chevron |
-| Pair button | morphs into a narrower "Pairing" pill with orbiting dots; error: the code boxes shake; success: a green ring and check draw, then Home |
+| Pair button | morphs into a narrower "Pairing" pill with orbiting dots; error: the code boxes shake; success: the tile turns green, its mark undraws as a check draws in, then Home grows out of the tile with the check riding it |
+| Scanner | the pairing tile morphs into the viewfinder: its outline grows and splits into four brackets, the mark becomes the three QR finder squares, the camera opens through an iris, and the dimmed camera around it is uncovered behind a gradient wavefront that sweeps the halo's dashes away; the title, steps and buttons are uncovered by the same front. Close, Back, "Enter the code instead" and a good scan run it backwards from where it is |
 | Home | the mark breathes over its glow, the greeting types itself with a gradient caret, the question reveals word by word, open runs and suggestion cards rise in |
 | Run (chat) | the goal rises in as your message, then Medusa's reply; while agents work, three dots bounce and the current step shimmers; the gradient progress bar glows and a glint travels along it |
 | Composer | grows with the text up to five lines; the focus ring fades in as a gradient; the send button morphs from grey to gradient, and to a spinner while sending |
-| Tab bar | a floating capsule; the selected tab's pill slides on a spring and its icon cross-fades to the filled one |
+| Tab bar | a floating capsule; the selected tab's pill slides on a spring and its icon cross-fades to the filled one; the tab's screen grows out of its pill |
 | Drawer | follows a swipe from the left edge (or the menu button) and settles by flick speed, else by halfway; swipe left or tap the scrim to close |
-| Sheets | Cancel and Merge confirmations slide up on a spring over a dimmed screen; drag down to dismiss |
+| Sheets | Cancel and Merge confirmations grow out of the button that asked, over a dimmed screen, and shrink back into it; drag down to dismiss |
 | Pull to refresh | on Agents, pull down past the threshold to refresh usage (on Runs, Activity and History it reconnects when offline); the arrow turns with the pull, then spins until the desktop answers |
-| Navigation | content slides 28 pt from the side it came from and fades in |
+| Navigation | no fades or slides: a run grows out of its card (its goal flies up into the bar), a More page out of its row, a tab out of its pill, the pair screen out of the row that opened it; the container is opaque, its colour turns from the card's into the background, the content is uncovered from the middle; Back reverses it from wherever it is. The background is one gradient that blends to each screen's palette. Banner and toasts grow out of their own icon |
 | Buttons and cards | ease down to 97% while pressed, with a light haptic tick; toggles and picks use the selection tick |
 
 ## Tests
 
 ```
 cargo test     # API.md Snapshot example, deep-link and code validation, pairing errors, credential keeping, easing,
-               # spring, drawer settling, sheets, status wording, layout fits, icons and gradient geometry
+               # spring, drawer settling, sheets, status wording, layout fits, icons and gradient geometry, and the
+               # shape morphs (scanner out of the tile and back, turning around mid-way, cards into runs, no fades,
+               # reduced motion snapping, sleeping once a transition lands)
 ```
 
 ## Build the Android APK
@@ -148,7 +156,8 @@ Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound 
   lime, jade, teal signature), soft shadows and glows, round-capped lines, the text shimmer and typing dots.
 - `src/icons.rs`: Medusa's own line icons (1.75 pt strokes at 24 pt, round caps) and filled variants for the selected tab.
 - `src/widgets.rs`: pills, icon buttons, cards, list rows, chips, fields, bars, empty states and text helpers.
-- `src/motion.rs`: easing, tweens, stagger, springs, ambient art and the traced Medusa mark.
+- `src/motion.rs`: easing, tweens, stagger, springs, the transition `Drive`, ambient art and the traced Medusa mark.
+- `src/morph.rs`: shape-morph geometry (container transform, masks, the tile-to-viewfinder morph). `src/backdrop.rs`: the blended gradient background.
 - `src/scanner.rs`: the in-app QR scanner: camera seam, YUV frames to an upright preview texture, a decode thread
   (`rqrr`) fed only the newest frame, the viewfinder UI, and what a scanned code does (`api::parse_scanned`).
 - `src/android.rs`: JNI callbacks from `MedusaActivity.java` (deep links into one slot the UI drains, the

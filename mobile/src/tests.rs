@@ -866,3 +866,135 @@ fn an_idle_scanner_without_frames_lets_the_phone_sleep() {
     let delay = phone.frame(vec![]);
     assert!(delay > Duration::from_secs(2), "{delay:?}");
 }
+
+// ---------------------------------------------------------------- shape morphs between screens
+
+#[test]
+fn the_scanner_grows_out_of_the_pairing_tile_and_shrinks_back_into_it() {
+    let mut phone = Phone::unpaired();
+    let cam = TestCam::new(scanner::CamState::NoCamera);
+    phone.app.camera = Box::new(cam.clone());
+    phone.idle(1.5);
+    let tile = phone.app.tile.expect("the pair screen shows its tile");
+    assert_eq!(phone.app.scan.value(), 0.0);
+    phone.app.open_scanner();
+    phone.frame(vec![]);
+    let first = phone.app.scan.value();
+    assert!(first > 0.0 && first < 0.2, "it starts from the tile: {first}");
+    let geo = morph::ScanMorph { tile, vf: scanner::viewfinder(Rect::from_min_size(Pos2::ZERO, phone.size), 0.0), screen: Rect::from_min_size(Pos2::ZERO, phone.size) };
+    assert_eq!(geo.frame(0.0).rect, tile, "both screens draw from the same geometry");
+    let mut last = first;
+    for _ in 0..40 {
+        phone.frame(vec![]);
+        let v = phone.app.scan.value();
+        assert!(v >= last - 1e-4, "it only grows on the way in: {last} -> {v}");
+        last = v;
+    }
+    phone.idle(0.5);
+    assert!(phone.app.scan.settled_at(1.0), "open: {}", phone.app.scan.value());
+    phone.back();
+    assert!(phone.app.scanner.is_none() && phone.app.scan_last.is_some(), "closed, still shrinking back");
+    let v = phone.app.scan.value();
+    assert!(v < 1.0 && v > 0.8, "from where it was: {v}");
+    phone.idle(1.0);
+    assert!(phone.app.scan.settled_at(0.0) && phone.app.scan_last.is_none(), "back in the tile");
+    assert_eq!(cam.calls(), ["start", "stop"]);
+}
+
+#[test]
+fn back_mid_way_turns_the_scanner_around_from_where_it_is() {
+    let mut phone = Phone::unpaired();
+    phone.app.camera = Box::new(TestCam::new(scanner::CamState::Running));
+    phone.idle(1.5);
+    phone.app.open_scanner();
+    phone.idle(0.1);
+    let mid = phone.app.scan.value();
+    assert!(mid > 0.2 && mid < 0.95, "mid-way: {mid}");
+    phone.frame(Phone::key(Key::BrowserBack));
+    let after = phone.app.scan.value();
+    assert!((after - mid).abs() < 0.08, "no jump: {mid} -> {after}");
+    let mut prev = after;
+    let mut turned = false;
+    for _ in 0..60 {
+        phone.frame(vec![]);
+        let v = phone.app.scan.value();
+        turned |= v < prev - 1e-4;
+        assert!((v - prev).abs() < 0.1, "smooth: {prev} -> {v}");
+        prev = v;
+    }
+    assert!(turned && prev < mid, "it heads back to the tile: {prev}");
+    // and opening again mid-way turns it around once more, from where it is
+    phone.app.open_scanner();
+    phone.frame(vec![]);
+    assert!((phone.app.scan.value() - prev).abs() < 0.1);
+    phone.idle(1.0);
+    assert!(phone.app.scan.settled_at(1.0));
+}
+
+#[test]
+fn with_animations_off_screens_and_the_scanner_snap_and_ask_for_no_frames() {
+    motion::reduce_here(true);
+    let mut phone = Phone::unpaired();
+    phone.app.camera = Box::new(TestCam::new(scanner::CamState::NoCamera));
+    phone.idle(0.5);
+    phone.app.open_scanner();
+    phone.frame(vec![]);
+    assert!(phone.app.scan.settled_at(1.0), "the scanner is simply there");
+    phone.frame(vec![]); // (egui lays a new layer out once before it shows it)
+    let delay = phone.frame(vec![]);
+    assert!(delay > Duration::from_millis(100), "and asks for no frames: {delay:?}");
+    phone.app.close_scanner();
+    phone.frame(vec![]);
+    assert!(phone.app.scan.settled_at(0.0) && phone.app.scan_last.is_none());
+    // a screen change snaps too
+    let mut phone = Phone::paired();
+    phone.app.tab = Tab::More;
+    phone.idle(0.3);
+    phone.app.page = Some(Page::About);
+    phone.frame(vec![]);
+    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Page(Page::About), "no transition in flight");
+    let delay = phone.frame(vec![]);
+    assert!(delay > Duration::from_millis(100), "{delay:?}");
+    motion::reduce_here(false);
+}
+
+#[test]
+fn the_phone_sleeps_once_a_screen_change_has_landed() {
+    let mut phone = Phone::paired();
+    phone.app.tab = Tab::More;
+    phone.sleep(6.0);
+    phone.app.page = Some(Page::About);
+    let busy = phone.frame(vec![]);
+    assert_eq!(busy, Duration::ZERO, "the transition itself animates");
+    let (_, delay) = phone.sleep(8.0);
+    assert!(phone.app.nav.is_none(), "landed");
+    assert!(delay >= Duration::from_secs(1), "then the phone sleeps: {delay:?}");
+}
+
+#[test]
+fn a_run_grows_out_of_its_card_and_shrinks_back_into_it() {
+    let mut phone = Phone::paired();
+    let run = Run { id: "r7".into(), goal: "Add dark mode".into(), status: "ready".into(), ..Default::default() };
+    phone.app.snap = Some(Snapshot { runs: vec![run], ..Default::default() });
+    phone.idle(1.5);
+    let card = phone.app.anchors.get(&Anchor::Run("r7".into())).expect("Home shows the run's card").shape;
+    LAYER_OPACITY.with(|o| o.set(1.0));
+    phone.tap(card.rect.center());
+    assert_eq!(phone.app.run.as_deref(), Some("r7"), "the card opens the run");
+    let nav = phone.app.nav.clone().expect("a transition is in flight");
+    let grow = phone.app.last_grow.expect("drawn in a growing container");
+    assert_eq!(grow.from, card, "the container starts as the card");
+    let t = nav.drive.value();
+    assert!(t < 0.3, "it has only just started: {t}");
+    assert!(grow.at(t).rect.contains_rect(card.rect) && grow.at(t).rect.width() < phone.size.x, "and grows from there");
+    phone.idle(1.0);
+    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Run("r7".into()));
+    // back: the run shrinks into the card it came from
+    phone.back();
+    let grow = phone.app.last_grow.expect("shrinking back");
+    assert_eq!(grow.from.rect, card.rect, "into the same card");
+    assert!(phone.app.nav.as_ref().is_some_and(|n| n.drive.target() == 0.0));
+    phone.idle(1.0);
+    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Home);
+    assert_eq!(LAYER_OPACITY.with(|o| o.get()), 1.0, "no screen was ever faded");
+}

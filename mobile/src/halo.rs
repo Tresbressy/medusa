@@ -82,7 +82,7 @@ impl Halo {
 
     /// The dashes in `at`. `fade` (0..1) fades the whole halo, `ok` (0..1) turns it to the success green.
     /// Returns how many dashes were drawn.
-    pub fn paint(&self, p: &Painter, at: Field, now: f64, fade: f32, ok: f32) -> usize {
+    pub fn paint(&self, p: &Painter, at: Field, now: f64, fade: f32, ok: f32, front: Option<(Pos2, f32)>) -> usize {
         let Field { rect: field, centre: c, hole } = at;
         if fade <= 0.0 || field.width() < 1.0 || field.height() < 1.0 {
             return 0;
@@ -133,6 +133,18 @@ impl Halo {
                     boost += glow;
                 }
                 alpha = (alpha + boost * fade * 0.9).min(1.0);
+                // the scanner's wavefront sweeps the dashes outward ahead of it, so they stream off the screen
+                // into the dimmed surround instead of being cut by it
+                if let Some((fc, fr)) = front {
+                    let d = q - fc;
+                    let len = d.length().max(1e-3);
+                    let lead = fr + 36.0;
+                    if len < lead + 120.0 {
+                        let push = (lead + 120.0 - len).min(160.0) * 0.55;
+                        q += d / len * push;
+                        boost += 0.6 * (push / 88.0).min(1.0);
+                    }
+                }
                 if alpha < 0.01 {
                     continue;
                 }
@@ -287,7 +299,7 @@ mod tests {
             for (w, hgt) in [(360.0, 340.0), (440.0, 420.0), (1200.0, 520.0)] {
                 let field = Rect::from_min_size(Pos2::ZERO, vec2(w, hgt));
                 h.tap(field.center() + vec2(40.0, 20.0), 0.0, 260.0);
-                let n = h.paint(&p, Field { rect: field, centre: field.center(), hole: 60.0 }, 0.3, 1.0, 0.0);
+                let n = h.paint(&p, Field { rect: field, centre: field.center(), hole: 60.0 }, 0.3, 1.0, 0.0, None);
                 assert!((600..=4500).contains(&n), "{w}x{hgt}: {n} dashes");
             }
         });

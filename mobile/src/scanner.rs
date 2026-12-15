@@ -12,13 +12,12 @@
 use crate::icons::{Icon, icon};
 use crate::theme::*;
 use crate::widgets::{Kind, pill, tapped};
-use crate::{App, android, api, motion, paint, widgets};
+use crate::{App, android, api, backdrop, morph, motion, paint, widgets};
 use eframe::egui::{
-    self, Align2, Color32, Context, FontId, Galley, Id, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, TextureHandle,
-    TextureOptions, UiBuilder, Vec2, epaint::Vertex, pos2, text::LayoutJob, vec2,
+    self, Align2, Color32, Context, FontId, Galley, Id, Painter, Pos2, Rect, Sense, TextureHandle, TextureOptions,
+    UiBuilder, Vec2, pos2, text::LayoutJob, vec2,
 };
 use std::sync::Arc;
-use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 /// One camera frame: the full-resolution luma plane the decoder reads, the sensor's rotation (degrees clockwise to
@@ -323,7 +322,8 @@ impl Worker {
 /// The open scanner's own state. The camera itself lives on `App` so a test can swap it.
 #[derive(Default)]
 pub struct Scanner {
-    opened: Option<f64>,
+    /// The camera's state as last seen while open (it keeps showing while the scanner shrinks away).
+    seen: Option<CamState>,
     texture: Option<TextureHandle>,
     /// Preview size and rotation of the texture.
     shape: (usize, usize, u32),
@@ -378,34 +378,49 @@ impl Scanner {
         self.last_frame.is_some_and(|t| time - t < 0.5)
     }
 
-    /// The scanner fully covers the screen under it.
-    pub fn covers(&self, time: f64) -> bool {
-        self.opened.is_some_and(|t| motion::linear(time, t, ENTER) >= 1.0)
-    }
-
     #[cfg(test)]
     pub fn message(&self) -> Option<&'static str> {
         self.message.map(|(m, _, _)| m)
     }
 }
 
-/// The scanner's entrance, seconds.
-const ENTER: f32 = 0.32;
+/// The viewfinder on a screen whose content starts `top` points down: a rounded square a little above the middle.
+/// The pairing tile grows into it.
+pub fn viewfinder(screen: Rect, top: f32) -> Rect {
+    let side = (screen.width() - 2.0 * 52.0).clamp(180.0, 300.0);
+    Rect::from_center_size(pos2(screen.center().x, (screen.center().y - 36.0).max(top + 96.0 + side / 2.0)), Vec2::splat(side))
+}
+
+/// Darkens an opaque colour without making it see-through.
+fn shade(c: Color32, k: f32) -> Color32 {
+    let k = k.clamp(0.0, 1.0);
+    Color32::from_rgb((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8)
+}
+
 
 impl App {
-    /// Opens the full-screen scanner and turns the camera on. The pair screen's "Scan code" button calls this.
+    /// Opens the full-screen scanner and turns the camera on: the pairing tile starts growing into it (or, if it
+    /// is still shrinking back, turns around from where it is). The pair screen's "Scan code" button calls this.
     pub(crate) fn open_scanner(&mut self) {
         if self.scanner.is_some() {
             return;
         }
-        self.scanner = Some(Scanner::default());
+        let mut sc = self.scan_last.take().unwrap_or_default();
+        (sc.message, sc.last_bad) = (None, None);
+        self.scanner = Some(sc);
         self.camera.start();
+        self.scan.set(1.0);
     }
 
-    /// Closes the scanner and turns the camera off.
+    /// Closes the scanner and turns the camera off; it shrinks back into the pairing tile, its last frame
+    /// showing as it goes.
     pub(crate) fn close_scanner(&mut self) {
-        if self.scanner.take().is_some() {
+        if let Some(mut sc) = self.scanner.take() {
             self.camera.stop();
+            sc.worker = None; // a frame still being decoded must not pair after the scanner closed
+            sc.last_frame = None;
+            self.scan_last = Some(sc);
+            self.scan.set(0.0);
         }
     }
 
@@ -441,81 +456,134 @@ impl App {
         sc.message = Some((msg, since, time + MESSAGE_FOR));
     }
 
-    /// Draws the open scanner over everything but toasts, takes the newest frame and the decoder's answers.
-    /// Returns how soon it needs a frame for its own sake (the message timing out), if at all.
+    /// Draws the scanner over everything but toasts, takes the newest frame and the decoder's answers. Returns
+    /// how soon it needs a frame for its own sake (the message timing out), if at all.
+    ///
+    /// The whole scanner is one morph out of the pair screen's tile, at the progress `self.scan`: the tile's
+    /// outline grows into the viewfinder and splits into its brackets, the mark turns into the finder squares,
+    /// the camera opens through an iris in the middle, and the dimmed camera around it is uncovered behind a
+    /// gradient wavefront travelling out from the tile. The title, instructions and buttons are uncovered by the
+    /// same front. Closing runs it backwards, from wherever it is.
     pub(crate) fn scanner_ui(&mut self, ctx: &Context, top: f32, bottom: f32, time: f64) -> Option<f64> {
-        let sc = self.scanner.as_mut()?;
-        let opened = *sc.opened.get_or_insert(time);
-        if let Some(frame) = self.camera.take_frame() {
-            sc.feed(ctx, frame, time);
+        if let Some(sc) = self.scanner.as_mut() {
+            if let Some(frame) = self.camera.take_frame() {
+                sc.feed(ctx, frame, time);
+            }
+            if let Some(texts) = sc.poll() {
+                self.on_scanned(ctx, &texts, time);
+            }
         }
-        if let Some(texts) = sc.poll() {
-            self.on_scanned(ctx, &texts, time);
+        if self.scanner.is_none() && self.scan.settled_at(0.0) {
+            self.scan_last = None; // back in the tile
         }
-        let state = self.camera.state();
-        let sc = self.scanner.as_mut()?; // a usable code closed it
+        let open = self.scanner.is_some();
+        let state = if open { Some(self.camera.state()) } else { None };
+        let sc = match self.scanner.as_mut() {
+            Some(sc) => sc,
+            None => self.scan_last.as_mut()?,
+        };
+        if let Some(st) = state {
+            sc.seen = Some(st);
+        }
+        let state = sc.seen.unwrap_or(CamState::Starting);
         if sc.message.is_some_and(|(_, _, until)| time > until + 0.3) {
             sc.message = None;
         }
-        let k = motion::tween(time, opened, ENTER);
-        let live = sc.live(time) && state == CamState::Running && !motion::reduced();
+        let t = self.scan.value();
+        let live = open && sc.live(time) && state == CamState::Running && !motion::reduced();
         let screen = ctx.content_rect();
+        let vf = viewfinder(screen, top);
+        let tile = self.tile.unwrap_or_else(|| Rect::from_center_size(vf.center(), Vec2::splat(96.0)));
+        let geo = morph::ScanMorph { tile, vf, screen };
+        let (fc, fr) = geo.front(t);
+        let (_, b) = morph::phases(t);
         let mut act = None;
+        let picture = match (&sc.texture, state) {
+            (Some(tex), CamState::Running) => Some((tex.id(), sc.shape)),
+            _ => None,
+        };
+        let breathe = 0.5 + 0.5 * (self.halo.clock() * 1.1).sin();
 
-        egui::Area::new(Id::unique("scanner")).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
+        egui::Area::new(Id::unique("scanner")).fade_in(false).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             ui.set_min_size(screen.size());
-            // swallow every touch so nothing under the scanner reacts
-            ui.interact(screen, Id::unique("scanner-block"), Sense::click_and_drag());
-            ui.multiply_opacity(k);
+            if open {
+                // swallow every touch so nothing under the scanner reacts (while it shrinks away, the pair screen
+                // takes taps again)
+                ui.interact(screen, Id::unique("scanner-block"), Sense::click_and_drag());
+            }
             let p = ui.painter().with_clip_rect(screen);
+            let uv = |q: Pos2| match picture {
+                Some((_, shape)) => cover_uv(screen, shape, q),
+                None => pos2(0.0, 0.0),
+            };
+            let pic = picture.map(|(tex, _)| morph::Picture { tex, uv: &uv });
+            let ground = |q: Pos2| backdrop::Backdrop::SCAN.at(screen, q);
 
-            // the camera, upright and cropped to fill; a quiet backdrop until it shows
-            p.rect_filled(screen, 0.0, BG);
-            match (&sc.texture, state) {
-                (Some(tex), CamState::Running) => preview(&p, screen, tex.id(), sc.shape),
-                _ => {
-                    motion::orb(&p, pos2(screen.left() + screen.width() * 0.2, screen.top() + 60.0), screen.width() * 0.8, APRICOT.gamma_multiply(0.06));
-                    motion::orb(&p, pos2(screen.right(), screen.bottom() - 120.0), screen.width() * 0.8, VIOLET.gamma_multiply(0.06));
+            // the surround: the camera (or the scanner's deep backdrop) dimmed, between the frame and the front
+            let frame = geo.frame(t);
+            let inner = morph::resample(&frame.outline(), 240);
+            let far = screen.expand(screen.width().max(screen.height()) * 3.0);
+            let outer = morph::rays_to_circle(&inner, fc, fr, far);
+            let top_band = screen.top() + top + 120.0;
+            let low = vf.bottom() + 6.0;
+            let dim = |q: Pos2| {
+                let mut k = 0.45;
+                if picture.is_some() {
+                    // deeper where the title, the instructions and the buttons sit on the picture
+                    if q.y < top_band {
+                        k *= 1.0 - 0.43 * (1.0 - ((q.y - screen.top()) / (top_band - screen.top()).max(1.0)).clamp(0.0, 1.0));
+                    }
+                    if q.y > low {
+                        k *= 1.0 - 0.47 * ((q.y - low) / (screen.bottom() - low).max(1.0) * 4.0).min(1.0);
+                    }
                 }
+                k
+            };
+            match &pic {
+                Some(pic) => morph::band(&p, &inner, &outer, 10, Some(pic), &|q| Color32::from_gray((255.0 * dim(q)) as u8)),
+                None => morph::band(&p, &inner, &outer, 10, None, &|q| shade(ground(q), 0.55 + dim(q))),
+            }
+            morph::wavefront(&p, fc, fr, morph::FRONT_TRAIL, screen, 0.85);
+
+            // the tile becoming the viewfinder, with the camera opening through its middle
+            let look = morph::Look { ok: 0.0, mark: 1.0, breathe };
+            geo.paint_tile(&p, t, look, |p, iris| {
+                let ring = morph::resample(&iris.outline(), 160);
+                match &pic {
+                    Some(pic) => morph::fan(p, &ring, Some(pic), &|_| Color32::WHITE),
+                    None => {
+                        morph::fan(p, &ring, None, &ground);
+                        let (ic, tint) = match state {
+                            CamState::Off | CamState::Starting | CamState::Running => (Icon::Scan, MUTED),
+                            CamState::Denied | CamState::DeniedForever => (Icon::Lock, WARN),
+                            CamState::NoCamera | CamState::Failed => (Icon::Alert, WARN),
+                        };
+                        let ip = p.with_clip_rect(iris.rect.intersect(screen));
+                        motion::orb(&ip, iris.rect.center(), iris.rect.width() * 0.45, tint.gamma_multiply(0.10));
+                        icon(&ip, ic, iris.rect.center(), 40.0 * b, tint);
+                    }
+                }
+            });
+            if t >= 0.999 && live {
+                scan_line(&p, vf, time);
             }
 
-            // the viewfinder: a clear rounded square in a dimmed surround, gradient corner brackets that settle
-            // in as it opens and breathe while the camera runs, and a scan line sweeping through it
-            let side = (screen.width() - 2.0 * 52.0).clamp(180.0, 300.0);
-            let vf = Rect::from_center_size(pos2(screen.center().x, (screen.center().y - 36.0).max(top + 96.0 + side / 2.0)), Vec2::splat(side));
-            let radius = 28.0;
-            dim_around(&p, screen, vf, radius, Color32::from_black_alpha(140));
-            if sc.texture.is_some() && state == CamState::Running {
-                // deeper shade where the title, the instructions and the buttons sit on the picture
-                let top_band = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + top + 120.0));
-                vertical_fade(&p, top_band, |t| Color32::from_black_alpha((110.0 * (1.0 - t)) as u8));
-                let low = Rect::from_min_max(pos2(screen.left(), vf.bottom() + 6.0), screen.max);
-                vertical_fade(&p, low, |t| Color32::from_black_alpha((120.0 * (t * 4.0).min(1.0)) as u8));
-            }
-            p.rect_stroke(vf, radius, Stroke::new(1.0, Color32::from_white_alpha(40)), egui::StrokeKind::Middle);
-            let breathe = if live { ((time * 2.4).sin() as f32 * 0.5 + 0.5) * 3.0 } else { 0.0 };
-            let settle = motion::tween(time, opened + 0.08, 0.42);
-            brackets(&p, vf.expand(22.0 * (1.0 - settle) + breathe - 2.0), radius + 2.0, settle);
-            if live {
-                scan_line(&p, vf, time);
-            } else {
-                let (ic, tint) = match state {
-                    CamState::Off | CamState::Starting | CamState::Running => (Icon::Scan, MUTED),
-                    CamState::Denied | CamState::DeniedForever => (Icon::Lock, WARN),
-                    CamState::NoCamera | CamState::Failed => (Icon::Alert, WARN),
-                };
-                motion::orb(&p, vf.center(), side * 0.45, tint.gamma_multiply(0.10));
-                icon(&p, ic, vf.center(), 40.0, tint);
-            }
+            // the chrome is uncovered by the front: each piece shows the part of it the front has passed
+            let shown = |r: Rect| morph::circle_clip(fc, fr - 12.0, r.expand(2.0));
+            let revealed = |r: Rect| shown(r).width() >= r.width() + 3.0;
 
             // top bar: close on the left, the title centred
             let bar_y = screen.top() + top + 12.0 + TAP / 2.0;
             let close = Rect::from_center_size(pos2(screen.left() + 16.0 + TAP / 2.0, bar_y), Vec2::splat(TAP));
-            p.circle_filled(close.center(), 20.0, Color32::from_black_alpha(110));
-            if tapped(&widgets::icon_button(ui, close, "scanner-close", Icon::Close, TEXT)) {
-                act = Some(Act::Close);
-            }
-            widgets::text_at(&p, pos2(screen.center().x, bar_y), Align2::CENTER_CENTER, "Scan QR code", semibold(17.0), TEXT, 0.0);
+            ui.scope(|ui| {
+                ui.set_clip_rect(shown(close));
+                ui.painter().circle_filled(close.center(), 20.0, Color32::from_black_alpha(110));
+                if tapped(&widgets::icon_button(ui, close, "scanner-close", Icon::Close, TEXT)) && open && revealed(close) {
+                    act = Some(Act::Close);
+                }
+            });
+            let title_rect = Rect::from_center_size(pos2(screen.center().x, bar_y), vec2(200.0, 28.0));
+            widgets::text_at(&p.with_clip_rect(shown(title_rect)), pos2(screen.center().x, bar_y), Align2::CENTER_CENTER, "Scan QR code", semibold(17.0), TEXT, 0.0);
 
             // what to do, or why the camera is not showing
             let (title, help) = match state {
@@ -529,25 +597,33 @@ impl App {
             };
             let text_w = (screen.width() - 2.0 * GUTTER).min(400.0);
             let mut y = vf.bottom() + 28.0;
-            let t = centered_galley(ui, title, semibold(19.0), TEXT, text_w, 2);
-            let b = centered_galley(ui, help, body(), MUTED, text_w, 3);
-            p.galley(pos2(screen.center().x, y), t.clone(), TEXT);
-            y += t.size().y + 4.0;
-            p.galley(pos2(screen.center().x, y), b.clone(), MUTED);
-            y += b.size().y + 14.0;
+            let tg = centered_galley(ui, title, semibold(19.0), TEXT, text_w, 2);
+            let bg = centered_galley(ui, help, body(), MUTED, text_w, 3);
+            let text_rect = Rect::from_min_size(pos2(screen.center().x - text_w / 2.0, y), vec2(text_w, tg.size().y + 4.0 + bg.size().y));
+            let tp = p.with_clip_rect(shown(text_rect));
+            let th = tg.size().y;
+            tp.galley(pos2(screen.center().x, y), tg, TEXT);
+            y += th + 4.0;
+            let bh = bg.size().y;
+            tp.galley(pos2(screen.center().x, y), bg, MUTED);
+            y += bh + 14.0;
 
-            // a code that is not a Medusa pairing code: say so under the instructions and keep scanning
+            // a code that is not a Medusa pairing code: a pill grows out of its icon under the instructions
             if let Some((msg, since, until)) = sc.message {
-                let m = motion::tween(time, since, 0.24) * (1.0 - if time > until { motion::tween(time, until, 0.25) } else { 0.0 });
+                let m = motion::tween(time, since, 0.28) * (1.0 - if time > until { motion::tween(time, until, 0.25) } else { 0.0 });
                 let g = widgets::wrapped(ui, msg, medium(14.0), TEXT, text_w - 52.0, 3);
-                let r = Rect::from_min_size(pos2(screen.center().x - (g.size().x + 52.0) / 2.0, y + (1.0 - m) * 8.0), vec2(g.size().x + 52.0, (g.size().y + 20.0).max(TAP)));
-                let mut mp = p.clone();
-                mp.multiply_opacity(m);
-                mp.rect(r, 22.0, RAISED.gamma_multiply(0.94), Stroke::new(1.0, ERR.gamma_multiply(0.35)), egui::StrokeKind::Inside);
+                let r = Rect::from_min_size(pos2(screen.center().x - (g.size().x + 52.0) / 2.0, y), vec2(g.size().x + 52.0, (g.size().y + 20.0).max(TAP)));
                 let ic = pos2(r.left() + 24.0, r.center().y);
-                mp.circle_filled(ic, 11.0, ERR.gamma_multiply(0.18));
-                icon(&mp, Icon::Alert, ic, 14.0, ERR);
-                mp.galley(pos2(r.left() + 42.0, r.center().y - g.size().y / 2.0), g, TEXT);
+                let a = motion::ease_out(m / 0.4);
+                let grow = motion::ease_in_out((m - 0.3) / 0.7);
+                let dot = Rect::from_center_size(ic, Vec2::splat(r.height() * 0.8 * a));
+                let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(r, 22.0), grow);
+                let mp = p.with_clip_rect(shown(r));
+                paint::fill_outline(&mp, &shape.outline(), |_| RAISED);
+                paint::stroke_outline(&mp, &shape.outline(), 1.0, |_| ERR.gamma_multiply(0.35));
+                mp.circle_filled(ic, 11.0 * a, ERR.gamma_multiply(0.18));
+                icon(&mp, Icon::Alert, ic, 14.0 * a, ERR);
+                mp.with_clip_rect(shape.rect.shrink(2.0).intersect(mp.clip_rect())).galley(pos2(r.left() + 42.0, r.center().y - g.size().y / 2.0), g, TEXT);
             }
 
             // bottom actions: the state's fix (if any), then the way out to typing the code
@@ -562,12 +638,15 @@ impl App {
             let rows = if main.is_some() { 2.0 } else { 1.0 };
             let area = Rect::from_min_max(pos2(screen.center().x - w / 2.0, bottom_y - rows * 48.0 - (rows - 1.0) * 8.0), pos2(screen.center().x + w / 2.0, bottom_y));
             ui.scope_builder(UiBuilder::new().max_rect(area).id_salt("scanner-actions"), |ui| {
+                ui.set_clip_rect(shown(area.expand(6.0)));
+                let ready = open && revealed(area);
                 if let Some((label, a)) = main
                     && tapped(&pill(ui, label, None, Kind::Primary, w))
+                    && ready
                 {
                     act = Some(a);
                 }
-                if tapped(&pill(ui, "Enter the code instead", Some(Icon::Key), Kind::Secondary, w)) {
+                if tapped(&pill(ui, "Enter the code instead", Some(Icon::Key), Kind::Secondary, w)) && ready {
                     act = Some(Act::Close);
                 }
             });
@@ -605,22 +684,16 @@ enum Act {
     Settings,
 }
 
-/// The preview texture turned upright by `rotation` (degrees clockwise) and scaled to cover `screen`.
-fn preview(p: &Painter, screen: Rect, tex: egui::TextureId, (w, h, rotation): (usize, usize, u32)) {
+/// Where screen point `q` falls on the preview texture, turned upright by `rotation` (degrees clockwise) and
+/// scaled to cover `screen`.
+fn cover_uv(screen: Rect, (w, h, rotation): (usize, usize, u32), q: Pos2) -> Pos2 {
     if w == 0 || h == 0 {
-        return;
+        return pos2(0.0, 0.0);
     }
     let (rw, rh) = if rotation % 180 == 90 { (h as f32, w as f32) } else { (w as f32, h as f32) };
     let scale = (screen.width() / rw).max(screen.height() / rh);
     let shown = Rect::from_center_size(screen.center(), vec2(rw, rh) * scale);
-    let mut m = Mesh::with_texture(tex);
-    for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-        let pos = pos2(shown.left() + shown.width() * x, shown.top() + shown.height() * y);
-        m.vertices.push(Vertex { pos, uv: upright_uv(x, y, rotation), color: Color32::WHITE });
-    }
-    m.add_triangle(0, 1, 2);
-    m.add_triangle(0, 2, 3);
-    p.add(Shape::mesh(m));
+    upright_uv((q.x - shown.left()) / shown.width(), (q.y - shown.top()) / shown.height(), rotation)
 }
 
 /// Where the point (x, y) of the upright picture (0..1 each way) is in a texture that must turn `rotation` degrees
@@ -631,63 +704,6 @@ fn upright_uv(x: f32, y: f32, rotation: u32) -> Pos2 {
         180 => pos2(1.0 - x, 1.0 - y),
         270 => pos2(1.0 - y, x),
         _ => pos2(x, y),
-    }
-}
-
-/// Darkens `screen` except for a rounded hole: a strip from the hole's outline out to a rectangle far past the
-/// screen's edges (so the strip's chords never cut a corner of the screen), clipped by the painter.
-fn dim_around(p: &Painter, screen: Rect, hole: Rect, radius: f32, color: Color32) {
-    let inner = paint::rounded_outline(hole, [radius; 4]);
-    let c = hole.center();
-    let far = screen.expand(screen.width().max(screen.height()) * 3.0);
-    let mut m = Mesh::default();
-    for q in &inner {
-        let d = *q - c;
-        let tx = if d.x > 0.0 { (far.right() - c.x) / d.x } else if d.x < 0.0 { (far.left() - c.x) / d.x } else { f32::INFINITY };
-        let ty = if d.y > 0.0 { (far.bottom() - c.y) / d.y } else if d.y < 0.0 { (far.top() - c.y) / d.y } else { f32::INFINITY };
-        m.colored_vertex(*q, color);
-        m.colored_vertex(c + d * tx.min(ty), color);
-    }
-    let n = inner.len() as u32;
-    for i in 0..n {
-        let j = (i + 1) % n;
-        m.add_triangle(2 * i, 2 * i + 1, 2 * j);
-        m.add_triangle(2 * j, 2 * i + 1, 2 * j + 1);
-    }
-    p.add(Shape::mesh(m));
-}
-
-/// Fills `rect` with a colour that changes from top (t = 0) to bottom (t = 1).
-fn vertical_fade(p: &Painter, rect: Rect, color: impl Fn(f32) -> Color32) {
-    let mut m = Mesh::default();
-    const ROWS: u32 = 12;
-    for i in 0..=ROWS {
-        let t = i as f32 / ROWS as f32;
-        let y = rect.top() + rect.height() * t;
-        m.colored_vertex(pos2(rect.left(), y), color(t));
-        m.colored_vertex(pos2(rect.right(), y), color(t));
-    }
-    for i in 0..ROWS {
-        let a = 2 * i;
-        m.add_triangle(a, a + 1, a + 2);
-        m.add_triangle(a + 1, a + 3, a + 2);
-    }
-    p.add(Shape::mesh(m));
-}
-
-/// Four gradient corner brackets around `rect`, each a rounded corner with short legs.
-fn brackets(p: &Painter, rect: Rect, radius: f32, alpha: f32) {
-    let leg = (rect.width() * 0.14).clamp(18.0, 40.0);
-    let corners = [(rect.left_top(), vec2(1.0, 1.0)), (rect.right_top(), vec2(-1.0, 1.0)), (rect.right_bottom(), vec2(-1.0, -1.0)), (rect.left_bottom(), vec2(1.0, -1.0))];
-    for (k, (corner, inward)) in corners.into_iter().enumerate() {
-        let from = PI + k as f32 * FRAC_PI_2;
-        let c = corner + inward * radius;
-        let travel = |a: f32| vec2(-a.sin(), a.cos()); // direction of a clockwise arc at angle a
-        let mut pts = paint::arc_points(c, radius, from, FRAC_PI_2);
-        let (first, last) = (pts[0], pts[pts.len() - 1]);
-        pts.insert(0, first - travel(from) * leg);
-        pts.push(last + travel(from + FRAC_PI_2) * leg);
-        paint::color_line(p, &pts, 4.0, |q| paint::medusa(paint::along(rect, 135.0, q)).gamma_multiply(alpha));
     }
 }
 

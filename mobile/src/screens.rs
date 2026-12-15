@@ -50,10 +50,30 @@ impl App {
             let tile = (field_h * 0.36).clamp(60.0, 104.0);
             let c = pos2(field.center().x, field.top() + top + field_h * 0.5);
             let ok = success.map_or(0.0, |t| motion::tween(time, t, 0.5));
+            let tile_rect = Rect::from_center_size(c, Vec2::splat(tile));
+            self.tile = Some(tile_rect);
+            self.anchor(Anchor::Tile, tile_rect, morph::tile_radius(tile), SURFACE, None, time);
+            // the scanner draws the tile while it grows out of it or shrinks back into it, from the same geometry
+            let scanning = self.scanner.is_some() || self.scan_last.is_some();
+            let front = scanning.then(|| {
+                let vf = crate::scanner::viewfinder(ctx.content_rect(), top);
+                morph::ScanMorph { tile: tile_rect, vf, screen: ctx.content_rect() }.front(self.scan.value())
+            });
             let p = ui.painter();
-            self.halo.paint(p, halo::Field { rect: field, centre: c, hole: tile * 0.74 + 8.0 }, time, motion::tween(time, at - 0.15, 0.9), ok);
+            self.halo.paint(p, halo::Field { rect: field, centre: c, hole: tile * 0.74 + 8.0 }, time, 1.0, ok, front);
             self.halo.paint_rings(p, time);
-            medusa_tile(p, c, tile, time, at, self.halo.clock(), ok);
+            let breathe = 0.5 + 0.5 * (self.halo.clock() * 1.1).sin();
+            motion::orb(p, c, tile * 1.45, ACCENT.lerp_to_gamma(OK, ok).gamma_multiply(0.16 + 0.06 * breathe));
+            paint::shadow(p, tile_rect, morph::tile_radius(tile), 18.0, 0.55);
+            if !scanning {
+                // the mark traces itself as the screen opens, unless the splash has just drawn it into the tile;
+                // a finished pairing turns the tile green and undraws the mark as the check draws in
+                let fresh = self.splash.is_some_and(|sp| at <= sp + 0.56);
+                let trace = if fresh { 1.0 } else { motion::ease_in_out(motion::linear(time, at + 0.1, 0.9)) };
+                let mark = trace * (1.0 - success.map_or(0.0, |t| motion::ease_in_out(motion::linear(time, t, 0.35))));
+                let geo = morph::ScanMorph { tile: tile_rect, vf: tile_rect, screen: ctx.content_rect() };
+                geo.paint_tile(p, 0.0, morph::Look { ok, mark, breathe }, |_, _| {});
+            }
             if let Some(t) = success {
                 let ring = motion::tween(time, t, 0.45);
                 let r = tile * 0.56;
@@ -243,11 +263,14 @@ impl App {
             let mut measured = (greet_h, head_h, row_h);
             ui.vertical_centered(|ui| {
                 // the mark, breathing softly over its own glow
+                // (the splash lands here when the app opens on Home, already drawn)
                 let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-                let k = motion::tween(time, self.enter_at(), 0.6);
+                self.anchor(Anchor::Mark, r.shrink(4.0), 12.0, BG, None, time);
                 let breathe = if motion::reduced() { 0.0 } else { ((self.drift * 1.1).sin() as f32) * 0.5 + 0.5 };
-                motion::orb(ui.painter(), r.center(), 70.0 + 8.0 * breathe, ACCENT.gamma_multiply(0.22 * k));
-                paint::gradient_mark(ui.painter(), r.shrink(4.0), motion::ease_in_out(motion::linear(time, self.enter_at(), 0.8)), 1.4, k);
+                let fresh = self.splash.is_some_and(|sp| self.enter_at() <= sp + 0.56);
+                let trace = if fresh { 1.0 } else { motion::ease_in_out(motion::linear(time, self.enter_at(), 0.8)) };
+                motion::orb(ui.painter(), r.center(), (70.0 + 8.0 * breathe) * (0.4 + 0.6 * trace), ACCENT.gamma_multiply(0.22));
+                paint::gradient_mark(ui.painter(), r.shrink(4.0), trace, 1.4, 1.0);
                 ui.add_space(10.0);
                 widgets::typed(ui, hello, display(30.0), time, at);
                 ui.add_space(-2.0);
@@ -277,6 +300,8 @@ impl App {
                     for (i, run) in open.iter().enumerate() {
                         let k = motion::stagger(time, enter + 0.2, i, 0.35);
                         let resp = rise(ui, k, |ui| tap_card(ui, ("open", &run.id), |ui| open_run_row(ui, run, time)));
+                        // the run grows out of its card, its goal flying up into the bar
+                        self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, Some((resp.rect.min + vec2(39.0, 18.0), 15.0)), time);
                         if tapped(&resp) {
                             self.open_run(&run.id);
                         }
@@ -453,8 +478,12 @@ impl App {
                             return;
                         }
                         let can_cancel = !finished(st);
-                        if st == "ready" && tapped(&pill(ui, "Merge", Some(Icon::Merge), Kind::Primary, bw)) {
-                            self.open_sheet(Sheet::Merge(run.id.clone()));
+                        if st == "ready" {
+                            let b = pill(ui, "Merge", Some(Icon::Merge), Kind::Primary, bw);
+                            if tapped(&b) {
+                                self.hint(Anchor::Sheet, b.rect, b.rect.height() / 2.0, ACCENT, time);
+                                self.open_sheet(Sheet::Merge(run.id.clone()));
+                            }
                         }
                         if working(st) && tapped(&pill(ui, "Pause", Some(Icon::Pause), Kind::Secondary, bw)) {
                             self.act(ctx, op("pause"));
@@ -462,8 +491,15 @@ impl App {
                         if matches!(st, "paused" | "blocked") && tapped(&pill(ui, "Resume", Some(Icon::Play), Kind::Primary, bw)) {
                             self.act(ctx, op("resume"));
                         }
-                        if can_cancel && tapped(&pill(ui, "Cancel run", Some(Icon::Close), Kind::Secondary, bw)) {
-                            self.open_sheet(Sheet::Cancel(run.id.clone()));
+                        if can_cancel {
+                            let b = pill(ui, "Cancel run", Some(Icon::Close), Kind::Secondary, bw);
+                            if self.sheet.is_none() {
+                                self.anchor(Anchor::Sheet, b.rect, b.rect.height() / 2.0, RAISED, None, time);
+                            }
+                            if tapped(&b) {
+                                self.hint(Anchor::Sheet, b.rect, b.rect.height() / 2.0, RAISED, time);
+                                self.open_sheet(Sheet::Cancel(run.id.clone()));
+                            }
                         }
                     });
                 });
@@ -573,7 +609,11 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let n = rows.len();
                         for (i, (kind, tint, label, value, page)) in rows.into_iter().enumerate() {
-                            if tapped(&list_row(ui, kind, tint, label, &value, page.is_some(), i + 1 == n)) {
+                            let row = list_row(ui, kind, tint, label, &value, page.is_some(), i + 1 == n);
+                            if let Some(p) = page {
+                                self.anchor(Anchor::Page(p), row.rect, 0.0, SURFACE, None, time);
+                            }
+                            if tapped(&row) {
                                 match page {
                                     Some(p) => self.page = Some(p),
                                     None => self.refresh_usage(ctx),
@@ -627,6 +667,7 @@ impl App {
                     }
                     for (i, run) in runs.into_iter().enumerate() {
                         let resp = rise(ui, motion::stagger(time, at, i, 0.35), |ui| tap_card(ui, ("run-card", &run.id), |ui| run_card(ui, run, now, time, live, &mut timer)));
+                        self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, Some((resp.rect.min + vec2(17.0, 45.0), 16.0)), time);
                         // the progress bar's glint and glow move while the run works
                         self.live_fx |= live && working(&run.status) && !run.tasks.is_empty();
                         if tapped(&resp) {
@@ -669,10 +710,14 @@ impl App {
                     section(ui, "Pairing");
                     card_with(ui, Margin::ZERO, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        if tapped(&list_row(ui, Icon::Scan, JADE, "Pair with a QR code", "", true, false)) {
+                        let row = list_row(ui, Icon::Scan, JADE, "Pair with a QR code", "", true, false);
+                        self.anchor(Anchor::PairRow, row.rect, 0.0, SURFACE, None, time);
+                        if tapped(&row) {
                             (self.pair_host, self.pair_port, self.pair_open, self.pair) = (self.host.clone(), self.port.clone(), true, PairState::Idle);
                         }
-                        if tapped(&list_row(ui, Icon::Close, ERR, "Unpair this phone", "", false, true)) {
+                        let unpair = list_row(ui, Icon::Close, ERR, "Unpair this phone", "", false, true);
+                        if tapped(&unpair) {
+                            self.hint(Anchor::PairRow, unpair.rect, 0.0, SURFACE, time); // the pair screen grows out of it
                             self.unpair();
                         }
                     });
@@ -737,7 +782,9 @@ impl App {
                     self.connect(ctx);
                 }
                 ui.add_space(4.0);
-                if tapped(&pill(ui, "Pair again", Some(Icon::Scan), Kind::Quiet, 180.0)) {
+                let again = pill(ui, "Pair again", Some(Icon::Scan), Kind::Quiet, 180.0);
+                self.anchor(Anchor::PairRow, again.rect, again.rect.height() / 2.0, SURFACE, None, time);
+                if tapped(&again) {
                     (self.pair_host, self.pair_port, self.pair_open, self.pair) = (self.host.clone(), self.port.clone(), true, PairState::Idle);
                 }
             });
@@ -1100,25 +1147,6 @@ fn error_line(ui: &mut Ui, e: &str) {
     });
 }
 
-/// The Medusa mark in a rounded tile at the halo's centre: it settles in at a slight zoom while the mark draws
-/// itself, its glow breathes with the halo's clock, and it fades as the success check takes its place.
-fn medusa_tile(p: &egui::Painter, c: Pos2, s: f32, time: f64, at: f64, clock: f32, gone: f32) {
-    let k = motion::tween(time, at + 0.05, 0.55);
-    let s = s * (0.9 + 0.1 * k);
-    let r = Rect::from_center_size(c, vec2(s, s));
-    let rad = s * 0.27;
-    let mut tp = p.clone();
-    tp.multiply_opacity(k * (1.0 - gone));
-    let breathe = 0.5 + 0.5 * (clock * 1.1).sin();
-    motion::orb(&tp, c, s * 1.45, ACCENT.gamma_multiply(0.16 + 0.06 * breathe));
-    paint::shadow(&tp, r, rad, 18.0, 0.55);
-    tp.rect_filled(r, rad, SURFACE);
-    paint::gradient_glow(&tp, r, rad, 10.0, 0.08 + 0.04 * breathe);
-    tp.rect_filled(r, rad, SURFACE);
-    paint::gradient_ring(&tp, r, rad, 1.3, 0.6);
-    paint::gradient_mark(&tp, r.shrink(s * 0.17), motion::ease_in_out(motion::linear(time, at + 0.1, 0.9)), (s / 60.0).max(1.1), 1.0);
-}
-
 // Tests find the pair screen's controls by name.
 #[cfg(test)]
 thread_local! {
@@ -1131,7 +1159,7 @@ fn spot(_name: &'static str, _rect: Rect) {
 }
 
 /// A checkmark in a box of half-size `s` around `c`, drawn up to fraction `t`.
-fn check(p: &egui::Painter, c: Pos2, s: f32, t: f32, color: Color32) {
+pub(crate) fn check(p: &egui::Painter, c: Pos2, s: f32, t: f32, color: Color32) {
     let pts = [c + vec2(-0.45, 0.02) * s, c + vec2(-0.12, 0.34) * s, c + vec2(0.48, -0.3) * s];
     let (a, b) = (pts[0].distance(pts[1]), pts[1].distance(pts[2]));
     let mut left = (a + b) * t;

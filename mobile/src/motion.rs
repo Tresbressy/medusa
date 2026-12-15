@@ -1,6 +1,6 @@
 //! Small motion kit: easing, time-based tweens and stagger, a damped spring, and the ambient art
 //! (soft orbs, thin arcs, the Medusa mark drawn in). Everything reads egui's clock, so it runs at any frame rate.
-use eframe::egui::{Color32, Context, Id, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{Color32, Context, Id, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
 use std::cell::Cell;
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
@@ -92,6 +92,79 @@ pub fn spring(ctx: &Context, id: Id, target: f32, now: f64) -> f32 {
     x
 }
 
+/// A transition's progress, 0 (from) to 1 (to), pulled toward its target by a critically damped spring: it eases
+/// in and out on its own, never overshoots from rest, and a new target mid-way turns it around from where it is,
+/// with the speed it has, instead of jumping. Every screen change, the scanner morph and the sheets run on one.
+/// Under reduced motion it snaps to the target and asks for no frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drive {
+    x: f32,
+    v: f32,
+    target: f32,
+    /// Angular frequency (1/s): about 5 / `omega` seconds to settle.
+    omega: f32,
+    last: Option<f64>,
+}
+
+impl Drive {
+    /// Resting at `x`, settling in about 0.45 s once moved.
+    pub const fn at(x: f32) -> Self {
+        Drive { x, v: 0.0, target: x, omega: 12.0, last: None }
+    }
+
+    /// The same, with its own speed (`omega`, 1/s).
+    pub const fn with_speed(x: f32, omega: f32) -> Self {
+        Drive { x, v: 0.0, target: x, omega, last: None }
+    }
+
+    /// Heads for `target`, from wherever it is now.
+    pub fn set(&mut self, target: f32) {
+        self.target = target;
+    }
+
+    /// Advances to `now` and returns the value, clamped to 0..1. Marks the frame busy while it moves.
+    pub fn step(&mut self, now: f64) -> f32 {
+        if reduced() {
+            (self.x, self.v, self.last) = (self.target, 0.0, Some(now));
+            return self.value();
+        }
+        let last = self.last.replace(now).unwrap_or(now);
+        let mut dt = ((now - last) as f32).clamp(0.0, 1.0 / 30.0);
+        while dt > 0.0 {
+            let h = dt.min(1.0 / 240.0);
+            let w = self.omega;
+            self.v += (w * w * (self.target - self.x) - 2.0 * w * self.v) * h;
+            self.x += self.v * h;
+            dt -= h;
+        }
+        if (self.target - self.x).abs() < 0.002 && self.v.abs() < 0.02 {
+            (self.x, self.v) = (self.target, 0.0);
+        } else {
+            busy();
+        }
+        self.value()
+    }
+
+    /// The value at the last step, 0..1.
+    pub fn value(&self) -> f32 {
+        self.x.clamp(0.0, 1.0)
+    }
+
+    pub fn target(&self) -> f32 {
+        self.target
+    }
+
+    /// Still on its way to the target.
+    pub fn moving(&self) -> bool {
+        self.x != self.target || self.v != 0.0
+    }
+
+    /// Resting at the target (and nowhere else).
+    pub fn settled_at(&self, x: f32) -> bool {
+        !self.moving() && self.target == x
+    }
+}
+
 /// Gentle horizontal shake after an error: a damped sine over 0.45 s, in points.
 pub fn shake(now: f64, at: f64) -> f32 {
     let t = linear(now, at, 0.45);
@@ -124,21 +197,6 @@ pub fn arc(p: &Painter, c: Pos2, r: f32, from: f32, sweep: f32, color: Color32) 
     p.line(pts, Stroke::new(1.2, color));
 }
 
-/// Backdrop for the splash and the empty Home: two drifting orbs behind slowly turning arcs.
-/// `k` (0..1) fades it in. Frozen when motion is reduced.
-pub fn ambient(p: &Painter, rect: Rect, now: f64, k: f32, accent: Color32, cool: Color32) {
-    let t = if reduced() { 0.0 } else { now as f32 };
-    let s = rect.width().min(rect.height());
-    let a = rect.min + vec2(rect.width() * 0.22, rect.height() * 0.2) + vec2((t * 0.21).sin(), (t * 0.17).cos()) * s * 0.09;
-    let b = rect.min + vec2(rect.width() * 0.84, rect.height() * 0.72) + vec2((t * 0.15).cos(), (t * 0.19).sin()) * s * 0.1;
-    orb(p, a, s * 0.75, accent.gamma_multiply(0.22 * k));
-    orb(p, b, s * 0.7, cool.gamma_multiply(0.16 * k));
-    let c = rect.center() - vec2(0.0, rect.height() * 0.06);
-    arc(p, c, s * 0.46, t * 0.12, 1.9, accent.gamma_multiply(0.35 * k));
-    arc(p, c, s * 0.62, -t * 0.08 + 2.4, 1.3, cool.gamma_multiply(0.28 * k));
-    arc(p, c, s * 0.78, t * 0.05 + 4.0, 0.9, accent.gamma_multiply(0.18 * k));
-}
-
 // The Medusa mark from src/medusa.svg (desktop app icon), snakes only, as outlines.
 const MARK: [&str; 4] = [
     "M1034 804C1041 745 1050 674 1074 624C1122 515 1218 450 1332 450C1518 450 1631 597 1631 806C1631 1020 1484 1203 1484 1390C1484 1484 1529 1546 1592 1546C1642 1546 1683 1508 1683 1450C1683 1411 1668 1387 1656 1365C1645 1345 1665 1332 1685 1352C1719 1385 1736 1427 1736 1474C1736 1565 1665 1630 1576 1630C1450 1630 1370 1518 1370 1355C1370 1164 1471 1008 1471 830C1471 690 1415 618 1330 618C1243 618 1204 689 1183 797C1167 881 1154 938 1112 1018L1095 991C1128 928 1140 868 1155 792C1178 666 1233 590 1330 590C1434 590 1499 679 1499 830C1499 1017 1398 1173 1398 1355C1398 1504 1468 1602 1576 1602C1650 1602 1705 1551 1708 1475C1695 1534 1649 1574 1592 1574C1506 1574 1456 1497 1456 1390C1456 1192 1603 1013 1603 806C1603 614 1501 478 1332 478C1201 478 1096 576 1072 727C1063 781 1058 836 1047 875Q1038 840 1034 804Z",
@@ -148,7 +206,7 @@ const MARK: [&str; 4] = [
 ];
 
 /// The mark's outlines as polylines in a unit square (absolute M/L/C/Q/Z only, which is all MARK uses).
-fn mark() -> &'static Vec<Vec<Pos2>> {
+pub fn mark() -> &'static Vec<Vec<Pos2>> {
     static PATHS: OnceLock<Vec<Vec<Pos2>>> = OnceLock::new();
     PATHS.get_or_init(|| {
         let unit = |x: f32, y: f32| pos2((x - 136.0) / 1776.0, (y - 136.0) / 1776.0);
@@ -293,6 +351,36 @@ mod tests {
         // a resume after a long pause takes one clamped step, not a jump
         let y = spring(&ctx, id, 0.0, 600.0);
         assert!(y > 0.5 && y <= 1.0);
+    }
+
+    #[test]
+    fn a_drive_eases_to_its_target_and_turns_around_mid_way() {
+        let mut d = Drive::at(0.0);
+        d.step(0.0);
+        d.set(1.0);
+        let mut prev = 0.0;
+        let mut t = 0.0;
+        while t < 0.15 {
+            t += 1.0 / 60.0;
+            let x = d.step(t);
+            assert!(x >= prev, "rises monotonically from rest");
+            prev = x;
+        }
+        assert!(prev > 0.1 && prev < 0.8, "mid-way after 0.15 s: {prev}");
+        // turned around: it carries on a moment, then heads back, with no jump
+        d.set(0.0);
+        let mut last = prev;
+        for i in 1..=90 {
+            let x = d.step(t + i as f64 / 60.0);
+            assert!((x - last).abs() < 0.12, "no jump: {last} -> {x}");
+            last = x;
+        }
+        assert!(d.settled_at(0.0), "back at rest within 1.5 s");
+        reduce_here(true);
+        d.set(1.0);
+        assert_eq!(d.step(9.0), 1.0, "reduced motion snaps");
+        assert!(!d.moving());
+        reduce_here(false);
     }
 
     #[test]

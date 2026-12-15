@@ -74,6 +74,15 @@ Ease out `cubic-bezier(.22,1,.36,1)`; 160 ms for presses, 240 ms for enters, 320
 Press: scale to 0.97. Lists: 35 ms stagger, capped at 8 items, once per visit. Live state: gentle pulse, never
 blinking. Everything snaps to its end state when the system asks for reduced motion.
 
+On the phone, screens never fade or slide into each other: they **morph**. A screen grows out of the shape that
+opened it (a card, a row, a tab's pill, the pairing tile, a button) as an opaque container whose rectangle, corner
+radius and colour (the origin's colour into the background) follow one spring; its content is uncovered through a
+window opening from the middle, never faded in, and going back runs the same geometry in reverse from wherever it
+is. Behind every screen one gradient background blends between each screen's own palette target. The signature
+move: opening the scanner turns the pairing tile into the viewfinder (the outline grows and splits into four
+brackets, the Medusa mark becomes the QR code's finder squares, the camera opens through an iris and the dimmed
+surround is uncovered behind a lime-to-teal wavefront that sweeps the halo's dashes outward).
+
 ## Icons
 
 Line icons, 1.75 px stroke at 24 px, round caps and joins, drawn on a 24 grid. Filled variants only for the

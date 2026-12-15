@@ -3,10 +3,12 @@
 //! sheets, banner, toasts, gestures). The screens are in screens.rs.
 mod android;
 mod api;
+mod backdrop;
 #[cfg(debug_assertions)]
 mod devshot;
 mod halo;
 mod icons;
+mod morph;
 mod motion;
 mod paint;
 mod scanner;
@@ -17,7 +19,7 @@ mod widgets;
 use api::{Msg, Run, Snapshot};
 use eframe::egui::{
     self, Align, Align2, Color32, Frame, Id, Key, KeyboardShortcut, Layout, Margin, Modifiers, Pos2, Rect, RichText,
-    ScrollArea, Sense, Stroke, Ui, UiBuilder, emath::TSTransform, pos2, vec2,
+    ScrollArea, Sense, Stroke, Ui, UiBuilder, Vec2, emath::TSTransform, pos2, vec2,
 };
 use icons::{Icon, icon, icon_filled};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -26,6 +28,8 @@ use theme::*;
 use widgets::{Kind, elided, pill, tapped};
 
 const COMPOSER: &str = "composer";
+/// How long the splash lasts: the mark draws itself, then its cover shrinks into the first screen's tile.
+const SPLASH: f64 = 0.95;
 /// How long the green check stays up after a pairing succeeds, before Home.
 const PAIRED_HOLD: f64 = 1.3;
 /// Height of the floating tab bar.
@@ -45,14 +49,14 @@ struct Saved {
     token: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Tab {
     Home,
     Agents,
     More,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Page {
     Runs,
     Activity,
@@ -98,12 +102,23 @@ const EDGE: f32 = 22.0;
 
 /// Pull-to-refresh: the finger's y when the list was at its top, the shown pull, whether a release refreshes,
 /// and since when the spinner holds while the refresh runs.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Pull {
     from: Option<f32>,
     dist: f32,
     armed: bool,
     hold: Option<f64>,
+}
+
+/// Where the floating chrome of a screen sits.
+struct Lay {
+    pad: Pad,
+    bar: Rect,
+    tabs: Rect,
+    composer: Rect,
+    suggest: Option<Rect>,
+    fade_top: f32,
+    keyboard: bool,
 }
 
 /// Space the floating chrome takes at the top and bottom of a screen's scroll area.
@@ -164,9 +179,40 @@ struct App {
     edit_token: String,
     // Motion clocks (egui time, seconds).
     splash: Option<f64>,
-    nav: (bool, u8, u8, Option<String>),
+    /// When the screen last changed (the backdrop drifts for a while after).
     nav_at: f64,
-    nav_dir: f32,
+    /// Where entrances (list staggers, typed lines) count from: the last forward navigation. Going back uncovers a
+    /// screen that was already there, so its entrances do not replay.
+    entered: f64,
+    /// Drawing a screen that is not the current one (under or inside a transition): its entrances show finished
+    /// and it records no anchors.
+    still: bool,
+    /// Drawing inside a growing container this frame: anchors are not recorded (they would be scaled).
+    scaled: bool,
+    /// The main area's screen when no transition runs, and the screen change in flight, if any.
+    shown: Screen,
+    nav: Option<Nav<Screen>>,
+    /// The same one level up: the pair screen or the paired app.
+    root_shown: Root,
+    root_nav: Option<Nav<Root>>,
+    /// Where things sit on screen this moment (cards, rows, tabs, the pairing tile), so a screen can grow out
+    /// of the thing that opened it and shrink back into it.
+    anchors: std::collections::HashMap<Anchor, Spot>,
+    /// What the next screen change grows out of, set by the tap that causes it.
+    nav_hint: Option<Anchor>,
+    /// The container of the screen transition drawn last (tests read where it grew from).
+    last_grow: Option<morph::Grow>,
+    /// The scanner's morph out of the pairing tile: 0 the tile, 1 the full scanner.
+    scan: motion::Drive,
+    /// The scanner while it morphs back into the tile (the camera is already off; its last frame shows).
+    scan_last: Option<scanner::Scanner>,
+    /// The pairing tile's rectangle on the pair screen, where the scanner grows from.
+    tile: Option<Rect>,
+    /// The sheet's morph out of the button that opened it.
+    sheet_m: motion::Drive,
+    /// The connection-lost banner growing out of its icon, and the reason it shows (kept while it shrinks away).
+    banner_m: motion::Drive,
+    banner_why: String,
     greet_at: Option<f64>,
     drawer_at: f64,
     /// Slow ambient motion is on screen (about 11 fps).
@@ -200,6 +246,115 @@ struct App {
 enum PairMode {
     Scan,
     Code,
+}
+
+/// What the main area shows: the screen a navigation goes to or comes back from.
+#[derive(Clone, PartialEq, Debug)]
+enum Screen {
+    Home,
+    Run(String),
+    Agents,
+    More,
+    Page(Page),
+}
+
+impl Screen {
+    /// Pages and open runs sit one level in: going to one grows it out of its row or card, leaving it shrinks it back.
+    fn depth(&self) -> u8 {
+        matches!(self, Screen::Run(_) | Screen::Page(_)) as u8
+    }
+
+    fn is_home(&self) -> bool {
+        matches!(self, Screen::Home | Screen::Run(_))
+    }
+
+    /// The thing this screen grows out of when nothing more specific opened it.
+    fn anchor(&self) -> Anchor {
+        match self {
+            Screen::Home => Anchor::Tab(Tab::Home),
+            Screen::Run(id) => Anchor::Run(id.clone()),
+            Screen::Agents => Anchor::Tab(Tab::Agents),
+            Screen::More => Anchor::Tab(Tab::More),
+            Screen::Page(p) => Anchor::Page(*p),
+        }
+    }
+
+    fn backdrop(&self) -> backdrop::Backdrop {
+        use backdrop::Backdrop as B;
+        match self {
+            Screen::Home => B::HOME,
+            Screen::Run(_) => B::RUN,
+            Screen::Agents => B::AGENTS,
+            Screen::More => B::MORE,
+            Screen::Page(Page::Settings) => B::SETTINGS,
+            Screen::Page(Page::Runs | Page::Activity) => B::LIST,
+            Screen::Page(Page::History) => B::HISTORY,
+            Screen::Page(Page::About) => B::ABOUT,
+        }
+    }
+}
+
+/// The top level: pairing, or the paired app.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Root {
+    Pair,
+    Main,
+}
+
+/// Things on screen a screen can grow out of.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+enum Anchor {
+    Run(String),
+    Page(Page),
+    Tab(Tab),
+    /// A row in the drawer that switches tabs.
+    DrawerTab(Tab),
+    /// Settings' pairing rows and the offline screen's "Pair again".
+    PairRow,
+    Composer,
+    /// The pairing tile.
+    Tile,
+    /// The Home greeting's mark.
+    Mark,
+    /// The button that opened the sheet.
+    Sheet,
+}
+
+/// Where an anchor was last drawn: its shape, its fill colour, when, and where its title sits (a run card's goal
+/// moves up into the header).
+#[derive(Clone, Copy, Debug)]
+struct Spot {
+    shape: morph::Shape,
+    fill: Color32,
+    at: f64,
+    title: Option<(Pos2, f32)>,
+}
+
+/// A screen change in flight: `top` grows out of an anchor on `base` (progress 1) or shrinks back into it (0).
+/// A navigation the other way mid-flight turns the same progress around.
+#[derive(Clone, Debug)]
+struct Nav<S> {
+    base: S,
+    top: S,
+    drive: motion::Drive,
+    hint: Option<Anchor>,
+}
+
+impl<S: PartialEq + Clone> Nav<S> {
+    fn new(from: S, to: S, back: bool, hint: Option<Anchor>) -> Self {
+        let mut drive = motion::Drive::at(if back { 1.0 } else { 0.0 });
+        drive.set(if back { 0.0 } else { 1.0 });
+        if back { Nav { base: to, top: from, drive, hint } } else { Nav { base: from, top: to, drive, hint } }
+    }
+
+    /// How far it is toward the screen it is heading for (0 just started, 1 there).
+    fn toward(&self) -> f32 {
+        if self.drive.target() >= 0.5 { self.drive.value() } else { 1.0 - self.drive.value() }
+    }
+
+    fn heading(&self) -> &S {
+        if self.drive.target() >= 0.5 { &self.top } else { &self.base }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -251,9 +406,23 @@ impl App {
             edit_port: String::new(),
             edit_token: String::new(),
             splash: None,
-            nav: (true, 0, 0, None),
             nav_at: 0.0,
-            nav_dir: 1.0,
+            entered: 0.0,
+            still: false,
+            scaled: false,
+            shown: Screen::Home,
+            nav: None,
+            root_shown: Root::Pair,
+            root_nav: None,
+            anchors: Default::default(),
+            nav_hint: None,
+            scan: motion::Drive::with_speed(0.0, 10.0),
+            scan_last: None,
+            tile: None,
+            last_grow: None,
+            sheet_m: motion::Drive::at(0.0),
+            banner_m: motion::Drive::at(0.0),
+            banner_why: String::new(),
             greet_at: None,
             drawer_at: 0.0,
             ambient: false,
@@ -391,9 +560,167 @@ impl App {
         (self.pair_open, self.pair_to, self.pair_rx, self.pair) = (false, None, None, PairState::Idle);
     }
 
-    /// When the current screen started entering: after the splash, or at the last navigation.
+    /// When the current screen started entering: after the splash, or at the last forward navigation. A screen
+    /// drawn under or inside a transition, but not the current one, shows its entrances finished.
     fn enter_at(&self) -> f64 {
-        self.nav_at.max(self.splash.unwrap_or(0.0) + 0.55)
+        if self.still { -1e9 } else { self.entered.max(self.splash.unwrap_or(0.0) + 0.55) }
+    }
+
+    /// The main area's screen for the current state.
+    fn screen(&self) -> Screen {
+        match (self.tab, self.page, &self.run) {
+            (Tab::Home, _, Some(id)) => Screen::Run(id.clone()),
+            (Tab::Home, _, None) => Screen::Home,
+            (Tab::Agents, _, _) => Screen::Agents,
+            (Tab::More, Some(p), _) => Screen::Page(p),
+            (Tab::More, None, _) => Screen::More,
+        }
+    }
+
+    /// Puts the state that decides what a screen shows to `s`, and returns what was there.
+    fn show_as(&mut self, s: &Screen) -> (Tab, Option<Page>, Option<String>, f32, Pull, bool) {
+        let saved = (self.tab, self.page, self.run.clone(), self.scroll, self.pull, self.still);
+        match s {
+            Screen::Home => (self.tab, self.run) = (Tab::Home, None),
+            Screen::Run(id) => (self.tab, self.run) = (Tab::Home, Some(id.clone())),
+            Screen::Agents => self.tab = Tab::Agents,
+            Screen::More => (self.tab, self.page) = (Tab::More, None),
+            Screen::Page(p) => (self.tab, self.page) = (Tab::More, Some(*p)),
+        }
+        self.still = true;
+        saved
+    }
+
+    fn restore(&mut self, saved: (Tab, Option<Page>, Option<String>, f32, Pull, bool)) {
+        (self.tab, self.page, self.run, self.scroll, self.pull, self.still) = saved;
+    }
+
+    /// Remembers where `anchor` is drawn this frame (only for the screen as it really sits, not one being
+    /// scaled inside a transition).
+    fn anchor(&mut self, anchor: Anchor, rect: Rect, radius: f32, fill: Color32, title: Option<(Pos2, f32)>, time: f64) {
+        if !self.still && !self.scaled {
+            self.anchors.insert(anchor, Spot { shape: morph::Shape::new(rect, radius), fill, at: time, title });
+        }
+    }
+
+    /// The tap that changes the screen names what the next screen grows out of.
+    fn hint(&mut self, anchor: Anchor, rect: Rect, radius: f32, fill: Color32, time: f64) {
+        self.anchors.insert(anchor.clone(), Spot { shape: morph::Shape::new(rect, radius), fill, at: time, title: None });
+        self.nav_hint = Some(anchor);
+    }
+
+    /// Where an anchor sat in the last moments, if it is still on screen.
+    fn spot(&self, anchor: &Anchor, time: f64) -> Option<Spot> {
+        self.anchors.get(anchor).filter(|s| time - s.at < 0.35 && s.shape.rect.is_positive()).copied()
+    }
+
+    /// The shape a transition grows out of: its hint, else the screen's own anchor, else a card-sized shape in
+    /// the middle of `full`.
+    fn origin(&self, hint: Option<&Anchor>, own: Anchor, full: Rect, time: f64) -> Spot {
+        hint.and_then(|h| self.spot(h, time)).or_else(|| self.spot(&own, time)).unwrap_or(Spot {
+            shape: morph::Shape::new(Rect::from_center_size(full.center(), full.size() * vec2(0.8, 0.4)), R_SHEET),
+            fill: SURFACE,
+            at: time,
+            title: None,
+        })
+    }
+
+    /// Follows the state with the main area's screen: a change starts a transition (out of the anchor that
+    /// opened it, or back into it), a change back mid-way turns the transition around from where it is.
+    fn follow_nav(&mut self, time: f64) {
+        let cur = self.screen();
+        if let Some(nav) = &mut self.nav {
+            if cur == nav.top {
+                nav.drive.set(1.0);
+            } else if cur == nav.base {
+                nav.drive.set(0.0);
+            } else {
+                // somewhere else altogether: start over from where this one was heading
+                self.shown = nav.heading().clone();
+                self.nav = None;
+            }
+        }
+        if self.nav.is_none() && cur != self.shown {
+            let old = std::mem::replace(&mut self.shown, cur.clone());
+            let back = cur.depth() < old.depth();
+            self.nav = Some(Nav::new(old, cur, back, self.nav_hint.take()));
+            self.screen_changed(time, back);
+        }
+        self.nav_hint = None;
+        if let Some(nav) = &mut self.nav {
+            let t = nav.drive.step(time);
+            if !nav.drive.moving() {
+                self.shown = if t >= 1.0 { nav.top.clone() } else { nav.base.clone() };
+                self.nav = None;
+            }
+        }
+    }
+
+    /// The same one level up, between the pair screen and the paired app.
+    fn follow_root(&mut self, pairing: bool, time: f64) {
+        let cur = if pairing { Root::Pair } else { Root::Main };
+        if let Some(nav) = &mut self.root_nav {
+            if cur == nav.top {
+                nav.drive.set(1.0);
+            } else {
+                nav.drive.set(0.0);
+            }
+        } else if cur != self.root_shown {
+            let paired_now = cur == Root::Main && matches!(self.pair, PairState::Success(_));
+            // the pair screen grows out of the row that opened it and shrinks back into it; a finished pairing
+            // grows the app out of the pairing tile instead
+            let back = cur == Root::Main && !paired_now;
+            let hint = if paired_now { Anchor::Tile } else { Anchor::PairRow };
+            self.root_nav = Some(Nav::new(self.root_shown, cur, back, Some(hint)));
+            self.root_shown = cur;
+            if let Some(nav) = self.nav.take() {
+                self.shown = nav.heading().clone();
+            }
+            if cur == Root::Main && !back {
+                self.shown = self.screen(); // a fresh start: Home, no transition of its own inside this one
+            }
+            self.screen_changed(time, back);
+        }
+        if let Some(nav) = &mut self.root_nav {
+            let t = nav.drive.step(time);
+            if !nav.drive.moving() {
+                self.root_shown = if t >= 1.0 { nav.top } else { nav.base };
+                self.root_nav = None;
+            }
+        }
+    }
+
+    fn screen_changed(&mut self, time: f64, back: bool) {
+        self.nav_at = time;
+        if !back {
+            self.entered = time;
+        }
+        self.scroll = 0.0;
+        self.pull = Pull::default();
+        // Settings opens on the desktop in use: an edit left there unsaved is gone
+        (self.edit_host, self.edit_port, self.edit_token) = (self.host.clone(), self.port.clone(), self.token.clone());
+    }
+
+    /// The background for the moment: each screen's own, blended through every transition in flight.
+    fn backdrop(&self, time: f64, pairing: bool) -> backdrop::Backdrop {
+        use backdrop::Backdrop as B;
+        let ok = match self.pair {
+            PairState::Success(t) => motion::tween(time, t, 0.5),
+            _ => 0.0,
+        };
+        let pair = B::PAIR.lerp(&B::PAIRED, ok).lerp(&B::SCAN, self.scan.value());
+        let d = self.drift as f32;
+        let drift = [vec2((d * 0.21).sin() * 0.08, (d * 0.17).cos() * 0.045), vec2((d * 0.15).cos() * 0.09, (d * 0.19).sin() * 0.05)];
+        let of = |s: &Screen| if *s == Screen::Home { s.backdrop().drifted(drift) } else { s.backdrop() };
+        let main = match &self.nav {
+            Some(n) => of(&n.base).lerp(&of(&n.top), n.drive.value()),
+            None => of(&self.shown),
+        };
+        let side = |r: Root| if r == Root::Pair { pair } else { main };
+        match &self.root_nav {
+            Some(n) => side(n.base).lerp(&side(n.top), n.drive.value()),
+            None => side(if pairing { Root::Pair } else { Root::Main }),
+        }
     }
 
     fn base(&self) -> String {
@@ -556,6 +883,7 @@ impl App {
         }
         if let Some(id) = open {
             self.await_new = None;
+            self.nav_hint = Some(Anchor::Composer);
             self.open_run(&id);
         }
         if let Some((msg, color, secs)) = toast {
@@ -593,7 +921,10 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         #[cfg(debug_assertions)]
         devshot::tick(&ctx);
+        #[cfg(debug_assertions)]
+        devshot::act(self, &ctx);
         let time = ctx.input(|i| i.time);
+        let first = self.splash.is_none();
         let splash = *self.splash.get_or_insert(time);
         (self.ambient, self.live_fx, self.halo_idle) = (false, false, false);
         if let Some(link) = android::take_link() {
@@ -610,61 +941,63 @@ impl eframe::App for App {
         let now = now_ms();
         let (top, bottom) = insets(&ctx);
         let mut timer = false;
-
-        // navigation clock: content slides in from the side it came from, lists stagger from here
         let pairing = self.pairing_screen(time);
-        let key = (pairing, self.tab as u8, self.page.map_or(0, |p| p as u8 + 1), self.run.clone());
-        if key != self.nav {
-            let rank = |k: &(bool, u8, u8, Option<String>)| k.1 as i32 * 10 + k.2.min(1) as i32 + k.3.is_some() as i32;
-            self.nav_dir = if rank(&key) >= rank(&self.nav) { 1.0 } else { -1.0 };
-            (self.nav, self.nav_at, self.scroll) = (key, time, 0.0);
-            self.pull = Pull::default();
-            // Settings opens on the desktop in use: an edit left there unsaved is gone
-            (self.edit_host, self.edit_port, self.edit_token) = (self.host.clone(), self.port.clone(), self.token.clone());
+        if first {
+            // the first screen is simply there (the splash hands over to it)
+            (self.shown, self.root_shown) = (self.screen(), if pairing { Root::Pair } else { Root::Main });
         }
-
-        // the backdrop drifts for a few seconds after a screen opens and while something works, then holds still
-        // so an idle phone can sleep (it would otherwise wake about 11 times a second for as long as it is open)
-        let working_now = self.live() && self.snap.as_ref().is_some_and(|s| s.runs.iter().any(|r| working(&r.status)));
-        self.drift_on = !motion::reduced() && (time < self.enter_at() + DRIFT_FOR || working_now);
-        if self.drift_on {
-            self.drift += (time - self.drift_last).clamp(0.0, 0.1);
-        }
-        self.drift_last = time;
 
         // Android's Back button arrives as BrowserBack (winit marks it handled, so the system never closes the app
         // on it); a desktop keyboard's Escape does the same, unless it only leaves a text field
         let typing = ctx.memory(|m| m.focused().is_some());
-        let mut back = ctx.input(|i| (i.key_pressed(Key::Escape) && !typing) || i.key_pressed(Key::BrowserBack));
+        let back = ctx.input(|i| (i.key_pressed(Key::Escape) && !typing) || i.key_pressed(Key::BrowserBack));
         if back && self.scanner.is_some() {
             self.close_scanner(); // the scanner is the top layer: Back closes it and nothing else
-            back = false;
-        }
-        // once the scanner covers the screen, the screen under it is not drawn (or swiped) at all
-        let covered = self.scanner.as_ref().is_some_and(|s| s.covers(time));
-        if covered {
-            // the camera fills the screen; nothing under it needs painting
         } else if pairing {
             if back && self.paired && self.pair_open {
                 self.cancel_pair(); // as the pair screen's Cancel
             }
             self.sheet = None;
-            // edge to edge: the halo runs under the gutters, the screen pads its own content
-            egui::CentralPanel::default().frame(Frame::new().fill(BG)).show(ui, |ui| self.pair(ui, &ctx, top, time));
         } else {
             if back {
                 self.back();
             }
             self.gestures(&ctx, time);
-            egui::CentralPanel::default().frame(Frame::new().fill(BG)).show(ui, |ui| {
-                timer = self.main_ui(ui, &ctx, top, bottom, now, time);
-            });
+        }
+        let pairing = self.pairing_screen(time);
+
+        // every transition steps once, before anything is drawn, so all layers read the same progress
+        self.scan.step(time);
+        self.follow_root(pairing, time);
+        if !pairing {
+            self.follow_nav(time);
+        }
+
+        // the backdrop drifts for a few seconds after a screen opens and while something works, then holds still
+        // so an idle phone can sleep (it would otherwise wake about 11 times a second for as long as it is open)
+        let working_now = self.live() && self.snap.as_ref().is_some_and(|s| s.runs.iter().any(|r| working(&r.status)));
+        self.drift_on = !motion::reduced() && (time < self.nav_at.max(splash + 0.55) + DRIFT_FOR || working_now);
+        if self.drift_on {
+            self.drift += (time - self.drift_last).clamp(0.0, 0.1);
+        }
+        self.drift_last = time;
+
+        // once the scanner covers the screen, the screen under it is not drawn (or swiped) at all
+        let covered = self.scanner.is_some() && self.scan.settled_at(1.0);
+        let ground = self.backdrop(time, pairing);
+        egui::CentralPanel::default().frame(Frame::new()).show(ui, |ui| {
+            ground.paint(ui.painter(), ui.max_rect());
+            if !covered {
+                timer = self.roots(ui, &ctx, top, bottom, now, time, pairing, &ground);
+            }
+        });
+        if !covered && !pairing {
             self.drawer_ui(&ctx, top, bottom, time);
             self.sheet_ui(&ctx, bottom, time);
         }
         let scan_wake = self.scanner_ui(&ctx, top, bottom, time);
-        if !motion::reduced() && time < splash + 0.85 {
-            splash_ui(&ctx, time - splash);
+        if !motion::reduced() && time < splash + SPLASH {
+            self.splash_ui(&ctx, time - splash, &ground);
         }
         self.toast_ui(&ctx, top, time);
 
@@ -675,7 +1008,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         } else if (refreshing || self.live_fx) && !motion::reduced() {
             ctx.request_repaint_after(Duration::from_millis(33));
-        } else if self.halo_idle && pairing && !motion::reduced() {
+        } else if self.halo_idle && !motion::reduced() {
             ctx.request_repaint_after(Duration::from_millis(HALO_MS));
         } else if self.ambient && !motion::reduced() {
             ctx.request_repaint_after(Duration::from_millis(90));
@@ -704,84 +1037,204 @@ impl eframe::App for App {
 // ---------------------------------------------------------------- layout and chrome
 
 impl App {
-    /// The paired app: the current screen scrolls under a translucent top bar, a floating composer (Home) and a
-    /// floating tab bar, all drawn over it in the same layer so they win the taps.
-    fn main_ui(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32, bottom: f32, now: f64, time: f64) -> bool {
+    /// The pair screen or the paired app, or, while one grows out of the other, both: the one underneath, then
+    /// the other inside a container that grows out of the row or tile that opened it.
+    #[allow(clippy::too_many_arguments)]
+    fn roots(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32, bottom: f32, now: f64, time: f64, pairing: bool, ground: &backdrop::Backdrop) -> bool {
         let full = ui.max_rect();
-        // a tall bottom inset means the soft keyboard is up: hide the tabs, keep the composer above it
-        let keyboard = bottom > 120.0;
-        let home = self.tab == Tab::Home;
-        let bare = home && self.run.is_none();
-        if bare {
-            let k = motion::tween(time, self.enter_at(), 0.6) * 0.75;
-            ambient(ui.painter(), full, self.drift, k);
-            self.ambient |= self.drift_on;
-        } else {
-            // a quiet warm light behind the title, the same on every screen
-            motion::orb(ui.painter(), pos2(full.left() + full.width() * 0.2, full.top() - 40.0), full.width() * 0.75, LIME.gamma_multiply(0.05));
-            motion::orb(ui.painter(), pos2(full.right(), full.top() + 20.0), full.width() * 0.6, TEAL.gamma_multiply(0.04));
+        let cur = if pairing { Root::Pair } else { Root::Main };
+        let Some(nav) = self.root_nav.clone() else {
+            return self.draw_root(ui, ctx, cur, true, top, bottom, now, time, None, ground);
+        };
+        let t = nav.drive.value();
+        let mut timer = self.draw_root(ui, ctx, nav.base, nav.base == cur, top, bottom, now, time, None, ground);
+        if nav.base != cur {
+            block(ui, full, "root-base-block");
         }
-        let banner = self.shows_banner();
-        let bar_bottom = full.top() + top + BAR_H;
-        let tabs_top = if keyboard { full.bottom() - bottom } else { full.bottom() - bottom.max(10.0) - 10.0 - TAB_H };
-        let composer_bottom = if keyboard { full.bottom() - bottom - 8.0 } else { tabs_top - 10.0 };
-        let suggest = bare && self.goal.is_empty() && !keyboard && full.height() > 560.0;
-        let composer_top = composer_bottom - if home { self.composer_h } else { 0.0 };
-        let content_bottom = composer_top - if suggest { SUGGEST_H + 10.0 } else { 0.0 };
-        let pad = Pad { top: bar_bottom - full.top() + if banner { 64.0 } else { 4.0 }, bottom: full.bottom() - content_bottom + 16.0 };
-
-        // the screen, sliding in from the side it came from
-        let content = Rect::from_min_max(pos2(full.left() + GUTTER, full.top()), pos2(full.right() - GUTTER, full.bottom()));
-        let k = motion::tween(time, self.enter_at(), 0.26);
-        let slide = TSTransform::from_translation(vec2((1.0 - k) * 28.0 * self.nav_dir, 0.0));
-        let mut timer = false;
-        ui.scope_builder(UiBuilder::new().max_rect(content).id_salt("screen"), |ui| {
-            ui.with_visual_transform(slide, |ui| {
-                ui.multiply_opacity(k);
-                timer = match self.tab {
-                    Tab::Home => self.home(ui, ctx, now, time, pad),
-                    Tab::Agents => {
-                        self.agents(ui, ctx, time, pad);
-                        false
-                    }
-                    Tab::More => self.more(ui, ctx, now, time, pad),
-                };
-            });
-        });
-
-        // bottom chrome sits on a fade so the list dissolves under it instead of being cut
-        let fade_top = if home { content_bottom - 28.0 } else { tabs_top - 28.0 };
-        let fade = Rect::from_min_max(pos2(full.left(), fade_top), full.max);
-        paint::fill_outline(ui.painter(), &paint::rounded_outline(fade, [0.0; 4]), |q| {
-            let t = ((q.y - fade.top()) / 36.0).clamp(0.0, 1.0);
-            BG.gamma_multiply(0.97 * t)
-        });
-        if suggest {
-            self.suggestions(ui, Rect::from_min_max(pos2(full.left(), composer_top - 10.0 - SUGGEST_H), pos2(full.right(), composer_top - 10.0)), time);
+        let own = if nav.top == Root::Pair { Anchor::PairRow } else { Anchor::Tile };
+        let from = self.origin(nav.hint.as_ref(), own, full, time);
+        let grow = morph::Grow { from: from.shape, to: morph::Shape::new(full, 0.0) };
+        self.last_grow = Some(grow);
+        grow.fill(ui.painter(), t, from.fill, |q| ground.at(full, q));
+        timer |= self.draw_root(ui, ctx, nav.top, nav.top == cur, top, bottom, now, time, Some((grow, t)), ground);
+        if nav.top != cur {
+            block(ui, grow.at(t).rect, "root-top-block");
         }
-        if home {
-            self.composer(ui, ctx, Rect::from_min_max(pos2(full.left() + 12.0, composer_top), pos2(full.right() - 12.0, composer_bottom)), time);
-        }
-        self.top_bar(ui, ctx, Rect::from_min_max(full.min, pos2(full.right(), bar_bottom)), top, bare, time);
-        if banner {
-            self.banner(ui, ctx, Rect::from_min_size(pos2(full.left() + 16.0, bar_bottom + 4.0), vec2(full.width() - 32.0, 52.0)), time);
-        }
-        if !keyboard {
-            self.tab_bar(ui, Rect::from_min_max(pos2(full.left(), tabs_top), pos2(full.right(), tabs_top + TAB_H)), time);
+        // a finished pairing: the green check rides the growing app to its middle, undrawing as it goes
+        if nav.top == Root::Main && nav.base == Root::Pair && matches!(self.pair, PairState::Success(_)) {
+            let shape = grow.at(t);
+            let c = shape.rect.center();
+            let r = from.shape.rect.width() * 0.56 * (1.0 - t) + 26.0 * t;
+            let left = 1.0 - motion::ease_in_out(t / 0.8);
+            let p = ui.painter();
+            let pts = paint::arc_points(c, r, -std::f32::consts::FRAC_PI_2, left * std::f32::consts::TAU);
+            paint::round_line(p, &pts, Stroke::new(3.0, OK.lerp_to_gamma(ACCENT, t)));
+            screens::check(p, c, r, left, OK.lerp_to_gamma(ACCENT, t));
         }
         timer
     }
 
-    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, bare: bool, time: f64) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_root(&mut self, ui: &mut Ui, ctx: &egui::Context, r: Root, current: bool, top: f32, bottom: f32, now: f64, time: f64, grow: Option<(morph::Grow, f32)>, ground: &backdrop::Backdrop) -> bool {
+        let full = ui.max_rect();
+        let mut timer = false;
+        let (still, scaled) = (self.still, self.scaled);
+        (self.still, self.scaled) = (still || !current, scaled || grow.is_some());
+        layer(ui, ("root", r as u8), full, grow, |ui| match r {
+            Root::Pair => self.pair(ui, ctx, top, time),
+            Root::Main => timer = self.main_ui(ui, ctx, top, bottom, now, time, !current, ground),
+        });
+        (self.still, self.scaled) = (still, scaled);
+        timer
+    }
+
+    /// Where the floating chrome sits for screen `s`, and the room it leaves the screen's list.
+    fn layout(&self, s: &Screen, full: Rect, top: f32, bottom: f32, banner: f32) -> Lay {
+        // a tall bottom inset means the soft keyboard is up: hide the tabs, keep the composer above it
+        let keyboard = bottom > 120.0;
+        let home = s.is_home();
+        let bar_bottom = full.top() + top + BAR_H;
+        let tabs_top = if keyboard { full.bottom() - bottom } else { full.bottom() - bottom.max(10.0) - 10.0 - TAB_H };
+        let composer_bottom = if keyboard { full.bottom() - bottom - 8.0 } else { tabs_top - 10.0 };
+        let suggest = *s == Screen::Home && self.goal.is_empty() && !keyboard && full.height() > 560.0;
+        let composer_top = composer_bottom - if home { self.composer_h } else { 0.0 };
+        let content_bottom = composer_top - if suggest { SUGGEST_H + 10.0 } else { 0.0 };
+        Lay {
+            pad: Pad { top: bar_bottom - full.top() + 4.0 + 60.0 * banner, bottom: full.bottom() - content_bottom + 16.0 },
+            bar: Rect::from_min_max(full.min, pos2(full.right(), bar_bottom)),
+            tabs: Rect::from_min_max(pos2(full.left(), tabs_top), pos2(full.right(), tabs_top + TAB_H)),
+            composer: Rect::from_min_max(pos2(full.left() + 12.0, composer_top), pos2(full.right() - 12.0, composer_bottom)),
+            suggest: suggest.then(|| Rect::from_min_max(pos2(full.left(), composer_top - 10.0 - SUGGEST_H), pos2(full.right(), composer_top - 10.0))),
+            fade_top: if home { content_bottom - 28.0 } else { tabs_top - 28.0 },
+            keyboard,
+        }
+    }
+
+    /// The paired app: the current screen scrolls under a top bar, a floating composer (Home) and a floating tab
+    /// bar, all drawn over it in the same layer so they win the taps. A screen change draws both screens: the
+    /// one underneath, then the other inside a container growing out of (or shrinking back into) the card, row
+    /// or tab that opened it. `frozen`: drawn under the pair screen, as it was when that opened.
+    #[allow(clippy::too_many_arguments)]
+    fn main_ui(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32, bottom: f32, now: f64, time: f64, frozen: bool, ground: &backdrop::Backdrop) -> bool {
+        let full = ui.max_rect();
+        let saved = frozen.then(|| {
+            let shown = self.shown.clone();
+            self.show_as(&shown)
+        });
+        let cur = self.screen();
+        if !frozen {
+            self.banner_m.set(self.shows_banner() as u8 as f32);
+            if let Some(why) = self.down() {
+                self.banner_why = why.to_string();
+            }
+        }
+        let banner = self.banner_m.step(time);
+        let nav = if frozen { None } else { self.nav.clone() };
+        // Home and an open run share the composer: between the two it stays put as chrome; to or from another
+        // tab it belongs to the Home side and moves with it
+        let shared = match &nav {
+            Some(n) => n.base.is_home() && n.top.is_home(),
+            None => cur.is_home(),
+        };
+        let mut timer = false;
+        match &nav {
+            None => timer |= self.draw_screen(ui, ctx, &cur, true, top, bottom, now, time, banner, None, !shared),
+            Some(n) => {
+                let t = n.drive.value();
+                timer |= self.draw_screen(ui, ctx, &n.base, n.base == cur, top, bottom, now, time, banner, None, !shared);
+                if n.base != cur {
+                    block(ui, full, "nav-base-block");
+                }
+                let from = self.origin(n.hint.as_ref(), n.top.anchor(), full, time);
+                let grow = morph::Grow { from: from.shape, to: morph::Shape::new(full, 0.0) };
+                self.last_grow = Some(grow);
+                grow.fill(ui.painter(), t, from.fill, |q| ground.at(full, q));
+                timer |= self.draw_screen(ui, ctx, &n.top, n.top == cur, top, bottom, now, time, banner, Some((grow, t)), !shared);
+                if n.top != cur {
+                    block(ui, grow.at(t).rect, "nav-top-block");
+                }
+            }
+        }
+
+        let lay = self.layout(&cur, full, top, bottom, banner);
+        // bottom chrome sits on a fade so the list dissolves under it instead of being cut
+        let fade = Rect::from_min_max(pos2(full.left(), lay.fade_top), full.max);
+        paint::fill_outline(ui.painter(), &paint::rounded_outline(fade, [0.0; 4]), |q| {
+            let t = ((q.y - fade.top()) / 36.0).clamp(0.0, 1.0);
+            ground.at(full, q).gamma_multiply(0.97 * t)
+        });
+        if shared && cur.is_home() {
+            self.composer(ui, ctx, lay.composer, time);
+        }
+        self.top_bar(ui, ctx, lay.bar, top, cur == Screen::Home, time, ground, nav.as_ref());
+        if banner > 0.0 {
+            self.banner(ui, ctx, Rect::from_min_size(pos2(full.left() + 16.0, lay.bar.bottom() + 4.0), vec2(full.width() - 32.0, 52.0)), banner);
+        }
+        if !lay.keyboard {
+            self.tab_bar(ui, lay.tabs, time);
+        }
+        if let Some(saved) = saved {
+            self.restore(saved);
+        }
+        timer
+    }
+
+    /// One screen of the paired app, with Home's own chrome (the suggestions, and the composer when `home_chrome`)
+    /// when it is Home. `current`: the screen the state says; any other is drawn as it was, under or inside a
+    /// transition. `grow`: drawn inside a container at that progress.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_screen(&mut self, ui: &mut Ui, ctx: &egui::Context, s: &Screen, current: bool, top: f32, bottom: f32, now: f64, time: f64, banner: f32, grow: Option<(morph::Grow, f32)>, home_chrome: bool) -> bool {
+        let full = ui.max_rect();
+        let saved = (!current).then(|| self.show_as(s));
+        let scaled = self.scaled;
+        self.scaled |= grow.is_some();
+        let lay = self.layout(s, full, top, bottom, banner);
+        let content = Rect::from_min_max(pos2(full.left() + GUTTER, full.top()), pos2(full.right() - GUTTER, full.bottom()));
+        let mut timer = false;
+        layer(ui, ("screen", format!("{s:?}")), full, grow, |ui| {
+            if *s == Screen::Home {
+                arcs(ui.painter(), full, self.drift);
+                self.ambient |= self.drift_on;
+            }
+            ui.scope_builder(UiBuilder::new().max_rect(content).id_salt("content"), |ui| {
+                timer = match self.tab {
+                    Tab::Home => self.home(ui, ctx, now, time, lay.pad),
+                    Tab::Agents => {
+                        self.agents(ui, ctx, time, lay.pad);
+                        false
+                    }
+                    Tab::More => self.more(ui, ctx, now, time, lay.pad),
+                };
+            });
+            if let Some(r) = lay.suggest {
+                self.suggestions(ui, r, time);
+            }
+            if home_chrome && s.is_home() {
+                self.composer(ui, ctx, lay.composer, time);
+            }
+        });
+        self.scaled = scaled;
+        if let Some(saved) = saved {
+            self.restore(saved);
+        }
+        timer
+    }
+
+    /// The top bar: menu or back, the title (for Home the repo and the connection, for a run its goal) and an
+    /// action. During a screen change the titles pass through a mask, the new one rising in as the old one
+    /// leaves; a run's goal travels up from the card it was opened from.
+    #[allow(clippy::too_many_arguments)]
+    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, bare: bool, time: f64, ground: &backdrop::Backdrop, nav: Option<&Nav<Screen>>) {
         // the list dissolves into it through a short fade; a hairline appears once the list scrolls under
         let scrolled = (self.scroll / 12.0).clamp(0.0, 1.0);
         let p = ui.painter().clone();
+        let full = ui.max_rect();
         if !bare {
             // egui has no backdrop blur, and see-through text under the title reads as a glitch,
             // so the material is opaque and the translucency lives in the fade below it
-            p.rect_filled(rect, 0.0, BG);
+            paint::fill_outline(&p, &paint::rounded_outline(rect, [0.0; 4]), |q| ground.at(full, q));
             let fade = Rect::from_min_size(rect.left_bottom(), vec2(rect.width(), 20.0));
-            paint::fill_outline(&p, &paint::rounded_outline(fade, [0.0; 4]), |q| BG.gamma_multiply((1.0 - (q.y - fade.top()) / 20.0).clamp(0.0, 1.0)));
+            paint::fill_outline(&p, &paint::rounded_outline(fade, [0.0; 4]), |q| ground.at(full, q).gamma_multiply((1.0 - (q.y - fade.top()) / 20.0).clamp(0.0, 1.0)));
             p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, LINE.gamma_multiply(scrolled)));
         }
         let _ = ui.interact(rect, Id::unique("top-bar-blocker"), Sense::click()); // taps never fall through to the list
@@ -797,57 +1250,99 @@ impl App {
             ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER)));
         }
         let title_w = row.width() - 2.0 * TAP - 16.0;
-        let center = row.center();
-        match (self.tab, self.page) {
-            (Tab::Home, _) => {
-                let (title, sub) = match self.run.as_deref().and_then(|id| self.snap.as_ref()?.runs.iter().find(|r| r.id == id)) {
-                    Some(run) => (run.goal.clone(), format!("{} · {}", repo_name(self.snap.as_ref()), widgets::sentence(&run.status))),
-                    None => (repo_name(self.snap.as_ref()), String::new()),
-                };
-                let (state, color) = self.conn_label();
-                let g = elided(ui, &title, headline(), TEXT, title_w);
-                let sub = if sub.is_empty() { state.to_string() } else { sub };
-                let sg = elided(ui, &sub, caption(), MUTED, title_w - 12.0);
-                let h = g.size().y + sg.size().y;
-                p.galley(pos2(center.x - g.size().x / 2.0, center.y - h / 2.0), g.clone(), TEXT);
-                let sy = center.y - h / 2.0 + g.size().y;
-                let sx = center.x - (sg.size().x + 10.0) / 2.0;
-                let live = self.live() && self.snap.as_ref().is_some_and(|s| s.runs.iter().any(|r| working(&r.status)));
-                if live {
-                    widgets::pulse(&p, pos2(sx + 3.0, sy + sg.size().y / 2.0), 3.0, color, time);
-                    self.ambient = true;
-                }
-                p.circle_filled(pos2(sx + 3.0, sy + sg.size().y / 2.0), 3.0, color);
-                p.galley(pos2(sx + 10.0, sy), sg, MUTED);
-                if tapped(&widgets::icon_button(ui, right, "compose", Icon::Compose, TEXT)) {
-                    self.new_run();
-                }
+        let band = Rect::from_min_max(pos2(left.right(), row.top()), pos2(right.left(), row.bottom()));
+        let cur = self.screen();
+        // a run's goal flying between its card and the header
+        let flying = nav.and_then(|n| match &n.top {
+            Screen::Run(id) => self.anchors.get(&Anchor::Run(id.clone())).and_then(|s| s.title).map(|t| (id.clone(), t, n.drive.value())),
+            _ => None,
+        });
+        let fly_id = flying.as_ref().map(|f| f.0.clone());
+        match nav {
+            Some(n) => {
+                let k = motion::ease_in_out(n.toward());
+                let dir = if cur == n.top { 1.0 } else { -1.0 };
+                let other = if cur == n.top { n.base.clone() } else { n.top.clone() };
+                let h = band.height() * 0.6;
+                self.bar_title(ui, &p, &cur, band, title_w, (1.0 - k) * h * dir, fly_id.as_deref(), time);
+                self.bar_title(ui, &p, &other, band, title_w, -k * h * dir, fly_id.as_deref(), time);
             }
-            (tab, page) => {
-                let title = match (tab, page) {
-                    (Tab::Agents, _) => "Agents",
-                    (_, Some(p)) => page_title(p),
-                    _ => "More",
-                };
-                // the small title takes over as the large one scrolls away
-                let k = ((self.scroll - 26.0) / 18.0).clamp(0.0, 1.0);
-                if k > 0.0 {
-                    let mut tp = p.clone();
-                    tp.multiply_opacity(k);
-                    let g = elided(ui, title, headline(), TEXT, title_w);
-                    tp.galley(pos2(center.x - g.size().x / 2.0, center.y - g.size().y / 2.0 + (1.0 - k) * 4.0), g, TEXT);
-                }
-                if tab == Tab::Agents {
-                    let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
-                    let resp = widgets::icon_button(ui, right, "refresh", Icon::Dot, Color32::TRANSPARENT);
-                    let spin = if refreshing && !motion::reduced() { time as f32 * 6.0 } else { 0.0 };
-                    icons::refresh(&p, right.center(), 22.0, if refreshing { LIME } else { TEXT }, spin);
-                    if tapped(&resp) {
-                        self.refresh_usage(ctx);
-                    }
-                }
+            None => self.bar_title(ui, &p, &cur, band, title_w, 0.0, None, time),
+        }
+        if let Some((id, (from, size), t)) = flying
+            && let Some(run) = self.snap.as_ref().and_then(|s| s.runs.iter().find(|r| r.id == id))
+        {
+            let e = motion::ease_in_out(t);
+            let font = semibold(size + (16.0 - size) * e);
+            let g = elided(ui, &run.goal, font, TEXT, title_w);
+            let sub = self.bar_text(&Screen::Run(id)).1;
+            let sh = elided(ui, &sub, caption(), MUTED, title_w).size().y;
+            let to = pos2(band.center().x - g.size().x / 2.0, band.center().y - (g.size().y + sh) / 2.0);
+            ui.painter().galley(from + (to - from) * e, g, TEXT);
+        }
+        if bare || matches!(cur, Screen::Run(_)) {
+            if tapped(&widgets::icon_button(ui, right, "compose", Icon::Compose, TEXT)) {
+                self.new_run();
+            }
+        } else if cur == Screen::Agents {
+            let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
+            let resp = widgets::icon_button(ui, right, "refresh", Icon::Dot, Color32::TRANSPARENT);
+            let spin = if refreshing && !motion::reduced() { time as f32 * 6.0 } else { 0.0 };
+            icons::refresh(&p, right.center(), 22.0, if refreshing { LIME } else { TEXT }, spin);
+            if tapped(&resp) {
+                self.refresh_usage(ctx);
             }
         }
+    }
+
+    /// A screen's title in the bar, its line under it, and whether the title only shows once the large title has
+    /// scrolled away.
+    fn bar_text(&self, s: &Screen) -> (String, String, bool) {
+        match s {
+            Screen::Home => (repo_name(self.snap.as_ref()), self.conn_label().0.to_string(), true),
+            Screen::Run(id) => match self.snap.as_ref().and_then(|sn| sn.runs.iter().find(|r| &r.id == id)) {
+                Some(run) => (run.goal.clone(), format!("{} · {}", repo_name(self.snap.as_ref()), widgets::sentence(&run.status)), true),
+                None => (repo_name(self.snap.as_ref()), self.conn_label().0.to_string(), true),
+            },
+            Screen::Agents => ("Agents".into(), String::new(), false),
+            Screen::More => ("More".into(), String::new(), false),
+            Screen::Page(p) => (page_title(*p).into(), String::new(), false),
+        }
+    }
+
+    /// Draws `s`'s bar title moved `dy` points inside `band` (a mask: it shows only inside the bar's middle).
+    #[allow(clippy::too_many_arguments)]
+    fn bar_title(&mut self, ui: &Ui, p: &egui::Painter, s: &Screen, band: Rect, title_w: f32, dy: f32, flying: Option<&str>, time: f64) {
+        let p = p.with_clip_rect(band.intersect(p.clip_rect()));
+        let center = band.center() + vec2(0.0, dy);
+        let (title, sub, always) = self.bar_text(s);
+        if !always {
+            // the small title takes over as the large one scrolls away
+            let k = ((self.scroll - 26.0) / 18.0).clamp(0.0, 1.0);
+            if k > 0.0 && s == &self.screen() {
+                let g = elided(ui, &title, headline(), TEXT, title_w);
+                p.galley(pos2(center.x - g.size().x / 2.0, center.y - g.size().y / 2.0 + (1.0 - k) * 4.0), g, TEXT);
+            }
+            return;
+        }
+        let (_, color) = self.conn_label();
+        let g = elided(ui, &title, headline(), TEXT, title_w);
+        let sg = elided(ui, &sub, caption(), MUTED, title_w - 12.0);
+        let h = g.size().y + sg.size().y;
+        let is_flying = matches!(s, Screen::Run(id) if Some(id.as_str()) == flying);
+        if !is_flying {
+            p.galley(pos2(center.x - g.size().x / 2.0, center.y - h / 2.0), g.clone(), TEXT);
+        }
+        let sy = center.y - h / 2.0 + g.size().y;
+        let sx = center.x - (sg.size().x + 10.0) / 2.0;
+        let live = self.live() && self.snap.as_ref().is_some_and(|sn| sn.runs.iter().any(|r| working(&r.status)));
+        let dot = pos2(sx + 3.0, sy + sg.size().y / 2.0);
+        if live {
+            widgets::pulse(&p, dot, 3.0, color, time);
+            self.ambient = true;
+        }
+        p.circle_filled(dot, 3.0, color);
+        p.galley(pos2(sx + 10.0, sy), sg, MUTED);
     }
 
     /// Connection state for the bar: label and dot colour.
@@ -859,29 +1354,38 @@ impl App {
         }
     }
 
-    /// Connection lost: a banner under the bar with the reason and Retry.
-    fn banner(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
-        let Some(why) = self.down().map(str::to_string) else { return };
-        let k = motion::tween(time, self.nav_at.max(0.0), 0.3);
-        let r = rect.translate(vec2(0.0, (1.0 - k) * -8.0));
-        let mut p = ui.painter().clone();
-        p.multiply_opacity(k);
-        paint::shadow(&p, r, 16.0, 14.0, 0.35);
-        p.rect(r, 16.0, ERR_SURFACE, Stroke::new(1.0, ERR.gamma_multiply(0.35)), egui::StrokeKind::Inside);
-        icon(&p, Icon::WifiOff, pos2(r.left() + 26.0, r.center().y), 20.0, ERR);
-        let btn = Rect::from_min_size(pos2(r.right() - 84.0, r.top() + 8.0), vec2(76.0, r.height() - 16.0));
-        let tw = btn.left() - r.left() - 58.0;
+    /// Connection lost: a banner under the bar with the reason and Retry. It grows out of its own icon (a dot
+    /// that swells to a circle, then stretches into the banner) and shrinks back into it once the link is back.
+    fn banner(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, k: f32) {
+        let why = self.banner_why.clone();
+        let ic = pos2(rect.left() + 26.0, rect.center().y);
+        let a = motion::ease_out(k / 0.35);
+        let b = motion::ease_in_out((k - 0.25) / 0.75);
+        let dot = Rect::from_center_size(ic, Vec2::splat(rect.height() * 0.8 * a));
+        let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(rect, 16.0), b);
+        let r = shape.rect;
+        let p = ui.painter().clone();
+        paint::shadow(&p, r, shape.radius, 14.0, 0.35 * b);
+        paint::fill_outline(&p, &shape.outline(), |_| ERR_SURFACE);
+        paint::stroke_outline(&p, &shape.outline(), 1.0, |_| ERR.gamma_multiply(0.35));
+        let p = p.with_clip_rect(r.shrink(1.0).intersect(p.clip_rect()));
+        icon(&p, Icon::WifiOff, ic, 20.0 * a, ERR);
+        let btn = Rect::from_min_size(pos2(rect.right() - 84.0, rect.top() + 8.0), vec2(76.0, rect.height() - 16.0));
+        let tw = btn.left() - rect.left() - 58.0;
         let t1 = elided(ui, "Connection lost", semibold(14.0), TEXT, tw);
         let t2 = elided(ui, &format!("Reconnecting · {why}"), caption(), MUTED, tw);
-        let y = r.center().y - (t1.size().y + t2.size().y) / 2.0;
+        let y = rect.center().y - (t1.size().y + t2.size().y) / 2.0;
         let h1 = t1.size().y;
-        p.galley(pos2(r.left() + 48.0, y), t1, TEXT);
-        p.galley(pos2(r.left() + 48.0, y + h1), t2, MUTED);
+        p.galley(pos2(rect.left() + 48.0, y), t1, TEXT);
+        p.galley(pos2(rect.left() + 48.0, y + h1), t2, MUTED);
         let _ = ui.interact(r, Id::unique("banner-blocker"), Sense::click());
+        if k < 0.9 {
+            return; // Retry takes taps once the banner is out
+        }
         let resp = ui.interact(btn, Id::unique("banner-retry"), Sense::click());
-        let b = widgets::press(&resp, btn);
-        p.rect_filled(b, b.height() / 2.0, if resp.is_pointer_button_down_on() { HIGH } else { RAISED });
-        p.text(b.center(), Align2::CENTER_CENTER, "Retry", semibold(14.0), TEXT);
+        let bt = widgets::press(&resp, btn);
+        p.rect_filled(bt, bt.height() / 2.0, if resp.is_pointer_button_down_on() { HIGH } else { RAISED });
+        p.text(bt.center(), Align2::CENTER_CENTER, "Retry", semibold(14.0), TEXT);
         if tapped(&resp) {
             self.connect(ctx);
         }
@@ -903,6 +1407,9 @@ impl App {
         paint::gradient_ring(&p, pill_rect, pill_rect.height() / 2.0, 1.0, 0.35);
         for (i, (tab, kind, label)) in [(Tab::Home, Icon::Home, "Home"), (Tab::Agents, Icon::Agents, "Agents"), (Tab::More, Icon::More, "More")].into_iter().enumerate() {
             let cell = Rect::from_min_size(pos2(inner.left() + cw * i as f32, inner.top()), vec2(cw, inner.height()));
+            // each tab's screen grows out of its cell, shaped like the indicator
+            let at = Rect::from_center_size(cell.center(), vec2(cw - 4.0, inner.height()));
+            self.anchor(Anchor::Tab(tab), at, at.height() / 2.0, RAISED, None, time);
             let resp = ui.interact(cell, Id::unique(("tab", i)), Sense::click());
             // selection colour follows the indicator, so icons cross-fade as it passes
             let near = (1.0 - (x - i as f32).abs()).clamp(0.0, 1.0);
@@ -932,6 +1439,7 @@ impl App {
     /// disabled, ready and sending. Enter sends, Shift+Enter breaks the line.
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
         let id = Id::unique(COMPOSER);
+        self.anchor(Anchor::Composer, rect, R_SHEET, SURFACE, None, time); // a run it starts grows out of it
         let focused = ctx.memory(|m| m.has_focus(id));
         let p = ui.painter().clone();
         let fk = ctx.animate_bool_with_time(id.with("focus"), focused, 0.2);
@@ -1105,7 +1613,7 @@ impl App {
         let t = t.max(0.0);
         let screen = ctx.content_rect();
         // backdrop: dims the app, a tap anywhere on it closes the drawer
-        egui::Area::new(Id::unique("backdrop")).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
+        egui::Area::new(Id::unique("backdrop")).fade_in(false).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(r, 0.0, SCRIM.gamma_multiply(0.63 * t.clamp(0.0, 1.0)));
             if resp.clicked() {
@@ -1114,7 +1622,7 @@ impl App {
         });
         let w = drawer_width(screen);
         let pos = pos2(screen.left() - (1.0 - t) * w, screen.top());
-        egui::Area::new(Id::unique("drawer-panel")).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
+        egui::Area::new(Id::unique("drawer-panel")).fade_in(false).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
             let rect = Rect::from_min_size(pos, vec2(w, screen.height()));
             let _ = ui.allocate_rect(rect, Sense::click()); // keeps taps on the panel off the scrim
             let p = ui.painter().clone();
@@ -1147,7 +1655,10 @@ impl App {
                 });
                 ui.add_space(10.0);
                 for (tab, kind, label) in [(Tab::Home, Icon::Home, "Home"), (Tab::Agents, Icon::Agents, "Agents"), (Tab::More, Icon::More, "More")] {
-                    if tapped(&nav_row(ui, kind, label, self.tab == tab && self.page.is_none() && (tab != Tab::Home || self.run.is_none()))) {
+                    let resp = nav_row(ui, kind, label, self.tab == tab && self.page.is_none() && (tab != Tab::Home || self.run.is_none()));
+                    self.anchor(Anchor::DrawerTab(tab), resp.rect, 14.0, RAISED, None, time);
+                    if tapped(&resp) {
+                        self.nav_hint = Some(Anchor::DrawerTab(tab));
                         (self.tab, self.page, self.drawer) = (tab, None, false);
                         if tab == Tab::Home {
                             self.run = None;
@@ -1172,7 +1683,9 @@ impl App {
                     for (i, run) in runs.iter().enumerate() {
                         let open = self.tab == Tab::Home && self.run.as_deref() == Some(run.id.as_str());
                         let k = motion::stagger(time, self.drawer_at + 0.06, i, 0.3);
-                        if widgets::rise(ui, k, |ui| run_row(ui, run, open, time)).clicked() {
+                        let resp = widgets::rise(ui, k, |ui| run_row(ui, run, open, time));
+                        self.anchor(Anchor::Run(run.id.clone()), resp.rect, 14.0, RAISED, Some((resp.rect.min + vec2(32.0, 11.0), 15.0)), time);
+                        if resp.clicked() {
                             android::haptic(android::Haptic::Tap);
                             self.open_run(&run.id);
                         }
@@ -1196,31 +1709,43 @@ impl App {
             p.text(pos2(row.left() + 48.0, row.center().y), Align2::LEFT_CENTER, "Settings", medium(15.0), TEXT);
             icon(&p, Icon::Chevron, pos2(row.right() - 18.0, row.center().y), 14.0, FAINT);
             if tapped(&resp) {
+                self.hint(Anchor::Page(Page::Settings), row, 14.0, RAISED, time);
                 (self.tab, self.page, self.drawer) = (Tab::More, Some(Page::Settings), false);
             }
         });
     }
 
-    /// Bottom sheet: slides up on a spring over a scrim; tap the scrim or swipe it down to dismiss.
+    /// Bottom sheet: grows out of the button that opened it (its outline, corners and fill morph into the sheet's,
+    /// its content revealed through it) over a dimming scrim, and shrinks back into the button when it closes.
+    /// It follows a finger pulling it down; let go past a third of its height or with a flick, it goes.
     fn sheet_ui(&mut self, ctx: &egui::Context, bottom: f32, time: f64) {
-        let id = Id::unique("sheet");
         let h = 304.0;
-        // the spring runs from 0 (hidden) to 1 (resting); a finger pulling it down takes it below that
-        let travel = h + 40.0;
-        let t = (motion::spring(ctx, id, if self.sheet.is_some() { 1.0 } else { 0.0 }, time) - self.sheet_drag / travel).max(0.0);
+        self.sheet_m.set(self.sheet.is_some() as u8 as f32);
+        let m = self.sheet_m.step(time);
+        // the finger's pull: followed exactly while dragging, springing back once let go, held while it goes away
+        let off_id = Id::unique("sheet-off");
+        let off = if self.sheet_drag > 0.0 {
+            motion::spring_set(ctx, off_id, self.sheet_drag, time);
+            self.sheet_drag
+        } else if self.sheet.is_some() {
+            motion::spring(ctx, off_id, 0.0, time)
+        } else {
+            ctx.data(|d| d.get_temp::<(f32, f32, f64)>(off_id)).map_or(0.0, |s| s.0)
+        };
         if self.sheet.is_some() {
             self.sheet_last = self.sheet.clone();
         } else {
             self.sheet_drag = 0.0;
         }
-        if t <= 0.001 {
+        if m <= 0.0 && !self.sheet_m.moving() {
+            motion::spring_set(ctx, off_id, 0.0, time);
             return;
         }
         let Some(sheet) = self.sheet_last.clone() else { return };
         let screen = ctx.content_rect();
-        egui::Area::new(Id::unique("sheet-scrim")).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
+        egui::Area::new(Id::unique("sheet-scrim")).fade_in(false).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(r, 0.0, SCRIM.gamma_multiply(0.59 * t.min(1.0)));
+            ui.painter().rect_filled(r, 0.0, SCRIM.gamma_multiply(0.59 * m));
             if resp.clicked() {
                 self.sheet = None;
             }
@@ -1249,78 +1774,128 @@ impl App {
             ),
         };
         let w = (screen.width() - 16.0).min(520.0);
-        let rest = pos2(screen.center().x - w / 2.0, screen.bottom() - bottom.max(8.0) - 8.0 - h);
-        let pos = rest + vec2(0.0, (1.0 - t) * travel);
-        egui::Area::new(Id::unique("sheet-panel")).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
-            let rect = Rect::from_min_size(pos, vec2(w, h));
-            let drag = ui.allocate_rect(rect, Sense::click_and_drag());
-            // the sheet follows the finger down (never up past its resting place); on release it goes away once
-            // pulled past a third of its height or flicked down, else it springs back from where it was let go
-            if drag.dragged() && self.sheet.is_some() {
-                self.sheet_drag = drag.total_drag_delta().map_or(self.sheet_drag, |d| d.y.max(0.0));
-                motion::busy();
-            }
-            if drag.drag_stopped() && self.sheet_drag > 0.0 {
-                let fling = ctx.input(|i| i.pointer.velocity().y);
-                let at = (1.0 - self.sheet_drag / travel).max(0.0);
-                motion::spring_fling(ctx, id, at, -(fling / travel).clamp(-6.0, 6.0), time);
-                if self.sheet_drag > h / 3.0 || fling > 600.0 {
-                    self.sheet = None;
-                }
-                self.sheet_drag = 0.0;
-            }
+        let rest = Rect::from_min_size(pos2(screen.center().x - w / 2.0, screen.bottom() - bottom.max(8.0) - 8.0 - h), vec2(w, h)).translate(vec2(0.0, off));
+        let from = self.spot(&Anchor::Sheet, time).or_else(|| self.anchors.get(&Anchor::Sheet).copied()).map_or(
+            morph::Shape::new(Rect::from_center_size(pos2(rest.center().x, rest.bottom() - 40.0), vec2(160.0, 48.0)), 24.0),
+            |s| s.shape,
+        );
+        let grow = morph::Grow { from, to: morph::Shape::new(rest, 28.0) };
+        let shape = grow.at(m);
+        egui::Area::new(Id::unique("sheet-panel")).fade_in(false).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             let p = ui.painter().clone();
-            paint::shadow(&p, rect, 28.0, 30.0, 0.6);
-            p.rect(rect, 28.0, SURFACE, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
-            p.rect_filled(Rect::from_center_size(pos2(rect.center().x, rect.top() + 10.0), vec2(36.0, 4.0)), 2.0, HIGH);
-            let c = pos2(rect.center().x, rect.top() + 56.0);
-            p.circle_filled(c, 26.0, tint.gamma_multiply(0.14));
-            icon(&p, kind, c, 26.0, tint);
-            widgets::text_at(&p, pos2(rect.center().x, c.y + 40.0), Align2::CENTER_TOP, title, title_font(), TEXT, -0.01);
-            let inner = Rect::from_min_max(pos2(rect.left() + 24.0, c.y + 74.0), rect.max - vec2(24.0, 20.0));
-            ui.scope_builder(UiBuilder::new().max_rect(inner).id_salt("sheet-body"), |ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
-                widgets::centered(ui, r, &text, body(), MUTED, 3);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let bw = (ui.available_width() - 8.0) / 2.0;
-                    if tapped(&pill(ui, no, None, Kind::Secondary, bw)) {
+            paint::shadow(&p, shape.rect, shape.radius, 30.0, 0.6 * m);
+            grow.fill(&p, m, RAISED, |_| SURFACE);
+            paint::stroke_outline(&p, &shape.outline(), 1.0, |_| LINE);
+            let tf = grow.content(m);
+            ui.set_clip_rect((tf.inverse() * shape.rect.shrink(1.0).intersect(grow.reveal(m))).intersect(ui.clip_rect()));
+            ui.with_visual_transform(tf, |ui| {
+                let drag = ui.allocate_rect(rest, Sense::click_and_drag());
+                // the sheet follows the finger down (never up past its resting place); on release it goes away once
+                // pulled past a third of its height or flicked down, else it springs back from where it was let go
+                if drag.dragged() && self.sheet.is_some() {
+                    self.sheet_drag = drag.total_drag_delta().map_or(self.sheet_drag, |d| d.y.max(0.0));
+                    motion::busy();
+                }
+                if drag.drag_stopped() && self.sheet_drag > 0.0 {
+                    let fling = ctx.input(|i| i.pointer.velocity().y);
+                    if self.sheet_drag > h / 3.0 || fling > 600.0 {
                         self.sheet = None;
                     }
-                    if tapped(&pill(ui, yes, None, yes_kind, bw)) {
-                        self.confirm_sheet(ctx);
-                    }
+                    self.sheet_drag = 0.0;
+                }
+                let p = ui.painter().clone();
+                p.rect_filled(Rect::from_center_size(pos2(rest.center().x, rest.top() + 10.0), vec2(36.0, 4.0)), 2.0, HIGH);
+                let c = pos2(rest.center().x, rest.top() + 56.0);
+                p.circle_filled(c, 26.0, tint.gamma_multiply(0.14));
+                icon(&p, kind, c, 26.0, tint);
+                widgets::text_at(&p, pos2(rest.center().x, c.y + 40.0), Align2::CENTER_TOP, title, title_font(), TEXT, -0.01);
+                let inner = Rect::from_min_max(pos2(rest.left() + 24.0, c.y + 74.0), rest.max - vec2(24.0, 20.0));
+                ui.scope_builder(UiBuilder::new().max_rect(inner).id_salt("sheet-body"), |ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
+                    widgets::centered(ui, r, &text, body(), MUTED, 3);
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let bw = (ui.available_width() - 8.0) / 2.0;
+                        if tapped(&pill(ui, no, None, Kind::Secondary, bw)) {
+                            self.sheet = None;
+                        }
+                        if tapped(&pill(ui, yes, None, yes_kind, bw)) {
+                            self.confirm_sheet(ctx);
+                        }
+                    });
                 });
             });
         });
     }
 
+    /// The first 0.95 s: the Medusa mark traces itself over a cover painted in the backdrop, the wordmark rises,
+    /// then the cover shrinks into the first screen's own mark (the pair screen's tile, or Home's greeting mark)
+    /// with the mark riding down into it, so the splash becomes part of the screen instead of fading off it.
+    /// Taps go straight through to the app underneath.
+    fn splash_ui(&mut self, ctx: &egui::Context, s: f64, ground: &backdrop::Backdrop) {
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("splash")));
+        let screen = ctx.content_rect();
+        let time = ctx.input(|i| i.time);
+        motion::busy();
+        let draw = motion::ease_in_out(((s - 0.02) / 0.5) as f32);
+        let out = motion::ease_in_out(((s - 0.55) / (SPLASH - 0.55)) as f32);
+        let c = screen.center() - vec2(0.0, 36.0);
+        let big = Rect::from_center_size(c, Vec2::splat(132.0));
+        // where it lands: the tile's mark, else Home's mark, else a small mark in the middle
+        let (target, mark) = match self.spot(&Anchor::Tile, time) {
+            Some(t) => (t, t.shape.rect.shrink(t.shape.rect.width() * 0.17)),
+            None => match self.spot(&Anchor::Mark, time) {
+                Some(m) => (m, m.shape.rect),
+                None => {
+                    let r = Rect::from_center_size(c, Vec2::splat(40.0));
+                    (Spot { shape: morph::Shape::new(r, 12.0), fill: SURFACE, at: time, title: None }, r)
+                }
+            },
+        };
+        let grow = morph::Grow { from: target.shape, to: morph::Shape::new(screen, 0.0) };
+        let cover = grow.at(1.0 - out);
+        grow.fill(&p, 1.0 - out, target.fill, |q| ground.at(screen, q));
+        let clip = cover.rect.intersect(screen);
+        let p = p.with_clip_rect(clip);
+        let m = morph::lerp_rect(big, mark, out);
+        paint::gradient_mark(&p, m, draw, 1.8 - 0.6 * out, 1.0);
+        // the wordmark rises through a mask the size of its final line, and is covered up by the shrinking cover
+        let rise = motion::ease_out(((s - 0.2) / 0.35) as f32);
+        let g = p.layout_job(theme::job("Medusa", display_bold(32.0), TEXT, -0.02, f32::INFINITY));
+        let pos = pos2(c.x - g.size().x / 2.0, big.bottom() + 18.0);
+        let line = Rect::from_min_size(pos, g.size()).intersect(clip);
+        p.with_clip_rect(line).galley(pos + vec2(0.0, (1.0 - rise) * g.size().y), g, TEXT);
+    }
+
+    /// A toast grows out of a dot at the top: the dot swells into a circle around its icon, the circle stretches
+    /// into the pill and the message is uncovered as it goes; it shrinks back the same way.
     fn toast_ui(&mut self, ctx: &egui::Context, top: f32, time: f64) {
         let Some(t) = &self.toast else { return };
-        // the fade is only timed once it is due: a tween that has not started yet would still mark every frame busy
+        // the exit is only timed once it is due: a tween that has not started yet would still mark every frame busy
         // and keep the app repainting for the toast's whole life (the frame loop wakes at `until` for it)
-        let fade = if time >= t.until { motion::tween(time, t.until, 0.25) } else { 0.0 };
-        let k = motion::tween(time, t.at, 0.32) * (1.0 - fade);
+        let out = if time >= t.until { motion::tween(time, t.until, 0.25) } else { 0.0 };
+        let k = motion::tween(time, t.at, 0.32) * (1.0 - out);
         let (msg, color) = (t.msg.clone(), t.color);
         let kind = if color == ERR { Icon::Alert } else if color == OK { Icon::Check } else { Icon::Info };
-        egui::Area::new(Id::unique("toast"))
-            .order(egui::Order::Tooltip)
-            .anchor(Align2::CENTER_TOP, vec2(0.0, top + 64.0 - (1.0 - k) * 16.0))
-            .interactable(false)
-            .show(ctx, |ui| {
-                ui.multiply_opacity(k);
-                let max = (ctx.content_rect().width() - 48.0).max(120.0);
-                let g = widgets::wrapped(ui, &msg, medium(14.0), TEXT, max - 56.0, 3);
-                let size = vec2(g.size().x + 56.0, (g.size().y + 22.0).max(44.0));
-                let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-                let p = ui.painter();
-                paint::shadow(p, r, 22.0, 18.0, 0.5);
-                p.rect(r, 22.0, RAISED, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
-                let ic = pos2(r.left() + 24.0, r.center().y);
-                p.circle_filled(ic, 11.0, color.gamma_multiply(0.18));
-                icon(p, kind, ic, 14.0, color);
-                p.galley(pos2(r.left() + 42.0, r.center().y - g.size().y / 2.0), g, TEXT);
-            });
+        egui::Area::new(Id::unique("toast")).fade_in(false).order(egui::Order::Tooltip).anchor(Align2::CENTER_TOP, vec2(0.0, top + 64.0)).interactable(false).show(ctx, |ui| {
+            let max = (ctx.content_rect().width() - 48.0).max(120.0);
+            let g = widgets::wrapped(ui, &msg, medium(14.0), TEXT, max - 56.0, 3);
+            let size = vec2(g.size().x + 56.0, (g.size().y + 22.0).max(44.0));
+            let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+            let a = motion::ease_out(k / 0.4);
+            let b = motion::ease_in_out((k - 0.3) / 0.7);
+            let dot = Rect::from_center_size(r.center(), Vec2::splat(r.height() * a));
+            let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(r, 22.0), b);
+            let p = ui.painter();
+            paint::shadow(p, shape.rect, shape.radius, 18.0, 0.5 * a);
+            paint::fill_outline(p, &shape.outline(), |_| RAISED);
+            paint::stroke_outline(p, &shape.outline(), 1.0, |_| LINE);
+            // the icon rides the left edge as the pill opens
+            let ic = pos2((shape.rect.left() + 24.0).min(shape.rect.center().x), r.center().y);
+            p.circle_filled(ic, 11.0 * a, color.gamma_multiply(0.18));
+            icon(p, kind, ic, 14.0 * a, color);
+            p.with_clip_rect(shape.rect.shrink(2.0)).galley(pos2(r.left() + 42.0, r.center().y - g.size().y / 2.0), g, TEXT);
+        });
     }
 
     /// Pull-to-refresh for a list at its top. Returns true when a release should refresh.
@@ -1458,39 +2033,45 @@ fn run_row(ui: &mut Ui, run: &Run, open: bool, time: f64) -> egui::Response {
     resp
 }
 
-/// Backdrop for the splash and the empty Home: the signature colours as soft drifting orbs behind slowly
-/// turning arcs.
-fn ambient(p: &egui::Painter, rect: Rect, time: f64, k: f32) {
-    motion::ambient(p, rect, time, k, ACCENT, TEAL);
-    let t = if motion::reduced() { 0.0 } else { time as f32 };
-    let s = rect.width().min(rect.height());
-    let c = rect.min + vec2(rect.width() * 0.62, rect.height() * 0.08) + vec2((t * 0.13).cos(), (t * 0.11).sin()) * s * 0.06;
-    motion::orb(p, c, s * 0.55, LIME.gamma_multiply(0.12 * k));
+/// Swallows taps on `rect` (drawn after what it covers, so it is hit first).
+fn block(ui: &mut Ui, rect: Rect, salt: &str) {
+    let _ = ui.interact(rect, Id::unique(salt), Sense::click_and_drag());
 }
 
-/// First 0.85 s: the Medusa mark traces itself in the signature gradient over drifting orbs and arcs, the
-/// wordmark rises, then it all fades into the real screen. Taps go straight through to the app underneath.
-fn splash_ui(ctx: &egui::Context, s: f64) {
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("splash")));
-    let screen = ctx.content_rect();
-    let time = ctx.input(|i| i.time);
-    let out = motion::ease_out(((s - 0.55) / 0.3).clamp(0.0, 1.0) as f32);
-    motion::busy();
-    p.rect_filled(screen, 0.0, BG.gamma_multiply(1.0 - out));
-    let mut p = p.clone();
-    p.multiply_opacity(1.0 - out);
-    ambient(&p, screen, time, motion::ease_out((s / 0.4) as f32));
-    let draw = motion::ease_in_out(((s - 0.02) / 0.5).clamp(0.0, 1.0) as f32);
-    let size = 132.0 * (1.0 + 0.12 * out);
-    let c = screen.center() - vec2(0.0, 36.0);
-    motion::orb(&p, c, 160.0, ACCENT.gamma_multiply(0.26 * draw));
-    paint::gradient_mark(&p, Rect::from_center_size(c, vec2(size, size)), draw, 1.8, 1.0);
-    // the wordmark rises through a mask the size of its final line
-    let rise = motion::ease_out(((s - 0.2) / 0.35).clamp(0.0, 1.0) as f32);
-    let g = p.layout_job(theme::job("Medusa", display_bold(32.0), TEXT, -0.02, f32::INFINITY));
-    let pos = pos2(c.x - g.size().x / 2.0, c.y + size / 2.0 + 18.0);
-    let clip = Rect::from_min_size(pos, g.size());
-    p.with_clip_rect(clip).galley(pos + vec2(0.0, (1.0 - rise) * g.size().y), g, TEXT);
+/// Draws `add` in its own scope (stable ids under `salt`), inside a growing container when `grow` is given: the
+/// content is scaled and moved with it (visuals only, taps are blocked by the caller while it moves) and clipped
+/// to the container's shape.
+fn layer(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, full: Rect, grow: Option<(morph::Grow, f32)>, add: impl FnOnce(&mut Ui)) {
+    #[cfg(test)]
+    LAYER_OPACITY.with(|o| o.set(o.get().min(ui.opacity())));
+    ui.scope_builder(UiBuilder::new().max_rect(full).id_salt(salt), |ui| match grow {
+        None => add(ui),
+        Some((g, t)) => {
+            let tf = g.content(t);
+            let shape = g.at(t);
+            // the clip is given in layout space; the visual transform moves it onto the container. The content
+            // shows through a window opening from the container's middle, so it is uncovered, never faded in.
+            let clip = (tf.inverse() * shape.rect.intersect(g.reveal(t))).intersect(ui.clip_rect());
+            ui.set_clip_rect(clip);
+            ui.with_visual_transform(tf, add);
+        }
+    });
+}
+
+// Tests: the lowest opacity any screen was drawn at (a screen is never faded, so it stays 1).
+#[cfg(test)]
+thread_local! {
+    static LAYER_OPACITY: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Home's slowly turning arcs (the backdrop under them is the shared one).
+fn arcs(p: &egui::Painter, rect: Rect, drift: f64) {
+    let t = if motion::reduced() { 0.0 } else { drift as f32 };
+    let s = rect.width().min(rect.height());
+    let c = rect.center() - vec2(0.0, rect.height() * 0.06);
+    motion::arc(p, c, s * 0.46, t * 0.12, 1.9, ACCENT.gamma_multiply(0.26));
+    motion::arc(p, c, s * 0.62, -t * 0.08 + 2.4, 1.3, TEAL.gamma_multiply(0.21));
+    motion::arc(p, c, s * 0.78, t * 0.05 + 4.0, 0.9, ACCENT.gamma_multiply(0.14));
 }
 
 /// Status bar / navigation bar (and soft keyboard) insets in points.
