@@ -119,6 +119,11 @@ cargo-apk and apksigner and never prints it.
 
 Keep that keystore: Android installs an update only when it is signed with the same key.
 
+CI builds the APK too (`.github/workflows/android-apk.yml`, using `android/build.sh` on Linux) for every change to
+`mobile/` on main or in a pull request, and on demand from the Actions tab. Download it from the run's
+**medusa-remote-apk** artifact. Those builds are signed with a key made for that run, so each one installs fresh but
+cannot update an app signed with another key; use `build.ps1` for builds you keep updating.
+
 Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound TCP 47821 for Medusa.
 
 ## Layout

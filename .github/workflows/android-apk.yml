@@ -1,0 +1,34 @@
+# Builds the phone app's APK on GitHub's Linux runner, which has the Android SDK and NDK.
+# The APK is signed with a debug key made for this run, so it installs on any phone but cannot update
+# an app signed with another key. For store or long-lived installs, build on the PC with android/build.ps1.
+name: android-apk
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/android-apk.yml']
+  pull_request:
+    paths: ['mobile/**', '.github/workflows/android-apk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: mobile }
+      - name: SDK parts
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+      - name: cargo-apk
+        run: cargo install cargo-apk --locked
+      - name: Build
+        run: ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME" bash mobile/android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medusa-remote-apk
+          path: mobile/target/release/apk/medusa-remote.apk
