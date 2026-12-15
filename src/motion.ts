@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type DependencyList, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type DependencyList, type RefObject } from 'react'
 import { gsap } from 'gsap'
 
 const calm = '(prefers-reduced-motion: no-preference)'
@@ -59,43 +59,14 @@ const settle = { opacity: 1, y: 0, ease, stagger: 0.035, overwrite: true, clearP
 export const stagger = (els: ArrayLike<Element>, delay = 0) =>
   gsap.fromTo(first8(els), { opacity: 0, y: 8 }, { ...settle, duration: ms.enter, delay })
 
-// Larger cards settle flat from a slight 3D tilt; the container sets the perspective.
-export const tiltIn = (els: ArrayLike<Element>, delay = 0) =>
-  gsap.fromTo(
-    first8(els),
-    { opacity: 0, rotationX: 6, rotationY: -3, y: 14, scale: 0.98 },
-    { ...settle, rotationX: 0, rotationY: 0, scale: 1, duration: 0.4, delay },
-  )
-
-// Words go from muted to full ink, rising 6 px.
-export const reveal = (els: ArrayLike<Element>, delay = 0) =>
-  gsap.fromTo(els, { opacity: 0.2, y: 6 }, { ...settle, stagger: 0.055, duration: 0.3, delay })
-
-// Types `text` into `el` once, then calls `done`. Reduced motion writes it all at once.
-export function typewrite(el: { textContent: string | null }, text: string, done: () => void, delay = 0, ms = 45) {
-  if (!moving()) {
-    el.textContent = text
-    done()
-    return () => {}
-  }
-  let i = 0
-  const tick = () => {
-    el.textContent = text.slice(0, ++i)
-    id = setTimeout(i < text.length ? tick : done, ms)
-  }
-  let id = setTimeout(tick, delay)
-  return () => clearTimeout(id)
-}
-
-// Odometer: each digit strip rolls from 0 to its own inline transform, the final state React rendered.
-export function roll(strips: Iterable<HTMLElement>) {
-  const runs = [...strips].map((s, i) =>
-    s.animate([{ transform: 'translateY(0)' }, { transform: s.style.transform }], {
-      duration: 650,
-      delay: i * 40,
-      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      fill: 'backwards',
-    }),
-  )
-  return () => runs.forEach((a) => a.cancel())
+// True once `wait` ms have passed while `on` stays true. Loaders wait for it, so a fast load shows no loader at all.
+export function useAfter(on: boolean, wait = 300) {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    setLate(false)
+    if (!on) return
+    const id = setTimeout(() => setLate(true), wait)
+    return () => clearTimeout(id)
+  }, [on, wait])
+  return on && late
 }

@@ -76,13 +76,21 @@ export function Feed({ run, state }: { run: Run; state: State }) {
             )
           })}
         </ul>
-      ) : (
-        <p className="feed-empty">No worker is running right now.</p>
-      )}
+      ) : ['planning', 'active', 'testing'].includes(run.status) ? (
+        <p className="feed-empty">
+          {run.status === 'planning'
+            ? 'Planning the tasks. Workers start once the plan is ready.'
+            : run.status === 'testing'
+              ? 'Running the integration check.'
+              : 'No worker is running right now.'}
+        </p>
+      ) : null}
       {events.length ? (
         <ol
           className="feed-log"
           ref={log}
+          tabIndex={0}
+          aria-label="Run activity"
           onScroll={(e) => {
             const el = e.currentTarget
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8

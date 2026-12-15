@@ -1,0 +1,111 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+
+export type MenuItem = {
+  id: string
+  label: string
+  icon?: React.ComponentType
+  hint?: string
+  disabled?: boolean
+  run: () => void
+}
+
+// Next enabled item for a key, wrapping; Home and End jump to the ends. -1 when nothing can take focus.
+export function moveIndex(items: Pick<MenuItem, 'disabled'>[], from: number, key: string) {
+  const enabled = items.flatMap((item, i) => (item.disabled ? [] : [i]))
+  if (!enabled.length) return -1
+  if (key === 'Home') return enabled[0]
+  if (key === 'End') return enabled[enabled.length - 1]
+  const at = enabled.indexOf(from)
+  if (key === 'ArrowDown') return enabled[(at + 1) % enabled.length]
+  if (key === 'ArrowUp') return enabled[at <= 0 ? enabled.length - 1 : at - 1]
+  return from
+}
+
+// A dropdown anchored to the button that opened it: arrow keys move, Enter or Space picks, Escape or Tab closes
+// and focus returns to the button. It opens upwards when there is no room below (the composer sits low).
+export function Menu({
+  anchor,
+  label,
+  items,
+  close,
+}: {
+  anchor: HTMLElement | null
+  label: string
+  items: MenuItem[]
+  close: () => void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  // Transparent, not hidden, while it is measured: a hidden element cannot take focus.
+  const [at, setAt] = useState<React.CSSProperties>({ opacity: 0 })
+  const buttons = useRef<(HTMLButtonElement | null)[]>([])
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || !anchor) return
+    const a = anchor.getBoundingClientRect()
+    const h = el.offsetHeight
+    const w = el.offsetWidth
+    const below = a.bottom + 6 + h <= innerHeight - 8
+    const left = Math.min(Math.max(8, a.left), innerWidth - w - 8)
+    const right = a.right - w >= 8 && a.left + w > innerWidth - 8
+    setAt({
+      top: below ? a.bottom + 6 : Math.max(8, a.top - 6 - h),
+      left: right ? a.right - w : left,
+    })
+    buttons.current[moveIndex(items, -1, 'Home')]?.focus()
+  }, [])
+  useEffect(() => {
+    const away = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node) && !anchor?.contains(e.target as Node)) close()
+    }
+    // Escape closes it from anywhere, even if focus has moved out of the list.
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      close()
+      anchor?.focus()
+    }
+    addEventListener('mousedown', away)
+    addEventListener('keydown', escape)
+    addEventListener('resize', close)
+    return () => {
+      removeEventListener('mousedown', away)
+      removeEventListener('keydown', escape)
+      removeEventListener('resize', close)
+    }
+  }, [])
+  const done = (back = true) => {
+    close()
+    if (back) anchor?.focus()
+  }
+  const key = (e: React.KeyboardEvent) => {
+    const now = buttons.current.indexOf(document.activeElement as HTMLButtonElement)
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault()
+      buttons.current[moveIndex(items, now, e.key)]?.focus()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      done()
+    } else if (e.key === 'Tab') done(false)
+  }
+  return (
+    <div ref={ref} className="menu" role="menu" aria-label={label} style={{ position: 'fixed', ...at }} onKeyDown={key}>
+      {items.map((item, i) => (
+        <button
+          key={item.id}
+          ref={(b) => void (buttons.current[i] = b)}
+          role="menuitem"
+          tabIndex={-1}
+          disabled={item.disabled}
+          onClick={() => {
+            done(false)
+            item.run()
+          }}
+        >
+          {item.icon && <item.icon />}
+          <span>{item.label}</span>
+          {item.hint && <small>{item.hint}</small>}
+        </button>
+      ))}
+    </div>
+  )
+}

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, RefreshCw, ShieldCheck, ArrowUpRight, Users } from 'lucide-react'
 import { type Team, type Member } from './team'
+import { teamBusy } from './labels'
+import { useAfter } from './motion'
 type Info = { team?: Team; key: string; openai: boolean; anthropic: boolean }
 // Members can't edit shared settings, so their copy follows each sync; the owner keeps unsaved edits.
 export const reloadsSettings = (op: string, next: Info) =>
@@ -31,7 +33,8 @@ function CopyKey({ text }: { text: string }) {
 export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: string) => void }) {
   const [info, set] = useState<Info>(),
     [error, warn] = useState(''),
-    [busy, wait] = useState(false)
+    [busy, wait] = useState(''),
+    slow = useAfter(!!busy)
   const [owner, pin] = useState(''),
     [context, write] = useState(''),
     [goal, type] = useState(''),
@@ -42,7 +45,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
   const t = info?.team,
     host = t && t.owner === info?.key
   async function act(op: string, data: object = {}) {
-    wait(true)
+    wait(op)
     warn('')
     try {
       const next: Info = await window.medusa.send('team', { ...data, op })
@@ -64,7 +67,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
     } catch (e) {
       warn((e as Error).message)
     } finally {
-      wait(false)
+      wait('')
     }
   }
   useEffect(() => {
@@ -92,8 +95,10 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
       </div>
     )
   return (
-    <fieldset disabled={busy} className="team">
-      {busy && <p>Working…</p>}
+    <fieldset disabled={!!busy} className="team" aria-busy={!!busy}>
+      <p className="team-status" role="status">
+        {slow ? teamBusy(busy) : ''}
+      </p>
       {error && (
         <button className="notice" onClick={() => warn('')}>
           {error}
@@ -101,7 +106,6 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
       )}
       {!t ? (
         <>
-          {keyBox}
           <div className="pair section">
             <section className="panel card">
               <h2>Host a workspace</h2>
@@ -110,7 +114,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
                 computer can authorize organization spending.
               </p>
               <button className="primary" onClick={() => act('create')}>
-                Create workspace
+                Choose folder and create
               </button>
             </section>
             <section className="panel card">
@@ -124,10 +128,11 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
                 disabled={owner.length !== 64}
                 onClick={() => act('join', { owner })}
               >
-                Choose shared folder
+                Choose shared folder and join
               </button>
             </section>
           </div>
+          {keyBox}
         </>
       ) : (
         <>
@@ -230,7 +235,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
                 disabled={!goal.trim() || !t.members.some((m) => m.key === t.key && m.cap)}
                 onClick={() => act('submit', { goal })}
               >
-                Sign & submit
+                Sign and send to owner
               </button>
             </div>
           </section>
@@ -328,7 +333,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
                   {m.used}/{m.cap} calls
                 </span>
                 {host && (
-                  <button className="border" onClick={() => edit(m)}>
+                  <button className="border" aria-label={'Edit ' + m.name} onClick={() => edit(m)}>
                     Edit
                   </button>
                 )}

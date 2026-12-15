@@ -44,3 +44,28 @@ it.each(Object.entries(themes))('text on the %s gradient meets 4.5:1 at every st
     }
   }
 })
+
+// Resolves a token to a hex colour: plain hex, var(--x), or color-mix(in srgb, A p%, B) as the stylesheet writes it.
+function resolve(v: Record<string, string>, value: string): number[] {
+  const t = value.trim()
+  const ref = t.match(/^var\((--[\w-]+)\)$/)
+  if (ref) return resolve(v, v[ref[1]])
+  const mix = t.match(/^color-mix\(in srgb, (.+?) (\d+)%, (.+)\)$/)
+  if (mix) {
+    const [a, b, p] = [resolve(v, mix[1]), resolve(v, mix[3]), +mix[2] / 100]
+    return a.map((x, i) => x * p + b[i] * (1 - p))
+  }
+  if (/^#[0-9a-f]{3}$/i.test(t)) return rgb('#' + [...t.slice(1)].map((c) => c + c).join(''))
+  expect(t, 'unresolved colour').toMatch(/^#[0-9a-f]{6}$/i)
+  return rgb(t)
+}
+
+it.each(Object.entries(themes))('the %s start action (flat accent) carries its ink at 4.5:1', (_, v) => {
+  expect(contrast(resolve(v, v['--on-grad']), resolve(v, v['--accent']))).toBeGreaterThanOrEqual(4.5)
+})
+
+it.each(Object.entries(themes))('the %s focus ring stands out at 3:1 on every surface', (_, v) => {
+  const ring = resolve(v, v['--focus'])
+  for (const surface of ['--bg', '--panel', '--surface', '--raised'])
+    expect(contrast(ring, resolve(v, v[surface])), surface).toBeGreaterThanOrEqual(3)
+})
