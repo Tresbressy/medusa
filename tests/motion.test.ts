@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { leave, roll, tiltIn, typewrite } from '../src/motion'
+import { enter, leave, roll, tiltIn, typewrite } from '../src/motion'
 
 const motion = (on: boolean) => vi.stubGlobal('matchMedia', () => ({ matches: on }))
 afterEach(() => {
@@ -60,4 +60,13 @@ it('rolling numbers can be cancelled, leaving the rendered final value', () => {
   expect(strip.animate.mock.calls[0][0]).toEqual([{ transform: 'translateY(0)' }, { transform: 'translateY(-30%)' }])
   stop()
   expect(cancel).toHaveBeenCalledTimes(2)
+})
+
+it('BUG UI-3: a modal or toast entrance clears its inline transform and opacity when it ends', () => {
+  motion(true)
+  const el = {} as Element
+  const tween = enter(el, { scale: 0.97 })
+  expect(String(tween.vars.clearProps)).toMatch(/transform/)
+  expect(String(tween.vars.clearProps)).toMatch(/opacity/)
+  tween.kill()
 })

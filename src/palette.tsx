@@ -24,6 +24,11 @@ export const step = (items: Command[], from: number, dir: 1 | -1) => {
   return -1
 }
 
+// aria-activedescendant takes one ID, and IDs can't hold spaces; command ids like "go Team workspace" do.
+// Every character outside [A-Za-z0-9-] becomes _ and four hex digits, so distinct ids stay distinct.
+export const optionId = (c: Pick<Command, 'id'>) =>
+  'palette-' + c.id.replace(/[^A-Za-z0-9-]/g, (ch) => '_' + ch.charCodeAt(0).toString(16).padStart(4, '0'))
+
 export function usePaletteHotkey(toggle: () => void) {
   const latest = useRef(toggle)
   latest.current = toggle
@@ -39,7 +44,13 @@ export function usePaletteHotkey(toggle: () => void) {
   }, [])
 }
 
-export function Palette({ open, close, commands }: { open: boolean; close: () => void; commands: Command[] }) {
+type Props = { open: boolean; close: () => void; commands: Command[] }
+// The body mounts fresh on every open, so the query and the highlighted row never carry over from last time.
+export function Palette(props: Props) {
+  return props.open ? <Sheet {...props} /> : null
+}
+
+function Sheet({ close, commands }: Props) {
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(-1)
   const input = useRef<HTMLInputElement>(null)
@@ -49,17 +60,14 @@ export function Palette({ open, close, commands }: { open: boolean; close: () =>
   const active = items[index] && !items[index].disabled ? index : first
 
   useEffect(() => {
-    if (!open) return
     const before = document.activeElement as HTMLElement | null
-    setQuery('')
     input.current?.focus()
     return () => before?.focus?.()
-  }, [open])
+  }, [])
   useEffect(() => {
     list.current?.children[active]?.scrollIntoView?.({ block: 'nearest' })
   }, [active])
 
-  if (!open) return null
   const choose = (c: Command | undefined) => {
     if (!c || c.disabled) return
     close()
@@ -85,7 +93,7 @@ export function Palette({ open, close, commands }: { open: boolean; close: () =>
             role="combobox"
             aria-expanded="true"
             aria-controls="palette-list"
-            aria-activedescendant={active >= 0 ? 'palette-' + items[active].id : undefined}
+            aria-activedescendant={active >= 0 ? optionId(items[active]) : undefined}
             placeholder="Type a command"
             value={query}
             onChange={(e) => {
@@ -100,7 +108,7 @@ export function Palette({ open, close, commands }: { open: boolean; close: () =>
             {items.map((c, i) => (
               <li
                 key={c.id}
-                id={'palette-' + c.id}
+                id={optionId(c)}
                 className="palette-item"
                 role="option"
                 aria-selected={i === active}

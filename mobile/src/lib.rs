@@ -1,35 +1,37 @@
 //! Medusa phone remote: egui app shared by desktop (main.rs) and Android (android_main).
+//! This file holds the app state, the frame loop and the chrome (top bar, floating tab bar, composer, drawer,
+//! sheets, banner, toasts, gestures). The screens are in screens.rs.
 mod android;
 mod api;
 #[cfg(debug_assertions)]
 mod devshot;
+mod icons;
 mod motion;
+mod paint;
+mod screens;
+mod theme;
+mod widgets;
 
 use api::{Msg, Run, Snapshot};
 use eframe::egui::{
-    self, Align, Align2, Color32, FontFamily, FontId, Frame, Id, Key, Layout, Margin, Painter, Pos2, Rect, Response,
-    RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, emath::TSTransform, pos2, text::LayoutJob, vec2,
+    self, Align, Align2, Color32, Frame, Id, Key, KeyboardShortcut, Layout, Margin, Modifiers, Pos2, Rect, RichText,
+    ScrollArea, Sense, Stroke, Ui, UiBuilder, emath::TSTransform, pos2, vec2,
 };
+use icons::{Icon, icon, icon_filled};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
+use theme::*;
+use widgets::{Kind, elided, pill, tapped};
 
-// Claude Duet dark theme, same as the PC app.
-const BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x24);
-const DRAWER: Color32 = Color32::from_rgb(0x1f, 0x1e, 0x1d);
-const SURFACE: Color32 = Color32::from_rgb(0x30, 0x30, 0x2e);
-const RAISED: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x37);
-const BORDER: Color32 = Color32::from_rgb(0x3d, 0x3d, 0x3a);
-const TEXT: Color32 = Color32::from_rgb(0xfa, 0xf9, 0xf5);
-const MUTED: Color32 = Color32::from_rgb(0xb9, 0xb6, 0xad);
-const ACCENT: Color32 = Color32::from_rgb(0xd9, 0x77, 0x57);
-const FOCUS: Color32 = Color32::from_rgb(0xe9, 0x9b, 0x80);
-const OK: Color32 = Color32::from_rgb(0x7f, 0xb0, 0x69);
-const WARN: Color32 = Color32::from_rgb(0xe0, 0xa4, 0x58);
-const ERR: Color32 = Color32::from_rgb(0xe0, 0x6c, 0x5a);
-const LAVENDER: Color32 = Color32::from_rgb(0xa9, 0x9b, 0xd8);
-const SKY: Color32 = Color32::from_rgb(0x7f, 0xb2, 0xd9);
-const TAP: f32 = 44.0;
 const COMPOSER: &str = "composer";
+/// How long the green check stays up after a pairing succeeds, before Home.
+const PAIRED_HOLD: f64 = 1.3;
+/// Height of the floating tab bar.
+const TAB_H: f32 = 64.0;
+/// Height of the top bar under the status bar.
+const BAR_H: f32 = 56.0;
+/// Pull distance that triggers a refresh.
+const PULL: f32 = 64.0;
 
 #[cfg(target_os = "android")]
 static ANDROID: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> = std::sync::OnceLock::new();
@@ -41,14 +43,14 @@ struct Saved {
     token: String,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Tab {
     Home,
     Agents,
     More,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Page {
     Runs,
     Activity,
@@ -63,23 +65,50 @@ enum Conn {
     Down(String),
 }
 
+/// A bottom sheet asking before something that cannot be undone.
+#[derive(Clone, PartialEq, Debug)]
+enum Sheet {
+    Cancel(String),
+    Merge(String),
+}
+
+struct Toast {
+    msg: String,
+    color: Color32,
+    at: f64,
+    until: f64,
+}
+
+/// A drawer being dragged by hand: where it started (0 closed, 1 open), where the finger went down and where it
+/// was last seen.
 #[derive(Clone, Copy)]
-enum Icon {
-    Menu,
-    Refresh,
-    Home,
-    Agents,
-    More,
-    Plus,
-    Send,
-    New,
-    Gear,
-    Runs,
-    Activity,
-    History,
-    Info,
-    Back,
-    Dot,
+struct Swipe {
+    from: f32,
+    origin: Pos2,
+    last: Pos2,
+}
+
+/// Width of the strip at the left edge where a swipe right opens the drawer. Kept narrow: with gesture navigation
+/// Android claims swipes that start in its back-gesture strip (about 24 dp at each edge) and the app never sees
+/// them, so on those phones the drawer opens from the top bar's menu button; with button navigation the strip
+/// works as is. A wider strip would only take more sideways drags away from the screen's own content.
+const EDGE: f32 = 22.0;
+
+/// Pull-to-refresh: the finger's y when the list was at its top, the shown pull, whether a release refreshes,
+/// and since when the spinner holds while the refresh runs.
+#[derive(Default)]
+struct Pull {
+    from: Option<f32>,
+    dist: f32,
+    armed: bool,
+    hold: Option<f64>,
+}
+
+/// Space the floating chrome takes at the top and bottom of a screen's scroll area.
+#[derive(Clone, Copy)]
+struct Pad {
+    top: f32,
+    bottom: f32,
 }
 
 struct App {
@@ -93,16 +122,23 @@ struct App {
     drawer: bool,
     conn: Conn,
     link: Option<(Sender<Msg>, Receiver<Msg>)>,
+    /// Action results come back here, not on the live link: a reconnect replaces the link, and a result sent to
+    /// the dropped one would be lost, leaving `busy` set and the action buttons disabled for good.
+    actions: (Sender<Msg>, Receiver<Msg>),
     snap: Option<Snapshot>,
     goal: String,
     focus: bool,
     clear_goal: bool,
     /// After a start: the newest run id before it, so the new run opens once it shows up.
     await_new: Option<String>,
-    confirm_cancel: bool,
+    sheet: Option<Sheet>,
+    /// The sheet last shown, kept while it slides away.
+    sheet_last: Option<Sheet>,
+    /// How far a finger has pulled the sheet down, in points.
+    sheet_drag: f32,
     busy: bool,
     last_op: String,
-    toast: Option<(String, Color32, f64)>,
+    toast: Option<Toast>,
     // Pairing inputs stay apart from host/port/token until an exchange succeeds, so a failure keeps the old link.
     pair_host: String,
     pair_port: String,
@@ -114,6 +150,10 @@ struct App {
     /// Pair screen over a paired app: a link arrived (confirm replacing) or "Pair a new desktop".
     pair_open: bool,
     advanced: bool,
+    // Settings edits these drafts; Save and reconnect commits them, leaving Settings throws them away.
+    edit_host: String,
+    edit_port: String,
+    edit_token: String,
     // Motion clocks (egui time, seconds).
     splash: Option<f64>,
     nav: (bool, u8, u8, Option<String>),
@@ -121,7 +161,27 @@ struct App {
     nav_dir: f32,
     greet_at: Option<f64>,
     drawer_at: f64,
+    /// Slow ambient motion is on screen (about 11 fps).
     ambient: bool,
+    /// The ambient backdrop's own clock (seconds): it runs only while the backdrop moves, so the backdrop holds
+    /// still where it was, and picks up from there, instead of jumping on the next frame.
+    drift: f64,
+    /// Egui time of the last frame, to advance `drift`.
+    drift_last: f64,
+    /// The backdrop moves this frame: for a few seconds after a screen opens, and while something is working.
+    drift_on: bool,
+    /// Live effects (shimmer, typing dots, progress glint) are on screen (about 30 fps).
+    live_fx: bool,
+    /// The current screen's scroll offset last frame: collapses the large title, gates pull-to-refresh.
+    scroll: f32,
+    swipe: Option<Swipe>,
+    pull: Pull,
+    /// The suggestion row's sideways scroll offset last frame.
+    suggest_scroll: f32,
+    /// The finger went down in the drawer's edge strip (kept through the frame it lifts): the drag is the drawer's.
+    edge_drag: bool,
+    /// The composer's height last frame (it grows with the text).
+    composer_h: f32,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -145,12 +205,15 @@ impl App {
             drawer: false,
             conn: Conn::Connecting,
             link: None,
+            actions: channel(),
             snap: None,
             goal: String::new(),
             focus: false,
             clear_goal: false,
             await_new: None,
-            confirm_cancel: false,
+            sheet: None,
+            sheet_last: None,
+            sheet_drag: 0.0,
             busy: false,
             last_op: String::new(),
             toast: None,
@@ -163,6 +226,9 @@ impl App {
             pair_rx: None,
             pair_open: false,
             advanced: false,
+            edit_host: String::new(),
+            edit_port: String::new(),
+            edit_token: String::new(),
             splash: None,
             nav: (true, 0, 0, None),
             nav_at: 0.0,
@@ -170,33 +236,53 @@ impl App {
             greet_at: None,
             drawer_at: 0.0,
             ambient: false,
+            drift: 0.0,
+            drift_last: 0.0,
+            drift_on: false,
+            live_fx: false,
+            scroll: 0.0,
+            swipe: None,
+            pull: Pull::default(),
+            suggest_scroll: 0.0,
+            edge_drag: false,
+            composer_h: 52.0,
         }
     }
 
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        style(&cc.egui_ctx);
+        theme::style(&cc.egui_ctx);
         android::register(&cc.egui_ctx);
         let saved: Option<Saved> = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY));
         let mut app = Self::blank();
         if let Some(s) = saved {
             (app.host, app.port, app.token) = (s.host, s.port, s.token);
         }
-        // dev only, with devshot: MEDUSA_SCREEN=pair | home | new | agents | more | settings | drawer | <run id> | <run id>!
+        // dev only, with devshot: MEDUSA_SCREEN=pair | home | new | agents | more | settings | runs | activity | about
+        // | drawer | <run id> | <run id>! (`!` = the cancel sheet); MEDUSA_GOAL=<text> types into the composer.
         #[cfg(debug_assertions)]
         if let Ok(s) = std::env::var("MEDUSA_SCREEN") {
             if app.host.is_empty() {
                 (app.host, app.token) = ("127.0.0.1".into(), "test-token".into()); // the mock server
             }
-            app.confirm_cancel = s.ends_with('!');
-            match s.trim_end_matches('!') {
+            let id = s.trim_end_matches('!');
+            match id {
                 "pair" => app.host.clear(),
                 "home" => {}
                 "new" => app.focus = true,
                 "agents" => app.tab = Tab::Agents,
                 "more" => app.tab = Tab::More,
                 "settings" => (app.tab, app.page) = (Tab::More, Some(Page::Settings)),
+                "runs" => (app.tab, app.page) = (Tab::More, Some(Page::Runs)),
+                "activity" => (app.tab, app.page) = (Tab::More, Some(Page::Activity)),
+                "about" => (app.tab, app.page) = (Tab::More, Some(Page::About)),
                 "drawer" => app.drawer = true,
                 id => app.run = Some(id.into()),
+            }
+            if s.ends_with('!') {
+                app.sheet = Some(Sheet::Cancel(id.into()));
+            }
+            if let Ok(g) = std::env::var("MEDUSA_GOAL") {
+                app.goal = g;
             }
         }
         (app.pair_host, app.pair_port, app.pair_token) = (app.host.clone(), app.port.clone(), app.token.clone());
@@ -209,12 +295,12 @@ impl App {
     /// A `medusa://pair` link from the browser: pair right away, or ask first when it would replace a paired desktop.
     fn on_link(&mut self, ctx: &egui::Context, uri: &str, now: f64) {
         let Some(t) = api::parse_link(uri) else {
-            self.toast = Some(("That pairing link is not valid. Scan the QR code again.".into(), ERR, now + 5.0));
+            self.say("That pairing link is not valid. Scan the QR code again.", ERR, now, 5.0);
             return;
         };
         self.cancel_pair(); // a newer link wins over an exchange still in flight
         (self.pair_host, self.pair_port, self.code) = (t.host.clone(), t.port.clone(), t.code.clone());
-        (self.advanced, self.drawer) = (false, false);
+        (self.advanced, self.drawer, self.sheet) = (false, false, None);
         if self.paired {
             self.pair_open = true; // the pair screen shows "Replace and pair"
         } else {
@@ -239,9 +325,32 @@ impl App {
                 (self.pair_open, self.advanced, self.tab, self.page, self.run) = (false, false, Tab::Home, None, None);
                 self.connect(ctx);
                 self.pair = PairState::Success(now);
+                android::haptic(android::Haptic::Confirm);
             }
-            Err(e) => self.pair = PairState::Error(e, now), // host, port, token and the live link stay as they were
+            Err(e) => {
+                self.pair = PairState::Error(e, now); // host, port, token and the live link stay as they were
+                android::haptic(android::Haptic::Reject);
+            }
         }
+    }
+
+    /// Settings › Unpair this phone: stops the live link and forgets the desktop's host and token, so the
+    /// saved state (written on the next save, at the latest when Android suspends the app) no longer
+    /// reconnects on launch. The host stays typed into the pair screen for an easy re-pair; the token does not.
+    fn unpair(&mut self) {
+        (self.link, self.paired, self.page, self.run, self.tab) = (None, false, None, None, Tab::Home);
+        (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
+        (self.await_new, self.clear_goal) = (None, false); // a run started before unpairing must not open later
+        self.host.clear();
+        self.token.clear();
+        self.pair_token.clear();
+        self.cancel_pair();
+    }
+
+    /// The pair screen shows while unpaired, while "Pair a new desktop" is open, and for 1.3 s after a pairing
+    /// succeeds (the green check), then Home.
+    fn pairing_screen(&self, time: f64) -> bool {
+        !self.paired || self.pair_open || matches!(self.pair, PairState::Success(t) if time < t + PAIRED_HOLD)
     }
 
     fn cancel_pair(&mut self) {
@@ -266,11 +375,28 @@ impl App {
         self.paired = true;
     }
 
+    /// Settings › Save and reconnect: the edited address, port and token become the desktop in use.
+    fn save_settings(&mut self, ctx: &egui::Context, time: f64) {
+        (self.host, self.port, self.token) = (self.edit_host.trim().into(), self.edit_port.trim().into(), self.edit_token.trim().into());
+        (self.edit_host, self.edit_port, self.edit_token) = (self.host.clone(), self.port.clone(), self.token.clone());
+        self.connect(ctx);
+        self.say("Reconnecting", WARN, time, 2.5);
+    }
+
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
-        if let Some((tx, _)) = &self.link {
+        if self.link.is_some() {
             self.busy = true;
             self.last_op = body["op"].as_str().unwrap_or_default().into();
-            api::spawn_action(self.base(), self.token.trim().into(), body, tx.clone(), ctx.clone());
+            api::spawn_action(self.base(), self.token.trim().into(), body, self.actions.0.clone(), ctx.clone());
+        }
+    }
+
+    fn refresh_usage(&mut self, ctx: &egui::Context) {
+        let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
+        if matches!(self.conn, Conn::Down(_)) {
+            self.connect(ctx);
+        } else if !refreshing && !self.busy {
+            self.act(ctx, serde_json::json!({ "op": "refresh" }));
         }
     }
 
@@ -278,12 +404,65 @@ impl App {
         self.await_new = Some(self.snap.as_ref().and_then(|s| s.runs.first()).map(|r| r.id.clone()).unwrap_or_default());
         self.clear_goal = true;
         let goal = self.goal.trim().to_string();
+        android::haptic(android::Haptic::Select);
         self.act(ctx, serde_json::json!({ "op": "start", "goal": goal }));
         ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER))); // closes the soft keyboard
     }
 
+    /// Opens a run as the Home chat, from anywhere; closes whatever floats over it.
+    fn open_run(&mut self, id: &str) {
+        (self.tab, self.run, self.page, self.sheet, self.drawer) = (Tab::Home, Some(id.into()), None, None, false);
+    }
+
+    /// A fresh Home with the composer focused.
+    fn new_run(&mut self) {
+        (self.tab, self.run, self.page, self.sheet, self.drawer, self.focus) = (Tab::Home, None, None, None, false, true);
+    }
+
+    fn open_sheet(&mut self, sheet: Sheet) {
+        android::haptic(android::Haptic::Select);
+        self.sheet_last = Some(sheet.clone());
+        self.sheet = Some(sheet);
+    }
+
+    /// The sheet's main button: run its action and close it.
+    fn confirm_sheet(&mut self, ctx: &egui::Context) {
+        let Some(sheet) = self.sheet.take() else { return };
+        let (op, id) = match &sheet {
+            Sheet::Cancel(id) => ("cancel", id),
+            Sheet::Merge(id) => ("merge", id),
+        };
+        self.act(ctx, serde_json::json!({ "op": op, "run": id }));
+    }
+
+    /// One step back: the sheet, else the drawer, else a More page, else the open run, else to Home. On Home with
+    /// nothing open it does nothing.
+    fn back(&mut self) {
+        if self.sheet.is_some() {
+            self.sheet = None;
+        } else if self.drawer {
+            self.drawer = false;
+        } else if self.tab == Tab::More && self.page.is_some() {
+            self.page = None;
+        } else if self.tab == Tab::Home {
+            self.run = None;
+        } else {
+            self.tab = Tab::Home;
+        }
+    }
+
+    fn say(&mut self, msg: &str, color: Color32, now: f64, secs: f64) {
+        self.toast = Some(Toast { msg: msg.into(), color, at: now, until: now + secs });
+    }
+
     fn live(&self) -> bool {
         matches!(self.conn, Conn::Live)
+    }
+
+    /// The connection-lost banner, everywhere except screens that show the offline state themselves.
+    fn shows_banner(&self) -> bool {
+        let offline_screen = self.snap.is_none() && (self.tab == Tab::Agents || (self.tab == Tab::Home && self.run.is_some()));
+        self.down().is_some() && !offline_screen
     }
 
     fn down(&self) -> Option<&str> {
@@ -294,46 +473,84 @@ impl App {
     }
 
     fn drain(&mut self, now: f64) {
-        let Some((_, rx)) = &self.link else { return };
-        while let Ok(msg) = rx.try_recv() {
+        let mut msgs: Vec<Msg> = self.actions.1.try_iter().collect();
+        if let Some((_, rx)) = &self.link {
+            msgs.extend(rx.try_iter());
+        }
+        let mut toast = None;
+        let mut open = None;
+        for msg in msgs {
+            let msg = match msg {
+                Msg::Fresh(slot) => match slot.lock().ok().and_then(|mut s| s.take()) {
+                    Some(s) => Msg::Live(s),
+                    None => continue,
+                },
+                other => other,
+            };
             match msg {
+                Msg::Fresh(_) => {}
                 Msg::Live(s) => {
                     if let (Some(prev), Some(first)) = (&self.await_new, s.runs.first())
                         && &first.id != prev
                     {
-                        (self.tab, self.run, self.await_new) = (Tab::Home, Some(first.id.clone()), None);
+                        open = Some(first.id.clone());
                     }
                     self.snap = Some(*s);
                     self.conn = Conn::Live;
                 }
                 Msg::Down(why) => self.conn = Conn::Down(why),
+                Msg::Ping => {}
                 Msg::Done(r) => {
                     self.busy = false;
-                    self.toast = Some(match r {
+                    toast = Some(match r {
                         Ok(()) => {
                             if self.clear_goal {
                                 self.goal.clear();
                             }
-                            let msg = match self.last_op.as_str() {
-                                "start" => "Run started",
-                                "pause" => "Paused",
-                                "resume" => "Resumed",
-                                "cancel" => "Run cancelled",
-                                "merge" => "Merged",
-                                "refresh" => "Refreshing usage",
-                                _ => "Done",
-                            };
-                            (msg.into(), OK, now + 2.5)
+                            android::haptic(android::Haptic::Confirm);
+                            (done_message(&self.last_op).to_string(), OK, 2.5)
                         }
                         Err(e) => {
                             self.await_new = None;
-                            (e, ERR, now + 6.0)
+                            android::haptic(android::Haptic::Reject);
+                            (e, ERR, 6.0)
                         }
                     });
                     self.clear_goal = false;
                 }
             }
         }
+        if let Some(id) = open {
+            self.await_new = None;
+            self.open_run(&id);
+        }
+        if let Some((msg, color, secs)) = toast {
+            self.say(&msg, color, now, secs);
+        }
+    }
+}
+
+/// What a finished action says in its toast.
+fn done_message(op: &str) -> &'static str {
+    match op {
+        "start" => "Run started",
+        "pause" => "Paused",
+        "resume" => "Resumed",
+        "cancel" => "Run cancelled",
+        "merge" => "Merged",
+        "refresh" => "Refreshing usage",
+        _ => "Done",
+    }
+}
+
+/// Where a released drawer goes: a flick decides (`velocity` in drawer widths per second), else the halfway mark.
+fn settle(progress: f32, velocity: f32) -> bool {
+    if velocity > 0.8 {
+        true
+    } else if velocity < -0.8 {
+        false
+    } else {
+        progress > 0.5
     }
 }
 
@@ -344,7 +561,7 @@ impl eframe::App for App {
         devshot::tick(&ctx);
         let time = ctx.input(|i| i.time);
         let splash = *self.splash.get_or_insert(time);
-        self.ambient = false;
+        (self.ambient, self.live_fx) = (false, false);
         if let Some(link) = android::take_link() {
             self.on_link(&ctx, &link, time);
         }
@@ -353,7 +570,7 @@ impl eframe::App for App {
             self.pair_rx = None;
             self.on_pair(&ctx, res, time);
         }
-        if self.toast.as_ref().is_some_and(|t| t.2 < time) {
+        if self.toast.as_ref().is_some_and(|t| t.until + 0.3 < time) {
             self.toast = None;
         }
         let now = now_ms();
@@ -361,93 +578,71 @@ impl eframe::App for App {
         let mut timer = false;
 
         // navigation clock: content slides in from the side it came from, lists stagger from here
-        let pairing = !self.paired || self.pair_open || matches!(self.pair, PairState::Success(t) if time < t + 1.3);
+        let pairing = self.pairing_screen(time);
         let key = (pairing, self.tab as u8, self.page.map_or(0, |p| p as u8 + 1), self.run.clone());
         if key != self.nav {
             let rank = |k: &(bool, u8, u8, Option<String>)| k.1 as i32 * 10 + k.2.min(1) as i32 + k.3.is_some() as i32;
             self.nav_dir = if rank(&key) >= rank(&self.nav) { 1.0 } else { -1.0 };
-            (self.nav, self.nav_at) = (key, time);
+            (self.nav, self.nav_at, self.scroll) = (key, time, 0.0);
+            self.pull = Pull::default();
+            // Settings opens on the desktop in use: an edit left there unsaved is gone
+            (self.edit_host, self.edit_port, self.edit_token) = (self.host.clone(), self.port.clone(), self.token.clone());
         }
 
+        // the backdrop drifts for a few seconds after a screen opens and while something works, then holds still
+        // so an idle phone can sleep (it would otherwise wake about 11 times a second for as long as it is open)
+        let working_now = self.live() && self.snap.as_ref().is_some_and(|s| s.runs.iter().any(|r| working(&r.status)));
+        self.drift_on = !motion::reduced() && (time < self.enter_at() + DRIFT_FOR || working_now || self.pair == PairState::Pairing);
+        if self.drift_on {
+            self.drift += (time - self.drift_last).clamp(0.0, 0.1);
+        }
+        self.drift_last = time;
+
+        // Android's Back button arrives as BrowserBack (winit marks it handled, so the system never closes the app
+        // on it); a desktop keyboard's Escape does the same, unless it only leaves a text field
+        let typing = ctx.memory(|m| m.focused().is_some());
+        let back = ctx.input(|i| (i.key_pressed(Key::Escape) && !typing) || i.key_pressed(Key::BrowserBack));
         if pairing {
+            if back && self.paired && self.pair_open {
+                self.cancel_pair(); // as the pair screen's Cancel
+            }
+            self.sheet = None;
             egui::CentralPanel::default()
-                .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(16, 0)))
+                .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(GUTTER as i8, 0)))
                 .show(ui, |ui| self.pair(ui, &ctx, top, time));
         } else {
-            if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                self.drawer = false;
+            if back {
+                self.back();
             }
-            // empty Home: the backdrop spans the whole screen, so the panels above it go see-through (no seams)
-            let bare = self.tab == Tab::Home && self.run.is_none();
-            let fill = if bare { Color32::TRANSPARENT } else { BG };
-            if bare {
-                let p = ctx.layer_painter(egui::LayerId::background());
-                let screen = ctx.content_rect();
-                p.rect_filled(screen, 0.0, BG);
-                motion::ambient(&p, screen, time, motion::tween(time, self.enter_at(), 0.6) * 0.7, ACCENT, LAVENDER);
-                self.ambient = true;
-            }
-            self.top_bar(ui, &ctx, top, fill);
-            // a tall bottom inset means the soft keyboard is up: hide the tabs, keep the composer above it
-            let keyboard = bottom > 120.0;
-            if !keyboard {
-                self.tab_bar(ui, bottom, time);
-            }
-            if self.tab == Tab::Home {
-                self.composer(ui, &ctx, if keyboard { bottom } else { 0.0 }, fill);
-            }
-            egui::CentralPanel::default()
-                .frame(Frame::new().fill(fill).inner_margin(Margin::symmetric(16, 0)))
-                .show(ui, |ui| {
-                    let k = motion::tween(time, self.enter_at(), 0.26);
-                    let slide = TSTransform::from_translation(vec2((1.0 - k) * 28.0 * self.nav_dir, 0.0));
-                    ui.with_visual_transform(slide, |ui| {
-                        ui.multiply_opacity(k);
-                        timer = match self.tab {
-                            Tab::Home => self.home(ui, &ctx, now, time),
-                            Tab::Agents => {
-                                self.agents(ui, time);
-                                false
-                            }
-                            Tab::More => self.more(ui, &ctx, now, time),
-                        };
-                    });
-                });
+            self.gestures(&ctx, time);
+            egui::CentralPanel::default().frame(Frame::new().fill(BG)).show(ui, |ui| {
+                timer = self.main_ui(ui, &ctx, top, bottom, now, time);
+            });
             self.drawer_ui(&ctx, top, bottom, time);
+            self.sheet_ui(&ctx, bottom, time);
         }
         if !motion::reduced() && time < splash + 0.85 {
             splash_ui(&ctx, time - splash);
         }
-        if let Some((msg, color, _)) = &self.toast {
-            egui::Area::new(Id::unique("toast"))
-                .order(egui::Order::Tooltip)
-                .anchor(Align2::CENTER_TOP, vec2(0.0, top + 64.0))
-                .show(&ctx, |ui| {
-                    Frame::new().fill(RAISED).stroke(Stroke::new(1.0, BORDER)).corner_radius(20).inner_margin(Margin::symmetric(16, 10)).show(
-                        ui,
-                        |ui| {
-                            ui.horizontal(|ui| {
-                                let (r, _) = ui.allocate_exact_size(vec2(8.0, 16.0), Sense::hover());
-                                ui.painter().circle_filled(r.center(), 4.0, *color);
-                                ui.label(RichText::new(msg.as_str()).size(15.0));
-                            });
-                        },
-                    );
-                });
-        }
+        self.toast_ui(&ctx, top, time);
 
         // repaint only for new data (the stream thread wakes us), timers, toasts and animations;
-        // the ambient backdrop and live pulses tick at ~11 fps
+        // live effects tick at ~30 fps, the ambient backdrop and live dots at ~11 fps
+        let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
         if motion::take_busy() {
             ctx.request_repaint();
-        } else if self.snap.as_ref().is_some_and(|s| s.refreshing) {
-            ctx.request_repaint_after(Duration::from_millis(16)); // spinning refresh icon
+        } else if (refreshing || self.live_fx) && !motion::reduced() {
+            ctx.request_repaint_after(Duration::from_millis(33));
         } else if self.ambient && !motion::reduced() {
             ctx.request_repaint_after(Duration::from_millis(90));
         } else if timer {
             ctx.request_repaint_after(Duration::from_secs(1));
+        } else if let PairState::Success(t) = self.pair
+            && time < t + PAIRED_HOLD
+        {
+            ctx.request_repaint_after(Duration::from_secs_f64((t + PAIRED_HOLD - time).max(0.016))); // then Home
         } else if let Some(t) = &self.toast {
-            ctx.request_repaint_after(Duration::from_secs_f64((t.2 - time).max(0.1)));
+            ctx.request_repaint_after(Duration::from_secs_f64((t.until - time).max(0.05)));
         } else {
             ctx.request_repaint_after(Duration::from_secs(30)); // keeps "ago" labels and the greeting fresh
         }
@@ -459,779 +654,794 @@ impl eframe::App for App {
     }
 }
 
-// ---------------------------------------------------------------- chrome: top bar, tabs, composer, drawer
+// ---------------------------------------------------------------- layout and chrome
 
 impl App {
-    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32, fill: Color32) {
-        egui::Panel::top("top")
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(fill).inner_margin(Margin { left: 16, right: 16, top: 0, bottom: 8 }))
-            .show(ui, |ui| {
-                ui.add_space(top + 8.0);
-                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::hover());
-                if round_button(ui, Rect::from_min_size(rect.min, vec2(TAP, TAP)), "menu", Icon::Menu).clicked() {
-                    self.drawer = true;
-                    ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER)));
-                }
-                let title = match (self.tab, self.page) {
-                    (Tab::Home, _) => repo_name(self.snap.as_ref()),
-                    (Tab::Agents, _) => "Agents".into(),
-                    (Tab::More, None) => "More".into(),
-                    (Tab::More, Some(p)) => page_title(p).into(),
-                };
-                ui.painter().text(rect.center(), Align2::CENTER_CENTER, title, bold(17.0), TEXT);
+    /// The paired app: the current screen scrolls under a translucent top bar, a floating composer (Home) and a
+    /// floating tab bar, all drawn over it in the same layer so they win the taps.
+    fn main_ui(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32, bottom: f32, now: f64, time: f64) -> bool {
+        let full = ui.max_rect();
+        // a tall bottom inset means the soft keyboard is up: hide the tabs, keep the composer above it
+        let keyboard = bottom > 120.0;
+        let home = self.tab == Tab::Home;
+        let bare = home && self.run.is_none();
+        if bare {
+            let k = motion::tween(time, self.enter_at(), 0.6) * 0.75;
+            ambient(ui.painter(), full, self.drift, k);
+            self.ambient |= self.drift_on;
+        } else {
+            // a quiet warm light behind the title, the same on every screen
+            motion::orb(ui.painter(), pos2(full.left() + full.width() * 0.2, full.top() - 40.0), full.width() * 0.75, APRICOT.gamma_multiply(0.05));
+            motion::orb(ui.painter(), pos2(full.right(), full.top() + 20.0), full.width() * 0.6, VIOLET.gamma_multiply(0.04));
+        }
+        let banner = self.shows_banner();
+        let bar_bottom = full.top() + top + BAR_H;
+        let tabs_top = if keyboard { full.bottom() - bottom } else { full.bottom() - bottom.max(10.0) - 10.0 - TAB_H };
+        let composer_bottom = if keyboard { full.bottom() - bottom - 8.0 } else { tabs_top - 10.0 };
+        let suggest = bare && self.goal.is_empty() && !keyboard && full.height() > 560.0;
+        let composer_top = composer_bottom - if home { self.composer_h } else { 0.0 };
+        let content_bottom = composer_top - if suggest { SUGGEST_H + 10.0 } else { 0.0 };
+        let pad = Pad { top: bar_bottom - full.top() + if banner { 64.0 } else { 4.0 }, bottom: full.bottom() - content_bottom + 16.0 };
 
-                // right: connection dot + refresh, one pill
-                let r = Rect::from_min_max(pos2(rect.right() - 80.0, rect.top()), rect.max);
-                let resp = ui.interact(r, Id::unique("top-refresh"), Sense::click());
-                let p = ui.painter();
-                p.rect_filled(press(&resp, r), TAP / 2.0, if resp.is_pointer_button_down_on() { RAISED } else { SURFACE });
-                let dot = match self.conn {
-                    Conn::Live => OK,
-                    Conn::Connecting => WARN,
-                    Conn::Down(_) => ERR,
+        // the screen, sliding in from the side it came from
+        let content = Rect::from_min_max(pos2(full.left() + GUTTER, full.top()), pos2(full.right() - GUTTER, full.bottom()));
+        let k = motion::tween(time, self.enter_at(), 0.26);
+        let slide = TSTransform::from_translation(vec2((1.0 - k) * 28.0 * self.nav_dir, 0.0));
+        let mut timer = false;
+        ui.scope_builder(UiBuilder::new().max_rect(content).id_salt("screen"), |ui| {
+            ui.with_visual_transform(slide, |ui| {
+                ui.multiply_opacity(k);
+                timer = match self.tab {
+                    Tab::Home => self.home(ui, ctx, now, time, pad),
+                    Tab::Agents => {
+                        self.agents(ui, ctx, time, pad);
+                        false
+                    }
+                    Tab::More => self.more(ui, ctx, now, time, pad),
                 };
-                let working_now = self.snap.as_ref().is_some_and(|s| s.runs.iter().any(|r| working(&r.status)));
-                if self.live() && working_now {
-                    pulse(p, pos2(r.left() + 24.0, r.center().y), 5.0, dot, ctx.input(|i| i.time));
+            });
+        });
+
+        // bottom chrome sits on a fade so the list dissolves under it instead of being cut
+        let fade_top = if home { content_bottom - 28.0 } else { tabs_top - 28.0 };
+        let fade = Rect::from_min_max(pos2(full.left(), fade_top), full.max);
+        paint::fill_outline(ui.painter(), &paint::rounded_outline(fade, [0.0; 4]), |q| {
+            let t = ((q.y - fade.top()) / 36.0).clamp(0.0, 1.0);
+            BG.gamma_multiply(0.97 * t)
+        });
+        if suggest {
+            self.suggestions(ui, Rect::from_min_max(pos2(full.left(), composer_top - 10.0 - SUGGEST_H), pos2(full.right(), composer_top - 10.0)), time);
+        }
+        if home {
+            self.composer(ui, ctx, Rect::from_min_max(pos2(full.left() + 12.0, composer_top), pos2(full.right() - 12.0, composer_bottom)), time);
+        }
+        self.top_bar(ui, ctx, Rect::from_min_max(full.min, pos2(full.right(), bar_bottom)), top, bare, time);
+        if banner {
+            self.banner(ui, ctx, Rect::from_min_size(pos2(full.left() + 16.0, bar_bottom + 4.0), vec2(full.width() - 32.0, 52.0)), time);
+        }
+        if !keyboard {
+            self.tab_bar(ui, Rect::from_min_max(pos2(full.left(), tabs_top), pos2(full.right(), tabs_top + TAB_H)), time);
+        }
+        timer
+    }
+
+    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, bare: bool, time: f64) {
+        // the list dissolves into it through a short fade; a hairline appears once the list scrolls under
+        let scrolled = (self.scroll / 12.0).clamp(0.0, 1.0);
+        let p = ui.painter().clone();
+        if !bare {
+            // egui has no backdrop blur, and see-through text under the title reads as a glitch,
+            // so the material is opaque and the translucency lives in the fade below it
+            p.rect_filled(rect, 0.0, BG);
+            let fade = Rect::from_min_size(rect.left_bottom(), vec2(rect.width(), 20.0));
+            paint::fill_outline(&p, &paint::rounded_outline(fade, [0.0; 4]), |q| BG.gamma_multiply((1.0 - (q.y - fade.top()) / 20.0).clamp(0.0, 1.0)));
+            p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, LINE.gamma_multiply(scrolled)));
+        }
+        let _ = ui.interact(rect, Id::unique("top-bar-blocker"), Sense::click()); // taps never fall through to the list
+        let row = Rect::from_min_max(pos2(rect.left() + 8.0, rect.top() + top + 6.0), pos2(rect.right() - 8.0, rect.bottom() - 6.0));
+        let left = Rect::from_center_size(pos2(row.left() + TAP / 2.0, row.center().y), vec2(TAP, TAP));
+        let right = Rect::from_center_size(pos2(row.right() - TAP / 2.0, row.center().y), vec2(TAP, TAP));
+        if self.page.is_some() && self.tab == Tab::More {
+            if tapped(&widgets::icon_button(ui, left, "back", Icon::Back, TEXT)) {
+                self.page = None;
+            }
+        } else if tapped(&widgets::icon_button(ui, left, "menu", Icon::Menu, TEXT)) {
+            self.drawer = true;
+            ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER)));
+        }
+        let title_w = row.width() - 2.0 * TAP - 16.0;
+        let center = row.center();
+        match (self.tab, self.page) {
+            (Tab::Home, _) => {
+                let (title, sub) = match self.run.as_deref().and_then(|id| self.snap.as_ref()?.runs.iter().find(|r| r.id == id)) {
+                    Some(run) => (run.goal.clone(), format!("{} · {}", repo_name(self.snap.as_ref()), widgets::sentence(&run.status))),
+                    None => (repo_name(self.snap.as_ref()), String::new()),
+                };
+                let (state, color) = self.conn_label();
+                let g = elided(ui, &title, headline(), TEXT, title_w);
+                let sub = if sub.is_empty() { state.to_string() } else { sub };
+                let sg = elided(ui, &sub, caption(), MUTED, title_w - 12.0);
+                let h = g.size().y + sg.size().y;
+                p.galley(pos2(center.x - g.size().x / 2.0, center.y - h / 2.0), g.clone(), TEXT);
+                let sy = center.y - h / 2.0 + g.size().y;
+                let sx = center.x - (sg.size().x + 10.0) / 2.0;
+                let live = self.live() && self.snap.as_ref().is_some_and(|s| s.runs.iter().any(|r| working(&r.status)));
+                if live {
+                    widgets::pulse(&p, pos2(sx + 3.0, sy + sg.size().y / 2.0), 3.0, color, time);
                     self.ambient = true;
                 }
-                p.circle_filled(pos2(r.left() + 24.0, r.center().y), 5.0, dot);
-                let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
-                let spin = if refreshing { ctx.input(|i| i.time) as f32 * 6.0 } else { 0.0 };
-                refresh_icon(p, pos2(r.right() - 26.0, r.center().y), 22.0, TEXT, spin);
-                if resp.clicked() {
-                    if matches!(self.conn, Conn::Down(_)) {
-                        self.connect(ctx);
-                    } else if !refreshing && !self.busy {
-                        self.act(ctx, serde_json::json!({ "op": "refresh" }));
+                p.circle_filled(pos2(sx + 3.0, sy + sg.size().y / 2.0), 3.0, color);
+                p.galley(pos2(sx + 10.0, sy), sg, MUTED);
+                if tapped(&widgets::icon_button(ui, right, "compose", Icon::Compose, TEXT)) {
+                    self.new_run();
+                }
+            }
+            (tab, page) => {
+                let title = match (tab, page) {
+                    (Tab::Agents, _) => "Agents",
+                    (_, Some(p)) => page_title(p),
+                    _ => "More",
+                };
+                // the small title takes over as the large one scrolls away
+                let k = ((self.scroll - 26.0) / 18.0).clamp(0.0, 1.0);
+                if k > 0.0 {
+                    let mut tp = p.clone();
+                    tp.multiply_opacity(k);
+                    let g = elided(ui, title, headline(), TEXT, title_w);
+                    tp.galley(pos2(center.x - g.size().x / 2.0, center.y - g.size().y / 2.0 + (1.0 - k) * 4.0), g, TEXT);
+                }
+                if tab == Tab::Agents {
+                    let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
+                    let resp = widgets::icon_button(ui, right, "refresh", Icon::Dot, Color32::TRANSPARENT);
+                    let spin = if refreshing && !motion::reduced() { time as f32 * 6.0 } else { 0.0 };
+                    icons::refresh(&p, right.center(), 22.0, if refreshing { APRICOT } else { TEXT }, spin);
+                    if tapped(&resp) {
+                        self.refresh_usage(ctx);
                     }
                 }
-            });
+            }
+        }
     }
 
-    fn tab_bar(&mut self, ui: &mut Ui, bottom: f32, time: f64) {
-        egui::Panel::bottom("tabs")
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(DRAWER).inner_margin(Margin { left: 24, right: 24, top: 8, bottom: 8 }))
-            .show(ui, |ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
-                let w = rect.width() / 3.0;
-                // the pill springs to the selected tab and settles after a small overshoot
-                let x = motion::spring(ui.ctx(), Id::unique("tab-pill"), self.tab as usize as f32, time);
-                let pill = Rect::from_center_size(pos2(rect.left() + w * (x + 0.5), rect.center().y), vec2((w - 8.0).min(88.0), 44.0));
-                ui.painter().rect_filled(pill, 22.0, RAISED);
-                for (i, (tab, icon_kind)) in [(Tab::Home, Icon::Home), (Tab::Agents, Icon::Agents), (Tab::More, Icon::More)].into_iter().enumerate() {
-                    let cell = Rect::from_min_size(pos2(rect.left() + w * i as f32, rect.top()), vec2(w, 48.0));
-                    if ui.interact(cell, Id::unique(("tab", i)), Sense::click()).clicked() {
-                        if self.tab == tab {
-                            self.page = None; // tapping the open tab goes back to its top
-                        }
-                        self.tab = tab;
+    /// Connection state for the bar: label and dot colour.
+    fn conn_label(&self) -> (&'static str, Color32) {
+        match self.conn {
+            Conn::Live => ("Live", OK),
+            Conn::Connecting => ("Connecting…", WARN),
+            Conn::Down(_) => ("Offline", ERR),
+        }
+    }
+
+    /// Connection lost: a banner under the bar with the reason and Retry.
+    fn banner(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
+        let Some(why) = self.down().map(str::to_string) else { return };
+        let k = motion::tween(time, self.nav_at.max(0.0), 0.3);
+        let r = rect.translate(vec2(0.0, (1.0 - k) * -8.0));
+        let mut p = ui.painter().clone();
+        p.multiply_opacity(k);
+        paint::shadow(&p, r, 16.0, 14.0, 0.35);
+        p.rect(r, 16.0, Color32::from_rgb(0x2a, 0x1c, 0x1a), Stroke::new(1.0, ERR.gamma_multiply(0.35)), egui::StrokeKind::Inside);
+        icon(&p, Icon::WifiOff, pos2(r.left() + 26.0, r.center().y), 20.0, ERR);
+        let btn = Rect::from_min_size(pos2(r.right() - 84.0, r.top() + 8.0), vec2(76.0, r.height() - 16.0));
+        let tw = btn.left() - r.left() - 58.0;
+        let t1 = elided(ui, "Connection lost", semibold(14.0), TEXT, tw);
+        let t2 = elided(ui, &format!("Reconnecting · {why}"), caption(), MUTED, tw);
+        let y = r.center().y - (t1.size().y + t2.size().y) / 2.0;
+        let h1 = t1.size().y;
+        p.galley(pos2(r.left() + 48.0, y), t1, TEXT);
+        p.galley(pos2(r.left() + 48.0, y + h1), t2, MUTED);
+        let _ = ui.interact(r, Id::unique("banner-blocker"), Sense::click());
+        let resp = ui.interact(btn, Id::unique("banner-retry"), Sense::click());
+        let b = widgets::press(&resp, btn);
+        p.rect_filled(b, b.height() / 2.0, if resp.is_pointer_button_down_on() { HIGH } else { RAISED });
+        p.text(b.center(), Align2::CENTER_CENTER, "Retry", semibold(14.0), TEXT);
+        if tapped(&resp) {
+            self.connect(ctx);
+        }
+    }
+
+    fn tab_bar(&mut self, ui: &mut Ui, strip: Rect, time: f64) {
+        let w = (strip.width() - 40.0).min(340.0);
+        let rect = Rect::from_center_size(strip.center(), vec2(w, TAB_H));
+        let p = ui.painter().clone();
+        paint::shadow(&p, rect, TAB_H / 2.0, 22.0, 0.55);
+        p.rect(rect, TAB_H / 2.0, SURFACE.gamma_multiply(0.97), Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+        let _ = ui.interact(rect, Id::unique("tabs-blocker"), Sense::click());
+        let inner = rect.shrink(6.0);
+        let cw = inner.width() / 3.0;
+        // the selected indicator springs to its tab and settles after a small overshoot
+        let x = motion::spring(ui.ctx(), Id::unique("tab-pill"), self.tab as usize as f32, time);
+        let pill_rect = Rect::from_center_size(pos2(inner.left() + cw * (x + 0.5), inner.center().y), vec2(cw - 4.0, inner.height()));
+        p.rect_filled(pill_rect, pill_rect.height() / 2.0, RAISED);
+        paint::gradient_ring(&p, pill_rect, pill_rect.height() / 2.0, 1.0, 0.35);
+        for (i, (tab, kind, label)) in [(Tab::Home, Icon::Home, "Home"), (Tab::Agents, Icon::Agents, "Agents"), (Tab::More, Icon::More, "More")].into_iter().enumerate() {
+            let cell = Rect::from_min_size(pos2(inner.left() + cw * i as f32, inner.top()), vec2(cw, inner.height()));
+            let resp = ui.interact(cell, Id::unique(("tab", i)), Sense::click());
+            // selection colour follows the indicator, so icons cross-fade as it passes
+            let near = (1.0 - (x - i as f32).abs()).clamp(0.0, 1.0);
+            let color = FAINT.lerp_to_gamma(TEXT, near);
+            let ic = pos2(cell.center().x, cell.top() + 19.0);
+            let s = widgets::press(&resp, cell).height() / cell.height();
+            if near > 0.5 {
+                icon_filled(&p, kind, ic, 22.0 * s, color, RAISED);
+            } else {
+                icon(&p, kind, ic, 22.0 * s, color);
+            }
+            p.text(pos2(cell.center().x, cell.bottom() - 11.0), Align2::CENTER_CENTER, label, medium(11.5), color);
+            if resp.clicked() {
+                android::haptic(android::Haptic::Select);
+                if self.tab == tab {
+                    self.page = None; // tapping the open tab goes back to its top
+                    if tab == Tab::Home {
+                        self.run = None;
                     }
-                    icon(ui.painter(), icon_kind, cell.center(), 24.0, if self.tab == tab { TEXT } else { MUTED });
                 }
-                ui.add_space(bottom);
-            });
+                self.tab = tab;
+            }
+        }
     }
 
-    fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, bottom: f32, fill: Color32) {
-        egui::Panel::bottom("composer")
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(fill).inner_margin(Margin { left: 16, right: 16, top: 8, bottom: 12 }))
-            .show(ui, |ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
-                let id = Id::unique(COMPOSER);
-                let focused = ctx.memory(|m| m.has_focus(id));
-                let p = ui.painter().clone();
-                p.rect(rect, 26.0, SURFACE, Stroke::new(1.0, if focused { FOCUS } else { BORDER }), StrokeKind::Inside);
+    /// Rounded multi-line composer: + (new run), the text, and a gradient send button that morphs between
+    /// disabled, ready and sending. Enter sends, Shift+Enter breaks the line.
+    fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
+        let id = Id::unique(COMPOSER);
+        let focused = ctx.memory(|m| m.has_focus(id));
+        let p = ui.painter().clone();
+        let fk = ctx.animate_bool_with_time(id.with("focus"), focused, 0.2);
+        paint::shadow(&p, rect, R_SHEET, 18.0, 0.45);
+        p.rect(rect, R_SHEET, SURFACE, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+        if fk > 0.0 {
+            paint::gradient_ring(&p, rect.expand(1.0), R_SHEET + 1.0, 1.5, 0.55 * fk);
+        }
+        let _ = ui.interact(rect, Id::unique("composer-blocker"), Sense::click());
+        let base_y = rect.bottom() - 26.0;
 
-                let plus = Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(TAP, TAP));
-                let plus_resp = ui.interact(plus, Id::unique("plus"), Sense::click());
-                if plus_resp.is_pointer_button_down_on() {
-                    p.circle_filled(plus.center(), 18.0, RAISED);
-                }
-                icon(&p, Icon::Plus, plus.center(), 22.0, TEXT);
-                if plus_resp.clicked() {
-                    (self.run, self.confirm_cancel, self.focus) = (None, false, true); // fresh run
-                }
+        let plus = Rect::from_center_size(pos2(rect.left() + 26.0, base_y), vec2(TAP, TAP));
+        let plus_resp = widgets::icon_button(ui, plus, "plus", Icon::Plus, MUTED);
+        if tapped(&plus_resp) {
+            self.new_run();
+        }
 
-                let can = !self.goal.trim().is_empty() && !self.busy && self.live();
-                let send = Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), vec2(TAP, TAP));
-                let send_resp = ui.interact(send, Id::unique("send"), if can { Sense::click() } else { Sense::hover() });
-                let radius = if send_resp.is_pointer_button_down_on() { 17.0 } else { 18.0 };
-                p.circle_filled(send.center(), radius, if can { ACCENT } else { RAISED });
-                icon(&p, Icon::Send, send.center(), 20.0, if can { BG } else { MUTED });
+        let sending = self.busy && self.last_op == "start";
+        let can = !self.goal.trim().is_empty() && !self.busy && self.live();
+        let send = Rect::from_center_size(pos2(rect.right() - 26.0, base_y), vec2(TAP, TAP));
+        let send_resp = ui.interact(send, Id::unique("send"), if can { Sense::click() } else { Sense::hover() });
+        let ke = ctx.animate_bool_with_time_and_easing(id.with("can"), can || sending, 0.2, motion::ease_out);
+        let ks = ctx.animate_bool_with_time_and_easing(id.with("sending"), sending, 0.24, motion::ease_out);
+        let r = 17.0 * if send_resp.is_pointer_button_down_on() { 0.92 } else { 1.0 };
+        if ke < 1.0 {
+            p.circle_filled(send.center(), r, RAISED.gamma_multiply(1.0 - ke));
+        }
+        if ke > 0.0 {
+            paint::gradient_glow(&p, Rect::from_center_size(send.center(), vec2(r, r) * 1.6), r, 10.0, 0.25 * ke);
+            paint::gradient_circle(&p, send.center(), r * (0.8 + 0.2 * ke), ke);
+        }
+        if ks < 1.0 {
+            let c = FAINT.lerp_to_gamma(ON_ACCENT, ke);
+            let mut ip = p.clone();
+            ip.multiply_opacity(1.0 - ks);
+            icon(&ip, Icon::Send, send.center() - vec2(0.0, 2.0 * ks), 18.0, c);
+        }
+        if ks > 0.0 {
+            // sending: the arrow lifts away and a spinner arc turns in its place
+            let a = if motion::reduced() { 0.0 } else { time as f32 * 7.0 };
+            let pts = paint::arc_points(send.center(), 7.5, a, 4.4);
+            let mut sp = p.clone();
+            sp.multiply_opacity(ks);
+            paint::round_line(&sp, &pts, Stroke::new(2.0, ON_ACCENT));
+            motion::busy();
+        }
 
-                let text_rect = Rect::from_min_max(pos2(plus.right() + 2.0, rect.top()), pos2(send.left() - 4.0, rect.bottom()));
-                let te = ui.put(
-                    text_rect,
-                    egui::TextEdit::singleline(&mut self.goal)
-                        .id(id)
-                        .frame(Frame::NONE)
-                        .margin(Margin::ZERO)
-                        .hint_text(RichText::new("Ask Medusa").color(MUTED))
-                        .font(FontId::proportional(17.0))
-                        .align(Align2::LEFT_CENTER)
-                        .desired_width(text_rect.width()),
-                );
+        // the text: grows to five lines, then scrolls
+        let text_rect = Rect::from_min_max(pos2(plus.right() - 2.0, rect.top()), pos2(send.left() - 2.0, rect.bottom()));
+        let enter = focused && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
+        if enter {
+            ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        }
+        let hint = if self.run.is_some() { "Start another run" } else { "Ask Medusa to build something" };
+        let mut text_h = 20.0;
+        ui.scope_builder(UiBuilder::new().max_rect(text_rect).layout(Layout::top_down(Align::Min)).id_salt("composer-text"), |ui| {
+            ScrollArea::vertical().max_height(COMPOSER_MAX - 4.0).auto_shrink([false, true]).stick_to_bottom(true).show(ui, |ui| {
+                let out = egui::TextEdit::multiline(&mut self.goal)
+                    .id(id)
+                    // a custom frame replaces the theme's, so the padding lives on the frame
+                    .frame(Frame::NONE.inner_margin(Margin { left: 4, right: 4, top: 15, bottom: 13 }))
+                    .hint_text(RichText::new(hint).color(FAINT))
+                    .font(egui::FontId::proportional(16.0))
+                    .desired_rows(1)
+                    .desired_width(text_rect.width() - 8.0)
+                    .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+                    .show(ui);
+                text_h = out.galley.size().y;
                 if std::mem::take(&mut self.focus) {
-                    te.request_focus();
+                    out.response.request_focus();
                 }
-                let enter = te.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if can && (send_resp.clicked() || enter) {
-                    self.start(ctx);
-                }
-                ui.add_space(bottom);
             });
+        });
+        // grows with the text to five lines, then the text scrolls inside
+        let h = (text_h + 30.0).clamp(52.0, COMPOSER_MAX);
+        if (h - self.composer_h).abs() > 0.5 {
+            self.composer_h = h;
+            ctx.request_repaint();
+        }
+        if can && (tapped(&send_resp) || enter) {
+            self.start(ctx);
+        }
+    }
+
+    /// Suggestion cards above the empty composer; a tap fills the composer.
+    fn suggestions(&mut self, ui: &mut Ui, rect: Rect, time: f64) {
+        const ITEMS: [(Icon, &str, &str); 4] = [
+            (Icon::Bug, "Fix a bug", "Find and fix the flaky login test"),
+            (Icon::Flask, "Add tests", "Cover the API client with unit tests"),
+            (Icon::Doc, "Write docs", "Document the setup steps in the README"),
+            (Icon::Sparkle, "Refactor", "Split the largest module into smaller parts"),
+        ];
+        let at = self.enter_at() + 0.35;
+        // the row runs to the screen edge, where a swipe right opens the drawer: a drag that starts in that strip
+        // belongs to the drawer alone, so the row under it neither scrolls nor flings as well
+        let source = egui::scroll_area::ScrollSource {
+            drag: if self.edge_drag { egui::scroll_area::DragScroll::Never } else { egui::scroll_area::DragScroll::OnTouch },
+            ..Default::default()
+        };
+        let out = ui.scope_builder(UiBuilder::new().max_rect(rect).id_salt("suggest"), |ui| {
+            ScrollArea::horizontal().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).scroll_source(source).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    for (i, (kind, title, goal)) in ITEMS.into_iter().enumerate() {
+                        let k = motion::stagger(time, at, i, 0.35);
+                        let resp = widgets::rise(ui, k, |ui| suggestion_card(ui, kind, title, goal));
+                        if resp.clicked() {
+                            android::haptic(android::Haptic::Select);
+                            self.goal = goal.into();
+                            self.focus = true;
+                        }
+                    }
+                    ui.add_space(6.0);
+                });
+            })
+        });
+        self.suggest_scroll = out.inner.state.clamped_offset().x;
+    }
+
+    /// Edge swipe opens the drawer and follows the finger; a swipe left on it (or its scrim) closes it.
+    fn gestures(&mut self, ctx: &egui::Context, time: f64) {
+        let id = Id::unique("drawer");
+        let w = drawer_width(ctx.content_rect());
+        let (down, origin, pos, vel) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.press_origin(), i.pointer.interact_pos(), i.pointer.velocity()));
+        // egui forgets the press origin on the frame the finger lifts, so the edge mark holds through that frame
+        if let Some(o) = origin {
+            self.edge_drag = !self.drawer && o.x < ctx.content_rect().left() + EDGE;
+        } else if !ctx.input(|i| i.pointer.any_released()) {
+            self.edge_drag = false;
+        }
+        // A swipe under way comes first: egui forgets the press origin on the frame the finger lifts, so the
+        // release has to be handled from the swipe's own record (and the last position if the touch is gone).
+        if let Some(s) = &mut self.swipe {
+            if let Some(pos) = pos {
+                s.last = pos;
+            }
+            let progress = (s.from + (s.last.x - s.origin.x) / w).clamp(0.0, 1.0);
+            if down {
+                motion::spring_set(ctx, id, progress, time);
+                motion::busy();
+            } else {
+                self.drawer = settle(progress, vel.x / w);
+                if self.drawer {
+                    android::haptic(android::Haptic::Tap);
+                }
+                motion::spring_fling(ctx, id, progress, (vel.x / w).clamp(-6.0, 6.0), time);
+                self.swipe = None;
+            }
+            return;
+        }
+        let (Some(origin), Some(pos)) = (origin, pos) else { return };
+        let d = pos - origin;
+        if down && self.sheet.is_none() && d.x.abs() > 10.0 && d.x.abs() > d.y.abs() * 1.4 {
+            if !self.drawer && origin.x < ctx.content_rect().left() + EDGE && d.x > 0.0 {
+                self.swipe = Some(Swipe { from: 0.0, origin, last: pos });
+                ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER)));
+            } else if self.drawer && d.x < 0.0 {
+                self.swipe = Some(Swipe { from: 1.0, origin, last: pos });
+            }
+        }
     }
 
     fn drawer_ui(&mut self, ctx: &egui::Context, top: f32, bottom: f32, time: f64) {
         // a spring, so a tap mid-way reverses smoothly; the scrim follows the same value
         let t = motion::spring(ctx, Id::unique("drawer"), if self.drawer { 1.0 } else { 0.0 }, time);
-        if t <= 0.001 {
+        if self.swipe.is_none() && t <= 0.001 {
             self.drawer_at = time; // rows stagger in from the next opening
             return;
         }
+        let t = t.max(0.0);
         let screen = ctx.content_rect();
         // backdrop: dims the app, a tap anywhere on it closes the drawer
         egui::Area::new(Id::unique("backdrop")).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha((150.0 * t.clamp(0.0, 1.0)) as u8));
+            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha((160.0 * t.clamp(0.0, 1.0)) as u8));
             if resp.clicked() {
                 self.drawer = false;
             }
         });
-        let w = (screen.width() * 0.84).min(340.0);
+        let w = drawer_width(screen);
         let pos = pos2(screen.left() - (1.0 - t) * w, screen.top());
         egui::Area::new(Id::unique("drawer-panel")).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
             let rect = Rect::from_min_size(pos, vec2(w, screen.height()));
-            let swipe = ui.allocate_rect(rect, Sense::drag());
-            if swipe.dragged() && swipe.drag_delta().x < -4.0 {
-                self.drawer = false; // swipe left closes
-            }
+            let _ = ui.allocate_rect(rect, Sense::click()); // keeps taps on the panel off the scrim
+            let p = ui.painter().clone();
             // painted wider to the left, so the overshoot never shows a gap at the screen edge
-            ui.painter().rect_filled(rect.with_min_x(rect.left() - 48.0), 0.0, DRAWER);
-            let foot = rect.bottom() - bottom - 16.0 - 52.0;
-            let body = Rect::from_min_max(pos2(rect.left() + 12.0, rect.top() + top + 16.0), pos2(rect.right() - 12.0, foot - 8.0));
-            ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
-                for (tab, icon_kind, label) in [(Tab::Home, Icon::Home, "Home"), (Tab::Agents, Icon::Agents, "Agents"), (Tab::More, Icon::More, "More")] {
-                    if nav_row(ui, icon_kind, label).clicked() {
+            let panel = rect.with_min_x(rect.left() - 48.0);
+            paint::shadow(&p, panel, 0.0, 30.0, 0.6 * t.clamp(0.0, 1.0));
+            p.rect_filled(panel, egui::CornerRadius { nw: 0, sw: 0, ne: 26, se: 26 }, SURFACE);
+            motion::orb(&p, pos2(rect.left() + 40.0, rect.top() + top + 30.0), 180.0, CORAL.gamma_multiply(0.07));
+
+            // header: the mark, the name, the repo
+            let head = Rect::from_min_size(pos2(rect.left() + 20.0, rect.top() + top + 18.0), vec2(w - 40.0, 40.0));
+            paint::avatar(&p, pos2(head.left() + 18.0, head.center().y), 18.0);
+            widgets::text_at(&p, pos2(head.left() + 46.0, head.top() + 1.0), Align2::LEFT_TOP, "Medusa", display(20.0), TEXT, -0.01);
+            let (state, color) = self.conn_label();
+            let sub = format!("{} · {}", repo_name(self.snap.as_ref()), state);
+            let g = elided(ui, &sub, caption(), MUTED, head.width() - 60.0);
+            p.circle_filled(pos2(head.left() + 49.0, head.bottom() - 6.0), 3.0, color);
+            p.galley(pos2(head.left() + 57.0, head.bottom() - 6.0 - g.size().y / 2.0), g, MUTED);
+
+            let foot_h = 64.0;
+            let body_rect = Rect::from_min_max(pos2(rect.left() + 12.0, head.bottom() + 18.0), pos2(rect.right() - 12.0, rect.bottom() - bottom - foot_h));
+            ui.scope_builder(UiBuilder::new().max_rect(body_rect).id_salt("drawer-body"), |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(4.0);
+                    if tapped(&pill(ui, "New run", Some(Icon::Compose), Kind::Primary, ui.available_width() - 4.0)) {
+                        self.new_run();
+                    }
+                });
+                ui.add_space(10.0);
+                for (tab, kind, label) in [(Tab::Home, Icon::Home, "Home"), (Tab::Agents, Icon::Agents, "Agents"), (Tab::More, Icon::More, "More")] {
+                    if tapped(&nav_row(ui, kind, label, self.tab == tab && self.page.is_none() && (tab != Tab::Home || self.run.is_none()))) {
                         (self.tab, self.page, self.drawer) = (tab, None, false);
+                        if tab == Tab::Home {
+                            self.run = None;
+                        }
                     }
                 }
-                ui.add_space(16.0);
+                ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    ui.label(bold_text("Runs", 15.0).color(MUTED));
+                    ui.add_space(14.0);
+                    ui.label(RichText::new("Recent runs").font(caption()).color(FAINT));
                 });
+                ui.add_space(4.0);
                 let runs = self.snap.as_ref().map(|s| s.runs.clone()).unwrap_or_default();
                 if runs.is_empty() {
                     ui.horizontal(|ui| {
-                        ui.add_space(16.0);
-                        ui.label(RichText::new("No runs yet").color(MUTED));
+                        ui.add_space(14.0);
+                        let text = if self.snap.is_none() { "Waiting for the desktop…" } else { "No runs yet. Start one above." };
+                        ui.label(RichText::new(text).font(body()).color(MUTED));
                     });
                 }
-                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ScrollArea::vertical().auto_shrink(false).id_salt("drawer-runs").show(ui, |ui| {
                     for (i, run) in runs.iter().enumerate() {
                         let open = self.tab == Tab::Home && self.run.as_deref() == Some(run.id.as_str());
                         let k = motion::stagger(time, self.drawer_at + 0.06, i, 0.3);
-                        if rise(ui, k, |ui| run_row(ui, run, open)).clicked() {
-                            (self.tab, self.run, self.confirm_cancel, self.drawer) = (Tab::Home, Some(run.id.clone()), false, false);
+                        if widgets::rise(ui, k, |ui| run_row(ui, run, open, time)).clicked() {
+                            android::haptic(android::Haptic::Tap);
+                            self.open_run(&run.id);
+                        }
+                        if working(&run.status) && self.live() {
+                            self.ambient = true; // a stale "active" run from a sleeping desktop is not moving
                         }
                     }
-                    ui.add_space(64.0); // room to scroll the last run above the floating buttons
+                    ui.add_space(12.0);
                 });
             });
 
-            // floating footer: New (left), refresh + settings (right)
-            let new_rect = Rect::from_min_size(pos2(rect.left() + 16.0, foot), vec2(112.0, 52.0));
-            let new_resp = ui.interact(new_rect, Id::unique("drawer-new"), Sense::click());
-            let p = ui.painter();
-            let r = press(&new_resp, new_rect);
-            p.rect_filled(r, 26.0, ACCENT);
-            icon(p, Icon::New, pos2(r.left() + 30.0, r.center().y), 22.0, BG);
-            p.text(pos2(r.left() + 50.0, r.center().y), Align2::LEFT_CENTER, "New", bold(17.0), BG);
-            if new_resp.clicked() {
-                (self.tab, self.run, self.confirm_cancel, self.focus, self.drawer) = (Tab::Home, None, false, true, false);
+            // footer: hairline, then settings
+            let foot = Rect::from_min_max(pos2(rect.left() + 12.0, rect.bottom() - bottom - foot_h), pos2(rect.right() - 12.0, rect.bottom() - bottom));
+            p.hline((foot.left() + 8.0)..=(foot.right() - 8.0), foot.top(), Stroke::new(1.0, LINE));
+            let row = Rect::from_min_size(pos2(foot.left(), foot.top() + 8.0), vec2(foot.width(), 48.0));
+            let resp = ui.interact(row, Id::unique("drawer-settings"), Sense::click());
+            if resp.is_pointer_button_down_on() {
+                p.rect_filled(row, 14.0, RAISED);
             }
-            let tools = Rect::from_min_size(pos2(rect.right() - 16.0 - 112.0, foot), vec2(112.0, 52.0));
-            ui.painter().rect(tools, 26.0, SURFACE, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-            let refresh = Rect::from_min_size(tools.min, vec2(56.0, 52.0));
-            let settings = Rect::from_min_size(pos2(tools.center().x, tools.top()), vec2(56.0, 52.0));
-            let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
-            let spin = if refreshing { ctx.input(|i| i.time) as f32 * 6.0 } else { 0.0 };
-            refresh_icon(ui.painter(), refresh.center(), 22.0, TEXT, spin);
-            icon(ui.painter(), Icon::Gear, settings.center(), 22.0, TEXT);
-            if ui.interact(refresh, Id::unique("drawer-refresh"), Sense::click()).clicked() && !refreshing && !self.busy {
-                self.act(ctx, serde_json::json!({ "op": "refresh" }));
-            }
-            if ui.interact(settings, Id::unique("drawer-settings"), Sense::click()).clicked() {
+            icon(&p, Icon::Gear, pos2(row.left() + 24.0, row.center().y), 20.0, MUTED);
+            p.text(pos2(row.left() + 48.0, row.center().y), Align2::LEFT_CENTER, "Settings", medium(15.0), TEXT);
+            icon(&p, Icon::Chevron, pos2(row.right() - 18.0, row.center().y), 14.0, FAINT);
+            if tapped(&resp) {
                 (self.tab, self.page, self.drawer) = (Tab::More, Some(Page::Settings), false);
             }
         });
     }
-}
 
-// ---------------------------------------------------------------- screens
-
-impl App {
-    fn pair(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32, time: f64) {
-        let at = self.enter_at();
-        motion::ambient(ui.painter(), ui.max_rect().expand2(vec2(16.0, 0.0)), time, motion::tween(time, at - 0.3, 0.8), ACCENT, LAVENDER);
-        self.ambient = true;
-        let success = match self.pair {
-            PairState::Success(t) => Some(t),
-            _ => None,
-        };
-        let (error, shake) = match &self.pair {
-            PairState::Error(e, t) => (Some(e.clone()), motion::shake(time, *t)),
-            _ => (None, 0.0),
-        };
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.add_space(top + 24.0);
-            let w = ui.available_width().min(420.0);
-            ui.vertical_centered(|ui| {
-                ui.set_max_width(w);
-                // a glowing pill opens into a phone, a scan line reads the QR on it; a green check on success
-                let (hero, _) = ui.allocate_exact_size(vec2(w, 244.0), Sense::hover());
-                phone_hero(ui.painter(), hero, time, at, success);
-                let title = match (success, self.paired) {
-                    (Some(_), _) => "Paired",
-                    (None, true) => "Pair a new desktop",
-                    (None, false) => "Pair your phone",
-                };
-                reveal(ui, title, bold(28.0), TEXT, time, at + 0.35);
-                rise(ui, motion::tween(time, at + 0.55, 0.4), |ui| {
-                    let sub = if success.is_some() {
-                        "Connected to your desktop. Opening Medusa…"
-                    } else {
-                        "On your computer open Medusa > Settings > Phone remote, scan the QR code with this phone's camera and tap Open Medusa."
-                    };
-                    ui.label(RichText::new(sub).size(16.0).color(MUTED));
-                });
-            });
-            if success.is_some() {
-                return;
-            }
-            ui.add_space(16.0);
-            rise(ui, motion::stagger(time, at + 0.6, 1, 0.4), |ui| {
-                card(ui, |ui| {
-                    ui.label(bold_text("Or type the code", 16.0));
-                    ui.add_space(4.0);
-                    field(ui, "Desktop IP", &mut self.pair_host, "192.168.1.20", false);
-                    field(ui, "Port", &mut self.pair_port, "47821", false);
-                    ui.label(RichText::new("Code").size(14.0).color(MUTED));
-                    ui.with_visual_transform(TSTransform::from_translation(vec2(shake, 0.0)), |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.code)
-                                .hint_text("6 characters")
-                                .char_limit(6)
-                                .font(FontId::monospace(26.0))
-                                .align(Align2::CENTER_CENTER)
-                                .desired_width(f32::INFINITY)
-                                .margin(Margin::symmetric(14, 10)),
-                        );
-                    });
-                    self.code = self.code.to_uppercase().chars().filter(|c| api::CODE_CHARS.contains(*c)).collect();
-                    if let Some(e) = &error {
-                        ui.label(RichText::new(e.as_str()).size(14.0).color(ERR));
-                    }
-                    if self.paired {
-                        ui.label(RichText::new("This replaces the desktop this phone is paired with now.").size(14.0).color(WARN));
-                    }
-                    ui.add_space(8.0);
-                    let label = if self.paired { "Replace and pair" } else { "Pair" };
-                    if pair_button(ui, &self.pair, time, label).clicked() && self.pair != PairState::Pairing {
-                        match api::pair_target(self.pair_host.trim(), self.pair_port.trim(), &self.code) {
-                            Ok(t) => self.begin_pair(ctx, t),
-                            Err(e) => self.pair = PairState::Error(e.into(), time),
-                        }
-                    }
-                    if self.paired && pill(ui, "Cancel", None, None, ui.available_width()).clicked() {
-                        self.cancel_pair();
-                    }
-                });
-            });
-            ui.add_space(8.0);
-            rise(ui, motion::stagger(time, at + 0.6, 2, 0.4), |ui| {
-                let arrow = if self.advanced { "Hide token sign-in" } else { "Advanced: use a token instead" };
-                if pill(ui, arrow, None, None, ui.available_width()).clicked() {
-                    self.advanced = !self.advanced;
-                }
-                if self.advanced {
-                    card(ui, |ui| {
-                        field(ui, "Token", &mut self.pair_token, "From Settings > Phone remote", true);
-                        let ready = !self.pair_host.trim().is_empty() && !self.pair_token.trim().is_empty();
-                        ui.add_enabled_ui(ready, |ui| {
-                            if pill(ui, "Connect with token", None, Some(ACCENT), ui.available_width()).clicked() {
-                                (self.host, self.port, self.token) = (self.pair_host.trim().into(), self.pair_port.trim().into(), self.pair_token.trim().into());
-                                self.cancel_pair();
-                                self.connect(ctx);
-                            }
-                        });
-                    });
-                }
-                ui.label(RichText::new("Both devices must be on the same Wi-Fi. Plain HTTP on your local network only.").size(14.0).color(MUTED));
-                ui.add_space(24.0);
-            });
-        });
-    }
-
-    fn home(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, time: f64) -> bool {
-        match self.run.clone() {
-            Some(id) => self.run_view(ui, ctx, now, &id, time),
-            None => {
-                self.greeting(ui, time);
-                false
-            }
+    /// Bottom sheet: slides up on a spring over a scrim; tap the scrim or swipe it down to dismiss.
+    fn sheet_ui(&mut self, ctx: &egui::Context, bottom: f32, time: f64) {
+        let id = Id::unique("sheet");
+        let h = 304.0;
+        // the spring runs from 0 (hidden) to 1 (resting); a finger pulling it down takes it below that
+        let travel = h + 40.0;
+        let t = (motion::spring(ctx, id, if self.sheet.is_some() { 1.0 } else { 0.0 }, time) - self.sheet_drag / travel).max(0.0);
+        if self.sheet.is_some() {
+            self.sheet_last = self.sheet.clone();
+        } else {
+            self.sheet_drag = 0.0;
         }
-    }
-
-    fn greeting(&mut self, ui: &mut Ui, time: f64) {
-        let open: Vec<Run> = self
-            .snap
-            .as_ref()
-            .map(|s| s.runs.iter().filter(|r| !matches!(r.status.as_str(), "cancelled" | "merged")).take(3).cloned().collect())
-            .unwrap_or_default();
-        let block = 76.0 + if open.is_empty() { 0.0 } else { 24.0 + open.len() as f32 * 52.0 };
-        ui.add_space(((ui.available_height() - block) / 2.0).max(16.0));
-        // typed once per launch; the open runs rise in on every visit
-        let hello = greeting(local_hour());
-        let at = *self.greet_at.get_or_insert(self.enter_at());
-        let typed_end = at + TYPE_STEP * hello.len() as f64;
-        let enter = self.enter_at().max(typed_end);
-        ui.vertical_centered(|ui| {
-            typed(ui, hello, bold(28.0), time, at);
-            reveal(ui, "What should your agents build?", bold(20.0), MUTED, time, typed_end + 0.05);
-            match &self.conn {
-                Conn::Live => {}
-                Conn::Connecting => {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("Connecting to the desktop app…").size(14.0).color(MUTED));
-                }
-                Conn::Down(why) => {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(format!("Reconnecting: {why}")).size(14.0).color(ERR));
-                }
-            }
-            if !open.is_empty() {
-                ui.add_space(24.0);
-                let w = ui.available_width().min(340.0);
-                for (i, run) in open.iter().enumerate() {
-                    let k = motion::stagger(time, enter + 0.2, i, 0.35);
-                    if rise(ui, k, |ui| pill(ui, &run.goal, Some((Icon::Dot, run_color(&run.status))), None, w)).clicked() {
-                        (self.run, self.confirm_cancel) = (Some(run.id.clone()), false);
-                    }
-                }
-            }
-        });
-    }
-
-    fn run_view(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, id: &str, time: f64) -> bool {
-        let Some(snap) = self.snap.clone() else {
-            waiting(ui, time, self.down());
-            return false;
-        };
-        let Some(run) = snap.runs.iter().find(|r| r.id == id).cloned() else {
-            ui.add_space(32.0);
-            ui.vertical_centered(|ui| {
-                ui.label(RichText::new("This run is no longer in the list.").color(MUTED));
-                if pill(ui, "New run", Some((Icon::Plus, BG)), Some(ACCENT), 0.0).clicked() {
-                    self.run = None;
-                }
-            });
-            return false;
-        };
-        let mut timer = false;
-        let events: Vec<_> = snap.events.iter().filter(|e| e.run.as_deref() == Some(id)).collect();
-        // the chat builds itself once per visit: the goal, then Medusa's reply (SSE updates do not replay it)
-        let at = self.enter_at();
-        let step = |i: usize| motion::stagger(time, at, i, 0.3);
-        let live_pulse = working(&run.status) && self.live();
-        self.ambient |= live_pulse;
-        ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
-            ui.add_space(8.0);
-            // the goal, as the user's message
-            let max = ui.available_width() * 0.82;
-            rise(ui, step(0), |ui| {
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    Frame::new().fill(SURFACE).corner_radius(20).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
-                        ui.set_max_width(max);
-                        ui.add(egui::Label::new(RichText::new(&run.goal).size(17.0)).wrap());
-                    });
-                });
-            });
-            ui.add_space(16.0);
-
-            // Medusa's reply: status, progress, tasks, activity
-            ui.multiply_opacity(step(1));
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-                if live_pulse {
-                    pulse(ui.painter(), r.center(), 12.0, ACCENT, time);
-                }
-                ui.painter().circle_filled(r.center(), 12.0, ACCENT);
-                icon(ui.painter(), Icon::Agents, r.center(), 15.0, BG);
-                ui.label(bold_text("Medusa", 16.0));
-                chip(ui, &run.status, run_color(&run.status));
-                if let Some(started) = running_since(&run) {
-                    timer = true;
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(clock(now - started)).monospace().color(ACCENT));
-                    });
-                }
-            });
-            ui.label(RichText::new(status_line(&run)).size(17.0));
-            progress(ui, &run);
-            if !run.branch.is_empty() {
-                ui.label(RichText::new(&run.branch).monospace().size(13.0).color(MUTED));
-            }
-            ui.add_space(8.0);
-            if !run.tasks.is_empty() {
-                rise(ui, step(2), |ui| card(ui, |ui| {
-                    for (i, t) in run.tasks.iter().enumerate() {
-                        if i > 0 {
-                            ui.add_space(4.0);
-                            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                            ui.painter().rect_filled(r, 0.0, BORDER);
-                            ui.add_space(4.0);
-                        }
-                        ui.label(RichText::new(&t.title).size(16.0));
-                        ui.horizontal(|ui| {
-                            chip(ui, &t.status, task_color(&t.status));
-                            let meta: Vec<String> = [t.worker.clone(), t.skill.clone(), format!("try {}", t.attempts)]
-                                .into_iter()
-                                .filter(|s| !s.is_empty())
-                                .collect();
-                            ui.label(RichText::new(meta.join(" · ")).size(13.0).color(MUTED));
-                            if let (true, Some(started)) = (t.status == "running", t.started) {
-                                timer = true;
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(RichText::new(clock(now - started)).monospace().color(ACCENT));
-                                });
-                            }
-                        });
-                    }
-                }));
-            }
-            ui.multiply_opacity(step(3));
-            if !events.is_empty() {
-                ui.add_space(8.0);
-                ui.label(bold_text("Activity", 14.0).color(MUTED));
-                for e in events.iter().rev().take(8).rev() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(ago(now - e.at)).monospace().size(13.0).color(MUTED));
-                        ui.label(RichText::new(&e.message).size(15.0));
-                    });
-                }
-            }
-            ui.add_space(12.0);
-
-            // actions, nearest the thumb
-            let st = run.status.as_str();
-            let op = |op: &str| serde_json::json!({ "op": op, "run": run.id });
-            ui.add_enabled_ui(!self.busy && self.live(), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if st == "ready" && pill(ui, "Merge", None, Some(OK), 0.0).clicked() {
-                        self.act(ctx, op("merge"));
-                    }
-                    if matches!(st, "planning" | "active" | "testing") && pill(ui, "Pause", None, None, 0.0).clicked() {
-                        self.act(ctx, op("pause"));
-                    }
-                    if matches!(st, "paused" | "blocked") && pill(ui, "Resume", None, Some(ACCENT), 0.0).clicked() {
-                        self.act(ctx, op("resume"));
-                    }
-                    if !matches!(st, "cancelled" | "merged") {
-                        if !self.confirm_cancel {
-                            if pill(ui, "Cancel run", None, None, 0.0).clicked() {
-                                self.confirm_cancel = true;
-                            }
-                        } else {
-                            if pill(ui, "Confirm cancel", None, Some(ERR), 0.0).clicked() {
-                                self.confirm_cancel = false;
-                                self.act(ctx, op("cancel"));
-                            }
-                            if pill(ui, "Keep running", None, None, 0.0).clicked() {
-                                self.confirm_cancel = false;
-                            }
-                        }
-                    }
-                });
-            });
-            ui.add_space(12.0);
-        });
-        timer
-    }
-
-    fn agents(&mut self, ui: &mut Ui, time: f64) {
-        let Some(snap) = &self.snap else {
-            waiting(ui, time, self.down());
+        if t <= 0.001 {
             return;
+        }
+        let Some(sheet) = self.sheet_last.clone() else { return };
+        let screen = ctx.content_rect();
+        egui::Area::new(Id::unique("sheet-scrim")).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha((150.0 * t.min(1.0)) as u8));
+            if resp.clicked() {
+                self.sheet = None;
+            }
+        });
+        let run = self.snap.as_ref().and_then(|s| s.runs.iter().find(|r| Some(&r.id) == sheet_run(&sheet)).cloned());
+        let goal = run.as_ref().map_or("This run".to_string(), |r| format!("“{}”", r.goal));
+        let branch = run.as_ref().map(|r| r.branch.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| "its branch".into());
+        let (kind, tint, title, text, yes, no, yes_kind) = match sheet {
+            Sheet::Cancel(_) => (
+                Icon::Cancel,
+                ERR,
+                "Cancel this run?",
+                format!("{goal} stops now. Finished work stays on {branch}; nothing is merged."),
+                "Cancel run",
+                "Keep running",
+                Kind::Danger,
+            ),
+            Sheet::Merge(_) => (
+                Icon::Merge,
+                OK,
+                "Merge this run?",
+                format!("{branch} merges into your working branch on the desktop. Review it there first if you like."),
+                "Merge",
+                "Not now",
+                Kind::Primary,
+            ),
         };
-        let at = self.enter_at();
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(8.0, 16.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 4.0, if self.live() { OK } else { WARN });
-                let note = if snap.refreshing { "Refreshing usage…" } else { "Live · quota left per provider" };
-                ui.label(RichText::new(note).size(14.0).color(MUTED));
-            });
-            ui.add_space(4.0);
-            if snap.agents.is_empty() {
-                ui.label(RichText::new("No agents").color(MUTED));
+        let w = (screen.width() - 16.0).min(520.0);
+        let rest = pos2(screen.center().x - w / 2.0, screen.bottom() - bottom.max(8.0) - 8.0 - h);
+        let pos = rest + vec2(0.0, (1.0 - t) * travel);
+        egui::Area::new(Id::unique("sheet-panel")).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
+            let rect = Rect::from_min_size(pos, vec2(w, h));
+            let drag = ui.allocate_rect(rect, Sense::click_and_drag());
+            // the sheet follows the finger down (never up past its resting place); on release it goes away once
+            // pulled past a third of its height or flicked down, else it springs back from where it was let go
+            if drag.dragged() && self.sheet.is_some() {
+                self.sheet_drag = drag.total_drag_delta().map_or(self.sheet_drag, |d| d.y.max(0.0));
+                motion::busy();
             }
-            for (i, a) in snap.agents.iter().enumerate() {
-                rise(ui, motion::stagger(time, at, i, 0.35), |ui| card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(bold_text(&a.provider, 19.0));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            chip(ui, &a.status, if a.ready { OK } else { WARN });
-                        });
-                    });
-                    ui.label(RichText::new(&a.model).size(14.0).color(MUTED));
-                    ui.add_space(8.0);
-                    match a.left {
-                        Some(left) => {
-                            let c = if left > 50.0 { OK } else if left > 20.0 { WARN } else { ERR };
-                            let shown = ui.ctx().animate_value_with_time(Id::unique(("left", &a.id)), left / 100.0, 0.5);
-                            bar(ui, shown, c, 12.0);
-                            ui.horizontal(|ui| {
-                                ui.label(bold_text(format!("{left:.0}%"), 22.0));
-                                ui.label(RichText::new("left").size(15.0).color(MUTED));
-                            });
-                        }
-                        None => {
-                            bar(ui, 0.0, MUTED, 12.0);
-                            ui.label(RichText::new("Quota unknown").size(15.0).color(MUTED));
-                        }
-                    }
-                }));
-                ui.add_space(4.0);
+            if drag.drag_stopped() && self.sheet_drag > 0.0 {
+                let fling = ctx.input(|i| i.pointer.velocity().y);
+                let at = (1.0 - self.sheet_drag / travel).max(0.0);
+                motion::spring_fling(ctx, id, at, -(fling / travel).clamp(-6.0, 6.0), time);
+                if self.sheet_drag > h / 3.0 || fling > 600.0 {
+                    self.sheet = None;
+                }
+                self.sheet_drag = 0.0;
             }
-        });
-    }
-
-    fn more(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, time: f64) -> bool {
-        if let Some(p) = self.page {
-            return self.more_page(ui, ctx, now, p, time);
-        }
-        let at = self.enter_at();
-        let snap = self.snap.clone().unwrap_or_default();
-        let active = snap.runs.iter().filter(|r| working(&r.status)).count();
-        let done = snap.runs.iter().filter(|r| finished(&r.status)).count();
-        let tiles = [
-            ("Runs", Icon::Runs, ACCENT, format!("{active} active"), Some(Page::Runs)),
-            ("Activity", Icon::Activity, SKY, format!("{}", snap.events.len()), Some(Page::Activity)),
-            ("History", Icon::History, OK, format!("{done} done"), Some(Page::History)),
-            ("Refresh usage", Icon::Refresh, WARN, if snap.refreshing { "Refreshing".into() } else { String::new() }, None),
-            ("Settings", Icon::Gear, LAVENDER, String::new(), Some(Page::Settings)),
-            ("About", Icon::Info, FOCUS, format!("v{}", env!("CARGO_PKG_VERSION")), Some(Page::About)),
-        ];
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.add_space(4.0);
-            let gap = 12.0;
-            let w = (ui.available_width() - gap) / 2.0;
-            for (row, pair) in tiles.chunks(2).enumerate() {
+            let p = ui.painter().clone();
+            paint::shadow(&p, rect, 28.0, 30.0, 0.6);
+            p.rect(rect, 28.0, SURFACE, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+            p.rect_filled(Rect::from_center_size(pos2(rect.center().x, rect.top() + 10.0), vec2(36.0, 4.0)), 2.0, HIGH);
+            let c = pos2(rect.center().x, rect.top() + 56.0);
+            p.circle_filled(c, 26.0, tint.gamma_multiply(0.14));
+            icon(&p, kind, c, 26.0, tint);
+            widgets::text_at(&p, pos2(rect.center().x, c.y + 40.0), Align2::CENTER_TOP, title, title_font(), TEXT, -0.01);
+            let inner = Rect::from_min_max(pos2(rect.left() + 24.0, c.y + 74.0), rect.max - vec2(24.0, 20.0));
+            ui.scope_builder(UiBuilder::new().max_rect(inner).id_salt("sheet-body"), |ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
+                widgets::centered(ui, r, &text, body(), MUTED, 3);
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for (col, (title, icon_kind, color, note, page)) in pair.iter().enumerate() {
-                        let k = motion::stagger(time, at, row * 2 + col, 0.35);
-                        if rise(ui, k, |ui| tile(ui, title, *icon_kind, *color, note, w)).clicked() {
-                            match page {
-                                Some(p) => self.page = Some(*p),
-                                None if !snap.refreshing && !self.busy => self.act(ctx, serde_json::json!({ "op": "refresh" })),
-                                None => {}
-                            }
-                        }
+                    let bw = (ui.available_width() - 8.0) / 2.0;
+                    if tapped(&pill(ui, no, None, Kind::Secondary, bw)) {
+                        self.sheet = None;
+                    }
+                    if tapped(&pill(ui, yes, None, yes_kind, bw)) {
+                        self.confirm_sheet(ctx);
                     }
                 });
-                ui.add_space(gap - ui.spacing().item_spacing.y);
-            }
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| {
-                let (text, color) = match &self.conn {
-                    Conn::Live => (format!("Live · {}", snap.root), MUTED),
-                    Conn::Connecting => ("Connecting to the desktop app…".into(), MUTED),
-                    Conn::Down(why) => (format!("Reconnecting: {why}"), ERR),
-                };
-                ui.label(RichText::new(text).size(14.0).color(color));
             });
         });
-        false
     }
 
-    fn more_page(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, page: Page, time: f64) -> bool {
-        let at = self.enter_at();
-        let mut timer = false;
-        let snap = self.snap.clone().unwrap_or_default();
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::hover());
-        if round_button(ui, Rect::from_min_size(rect.min, vec2(TAP, TAP)), "back", Icon::Back).clicked() {
-            self.page = None;
+    fn toast_ui(&mut self, ctx: &egui::Context, top: f32, time: f64) {
+        let Some(t) = &self.toast else { return };
+        // the fade is only timed once it is due: a tween that has not started yet would still mark every frame busy
+        // and keep the app repainting for the toast's whole life (the frame loop wakes at `until` for it)
+        let fade = if time >= t.until { motion::tween(time, t.until, 0.25) } else { 0.0 };
+        let k = motion::tween(time, t.at, 0.32) * (1.0 - fade);
+        let (msg, color) = (t.msg.clone(), t.color);
+        let kind = if color == ERR { Icon::Alert } else if color == OK { Icon::Check } else { Icon::Info };
+        egui::Area::new(Id::unique("toast"))
+            .order(egui::Order::Tooltip)
+            .anchor(Align2::CENTER_TOP, vec2(0.0, top + 64.0 - (1.0 - k) * 16.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                ui.multiply_opacity(k);
+                let max = (ctx.content_rect().width() - 48.0).max(120.0);
+                let g = widgets::wrapped(ui, &msg, medium(14.0), TEXT, max - 56.0, 3);
+                let size = vec2(g.size().x + 56.0, (g.size().y + 22.0).max(44.0));
+                let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                let p = ui.painter();
+                paint::shadow(p, r, 22.0, 18.0, 0.5);
+                p.rect(r, 22.0, RAISED, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+                let ic = pos2(r.left() + 24.0, r.center().y);
+                p.circle_filled(ic, 11.0, color.gamma_multiply(0.18));
+                icon(p, kind, ic, 14.0, color);
+                p.galley(pos2(r.left() + 42.0, r.center().y - g.size().y / 2.0), g, TEXT);
+            });
+    }
+
+    /// Pull-to-refresh for a list at its top. Returns true when a release should refresh.
+    fn pull_track(&mut self, ctx: &egui::Context, area: Rect, time: f64) -> bool {
+        let (down, origin, pos) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.press_origin(), i.pointer.interact_pos()));
+        let at_top = self.scroll <= 0.5;
+        let inside = origin.is_some_and(|o| area.contains(o));
+        if down && inside && at_top && self.swipe.is_none() && !self.drawer && self.sheet.is_none() {
+            if let Some(pos) = pos {
+                let from = *self.pull.from.get_or_insert(pos.y);
+                self.pull.dist = ((pos.y - from).max(0.0) * 0.5).min(110.0);
+                let armed = self.pull.dist >= PULL;
+                if armed && !self.pull.armed {
+                    android::haptic(android::Haptic::Select);
+                }
+                self.pull.armed = armed;
+                if self.pull.dist > 0.0 {
+                    motion::busy();
+                }
+            }
+            return false;
         }
-        ui.add_space(8.0);
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match page {
-            Page::Runs | Page::History => {
-                let runs: Vec<&Run> = snap.runs.iter().filter(|r| page == Page::Runs || finished(&r.status)).collect();
-                if page == Page::History {
-                    ui.label(RichText::new(format!("{} completed runs", runs.len())).size(15.0).color(MUTED));
-                }
-                if runs.is_empty() {
-                    ui.label(RichText::new("No runs yet").color(MUTED));
-                }
-                for (i, run) in runs.into_iter().enumerate() {
-                    if rise(ui, motion::stagger(time, at, i, 0.35), |ui| run_card(ui, run, now, &mut timer)).clicked() {
-                        (self.tab, self.run, self.page, self.confirm_cancel) = (Tab::Home, Some(run.id.clone()), None, false);
-                    }
-                    ui.add_space(4.0);
-                }
-            }
-            Page::Activity => {
-                if snap.events.is_empty() {
-                    ui.label(RichText::new("Nothing yet").color(MUTED));
-                } else {
-                    card(ui, |ui| {
-                        for e in snap.events.iter().rev() {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(ago(now - e.at)).monospace().size(13.0).color(MUTED));
-                                ui.label(RichText::new(&e.message).size(15.0));
-                            });
-                        }
-                    });
-                }
-            }
-            Page::Settings => {
-                card(ui, |ui| {
-                    field(ui, "Host / IP", &mut self.host, "192.168.1.20", false);
-                    field(ui, "Port", &mut self.port, "47821", false);
-                    field(ui, "Token", &mut self.token, "Pairing token", true);
-                    ui.add_space(8.0);
-                    let ready = !self.host.trim().is_empty() && !self.token.trim().is_empty();
-                    ui.add_enabled_ui(ready, |ui| {
-                        if pill(ui, "Save and reconnect", None, Some(ACCENT), ui.available_width()).clicked() {
-                            self.connect(ctx);
-                            self.toast = Some(("Reconnecting".into(), WARN, ctx.input(|i| i.time) + 2.5));
-                        }
-                    });
-                    if pill(ui, "Pair with a QR code", None, None, ui.available_width()).clicked() {
-                        (self.pair_host, self.pair_port, self.pair_open, self.pair) = (self.host.clone(), self.port.clone(), true, PairState::Idle);
-                    }
-                    if pill(ui, "Unpair", None, None, ui.available_width()).clicked() {
-                        (self.link, self.paired, self.page, self.run, self.tab) = (None, false, None, None, Tab::Home);
-                        self.cancel_pair();
-                    }
-                });
-                ui.label(RichText::new("Pairing again keeps this desktop until the new one says yes. Unpair stops the live link.").size(14.0).color(MUTED));
-            }
-            Page::About => {
-                card(ui, |ui| {
-                    ui.label(bold_text(format!("Medusa Remote {}", env!("CARGO_PKG_VERSION")), 19.0));
-                    ui.label(RichText::new("Phone remote for the Medusa desktop app: watch runs, start new ones, pause, cancel and merge.").size(15.0).color(MUTED));
-                    ui.add_space(8.0);
-                    let rows = [
-                        ("Desktop", format!("{} (API v{})", if snap.app.is_empty() { "-" } else { &snap.app }, snap.version)),
-                        ("Repo", if snap.root.is_empty() { "-".into() } else { snap.root.clone() }),
-                        ("Address", self.base()),
-                    ];
-                    for (k, v) in rows {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(k).size(14.0).color(MUTED));
-                            ui.label(RichText::new(v).size(14.0));
-                        });
-                    }
-                });
-                ui.label(RichText::new("Plain HTTP on your local network only.").size(14.0).color(MUTED));
-            }
-        });
-        timer
+        let fire = self.pull.armed && !down;
+        self.pull.from = None;
+        self.pull.armed = false;
+        if fire {
+            self.pull.hold = Some(time);
+        }
+        // spring back, or hold at the spinner while the refresh runs (at least half a second)
+        let holding = self.pull.hold.is_some_and(|t| time < t + 0.6 || self.busy || self.snap.as_ref().is_some_and(|s| s.refreshing));
+        if !holding {
+            self.pull.hold = None;
+        }
+        let target = if holding { 52.0 } else { 0.0 };
+        let dt = ctx.input(|i| i.stable_dt).min(0.05);
+        self.pull.dist += (target - self.pull.dist) * (1.0 - (-dt * 14.0).exp());
+        if (self.pull.dist - target).abs() < 0.5 {
+            self.pull.dist = target;
+        } else {
+            motion::busy();
+        }
+        if holding {
+            self.live_fx = true;
+        }
+        fire
+    }
+
+    /// Space for the pull and its indicator, at the top of a list.
+    fn pull_space(&self, ui: &mut Ui, time: f64) {
+        let d = self.pull.dist;
+        if d <= 0.5 {
+            return;
+        }
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), d), Sense::hover());
+        let c = pos2(r.center().x, r.top() + d / 2.0);
+        let k = (d / PULL).min(1.0);
+        let mut ip = ui.painter().clone();
+        ip.multiply_opacity(k);
+        let disc = Rect::from_center_size(c, vec2(36.0, 36.0));
+        paint::shadow(&ip, disc, 18.0, 10.0, 0.4);
+        ip.circle_filled(c, 18.0, RAISED);
+        let spin = if self.pull.hold.is_some() && !motion::reduced() { time as f32 * 7.0 } else { k * std::f32::consts::TAU * 0.8 };
+        let arc = paint::arc_points(c, 18.0, -std::f32::consts::FRAC_PI_2, std::f32::consts::TAU * k * 0.999);
+        paint::color_line(&ip, &arc, 2.0, |q| paint::medusa(paint::along(disc, 135.0, q)));
+        icons::refresh(&ip, c, 18.0, if k >= 1.0 { TEXT } else { MUTED }, spin);
     }
 }
 
-// ---------------------------------------------------------------- widgets
-
-fn style(ctx: &egui::Context) {
-    fonts(ctx);
-    use egui::TextStyle;
-    ctx.all_styles_mut(|s| {
-        s.text_styles = [
-            (TextStyle::Heading, FontId::new(26.0, FontFamily::Name("bold".into()))),
-            (TextStyle::Body, FontId::proportional(16.0)),
-            (TextStyle::Button, FontId::proportional(16.0)),
-            (TextStyle::Small, FontId::proportional(13.0)),
-            (TextStyle::Monospace, FontId::monospace(14.0)),
-        ]
-        .into();
-        s.interaction.selectable_labels = false; // taps go to cards, not text selection
-        s.spacing.item_spacing = vec2(8.0, 8.0);
-        s.spacing.button_padding = vec2(16.0, 8.0);
-        s.spacing.scroll.floating = true;
-        let v = &mut s.visuals;
-        v.dark_mode = true;
-        v.override_text_color = Some(TEXT);
-        v.panel_fill = BG;
-        v.window_fill = SURFACE;
-        v.window_stroke = Stroke::new(1.0, BORDER);
-        v.extreme_bg_color = BG;
-        v.faint_bg_color = SURFACE;
-        v.hyperlink_color = ACCENT;
-        v.selection.bg_fill = ACCENT.gamma_multiply(0.45);
-        v.selection.stroke = Stroke::new(1.0, FOCUS);
-        v.text_cursor.stroke = Stroke::new(2.0, FOCUS);
-        for (w, fill, stroke) in [
-            (&mut v.widgets.noninteractive, SURFACE, BORDER),
-            (&mut v.widgets.inactive, RAISED, BORDER),
-            (&mut v.widgets.hovered, Color32::from_rgb(0x44, 0x43, 0x40), Color32::from_rgb(0x5a, 0x59, 0x55)),
-            (&mut v.widgets.active, Color32::from_rgb(0x4c, 0x4b, 0x47), FOCUS),
-            (&mut v.widgets.open, RAISED, BORDER),
-        ] {
-            w.bg_fill = fill;
-            w.weak_bg_fill = fill;
-            w.bg_stroke = Stroke::new(1.0, stroke);
-            w.fg_stroke = Stroke::new(1.0, TEXT);
-            w.corner_radius = egui::CornerRadius::same(14);
-            w.expansion = 0.0;
-        }
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, MUTED);
-    });
+fn sheet_run(s: &Sheet) -> Option<&String> {
+    match s {
+        Sheet::Cancel(id) | Sheet::Merge(id) => Some(id),
+    }
 }
 
-/// The phone's own UI font (Roboto on Android, Segoe UI on Windows) plus a "bold" family.
-/// Falls back to egui's built-in font when the files are missing.
-fn fonts(ctx: &egui::Context) {
-    let (regular, heavy) = if cfg!(target_os = "android") {
-        ("/system/fonts/Roboto-Regular.ttf", "/system/fonts/Roboto-Bold.ttf")
+fn title_font() -> egui::FontId {
+    semibold(19.0)
+}
+
+const SUGGEST_H: f32 = 76.0;
+/// How long the ambient backdrop drifts after a screen opens, when nothing is working.
+const DRIFT_FOR: f64 = 4.0;
+/// The composer grows to five lines of text.
+const COMPOSER_MAX: f32 = 5.0 * 20.0 + 32.0;
+
+fn suggestion_card(ui: &mut Ui, kind: Icon, title: &str, goal: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(212.0, SUGGEST_H), Sense::click());
+    let r = widgets::press(&resp, rect);
+    let p = ui.painter();
+    p.rect(r, R_CARD, if resp.is_pointer_button_down_on() { RAISED } else { SURFACE.gamma_multiply(0.94) }, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+    let ic = pos2(r.left() + 26.0, r.top() + 26.0);
+    p.circle_filled(ic, 14.0, CORAL.gamma_multiply(0.12));
+    icon(p, kind, ic, 16.0, APRICOT);
+    let t = elided(ui, title, semibold(14.0), TEXT, r.width() - 60.0);
+    p.galley(pos2(r.left() + 48.0, ic.y - t.size().y / 2.0), t, TEXT);
+    let g = elided(ui, goal, caption(), MUTED, r.width() - 32.0);
+    p.galley(pos2(r.left() + 14.0, r.bottom() - 14.0 - g.size().y), g, MUTED);
+    resp
+}
+
+fn drawer_width(screen: Rect) -> f32 {
+    (screen.width() * 0.84).min(330.0)
+}
+
+fn nav_row(ui: &mut Ui, kind: Icon, label: &str, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
+    let p = ui.painter();
+    if selected || resp.is_pointer_button_down_on() {
+        p.rect_filled(rect, 14.0, RAISED);
+    }
+    let c = pos2(rect.left() + 26.0, rect.center().y);
+    if selected {
+        icon_filled(p, kind, c, 20.0, TEXT, RAISED);
     } else {
-        ("C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/segoeuib.ttf")
-    };
-    let mut defs = egui::FontDefinitions::default();
-    let mut bold_list = defs.families[&FontFamily::Proportional].clone();
-    if let Ok(bytes) = std::fs::read(regular) {
-        // Android 12+ ships one variable Roboto and no Roboto-Bold.ttf: use its weight axis instead
-        let b = std::fs::read(heavy).map(egui::FontData::from_owned).unwrap_or_else(|_| {
-            egui::FontData::from_owned(bytes.clone()).tweak(egui::FontTweak {
-                coords: egui::epaint::text::VariationCoords::new([(b"wght", 700.0)]),
-                ..Default::default()
-            })
-        });
-        defs.font_data.insert("ui".into(), egui::FontData::from_owned(bytes).into());
-        defs.font_data.insert("ui-bold".into(), b.into());
-        defs.families.entry(FontFamily::Proportional).or_default().insert(0, "ui".into());
-        bold_list.insert(0, "ui-bold".into());
+        icon(p, kind, c, 20.0, MUTED);
     }
-    defs.families.insert(FontFamily::Name("bold".into()), bold_list);
-    ctx.set_fonts(defs);
+    p.text(pos2(rect.left() + 50.0, rect.center().y), Align2::LEFT_CENTER, label, medium(16.0), if selected { TEXT } else { TEXT.gamma_multiply(0.85) });
+    resp
 }
 
-fn bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("bold".into()))
+fn run_row(ui: &mut Ui, run: &Run, open: bool, time: f64) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+    let p = ui.painter();
+    if open || resp.is_pointer_button_down_on() {
+        p.rect_filled(rect, 14.0, RAISED);
+    }
+    let color = run_color(&run.status);
+    widgets::status_dot(p, pos2(rect.left() + 18.0, rect.top() + 20.0), color, working(&run.status), time);
+    let g = elided(ui, &run.goal, medium(15.0), TEXT, rect.width() - 44.0);
+    p.galley(pos2(rect.left() + 32.0, rect.top() + 11.0), g, TEXT);
+    let sub = format!("{} · {}", widgets::sentence(&run.status), task_count(run));
+    let s = elided(ui, &sub, caption(), MUTED, rect.width() - 44.0);
+    p.galley(pos2(rect.left() + 32.0, rect.top() + 31.0), s, MUTED);
+    resp
 }
 
-fn bold_text(text: impl Into<String>, size: f32) -> RichText {
-    RichText::new(text).size(size).family(FontFamily::Name("bold".into()))
+/// Backdrop for splash, pairing and the empty Home: the signature colours as soft drifting orbs behind slowly
+/// turning arcs.
+fn ambient(p: &egui::Painter, rect: Rect, time: f64, k: f32) {
+    motion::ambient(p, rect, time, k, CORAL, VIOLET);
+    let t = if motion::reduced() { 0.0 } else { time as f32 };
+    let s = rect.width().min(rect.height());
+    let c = rect.min + vec2(rect.width() * 0.62, rect.height() * 0.08) + vec2((t * 0.13).cos(), (t * 0.11).sin()) * s * 0.06;
+    motion::orb(p, c, s * 0.55, APRICOT.gamma_multiply(0.12 * k));
+}
+
+/// First 0.85 s: the Medusa mark traces itself in the signature gradient over drifting orbs and arcs, the
+/// wordmark rises, then it all fades into the real screen. Taps go straight through to the app underneath.
+fn splash_ui(ctx: &egui::Context, s: f64) {
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("splash")));
+    let screen = ctx.content_rect();
+    let time = ctx.input(|i| i.time);
+    let out = motion::ease_out(((s - 0.55) / 0.3).clamp(0.0, 1.0) as f32);
+    motion::busy();
+    p.rect_filled(screen, 0.0, BG.gamma_multiply(1.0 - out));
+    let mut p = p.clone();
+    p.multiply_opacity(1.0 - out);
+    ambient(&p, screen, time, motion::ease_out((s / 0.4) as f32));
+    let draw = motion::ease_in_out(((s - 0.02) / 0.5).clamp(0.0, 1.0) as f32);
+    let size = 132.0 * (1.0 + 0.12 * out);
+    let c = screen.center() - vec2(0.0, 36.0);
+    motion::orb(&p, c, 160.0, CORAL.gamma_multiply(0.26 * draw));
+    paint::gradient_mark(&p, Rect::from_center_size(c, vec2(size, size)), draw, 1.8, 1.0);
+    // the wordmark rises through a mask the size of its final line
+    let rise = motion::ease_out(((s - 0.2) / 0.35).clamp(0.0, 1.0) as f32);
+    let g = p.layout_job(theme::job("Medusa", display_bold(32.0), TEXT, -0.02, f32::INFINITY));
+    let pos = pos2(c.x - g.size().x / 2.0, c.y + size / 2.0 + 18.0);
+    let clip = Rect::from_min_size(pos, g.size());
+    p.with_clip_rect(clip).galley(pos + vec2(0.0, (1.0 - rise) * g.size().y), g, TEXT);
 }
 
 /// Status bar / navigation bar (and soft keyboard) insets in points.
@@ -1244,7 +1454,7 @@ fn insets(ctx: &egui::Context) -> (f32, f32) {
             let ppp = ctx.pixels_per_point();
             let h = ctx.viewport_rect().height();
             if r.bottom > r.top {
-                return ((r.top as f32 / ppp).clamp(24.0, 64.0), (h - r.bottom as f32 / ppp).clamp(16.0, h * 0.6));
+                return bars(r.top as f32 / ppp, r.bottom as f32 / ppp, h);
             }
         }
         (32.0, 24.0)
@@ -1256,492 +1466,15 @@ fn insets(ctx: &egui::Context) -> (f32, f32) {
     }
 }
 
-fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> Response {
-    Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(20)
-        .inner_margin(16)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.vertical(add)
-        })
-        .response
-}
-
-/// Pressed things ease down to 96% and spring back on release: the app heard the tap.
-fn press(resp: &Response, rect: Rect) -> Rect {
-    let k = resp.ctx.animate_bool_with_time_and_easing(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.12, motion::ease_out);
-    rect.shrink2(rect.size() * 0.02 * k)
-}
-
-/// Enters from 10 pt below while fading in; `k` is its 0..1 progress. Always the same scope, so widget ids stay stable.
-fn rise<R>(ui: &mut Ui, k: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.with_visual_transform(TSTransform::from_translation(vec2(0.0, (1.0 - k) * 10.0)), |ui| {
-        ui.multiply_opacity(k);
-        add(ui)
-    })
-    .inner
-}
-
-/// A one-line heading revealed word by word: each word rises 6 pt and fades in, 55 ms apart.
-fn reveal(ui: &mut Ui, text: &str, font: FontId, color: Color32, time: f64, start: f64) {
-    let p = ui.painter().clone();
-    let words: Vec<_> = text.split(' ').map(|w| p.layout_no_wrap(w.into(), font.clone(), color)).collect();
-    let space = p.layout_no_wrap("a a".into(), font.clone(), color).size().x - p.layout_no_wrap("aa".into(), font, color).size().x;
-    let w = words.iter().map(|g| g.size().x).sum::<f32>() + space * (words.len().saturating_sub(1)) as f32;
-    let h = words.iter().map(|g| g.size().y).fold(0.0, f32::max);
-    let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-    let mut x = rect.left();
-    for (i, g) in words.into_iter().enumerate() {
-        let k = motion::tween(time, start + i as f64 * 0.055, 0.3);
-        let mut wp = p.clone();
-        wp.multiply_opacity(k);
-        let gw = g.size().x;
-        wp.galley(pos2(x, rect.top() + (1.0 - k) * 6.0), g, color);
-        x += gw + space;
-    }
-}
-
-const TYPE_STEP: f64 = 0.045;
-
-/// Types `text` once from `start` with a caret that blinks a few times, in the space of the finished text.
-fn typed(ui: &mut Ui, text: &str, font: FontId, time: f64, start: f64) {
-    let p = ui.painter().clone();
-    let full = p.layout_no_wrap(text.into(), font.clone(), TEXT);
-    let (rect, _) = ui.allocate_exact_size(full.size() + vec2(8.0, 0.0), Sense::hover());
-    let count = text.chars().count();
-    let n = if motion::reduced() { count } else { (((time - start) / TYPE_STEP).max(0.0) as usize).min(count) };
-    let shown = p.layout_no_wrap(text.chars().take(n).collect(), font, TEXT);
-    let caret_x = rect.left() + shown.size().x + 3.0;
-    p.galley(rect.min, shown, TEXT);
-    let done = start + TYPE_STEP * count as f64;
-    let caret = if motion::reduced() || time > done + 1.6 {
-        false
-    } else {
-        motion::busy();
-        time < done || ((time - done) / 0.4) as i32 % 2 == 1
-    };
-    if caret {
-        p.rect_filled(Rect::from_min_size(pos2(caret_x, rect.top() + 5.0), vec2(2.5, rect.height() - 10.0)), 1.0, ACCENT);
-    }
-}
-
-/// A soft ring that swells out of a live dot. Callers keep the ~11 fps ambient repaint on while it shows.
-fn pulse(p: &Painter, c: Pos2, r: f32, color: Color32, time: f64) {
-    if motion::reduced() {
-        return;
-    }
-    let f = (time * 0.8).fract() as f32;
-    p.circle_filled(c, r + 8.0 * motion::ease_out(f), color.gamma_multiply(0.35 * (1.0 - f)));
-}
-
-/// The pair button morphs: full width "Pair", a narrower "Pairing" pill with orbiting dots, then green.
-fn pair_button(ui: &mut Ui, state: &PairState, time: f64, label: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
-    let busy = *state == PairState::Pairing;
-    let k = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("morph"), busy, 0.25, motion::ease_in_out);
-    let w = rect.width() + (176.0f32.min(rect.width()) - rect.width()) * k;
-    let r = press(&resp, Rect::from_center_size(rect.center(), vec2(w, rect.height())));
-    let p = ui.painter();
-    let fill = match state {
-        PairState::Success(_) => OK,
-        _ => ACCENT,
-    };
-    p.rect_filled(r, r.height() / 2.0, fill);
-    if busy {
-        let g = p.layout_no_wrap("Pairing".into(), bold(17.0), BG);
-        let x = r.center().x - (g.size().x + 26.0) / 2.0;
-        p.galley(pos2(x, r.center().y - g.size().y / 2.0), g.clone(), BG);
-        let c = pos2(x + g.size().x + 16.0, r.center().y);
-        for i in 0..3 {
-            let a = time as f32 * 5.0 + i as f32 * std::f32::consts::TAU / 3.0;
-            p.circle_filled(c + egui::Vec2::angled(a) * 6.0, 2.4, BG);
-        }
-        if !motion::reduced() {
-            motion::busy();
-        }
-    } else {
-        let text = if matches!(state, PairState::Success(_)) { "Paired" } else { label };
-        p.text(r.center(), Align2::CENTER_CENTER, text, bold(17.0), BG);
-    }
-    resp
-}
-
-/// Pairing hero: a glowing pill opens into a phone outline with a QR and a scan line; on success, a green check.
-fn phone_hero(p: &Painter, rect: Rect, time: f64, at: f64, success: Option<f64>) {
-    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let m = motion::ease_in_out(motion::linear(time, at + 0.05, 0.6));
-    let gone = success.map_or(0.0, |t| motion::tween(time, t, 0.3));
-    let c = rect.center();
-    motion::orb(p, c, lerp(110.0, 170.0, m), ACCENT.gamma_multiply(0.3 * (1.0 - gone)));
-    let phone = Rect::from_center_size(c, vec2(lerp(156.0, 118.0, m), lerp(30.0, 214.0, m)));
-    let radius = lerp(15.0, 24.0, m);
-    let mut ph = p.clone();
-    ph.multiply_opacity(1.0 - gone);
-    ph.rect_filled(phone, radius, ACCENT.gamma_multiply(0.85 * (1.0 - m)));
-    ph.rect_stroke(phone, radius, Stroke::new(6.0, ACCENT.gamma_multiply(0.12)), StrokeKind::Middle);
-    ph.rect_stroke(phone, radius, Stroke::new(1.6, ACCENT.lerp_to_gamma(TEXT, m * 0.6)), StrokeKind::Middle);
-    let inner = ((m - 0.6) / 0.4).clamp(0.0, 1.0);
-    if inner > 0.0 {
-        ph.multiply_opacity(inner);
-        ph.rect_filled(Rect::from_center_size(pos2(c.x, phone.top() + 12.0), vec2(30.0, 5.0)), 3.0, BORDER);
-        // a stand-in QR: three finder squares and a sprinkle of modules
-        let qr = Rect::from_center_size(c + vec2(0.0, 4.0), vec2(70.0, 70.0));
-        let cell = qr.width() / 9.0;
-        let ink = TEXT.gamma_multiply(0.75);
-        for (fx, fy) in [(0.0, 0.0), (6.0, 0.0), (0.0, 6.0)] {
-            let f = Rect::from_min_size(qr.min + vec2(fx, fy) * cell, vec2(3.0, 3.0) * cell);
-            ph.rect_stroke(f.shrink(cell * 0.35), 2.0, Stroke::new(cell * 0.7, ink), StrokeKind::Middle);
-            ph.rect_filled(Rect::from_center_size(f.center(), vec2(cell, cell)), 1.5, ink);
-        }
-        for i in 0..9u32 {
-            for j in 0..9u32 {
-                let corner = (i < 4 && j < 4) || (i > 4 && j < 4) || (i < 4 && j > 4);
-                if !corner && ((i * 31 + j * 17) ^ (i * j)) % 5 < 3 {
-                    let r = Rect::from_min_size(qr.min + vec2(i as f32, j as f32) * cell, vec2(cell, cell));
-                    ph.rect_filled(r.shrink(0.8), 1.0, ink);
-                }
-            }
-        }
-        // the scan line sweeps down and back (ambient rate)
-        let phase = if motion::reduced() { 0.5 } else { ((time - at) / 1.3).rem_euclid(2.0) as f32 };
-        let y = qr.top() - 6.0 + (qr.height() + 12.0) * motion::ease_in_out(if phase > 1.0 { 2.0 - phase } else { phase });
-        let (x0, x1) = (phone.left() + 12.0, phone.right() - 12.0);
-        ph.rect_filled(Rect::from_min_max(pos2(x0, y - 7.0), pos2(x1, y + 7.0)), 7.0, ACCENT.gamma_multiply(0.14));
-        ph.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(1.6, FOCUS));
-        ph.text(pos2(c.x, phone.bottom() - 22.0), Align2::CENTER_CENTER, "Scan", FontId::proportional(13.0), MUTED);
-    }
-    if let Some(t) = success {
-        let ring = motion::tween(time, t, 0.45);
-        motion::orb(p, c, 120.0, OK.gamma_multiply(0.3 * ring));
-        let pts: Vec<Pos2> = (0..=64).map(|i| c + egui::Vec2::angled(-std::f32::consts::FRAC_PI_2 + ring * std::f32::consts::TAU * i as f32 / 64.0) * 44.0).collect();
-        p.line(pts, Stroke::new(3.0, OK));
-        check(p, c, 44.0, motion::ease_out(motion::linear(time, t + 0.2, 0.3)), OK);
-    }
-}
-
-/// A checkmark in a box of half-size `s` around `c`, drawn up to fraction `t`.
-fn check(p: &Painter, c: Pos2, s: f32, t: f32, color: Color32) {
-    let pts = [c + vec2(-0.45, 0.02) * s, c + vec2(-0.12, 0.34) * s, c + vec2(0.48, -0.3) * s];
-    let (a, b) = (pts[0].distance(pts[1]), pts[1].distance(pts[2]));
-    let mut left = (a + b) * t;
-    let mut line = vec![pts[0]];
-    for (i, len) in [a, b].into_iter().enumerate() {
-        line.push(pts[i] + (pts[i + 1] - pts[i]) * (left / len).min(1.0));
-        left -= len;
-        if left <= 0.0 {
-            break;
-        }
-    }
-    if t > 0.0 {
-        p.line(line, Stroke::new(4.0, color));
-    }
-}
-
-/// First 0.85 s: the Medusa mark traces itself over drifting orbs and arcs, the wordmark rises, then it all
-/// fades into the real screen. Taps go straight through to the app underneath.
-fn splash_ui(ctx: &egui::Context, s: f64) {
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("splash")));
-    let screen = ctx.content_rect();
-    let time = ctx.input(|i| i.time);
-    let out = motion::ease_out(((s - 0.55) / 0.3).clamp(0.0, 1.0) as f32);
-    motion::busy();
-    p.rect_filled(screen, 0.0, BG.gamma_multiply(1.0 - out));
-    let mut p = p.clone();
-    p.multiply_opacity(1.0 - out);
-    motion::ambient(&p, screen, time, motion::ease_out((s / 0.4) as f32), ACCENT, LAVENDER);
-    let draw = motion::ease_in_out(((s - 0.02) / 0.5).clamp(0.0, 1.0) as f32);
-    let size = 132.0 * (1.0 + 0.12 * out);
-    let c = screen.center() - vec2(0.0, 36.0);
-    motion::orb(&p, c, 150.0, ACCENT.gamma_multiply(0.28 * draw));
-    motion::logo(&p, Rect::from_center_size(c, vec2(size, size)), draw, FOCUS, 1.6);
-    // the wordmark rises through a mask the size of its final line
-    let rise = motion::ease_out(((s - 0.2) / 0.35).clamp(0.0, 1.0) as f32);
-    let g = p.layout_no_wrap("Medusa".into(), bold(30.0), TEXT);
-    let pos = pos2(c.x - g.size().x / 2.0, c.y + size / 2.0 + 18.0);
-    let clip = Rect::from_min_size(pos, g.size());
-    p.with_clip_rect(clip).galley(pos + vec2(0.0, (1.0 - rise) * g.size().y), g, TEXT);
-}
-
-/// Pill button, radius = half height. `fill` None = surface with a border. Long text is cut with "…".
-fn pill(ui: &mut Ui, text: &str, lead: Option<(Icon, Color32)>, fill: Option<Color32>, width: f32) -> Response {
-    let fg = if fill.is_some() { BG } else { TEXT };
-    let lead_w = if lead.is_some() { 26.0 } else { 0.0 };
-    let max_text = (ui.available_width() - 40.0 - lead_w).max(40.0);
-    let galley = elided(ui, text, bold(16.0), fg, max_text);
-    let w = width.max(galley.size().x + lead_w + 40.0).min(ui.available_width());
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, TAP), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let mut p = ui.painter().clone();
-        if !ui.is_enabled() {
-            p.multiply_opacity(0.4);
-        }
-        let r = press(&resp, rect);
-        let pressed = resp.is_pointer_button_down_on();
-        match fill {
-            Some(c) => p.rect_filled(r, r.height() / 2.0, c),
-            None => p.rect(r, r.height() / 2.0, if pressed { RAISED } else { SURFACE }, Stroke::new(1.0, BORDER), StrokeKind::Inside),
-        };
-        let left = r.center().x - (galley.size().x + lead_w) / 2.0;
-        if let Some((kind, color)) = lead {
-            icon(&p, kind, pos2(left + 9.0, r.center().y), 18.0, color);
-        }
-        p.galley(pos2(left + lead_w, r.center().y - galley.size().y / 2.0), galley, fg);
-    }
-    resp
-}
-
-fn round_button(ui: &mut Ui, rect: Rect, id: &str, kind: Icon) -> Response {
-    let resp = ui.interact(rect, Id::unique(id), Sense::click());
-    let p = ui.painter();
-    let pressed = resp.is_pointer_button_down_on();
-    p.circle_filled(rect.center(), rect.width() / 2.0 - if pressed { 1.0 } else { 0.0 }, if pressed { RAISED } else { SURFACE });
-    icon(p, kind, rect.center(), 22.0, TEXT);
-    resp
-}
-
-fn nav_row(ui: &mut Ui, kind: Icon, label: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
-    let p = ui.painter();
-    if resp.is_pointer_button_down_on() {
-        p.rect_filled(rect, 26.0, RAISED);
-    }
-    icon(p, kind, pos2(rect.left() + 28.0, rect.center().y), 26.0, TEXT);
-    p.text(pos2(rect.left() + 60.0, rect.center().y), Align2::LEFT_CENTER, label, FontId::proportional(21.0), TEXT);
-    resp
-}
-
-fn run_row(ui: &mut Ui, run: &Run, open: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), TAP + 4.0), Sense::click());
-    let p = ui.painter();
-    if open || resp.is_pointer_button_down_on() {
-        p.rect_filled(rect, rect.height() / 2.0, RAISED);
-    }
-    let dot = match run.status.as_str() {
-        "ready" => Some(OK),
-        s if working(s) => Some(ACCENT),
-        _ => None,
-    };
-    let galley = elided(ui, &run.goal, bold(16.0), TEXT, rect.width() - 56.0);
-    p.galley(pos2(rect.left() + 16.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
-    if let Some(c) = dot {
-        p.circle_filled(pos2(rect.right() - 20.0, rect.center().y), 5.0, c);
-    }
-    resp
-}
-
-fn run_card(ui: &mut Ui, run: &Run, now: f64, timer: &mut bool) -> Response {
-    let resp = card(ui, |ui| {
-        ui.horizontal(|ui| {
-            chip(ui, &run.status, run_color(&run.status));
-            if let Some(started) = running_since(run) {
-                *timer = true;
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(clock(now - started)).monospace().color(ACCENT));
-                });
-            }
-        });
-        ui.label(RichText::new(&run.goal).size(17.0));
-        progress(ui, run);
-    });
-    resp.interact(Sense::click())
-}
-
-fn tile(ui: &mut Ui, title: &str, kind: Icon, color: Color32, note: &str, w: f32) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 150.0), Sense::click());
-    let r = press(&resp, rect);
-    let p = ui.painter();
-    let fill = if resp.is_pointer_button_down_on() { RAISED } else { SURFACE };
-    p.rect(r, 20.0, fill, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-    p.text(r.left_top() + vec2(18.0, 20.0), Align2::LEFT_TOP, title, bold(19.0), TEXT);
-    let c = r.left_bottom() + vec2(18.0 + 14.0, -20.0 - 14.0);
-    p.circle_filled(c, 18.0, color.gamma_multiply(0.16));
-    icon(p, kind, c, 22.0, color);
-    p.text(pos2(r.right() - 18.0, c.y), Align2::RIGHT_CENTER, note, FontId::proportional(14.0), MUTED);
-    resp
-}
-
-fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, secret: bool) {
-    ui.label(RichText::new(label).size(14.0).color(MUTED));
-    ui.add(
-        egui::TextEdit::singleline(value)
-            .hint_text(hint.to_string())
-            .password(secret)
-            .font(FontId::proportional(17.0))
-            .desired_width(f32::INFINITY)
-            .margin(Margin::symmetric(14, 12)),
-    );
-    ui.add_space(4.0);
-}
-
-fn chip(ui: &mut Ui, text: &str, color: Color32) {
-    let mut t = text.to_string();
-    if let Some(c) = t.get_mut(0..1) {
-        c.make_ascii_uppercase();
-    }
-    Frame::new()
-        .fill(color.gamma_multiply(0.18))
-        .corner_radius(11)
-        .inner_margin(Margin::symmetric(10, 3))
-        .show(ui, |ui| ui.label(RichText::new(t).size(13.0).color(color)));
-}
-
-fn bar(ui: &mut Ui, frac: f32, color: Color32, h: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-    ui.painter().rect_filled(rect, h / 2.0, BORDER);
-    let mut fill = rect;
-    fill.set_width(rect.width() * frac.clamp(0.0, 1.0));
-    if fill.width() > 0.0 {
-        ui.painter().rect_filled(fill, h / 2.0, color);
-    }
-}
-
-fn progress(ui: &mut Ui, run: &Run) {
-    let total = run.tasks.len();
-    let done = run.tasks.iter().filter(|t| t.status == "accepted").count();
-    let target = if total == 0 { 0.0 } else { done as f32 / total as f32 };
-    let shown = ui.ctx().animate_value_with_time(Id::unique(("progress", &run.id)), target, 0.5);
-    bar(ui, shown, run_color(&run.status), 6.0);
-}
-
-/// Before the first snapshot: three skeleton cards with a slow highlight sweeping across.
-/// The sweep stops (cards stay) once the link reports an error.
-fn waiting(ui: &mut Ui, time: f64, error: Option<&str>) {
-    ui.add_space(8.0);
-    let sweep = error.is_none() && !motion::reduced();
-    let phase = if sweep { (time / 1.4).fract() as f32 } else { -1.0 };
-    for (i, h) in [104.0, 76.0, 128.0].into_iter().enumerate() {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-        let p = ui.painter();
-        p.rect(r, 20.0, SURFACE, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-        let lines = [(0.45, 18.0), (0.8, 12.0), (0.6, 12.0)];
-        for (j, (frac, lh)) in lines.into_iter().enumerate().take(if i == 1 { 2 } else { 3 }) {
-            let line = Rect::from_min_size(r.min + vec2(18.0, 20.0 + j as f32 * 26.0), vec2((r.width() - 36.0) * frac, lh));
-            p.rect_filled(line, lh / 2.0, RAISED);
-            if phase >= 0.0 {
-                // the highlight: a soft band crossing every line at the same x, cards one after another
-                let x = r.left() - 120.0 + (r.width() + 240.0) * ((phase * 1.3 - i as f32 * 0.1).rem_euclid(1.3)).min(1.0);
-                let mut m = egui::Mesh::default();
-                let glow = Color32::from_white_alpha(14);
-                for (k, (dx, c)) in [(-70.0, Color32::TRANSPARENT), (0.0, glow), (70.0, Color32::TRANSPARENT)].into_iter().enumerate() {
-                    m.colored_vertex(pos2(x + dx, line.top()), c);
-                    m.colored_vertex(pos2(x + dx, line.bottom()), c);
-                    if k > 0 {
-                        let b = k as u32 * 2;
-                        m.add_triangle(b - 2, b - 1, b);
-                        m.add_triangle(b - 1, b, b + 1);
-                    }
-                }
-                p.with_clip_rect(line.shrink2(vec2(lh / 2.0, 0.0))).add(Shape::mesh(m));
-            }
-        }
-        ui.add_space(4.0);
-    }
-    if sweep {
-        motion::busy();
-    }
-    ui.vertical_centered(|ui| {
-        let (text, color) = match error {
-            Some(e) => (format!("Reconnecting: {e}"), ERR),
-            None => ("Waiting for the desktop app…".into(), MUTED),
-        };
-        ui.label(RichText::new(text).size(14.0).color(color));
-    });
-}
-
-fn elided(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32) -> std::sync::Arc<egui::text::Galley> {
-    let mut job = LayoutJob::simple(text.to_owned(), font, color, max_w);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    ui.painter().layout_job(job)
-}
-
-// ---------------------------------------------------------------- icons, drawn on a 24 grid
-
-fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
-    let k = size / 24.0;
-    let s = Stroke::new(2.0 * k, color);
-    let at = |x: f32, y: f32| c + vec2(x, y) * k;
-    let poly = |pts: &[(f32, f32)]| {
-        p.line(pts.iter().map(|&(x, y)| at(x, y)).collect(), s);
-    };
-    match kind {
-        Icon::Menu => {
-            poly(&[(-8.0, -4.0), (8.0, -4.0)]);
-            poly(&[(-8.0, 4.0), (3.0, 4.0)]);
-        }
-        Icon::Refresh => refresh_icon(p, c, size, color, 0.0),
-        Icon::Home => {
-            p.add(Shape::closed_line([(-8.0, -1.0), (0.0, -8.5), (8.0, -1.0), (8.0, 8.0), (-8.0, 8.0)].iter().map(|&(x, y)| at(x, y)).collect(), s));
-            poly(&[(-2.5, 8.0), (-2.5, 3.0), (2.5, 3.0), (2.5, 8.0)]);
-        }
-        Icon::Agents => {
-            p.rect_stroke(Rect::from_center_size(at(0.0, 2.0), vec2(17.0, 13.0) * k), 4.0 * k, s, StrokeKind::Middle);
-            p.circle_filled(at(-3.5, 2.0), 1.7 * k, color);
-            p.circle_filled(at(3.5, 2.0), 1.7 * k, color);
-            poly(&[(0.0, -4.5), (0.0, -7.5)]);
-            p.circle_filled(at(0.0, -9.0), 1.7 * k, color);
-        }
-        Icon::More => {
-            for (x, y) in [(-4.5, -4.5), (4.5, -4.5), (-4.5, 4.5), (4.5, 4.5)] {
-                p.circle_stroke(at(x, y), 3.2 * k, s);
-            }
-        }
-        Icon::Plus => {
-            poly(&[(-7.0, 0.0), (7.0, 0.0)]);
-            poly(&[(0.0, -7.0), (0.0, 7.0)]);
-        }
-        Icon::Send => {
-            poly(&[(0.0, 7.0), (0.0, -7.0)]);
-            poly(&[(-6.0, -1.0), (0.0, -7.0), (6.0, -1.0)]);
-        }
-        Icon::New => {
-            poly(&[(1.0, -7.0), (-5.0, -7.0), (-8.0, -4.0), (-8.0, 5.0), (-5.0, 8.0), (4.0, 8.0), (7.0, 5.0), (7.0, -1.0)]);
-            poly(&[(-1.5, 2.5), (-1.0, -0.5), (7.0, -8.5), (9.5, -6.0), (1.5, 2.0), (-1.5, 2.5)]);
-        }
-        Icon::Gear => {
-            p.circle_stroke(c, 3.0 * k, s);
-            p.circle_stroke(c, 7.0 * k, s);
-            for i in 0..8 {
-                let d = egui::Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
-                p.line_segment([c + d * 7.0 * k, c + d * 10.0 * k], Stroke::new(3.0 * k, color));
-            }
-        }
-        Icon::Runs => {
-            for y in [-6.0, 0.0, 6.0] {
-                p.circle_filled(at(-8.0, y), 1.6 * k, color);
-                poly(&[(-4.0, y), (8.0, y)]);
-            }
-        }
-        Icon::Activity => poly(&[(-10.0, 0.0), (-5.0, 0.0), (-2.0, -7.0), (2.0, 7.0), (5.0, 0.0), (10.0, 0.0)]),
-        Icon::History => {
-            p.circle_stroke(c, 9.0 * k, s);
-            poly(&[(0.0, -5.0), (0.0, 0.0), (4.0, 3.0)]);
-        }
-        Icon::Info => {
-            p.circle_stroke(c, 9.0 * k, s);
-            poly(&[(0.0, -1.0), (0.0, 5.0)]);
-            p.circle_filled(at(0.0, -4.5), 1.4 * k, color);
-        }
-        Icon::Back => poly(&[(4.0, -7.0), (-3.0, 0.0), (4.0, 7.0)]),
-        Icon::Dot => {
-            p.circle_filled(c, 4.0 * k, color);
-        }
-    }
-}
-
-/// Circular arrow; `rot` (radians) spins it while quotas refresh.
-fn refresh_icon(p: &Painter, c: Pos2, size: f32, color: Color32, rot: f32) {
-    let k = size / 24.0;
-    let r = 7.5 * k;
-    let (a0, a1) = (rot - 1.0, rot + 4.2);
-    let pts: Vec<Pos2> = (0..=24).map(|i| c + egui::Vec2::angled(a0 + (a1 - a0) * i as f32 / 24.0) * r).collect();
-    let end = *pts.last().unwrap_or(&c);
-    p.line(pts, Stroke::new(2.0 * k, color));
-    let t = egui::Vec2::angled(a1 + std::f32::consts::FRAC_PI_2); // direction of travel at the end
-    let n = vec2(-t.y, t.x);
-    p.add(Shape::convex_polygon(vec![end + t * 3.5 * k, end - t * 1.5 * k + n * 3.5 * k, end - t * 1.5 * k - n * 3.5 * k], color, Stroke::NONE));
+/// The top and bottom insets from where the content view starts and ends on a screen `h` points tall.
+/// Never panics: the keyboard cap (60 % of the screen) is at least the 16 pt floor even on a tiny window, and
+/// a NaN from a size Android has not reported yet falls back to the same insets as no content rect at all.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))] // only Android has system bars; tests call it everywhere
+fn bars(content_top: f32, content_bottom: f32, h: f32) -> (f32, f32) {
+    let top = if !content_top.is_finite() { 32.0 } else { content_top.clamp(24.0, 64.0) };
+    let gap = h - content_bottom;
+    let bottom = if !gap.is_finite() { 24.0 } else { gap.clamp(16.0, (h * 0.6).max(16.0)) };
+    (top, bottom)
 }
 
 // ---------------------------------------------------------------- data helpers
@@ -1769,20 +1502,51 @@ fn finished(status: &str) -> bool {
     matches!(status, "merged" | "cancelled")
 }
 
+fn accepted(run: &Run) -> usize {
+    run.tasks.iter().filter(|t| t.status == "accepted").count()
+}
+
+/// "2 of 4 tasks", "No tasks yet".
+fn task_count(run: &Run) -> String {
+    match run.tasks.len() {
+        0 => "No tasks yet".into(),
+        1 => format!("{} of 1 task", accepted(run)),
+        n => format!("{} of {n} tasks", accepted(run)),
+    }
+}
+
 fn status_line(run: &Run) -> String {
     let total = run.tasks.len();
-    let done = run.tasks.iter().filter(|t| t.status == "accepted").count();
+    let done = accepted(run);
+    // "0 of 0 tasks accepted" reads like a glitch: say the count only once there are tasks
+    let count = if total == 0 { String::new() } else { format!(" {done} of {total} tasks accepted.") };
     match run.status.as_str() {
         "planning" => "Planning the tasks.".into(),
-        "active" => format!("Working on it. {done} of {total} tasks accepted."),
+        "active" => format!("Working on it.{count}"),
+        "paused" if total == 0 => "Paused.".into(),
         "paused" => format!("Paused with {done} of {total} tasks accepted."),
         "blocked" => "Blocked. Check the desktop app.".into(),
         "testing" => "All tasks in. Running the tests.".into(),
-        "ready" => format!("Ready to merge. {done} of {total} tasks accepted."),
+        "ready" => format!("Ready to merge.{count}"),
         "cancelled" => "Cancelled.".into(),
         "merged" => "Merged.".into(),
-        s => s.to_string(),
+        s => widgets::sentence(s),
     }
+}
+
+/// What Medusa is doing right now, for the "thinking" line: the running task, else a status-based phrase.
+fn doing(run: &Run) -> Option<String> {
+    if !working(&run.status) {
+        return None;
+    }
+    let running: Vec<&str> = run.tasks.iter().filter(|t| t.status == "running").map(|t| t.title.as_str()).collect();
+    Some(match (run.status.as_str(), running.as_slice()) {
+        ("planning", _) => "Planning the tasks".into(),
+        ("testing", _) => "Running the tests".into(),
+        (_, [one]) => format!("Working on {one}"),
+        (_, [first, rest @ ..]) => format!("Working on {first} and {} more", rest.len()),
+        _ => "Reviewing the work".into(),
+    })
 }
 
 /// Earliest start among the run's running tasks.
@@ -1792,7 +1556,7 @@ fn running_since(run: &Run) -> Option<f64> {
 
 fn run_color(status: &str) -> Color32 {
     match status {
-        "active" | "testing" => ACCENT,
+        "active" | "testing" => CORAL,
         "ready" | "merged" => OK,
         "paused" | "planning" => WARN,
         "blocked" => ERR,
@@ -1802,10 +1566,10 @@ fn run_color(status: &str) -> Color32 {
 
 fn task_color(status: &str) -> Color32 {
     match status {
-        "running" | "reviewing" => ACCENT,
+        "running" | "reviewing" => CORAL,
         "accepted" => OK,
         "blocked" => ERR,
-        _ => MUTED,
+        _ => FAINT,
     }
 }
 
@@ -1879,47 +1643,4 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failed_pairing_keeps_the_old_desktop() {
-        let ctx = egui::Context::default();
-        let mut app = App::blank();
-        (app.host, app.port, app.token, app.paired) = ("192.168.1.5".into(), "47821".into(), "old-token-123".into(), true);
-        let t = api::pair_target("192.168.1.20", "47821", "K7MW3P").unwrap();
-        app.pair_to = Some(t.clone());
-        app.on_pair(&ctx, Err("Wrong code".into()), 1.0);
-        assert_eq!((app.host.as_str(), app.token.as_str()), ("192.168.1.5", "old-token-123"));
-        assert!(matches!(app.pair, PairState::Error(..)));
-        // a result nobody waits for any more (cancelled or superseded) changes nothing
-        app.on_pair(&ctx, Ok("new-token-456".into()), 2.0);
-        assert_eq!(app.token, "old-token-123");
-        // success commits host, port and token together and forgets the code
-        (app.pair_to, app.code) = (Some(t), "K7MW3P".into());
-        app.on_pair(&ctx, Ok("new-token-456".into()), 3.0);
-        assert_eq!((app.host.as_str(), app.token.as_str(), app.code.as_str()), ("192.168.1.20", "new-token-456", ""));
-        assert_eq!(app.pair, PairState::Success(3.0));
-    }
-
-    #[test]
-    fn links_ask_before_replacing_a_paired_desktop() {
-        let ctx = egui::Context::default();
-        let mut app = App::blank();
-        (app.paired, app.token) = (true, "old-token-123".into());
-        app.on_link(&ctx, "medusa://pair?host=192.168.1.20:47821&code=K7MW3P", 0.0);
-        assert!(app.pair_open && app.pair_to.is_none(), "waits for a tap, sends nothing yet");
-        assert_eq!((app.pair_host.as_str(), app.code.as_str()), ("192.168.1.20", "K7MW3P"));
-        app.on_link(&ctx, "medusa://pair?host=8.8.8.8:47821&code=K7MW3P", 0.0);
-        assert!(app.toast.is_some() && app.pair_host == "192.168.1.20", "a bad link only shows a toast");
-    }
-
-    #[test]
-    fn greeting_and_local_hour() {
-        assert_eq!(greeting(9), "Good morning");
-        assert_eq!(greeting(13), "Good afternoon");
-        assert_eq!(greeting(22), "Good evening");
-        assert_eq!(greeting(2), "Good evening");
-        assert!(local_hour() < 24);
-    }
-}
+mod tests;

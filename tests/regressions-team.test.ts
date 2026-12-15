@@ -136,3 +136,11 @@ it('B13: a job left Processing by a crash is failed on reopen, never retried', a
   expect(t.used).toBe(used)
   expect(calls.filter((op) => op === 'assess' || op === 'premium')).toEqual([])
 }, 30000)
+it('R2: a team folder that is the drive root holding the repository is refused', async () => {
+  const { overlaps } = await import('../src/team')
+  expect(overlaps('C:\\', 'C:/code/repo')).toBe(true)
+  expect(overlaps('C:\\code', 'C:/code/repo')).toBe(true)
+  expect(overlaps('C:\\code\\repo\\team', 'C:/code/repo')).toBe(true)
+  expect(overlaps('C:\\code\\repo-team', 'C:/code/repo')).toBe(false)
+  expect(overlaps('D:\\', 'C:/code/repo')).toBe(false)
+})

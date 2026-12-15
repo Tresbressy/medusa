@@ -1,8 +1,14 @@
 .remote {
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 16px;
-  background: var(--bg);
+  border-radius: var(--r2);
+  padding: 18px;
+  background: var(--surface);
+}
+/* Inside the sheet the section is the sheet: no second card around it. */
+.modal .remote {
+  border: 0;
+  padding: 0;
+  background: none;
 }
 .remote-head {
   display: grid;
@@ -10,8 +16,12 @@
   gap: 12px;
   align-items: start;
 }
+.remote-head > svg {
+  margin-top: 2px;
+  stroke: url(#medusa-grad);
+}
 .remote-head h3 {
-  font: 500 16px/1.3 var(--display, Georgia, serif);
+  font: 600 16px/1.3 var(--sans);
 }
 .remote-head p,
 .remote-note {
@@ -40,22 +50,23 @@
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-  font: 13px/1.4 ui-monospace, Consolas, monospace;
-  background: var(--soft);
-  border-radius: 8px;
-  padding: 6px 8px;
+  font: 13px/1.4 var(--mono);
+  background: var(--raised);
+  border-radius: var(--r1);
+  padding: 7px 10px;
 }
 .remote-row button {
   min-height: 32px;
   width: 32px;
   padding: 0;
-  border-radius: 8px;
+  border-radius: var(--r1);
+  color: var(--muted);
 }
 .remote-row button:hover {
   background: var(--hover);
 }
 .remote-error {
-  color: var(--red);
+  color: var(--err-ink);
   font-size: 13px;
   margin-top: 8px;
 }
@@ -74,9 +85,9 @@
 .remote-switch span {
   position: absolute;
   inset: 0;
-  border-radius: 12px;
-  background: var(--line);
-  transition: background 150ms ease-out;
+  border-radius: var(--pill);
+  background: var(--line-strong);
+  transition: background 160ms var(--ease);
   pointer-events: none;
 }
 .remote-switch span::after {
@@ -88,10 +99,11 @@
   height: 18px;
   border-radius: 50%;
   background: #fff;
-  transition: transform 150ms ease-out;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  transition: transform 240ms var(--ease);
 }
 .remote-switch input:checked + span {
-  background: var(--accent, #d97757);
+  background: var(--grad);
 }
 .remote-switch input:checked + span::after {
   transform: translateX(16px);
@@ -119,11 +131,13 @@
   place-items: center;
   width: 176px;
   height: 176px;
-  border-radius: 16px;
+  border-radius: var(--r3);
   background: #fff;
   box-shadow:
     0 0 0 1px var(--line),
-    0 8px 40px color-mix(in srgb, var(--accent) 32%, transparent);
+    0 10px 40px color-mix(in srgb, var(--rose) 30%, transparent),
+    -14px -6px 40px color-mix(in srgb, var(--apricot) 18%, transparent),
+    14px 10px 40px color-mix(in srgb, var(--violet) 18%, transparent);
 }
 .qr-frame canvas {
   display: block;
@@ -138,8 +152,8 @@
   width: 110px;
   height: 28px;
   border-radius: 999px;
-  background: var(--accent);
-  box-shadow: 0 0 24px 4px color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--grad);
+  box-shadow: 0 0 24px 4px color-mix(in srgb, var(--rose) 50%, transparent);
   opacity: 0;
   pointer-events: none;
 }
@@ -147,15 +161,15 @@
   display: grid;
   justify-items: center;
   gap: 8px;
-  color: #42684c;
-  font: 500 18px/1.2 var(--display, Georgia, serif);
+  color: #2e8f5a;
+  font: 600 17px/1.2 var(--sans);
 }
 .qr-done svg {
   width: 44px;
   height: 44px;
   padding: 10px;
   border-radius: 50%;
-  background: #42684c;
+  background: linear-gradient(135deg, #7cc39a, #2e8f5a);
   color: #fff;
   stroke-width: 2.5;
 }
@@ -169,12 +183,12 @@
   margin: 0;
 }
 .pair-code {
-  font: 600 26px/1.2 ui-monospace, Consolas, monospace;
+  font: 650 28px/1.2 var(--mono);
   letter-spacing: 0.18em;
 }
 .pair-host,
 .pair-info select {
-  font: 13px/1.4 ui-monospace, Consolas, monospace;
+  font: 13px/1.4 var(--mono);
   color: var(--muted);
 }
 .pair-info select {
@@ -189,7 +203,7 @@
   cursor: pointer;
   color: var(--muted);
   font-size: 13px;
-  padding: 4px 0;
+  padding: 4px 0 4px 22px;
 }
 .remote-advanced[open] summary {
   margin-bottom: 8px;

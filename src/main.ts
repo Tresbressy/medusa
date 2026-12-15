@@ -17,7 +17,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { Engine } from './engine'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
-import { Workspace } from './team'
+import { Workspace, overlaps } from './team'
 import { Remote, addresses, port } from './remote'
 const organization = {
   openai: process.env.MEDUSA_ORG_OPENAI_KEY ?? process.env.NEXUS_ORG_OPENAI_KEY,
@@ -191,9 +191,7 @@ async function action(op: string, data: any) {
         })
         if (result.canceled) return workspace.act(root, 'get')
         data.dir = result.filePaths[0]
-        const dir = data.dir.replaceAll('\\', '/').toLowerCase() + '/'
-        if (dir.startsWith(root.toLowerCase() + '/') || root.toLowerCase().startsWith(dir))
-          throw Error('Choose a separate folder for team data')
+        if (overlaps(data.dir, root)) throw Error('Choose a separate folder for team data')
       }
       if (['premium', 'assess'].includes(data.op)) {
         const choice = await dialog.showMessageBox(main, {

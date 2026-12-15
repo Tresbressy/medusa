@@ -50,6 +50,13 @@ const day = () => new Date().toISOString().slice(0, 10)
 function checkCap(v: number) {
   if (!Number.isInteger(v) || v < 0 || v > 1000) throw Error('Daily call cap must be 0–1000')
 }
+// True when a chosen folder (as the dialog returns it) is the repository, inside it, or holds it.
+export function overlaps(dir: string, root: string) {
+  const slash = (p: string) => p.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase() + '/'
+  const a = slash(dir),
+    b = slash(root)
+  return a.startsWith(b) || b.startsWith(a)
+}
 export function reserve(t: Team, key: string) {
   if (t.day !== day()) {
     t.day = day()

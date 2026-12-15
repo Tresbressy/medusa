@@ -130,11 +130,18 @@ export class Remote {
   }
   start(on = port) {
     if (this.server) return Promise.resolve()
-    this.server = createServer((req, res) => {
-      const url = new URL(req.url || '/', 'http://x')
+    const server = createServer((req, res) => {
       const send = (code: number, body: unknown, headers = {}) => {
         res.writeHead(code, { 'content-type': 'application/json', ...headers })
         res.end(JSON.stringify(body))
+      }
+      // A phone may still hold a keep-alive connection to a server that was switched off or got a new token.
+      if (this.server !== server) return send(503, { error: 'Phone remote is off' }, { connection: 'close' })
+      let url: URL
+      try {
+        url = new URL(req.url || '/', 'http://x')
+      } catch {
+        return send(400, { error: 'Bad request' }, { connection: 'close' })
       }
       const fresh = { 'cache-control': 'no-store' }
       // Public pairing routes. GET never checks the code, so link previews can't redeem or probe it.
@@ -176,7 +183,9 @@ export class Remote {
         })
         return
       }
-      if (!this.authorized(req.headers.authorization, url.searchParams.get('token')))
+      // Only the events stream takes the token in the URL (EventSource cannot set headers).
+      const query = url.pathname === '/api/events' ? url.searchParams.get('token') : null
+      if (!this.authorized(req.headers.authorization, query))
         return send(401, { error: 'Pair with the token shown in Medusa settings' })
       if (req.method === 'GET' && url.pathname === '/api/state')
         return send(200, snapshot(this.state()))
@@ -216,6 +225,7 @@ export class Remote {
       }
       send(404, { error: 'Not found' })
     })
+    this.server = server
     return new Promise<void>((ok, fail) => {
       this.server!.once('error', (e) => {
         this.server = undefined

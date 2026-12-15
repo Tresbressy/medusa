@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { elapsed } from '../src/feed'
-import { filterCommands, step, type Command } from '../src/palette'
-import { summarize } from '../src/history'
+import { filterCommands, optionId, step, type Command } from '../src/palette'
+import { leftLabel, summarize } from '../src/history'
 import type { Run, State } from '../src/types'
 
 const cmd = (id: string, label: string, extra: Partial<Command> = {}): Command => ({ id, label, run: () => {}, ...extra })
@@ -79,5 +79,19 @@ describe('history summarize', () => {
     expect(s.rows[0]).toMatchObject({ calls: 0, duration: null, providers: [] })
     expect(s.avg).toBeNull()
     expect(s.success).toEqual([])
+  })
+})
+
+describe('ui bugs', () => {
+  it('BUG UI-1: palette option ids are valid single IDREFs (no spaces) and unique', () => {
+    const list = [cmd('go Team workspace', 'Go to Team workspace'), cmd('run r1', 'Open run'), cmd('run r1 ', 'Open run again')]
+    const ids = list.map(optionId)
+    for (const id of ids) expect(id).not.toMatch(/\s/)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+  it('BUG UI-2: usage history says "Usage unknown", never "Unknown remaining"', () => {
+    expect(leftLabel([{ name: 'w', left: null }])).toBe('Usage unknown')
+    expect(leftLabel([])).toBe('Usage unknown')
+    expect(leftLabel([{ name: 'w', left: 72 }, { name: 'd', left: 40 }])).toBe('40% left')
   })
 })

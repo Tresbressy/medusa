@@ -5,26 +5,44 @@ use std::io::BufRead;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
+/// Reads `null` as the field's empty value: the desktop is JavaScript, and one null must not drop a whole update.
+fn nullable<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Snapshot {
+    #[serde(deserialize_with = "nullable")]
     pub app: String,
+    #[serde(deserialize_with = "nullable")]
     pub version: u32,
+    #[serde(deserialize_with = "nullable")]
     pub root: String,
+    #[serde(deserialize_with = "nullable")]
     pub refreshing: bool,
+    #[serde(deserialize_with = "nullable")]
     pub agents: Vec<Agent>,
+    #[serde(deserialize_with = "nullable")]
     pub runs: Vec<Run>,
+    #[serde(deserialize_with = "nullable")]
     pub events: Vec<Event>,
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Agent {
+    #[serde(deserialize_with = "nullable")]
     pub id: String,
+    #[serde(deserialize_with = "nullable")]
     pub provider: String,
+    #[serde(deserialize_with = "nullable")]
     pub label: String,
+    #[serde(deserialize_with = "nullable")]
     pub model: String,
+    #[serde(deserialize_with = "nullable")]
     pub ready: bool,
+    #[serde(deserialize_with = "nullable")]
     pub status: String,
     pub left: Option<f32>,
 }
@@ -32,22 +50,34 @@ pub struct Agent {
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Run {
+    #[serde(deserialize_with = "nullable")]
     pub id: String,
+    #[serde(deserialize_with = "nullable")]
     pub goal: String,
+    #[serde(deserialize_with = "nullable")]
     pub status: String,
+    #[serde(deserialize_with = "nullable")]
     pub created: f64,
+    #[serde(deserialize_with = "nullable")]
     pub branch: String,
+    #[serde(deserialize_with = "nullable")]
     pub tasks: Vec<Task>,
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Task {
+    #[serde(deserialize_with = "nullable")]
     pub id: String,
+    #[serde(deserialize_with = "nullable")]
     pub title: String,
+    #[serde(deserialize_with = "nullable")]
     pub status: String,
+    #[serde(deserialize_with = "nullable")]
     pub worker: String,
+    #[serde(deserialize_with = "nullable")]
     pub skill: String,
+    #[serde(deserialize_with = "nullable")]
     pub attempts: u32,
     pub started: Option<f64>,
 }
@@ -55,29 +85,69 @@ pub struct Task {
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Event {
+    #[serde(deserialize_with = "nullable")]
     pub at: f64,
+    #[serde(deserialize_with = "nullable")]
     pub message: String,
     pub run: Option<String>,
 }
 
+/// The newest snapshot from the stream, not yet shown. The stream thread overwrites it, so however long Android
+/// keeps the app in the background, at most one snapshot waits in memory.
+pub type Slot = std::sync::Arc<std::sync::Mutex<Option<Box<Snapshot>>>>;
+
 pub enum Msg {
     Live(Box<Snapshot>),
+    /// The stream has a new snapshot in this slot. Sent only when the slot was empty, so the queue never fills
+    /// with snapshots nobody reads.
+    Fresh(Slot),
+    /// A keep-alive from the desktop, passed on only so the stream thread learns when the app stopped listening.
+    /// Carries nothing and changes nothing in the UI.
+    Ping,
     Down(String),
     Done(Result<(), String>),
+}
+
+// Every request goes straight to a LAN address. ureq would otherwise take HTTP_PROXY, HTTPS_PROXY or ALL_PROXY
+// from the environment (even HTTPS_PROXY for plain http), sending the bearer token and pairing via that proxy.
+fn stream_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_connect(Some(Duration::from_secs(5)))
+        // server pings every 15 s, so a silent minute means the link is dead
+        .timeout_per_read(Some(Duration::from_secs(40)))
+        .build()
+        .into()
+}
+
+fn action_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(15)))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+fn pair_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into()
 }
 
 /// Reads `/api/events` until the receiver is dropped, reconnecting with backoff.
 pub fn spawn_stream(base: String, token: String, tx: Sender<Msg>, ctx: Context) {
     std::thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(5)))
-            // server pings every 15 s, so a silent minute means the link is dead
-            .timeout_per_read(Some(Duration::from_secs(40)))
-            .build()
-            .into();
+        let agent = stream_agent();
         let mut backoff = 1;
         loop {
-            let reason = match read_stream(&agent, &base, &token, &tx, &ctx, &mut backoff) {
+            // a fresh slot per connection: a notice queued before a drop must not hand out a later snapshot
+            let slot = Slot::default();
+            let reason = match read_stream(&agent, &base, &token, &tx, &slot, &ctx, &mut backoff) {
                 Some(r) => r,
                 None => return, // UI dropped this connection
             };
@@ -97,6 +167,7 @@ fn read_stream(
     base: &str,
     token: &str,
     tx: &Sender<Msg>,
+    slot: &Slot,
     ctx: &Context,
     backoff: &mut u64,
 ) -> Option<String> {
@@ -107,44 +178,107 @@ fn read_stream(
         .call()
     {
         Ok(r) => r,
-        Err(ureq::Error::StatusCode(401)) => return Some("Wrong token".into()),
-        Err(e) => return Some(e.to_string()),
+        Err(e) => return Some(reason(&e)),
     };
+    read_sse(std::io::BufReader::new(resp.into_body().into_reader()), |event| match event {
+        Some(snap) => {
+            *backoff = 1;
+            let waiting = slot.lock().ok()?.replace(snap).is_some();
+            if !waiting {
+                tx.send(Msg::Fresh(slot.clone())).ok()?;
+            } else if std::sync::Arc::strong_count(slot) == 1 {
+                // A full slot always has its notice queued; when the receiver is dropped the queue is discarded with
+                // it, so a lone reference means the app stopped listening.
+                return None;
+            }
+            ctx.request_repaint();
+            Some(())
+        }
+        // A ping: sending is the only way to learn that the UI dropped this connection. Without it an idle
+        // desktop keeps an abandoned thread and socket alive forever. The message carries nothing, so the queue
+        // stays small while a backgrounded app drains nothing, and it needs no repaint.
+        None => tx.send(Msg::Ping).ok(),
+    })
+}
+
+/// What to tell the user about a request that failed, in their words rather than the HTTP library's.
+fn reason(e: &ureq::Error) -> String {
+    use ureq::Error::*;
+    match e {
+        StatusCode(401) => "Wrong token".into(),
+        StatusCode(404) => "This desktop has no phone remote. Update Medusa".into(),
+        StatusCode(s) => format!("The desktop answered HTTP {s}"),
+        Io(io) => lost(io),
+        Timeout(_) => "The desktop stopped answering".into(),
+        BodyExceedsLimit(_) => "The desktop sent an update that is too large".into(),
+        Http(_) | BadUri(_) => "Check the address and token you entered".into(), // never sent
+        _ => "Can't reach the desktop. Same Wi-Fi? Is Phone remote on in Medusa?".into(),
+    }
+}
+
+/// Same for an I/O error before or during the stream.
+fn lost(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    if let Some(inner) = e.get_ref().and_then(|x| x.downcast_ref::<ureq::Error>()) {
+        return reason(inner); // the body reader wraps its own errors, a read timeout among them
+    }
+    match e.kind() {
+        TimedOut | WouldBlock => "The desktop stopped answering".into(),
+        ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof => "Connection lost".into(),
+        _ => "Can't reach the desktop. Same Wi-Fi? Is Phone remote on in Medusa?".into(),
+    }
+}
+
+/// The largest event we keep in memory. A snapshot is at most 20 runs and 40 events, a few hundred KiB at worst.
+const MAX_EVENT: usize = 4 << 20;
+
+/// Parses Server-Sent Events and hands each snapshot to `on`, and None for each `:` keep-alive comment.
+/// Returns why the stream ended, or None as soon as `on` returns None (nobody listens any more).
+fn read_sse(mut reader: impl BufRead, mut on: impl FnMut(Option<Box<Snapshot>>) -> Option<()>) -> Option<String> {
+    let too_large = || Some("The desktop sent an update that is too large".to_string());
     let mut data = String::new();
-    for line in std::io::BufReader::new(resp.into_body().into_reader()).lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(e) => return Some(e.to_string()),
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        // never buffer more than one capped event, even from a server that sends no newline
+        let room = (MAX_EVENT - data.len() + 16) as u64;
+        match std::io::Read::take(&mut reader, room).read_until(b'\n', &mut raw) {
+            Ok(0) => return Some("Connection closed".into()),
+            Ok(n) if n as u64 == room && raw.last() != Some(&b'\n') => return too_large(),
+            Ok(_) => {}
+            Err(e) => return Some(lost(&e)),
+        }
+        let Some(line) = raw.strip_suffix(b"\n") else {
+            return Some("Connection closed".into()); // cut off mid-line
+        };
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Ok(line) = std::str::from_utf8(line) else {
+            return Some("The desktop sent an unreadable update".into());
         };
         if let Some(d) = line.strip_prefix("data:") {
             if !data.is_empty() {
                 data.push('\n');
             }
             data.push_str(d.strip_prefix(' ').unwrap_or(d));
+            if data.len() > MAX_EVENT {
+                return too_large();
+            }
         } else if line.is_empty() && !data.is_empty() {
             match serde_json::from_str::<Snapshot>(&data) {
-                Ok(s) => {
-                    *backoff = 1;
-                    tx.send(Msg::Live(Box::new(s))).ok()?;
-                    ctx.request_repaint();
-                }
+                Ok(s) => on(Some(Box::new(s)))?,
                 Err(e) => eprintln!("bad snapshot: {e}"),
             }
             data.clear();
+        } else if line.starts_with(':') {
+            on(None)?;
         }
     }
-    Some("Connection closed".into())
 }
 
 /// POST /api/action on a short-lived thread; the result comes back as Msg::Done.
 pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Sender<Msg>, ctx: Context) {
     std::thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(15)))
-            .http_status_as_error(false)
-            .build()
-            .into();
-        let res = agent
+        let res = action_agent()
             .post(format!("{base}/api/action"))
             .header("Authorization", format!("Bearer {token}"))
             .content_type("application/json")
@@ -161,7 +295,7 @@ pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Se
                     Err(v["error"].as_str().map(String::from).unwrap_or_else(|| format!("HTTP {}", r.status())))
                 }
             }
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(reason(&e)),
         };
         let _ = tx.send(Msg::Done(out));
         ctx.request_repaint();
@@ -238,13 +372,7 @@ pub fn pair_error(status: u16, error: &str) -> String {
 /// POST /api/pair with no bearer token and no redirects; the result is the desktop's token or a message to show.
 pub fn spawn_pair(t: Target, tx: Sender<Result<String, String>>, ctx: Context) {
     std::thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(10)))
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .build()
-            .into();
-        let res = agent
+        let res = pair_agent()
             .post(format!("http://{}:{}/api/pair", t.host, t.port))
             .content_type("application/json")
             .send(serde_json::json!({ "code": t.code }).to_string());
@@ -331,6 +459,324 @@ mod tests {
         assert!(valid_token("0123456789abcdef"));
         assert!(!valid_token("has space inside"));
         assert!(!valid_token("short"));
+    }
+
+    #[test]
+    fn snapshot_with_nulls_and_unknown_values_still_parses() {
+        // JavaScript writes null for anything it has no value for; one null must not drop the whole update.
+        let json = r#"{"app":"Medusa","version":1,"root":null,"refreshing":null,
+            "agents":[{"id":"a","provider":"Codex","label":null,"model":null,"ready":null,"status":null,"left":null}],
+            "runs":[{"id":"r1","goal":null,"status":"exploded","created":null,"branch":null,"extra":{"x":1},
+                "tasks":[{"id":"t1","title":null,"status":"teleporting","worker":null,"skill":null,"attempts":null,"started":null}]},
+                {"id":"r2","goal":"Ok","tasks":null}],
+            "events":[{"at":null,"message":null,"run":null}]}"#;
+        let s: Snapshot = serde_json::from_str(json).expect("nulls are read as empty values");
+        assert_eq!(s.root, "");
+        assert_eq!(s.runs[0].goal, "");
+        assert_eq!(s.runs[0].status, "exploded");
+        assert_eq!(s.runs[0].tasks[0].worker, "");
+        assert_eq!(s.runs[0].tasks[0].attempts, 0);
+        assert!(s.runs[1].tasks.is_empty());
+        assert_eq!(s.events[0].message, "");
+        let empty: Snapshot = serde_json::from_str("{}").unwrap();
+        assert!(empty.runs.is_empty());
+    }
+
+    /// Runs `read_sse` over `bytes` fed `chunk` bytes at a time; returns the goals of the snapshots and the end reason.
+    fn sse(bytes: &[u8], chunk: usize) -> (Vec<String>, Option<String>) {
+        let mut goals = Vec::new();
+        let end = read_sse(std::io::BufReader::with_capacity(chunk, bytes), |s| {
+            match s {
+                Some(s) => goals.push(s.runs.first().map(|r| r.goal.clone()).unwrap_or_default()),
+                None => goals.push("ping".into()),
+            }
+            Some(())
+        });
+        (goals, end)
+    }
+
+    #[test]
+    fn sse_reads_crlf_multi_line_data_comments_and_split_chunks() {
+        let stream = concat!(
+            ": ping\n\n",
+            "data: {\"runs\":[{\"goal\":\"one\"}]}\n\n",
+            "event: snapshot\r\nid: 7\r\ndata: {\"runs\":\r\ndata: [{\"goal\":\"two\"}]}\r\n\r\n",
+            "data:{\"runs\":[{\"goal\":\"three\"}]}\n\n",
+            "data: not json\n\n",
+            "data: {\"runs\":[{\"goal\":\"four\"}]}\n\n",
+            "data: {\"runs\":[{\"goal\":\"cut off\"}]}\n",
+        );
+        for chunk in [1, 3, 7, 8192] {
+            let (goals, end) = sse(stream.as_bytes(), chunk);
+            assert_eq!(goals, ["ping", "one", "two", "three", "four"], "chunk {chunk}");
+            assert_eq!(end.as_deref(), Some("Connection closed"));
+        }
+    }
+
+    #[test]
+    fn sse_stops_when_nobody_listens() {
+        let stream = "data: {}\n\ndata: {}\n\n";
+        let mut seen = 0;
+        let end = read_sse(stream.as_bytes(), |_| {
+            seen += 1;
+            None
+        });
+        assert_eq!((seen, end), (1, None));
+    }
+
+    #[test]
+    fn sse_gives_up_on_an_event_larger_than_the_cap_without_buffering_it_all() {
+        struct Counting<R>(R, usize);
+        impl<R: std::io::Read> std::io::Read for Counting<R> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.0.read(buf)?;
+                self.1 += n;
+                Ok(n)
+            }
+        }
+        use std::io::Read;
+        let huge: usize = 64 << 20;
+        // one endless line, then many lines that never end the event
+        let one_line = (&b"data: "[..]).chain(std::io::repeat(b'a').take(huge as u64));
+        let lines = b"data: aaaaaaaaaaaaaaaaaaaaaaaaa\n".repeat(huge / 32);
+        for reader in [Box::new(one_line) as Box<dyn Read>, Box::new(std::io::Cursor::new(lines))] {
+            let mut r = std::io::BufReader::new(Counting(reader, 0));
+            let end = read_sse(&mut r, |_| panic!("no event expected"));
+            assert!(end.as_deref().is_some_and(|e| e.contains("too large")), "{end:?}");
+            assert!(r.get_ref().1 < 16 << 20, "read {} bytes before giving up", r.get_ref().1);
+        }
+    }
+
+    /// A one-connection desktop on 127.0.0.1: returns its base URL and the accepted socket with the request read.
+    fn fake_desktop() -> (String, impl FnOnce() -> (std::net::TcpStream, String)) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        (base, move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8];
+            while !head.ends_with(b"\r\n\r\n") {
+                std::io::Read::read_exact(&mut sock, &mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            (sock, String::from_utf8(head).unwrap())
+        })
+    }
+
+    #[test]
+    fn stream_hangs_up_on_an_idle_desktop_once_the_app_stops_listening() {
+        use std::io::Write;
+        let (base, accept) = fake_desktop();
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(base, "secret-token-1".into(), tx, Context::default());
+        let (mut sock, head) = accept();
+        assert!(head.starts_with("GET /api/events HTTP/1.1\r\n"), "token stays out of the URL: {head}");
+        assert!(head.to_ascii_lowercase().contains("authorization: bearer secret-token-1\r\n"));
+        sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {}\n\n").unwrap();
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::Fresh(_))));
+        drop(rx); // the app re-paired or unpaired; the desktop keeps pinging but has nothing new
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while sock.write_all(b": ping\n\n").and_then(|_| sock.flush()).is_ok() {
+            assert!(std::time::Instant::now() < deadline, "the old stream kept its connection open");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn pings_do_not_queue_copies_of_the_snapshot() {
+        // while Android keeps the app in the background nothing drains the channel, so every ping must stay small
+        use std::io::Write;
+        let (base, accept) = fake_desktop();
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(base, "secret-token-1".into(), tx, Context::default());
+        let (mut sock, _) = accept();
+        sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {}\n\n").unwrap();
+        sock.write_all(b": ping\n\n: ping\n\n: ping\n\ndata: {\"root\":\"last\"}\n\n").unwrap();
+        // Read the way the app does, at its own pace: whether the first snapshot was taken before the last one
+        // arrived decides if they share a notice, so only count what can't vary.
+        let (mut pings, mut notices, mut newest) = (0, 0, String::new());
+        while pings < 3 || newest != "last" {
+            match rx.recv_timeout(Duration::from_secs(5)).expect("the stream went quiet") {
+                Msg::Fresh(slot) => {
+                    notices += 1;
+                    if let Some(s) = slot.lock().unwrap().take() {
+                        newest = s.root;
+                    }
+                }
+                Msg::Ping => pings += 1,
+                Msg::Live(_) => panic!("the stream sends snapshots through its slot"),
+                Msg::Down(why) => panic!("stream ended: {why}"),
+                Msg::Done(_) => panic!("no action was sent"),
+            }
+        }
+        assert!(notices <= 2, "two snapshots, so at most two notices; the three pings carried none ({notices})");
+    }
+
+    #[test]
+    fn a_backgrounded_app_keeps_only_the_newest_snapshot_waiting() {
+        // Android stops drawing a backgrounded app, so nothing drains the channel while a run streams updates
+        use std::io::Write;
+        let (base, accept) = fake_desktop();
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(base, "secret-token-1".into(), tx, Context::default());
+        let (mut sock, _) = accept();
+        sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").unwrap();
+        for i in 0..200 {
+            write!(sock, "data: {{\"root\":\"update {i}\"}}\n\n").unwrap();
+        }
+        sock.write_all(b": ping\n\n").unwrap();
+        sock.flush().unwrap();
+        // the ping comes after every update, so once it is queued the reader has handled them all
+        let mut queued = Vec::new();
+        loop {
+            let msg = rx.recv_timeout(Duration::from_secs(5)).expect("the stream went quiet");
+            let ping = matches!(msg, Msg::Ping);
+            queued.push(msg);
+            if ping {
+                break;
+            }
+        }
+        let holding: Vec<String> = queued
+            .iter()
+            .filter_map(|m| match m {
+                Msg::Fresh(slot) => slot.lock().unwrap().as_ref().map(|s| s.root.clone()),
+                Msg::Live(s) => Some(s.root.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(holding, ["update 199"], "one waiting snapshot, the newest");
+    }
+
+    #[test]
+    fn a_reconnect_in_the_background_ends_live_not_offline() {
+        // backgrounded: a snapshot waits, the Wi-Fi drops, the stream reconnects and sends a newer one,
+        // all before the app reads anything. Replayed in order, the queue must leave the app connected.
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(base, "secret-token-1".into(), tx, Context::default());
+        let ok = b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+        let (mut first, _) = listener.accept().unwrap();
+        first.write_all(ok).unwrap();
+        first.write_all(b"data: {\"root\":\"first\"}\n\n").unwrap();
+        first.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        drop(first); // the connection drops; the stream retries after its backoff
+        let (mut second, _) = listener.accept().unwrap();
+        second.write_all(ok).unwrap();
+        second.write_all(b"data: {\"root\":\"second\"}\n\n: ping\n\n").unwrap();
+        second.flush().unwrap();
+        let mut queued = Vec::new();
+        loop {
+            let msg = rx.recv_timeout(Duration::from_secs(10)).expect("the stream went quiet");
+            let ping = matches!(msg, Msg::Ping);
+            queued.push(msg);
+            if ping {
+                break;
+            }
+        }
+        // what the app shows after reading the queue the way drain does
+        let mut shown = Vec::new();
+        for msg in queued {
+            match msg {
+                Msg::Fresh(slot) => {
+                    if let Some(s) = slot.lock().unwrap().take() {
+                        shown.push(format!("live {}", s.root));
+                    }
+                }
+                Msg::Live(s) => shown.push(format!("live {}", s.root)),
+                Msg::Down(_) => shown.push("offline".into()),
+                _ => {}
+            }
+        }
+        assert_eq!(shown.last().map(String::as_str), Some("live second"), "{shown:?}");
+    }
+
+    /// Every way the desktop can fail shows the user a plain sentence, never transport internals.
+    fn assert_plain(msg: &str) {
+        for internal in ["os error", "io:", "http status", "timeout:", "connection failed", "protocol:"] {
+            assert!(!msg.to_lowercase().contains(internal), "{msg:?} shows {internal:?}");
+        }
+    }
+
+    #[test]
+    fn unreachable_or_failing_desktop_gives_plain_messages() {
+        use std::io::Write;
+        let closed = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", l.local_addr().unwrap())
+        }; // nothing listens there any more
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(closed.clone(), "secret-token-1".into(), tx.clone(), Context::default());
+        let Ok(Msg::Down(why)) = rx.recv_timeout(Duration::from_secs(10)) else { panic!("no Down") };
+        assert_plain(&why);
+        assert!(why.contains("Can't reach"), "{why}");
+        spawn_action(closed, "secret-token-1".into(), serde_json::json!({"op": "refresh"}), tx, Context::default());
+        let why = loop {
+            if let Ok(Msg::Done(Err(e))) = rx.recv_timeout(Duration::from_secs(10)) {
+                break e;
+            }
+        };
+        assert_plain(&why);
+        assert!(why.contains("Can't reach"), "{why}");
+
+        // a desktop that answers 500 to the stream
+        let (base, accept) = fake_desktop();
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_stream(base, "secret-token-1".into(), tx, Context::default());
+        let (mut sock, _) = accept();
+        sock.write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n").unwrap();
+        let Ok(Msg::Down(why)) = rx.recv_timeout(Duration::from_secs(10)) else { panic!("no Down") };
+        assert_plain(&why);
+        assert!(why.contains("500"), "{why}");
+        // errors that arrive mid-stream, wrapped by the body reader
+        let timed_out = lost(&std::io::Error::other(ureq::Error::Timeout(ureq::Timeout::PerRead)));
+        assert_eq!(timed_out, "The desktop stopped answering");
+        assert_eq!(lost(&std::io::ErrorKind::ConnectionReset.into()), "Connection lost");
+    }
+
+    #[test]
+    fn a_typed_token_or_address_that_cannot_be_sent_says_so() {
+        // Advanced pairing takes any text; a control character can't go in a header, a space can't go in a URL
+        for (base, token) in [("http://127.0.0.1:9", "bad\ntoken-123"), ("http://my desktop:47821", "token-12345")] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            spawn_stream(base.into(), token.into(), tx, Context::default());
+            let Ok(Msg::Down(why)) = rx.recv_timeout(Duration::from_secs(10)) else { panic!("no Down") };
+            assert_plain(&why);
+            assert!(why.contains("address and token"), "{base}: {why}");
+        }
+    }
+
+    #[test]
+    fn pairing_posts_only_the_code_and_does_not_follow_a_redirect() {
+        use std::io::Write;
+        let (base, accept) = fake_desktop();
+        let port = base.rsplit(':').next().unwrap().to_string();
+        // pair_target only builds LAN targets; the exchange itself is tested against 127.0.0.1
+        let t = Target { host: "127.0.0.1".into(), port, code: "K7MW3P".into() };
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_pair(t, tx, Context::default());
+        let (mut sock, head) = accept();
+        let lower = head.to_ascii_lowercase();
+        assert!(head.starts_with("POST /api/pair HTTP/1.1\r\n"), "{head}");
+        assert!(!lower.contains("authorization"), "no bearer token on pairing: {head}");
+        assert!(lower.contains("content-type: application/json"), "{head}");
+        let mut body = [0u8; 17];
+        std::io::Read::read_exact(&mut sock, &mut body).unwrap();
+        assert_eq!(&body, br#"{"code":"K7MW3P"}"#);
+        sock.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nlocation: http://203.0.113.9/api/pair\r\ncontent-length: 0\r\n\r\n").unwrap();
+        let res = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(res.as_ref().is_err_and(|e| e.contains("HTTP 307")), "{res:?}");
+    }
+
+    #[test]
+    fn lan_requests_never_go_through_an_environment_proxy() {
+        // HTTP(S)_PROXY / ALL_PROXY on the PC would otherwise carry the bearer token and pairing to a proxy
+        for agent in [stream_agent(), action_agent(), pair_agent()] {
+            assert!(agent.config().proxy().is_none(), "{:?}", agent.config().proxy());
+        }
+        assert_eq!(pair_agent().config().max_redirects(), 0, "pairing follows no redirects");
     }
 
     #[test]

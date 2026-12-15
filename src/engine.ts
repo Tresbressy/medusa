@@ -21,7 +21,9 @@ import {
   type Skill,
 } from './types'
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e).slice(-1600)
-const limited = (s: string) => /rate.limit|quota exceeded|usage limit|too many requests|429\b/i.test(s)
+// A bare 429 is only a rate limit as an HTTP status, not as the end of a line number such as cli.js:2429.
+const limited = (s: string) =>
+  /rate.limit|quota exceeded|usage limit|too many requests|\b(?:status|code|error|http)\W{0,3}429\b/i.test(s)
 export class Engine {
   state: State
   controller?: AbortController
@@ -279,8 +281,8 @@ export class Engine {
     this.controller = new AbortController()
     this.waiting = false
     const { signal } = this.controller
-    this.save(r, 'Preparing run')
     try {
+      this.save(r, 'Preparing run')
       await this.refresh()
       signal.throwIfAborted()
       if (r.pending) {
@@ -503,7 +505,14 @@ export class Engine {
         r.note = msg(e)
       }
       for (const t of r.tasks) if (['running', 'reviewing'].includes(t.status)) t.status = 'blocked'
-      this.save(r, r.note)
+      // The failure may be the store itself (disk full, database locked). A second throw here would reject a
+      // promise nobody awaits, an unhandled rejection in the main process; the run stays blocked in memory and
+      // the UI still hears about it below.
+      try {
+        this.save(r, r.note)
+      } catch (e) {
+        console.error('Medusa could not save run', r.id + ':', msg(e))
+      }
     } finally {
       this.controller = undefined
       this.current = undefined

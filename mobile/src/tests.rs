@@ -1,0 +1,561 @@
+use super::*;
+use api::Task;
+
+fn task(status: &str) -> Task {
+    Task { status: status.into(), title: format!("{status} task"), ..Default::default() }
+}
+
+fn run_with(status: &str, tasks: &[&str]) -> Run {
+    Run { id: "r9".into(), goal: "Add dark mode".into(), status: status.into(), tasks: tasks.iter().map(|s| task(s)).collect(), ..Default::default() }
+}
+
+#[test]
+fn failed_pairing_keeps_the_old_desktop() {
+    let ctx = egui::Context::default();
+    let mut app = App::blank();
+    (app.host, app.port, app.token, app.paired) = ("192.168.1.5".into(), "47821".into(), "old-token-123".into(), true);
+    let t = api::pair_target("192.168.1.20", "47821", "K7MW3P").unwrap();
+    app.pair_to = Some(t.clone());
+    app.on_pair(&ctx, Err("Wrong code".into()), 1.0);
+    assert_eq!((app.host.as_str(), app.token.as_str()), ("192.168.1.5", "old-token-123"));
+    assert!(matches!(app.pair, PairState::Error(..)));
+    // a result nobody waits for any more (cancelled or superseded) changes nothing
+    app.on_pair(&ctx, Ok("new-token-456".into()), 2.0);
+    assert_eq!(app.token, "old-token-123");
+    // success commits host, port and token together and forgets the code
+    (app.pair_to, app.code) = (Some(t), "K7MW3P".into());
+    app.on_pair(&ctx, Ok("new-token-456".into()), 3.0);
+    assert_eq!((app.host.as_str(), app.token.as_str(), app.code.as_str()), ("192.168.1.20", "new-token-456", ""));
+    assert_eq!(app.pair, PairState::Success(3.0));
+}
+
+#[test]
+fn links_ask_before_replacing_a_paired_desktop() {
+    let ctx = egui::Context::default();
+    let mut app = App::blank();
+    (app.paired, app.token) = (true, "old-token-123".into());
+    app.sheet = Some(Sheet::Cancel("r1".into()));
+    app.on_link(&ctx, "medusa://pair?host=192.168.1.20:47821&code=K7MW3P", 0.0);
+    assert!(app.pair_open && app.pair_to.is_none(), "waits for a tap, sends nothing yet");
+    assert!(app.sheet.is_none(), "a sheet over the old desktop's run closes");
+    assert_eq!((app.pair_host.as_str(), app.code.as_str()), ("192.168.1.20", "K7MW3P"));
+    app.on_link(&ctx, "medusa://pair?host=8.8.8.8:47821&code=K7MW3P", 0.0);
+    assert!(app.toast.is_some() && app.pair_host == "192.168.1.20", "a bad link only shows a toast");
+}
+
+#[test]
+fn greeting_and_local_hour() {
+    assert_eq!(greeting(9), "Good morning");
+    assert_eq!(greeting(13), "Good afternoon");
+    assert_eq!(greeting(22), "Good evening");
+    assert_eq!(greeting(2), "Good evening");
+    assert!(local_hour() < 24);
+}
+
+#[test]
+fn status_line_reads_naturally_without_tasks() {
+    // a run the desktop has not planned yet has no tasks: "0 of 0 tasks accepted" reads like a glitch
+    assert_eq!(status_line(&run_with("active", &[])), "Working on it.");
+    assert_eq!(status_line(&run_with("paused", &[])), "Paused.");
+    assert_eq!(status_line(&run_with("ready", &[])), "Ready to merge.");
+    assert_eq!(status_line(&run_with("active", &["accepted", "running"])), "Working on it. 1 of 2 tasks accepted.");
+    assert_eq!(status_line(&run_with("needs_review", &[])), "Needs review", "unknown statuses read as words");
+}
+
+#[test]
+fn task_counts_and_the_thinking_line() {
+    assert_eq!(task_count(&run_with("active", &[])), "No tasks yet");
+    assert_eq!(task_count(&run_with("active", &["accepted"])), "1 of 1 task");
+    assert_eq!(task_count(&run_with("active", &["accepted", "queued", "queued"])), "1 of 3 tasks");
+    assert_eq!(doing(&run_with("active", &["accepted", "running"])).as_deref(), Some("Working on running task"));
+    assert_eq!(doing(&run_with("active", &["running", "running", "running"])).as_deref(), Some("Working on running task and 2 more"));
+    assert_eq!(doing(&run_with("active", &["reviewing"])).as_deref(), Some("Reviewing the work"));
+    assert_eq!(doing(&run_with("planning", &[])).as_deref(), Some("Planning the tasks"));
+    assert_eq!(doing(&run_with("ready", &["accepted"])), None, "a finished run is not thinking");
+}
+
+#[test]
+fn drawer_settles_by_flick_then_halfway() {
+    assert!(settle(0.2, 1.5), "a quick flick right opens even from 20 %");
+    assert!(!settle(0.9, -1.5), "a quick flick left closes even from 90 %");
+    assert!(settle(0.6, 0.0) && !settle(0.4, 0.0), "a slow release goes to the nearer side");
+}
+
+#[test]
+fn navigation_closes_what_floats_over_it() {
+    let mut app = App::blank();
+    (app.tab, app.page, app.drawer) = (Tab::More, Some(Page::Runs), true);
+    app.sheet = Some(Sheet::Cancel("r1".into()));
+    app.open_run("r2");
+    assert_eq!((app.tab, app.run.as_deref(), app.page, app.drawer), (Tab::Home, Some("r2"), None, false));
+    assert!(app.sheet.is_none(), "a cancel sheet for one run never shows over another");
+    app.sheet = Some(Sheet::Merge("r2".into()));
+    app.new_run();
+    assert!(app.run.is_none() && app.focus && app.sheet.is_none());
+}
+
+#[test]
+fn confirming_a_sheet_closes_it() {
+    let ctx = egui::Context::default();
+    let mut app = App::blank();
+    app.open_sheet(Sheet::Cancel("r1".into()));
+    assert_eq!(app.sheet_last, Some(Sheet::Cancel("r1".into())), "kept for the slide-away");
+    app.confirm_sheet(&ctx); // no live link: nothing is sent, the sheet still closes
+    assert!(app.sheet.is_none() && !app.busy);
+    app.confirm_sheet(&ctx); // a second tap during the slide-away does nothing
+    assert!(app.sheet.is_none());
+}
+
+#[test]
+fn a_started_run_opens_when_it_arrives() {
+    let mut app = App::blank();
+    let (tx, rx) = channel();
+    app.link = Some((tx.clone(), rx));
+    let snap = |ids: &[&str]| Snapshot { runs: ids.iter().map(|id| Run { id: (*id).into(), ..Default::default() }).collect(), ..Default::default() };
+    tx.send(Msg::Live(Box::new(snap(&["r1"])))).unwrap();
+    app.drain(0.0);
+    (app.await_new, app.drawer) = (Some("r1".into()), true);
+    tx.send(Msg::Live(Box::new(snap(&["r1"])))).unwrap();
+    app.drain(1.0);
+    assert!(app.run.is_none(), "the old newest run does not count");
+    tx.send(Msg::Live(Box::new(snap(&["r3", "r1"])))).unwrap();
+    app.drain(2.0);
+    assert_eq!((app.run.as_deref(), app.await_new.as_ref(), app.drawer), (Some("r3"), None, false));
+    // an error toast lasts longer than a success
+    (app.last_op, app.busy) = ("merge".into(), true);
+    app.actions.0.send(Msg::Done(Err("Merge conflict".into()))).unwrap();
+    app.drain(3.0);
+    let t = app.toast.as_ref().unwrap();
+    assert_eq!((t.msg.as_str(), t.color, t.until), ("Merge conflict", ERR, 9.0));
+    assert!(!app.busy);
+}
+
+#[test]
+fn time_and_name_formatting() {
+    assert_eq!(clock(65_000.0), "01:05");
+    assert_eq!(clock(3_725_000.0), "1:02:05");
+    assert_eq!(clock(-5.0), "00:00", "clock skew never shows negative time");
+    assert_eq!(ago(5_000.0), "now");
+    assert_eq!(ago(90_000.0), "1m");
+    assert_eq!(ago(2.0 * 86_400_000.0), "2d");
+    let snap = |root: &str| Snapshot { root: root.into(), ..Default::default() };
+    assert_eq!(repo_name(Some(&snap("C:\\code\\medusa-demo\\"))), "medusa-demo");
+    assert_eq!(repo_name(Some(&snap("/home/me/app/"))), "app");
+    assert_eq!(repo_name(Some(&snap(""))), "Medusa");
+    assert_eq!(repo_name(None), "Medusa");
+}
+
+#[test]
+fn resume_cards_fit_the_space_left_by_the_greeting() {
+    use crate::screens::resume_cards;
+    assert_eq!(resume_cards(400.0, 5), 2, "a short phone shows two, not three cards under the suggestions");
+    assert_eq!(resume_cards(1000.0, 5), 3, "never more than three");
+    assert_eq!(resume_cards(1000.0, 2), 2);
+    assert_eq!(resume_cards(100.0, 2), 1, "an open run is never hidden");
+    assert_eq!(resume_cards(1000.0, 0), 0);
+}
+
+#[test]
+fn connection_lost_shows_wherever_no_offline_screen_does() {
+    let mut app = App::blank();
+    app.conn = Conn::Down("Can't reach the desktop.".into());
+    assert!(app.shows_banner(), "the empty Home greeting must say the desktop is offline");
+    app.tab = Tab::Agents;
+    assert!(!app.shows_banner(), "Agents shows its own offline screen");
+    app.tab = Tab::Home;
+    app.run = Some("r1".into());
+    assert!(!app.shows_banner(), "a run with nothing loaded shows the offline screen");
+    app.snap = Some(Snapshot::default());
+    assert!(app.shows_banner(), "with something loaded the banner sits over it");
+    app.conn = Conn::Live;
+    assert!(!app.shows_banner());
+}
+
+/// Drives the whole app through egui the way a phone does: real pointer events, one frame every 16 ms.
+struct Phone {
+    ctx: egui::Context,
+    app: App,
+    time: f64,
+    /// The window, in points.
+    size: egui::Vec2,
+}
+
+impl Phone {
+    fn paired() -> Self {
+        let mut app = App::blank();
+        (app.host, app.token, app.paired) = ("127.0.0.1".into(), "t".into(), true);
+        app.snap = Some(Snapshot::default());
+        app.conn = Conn::Live;
+        let mut phone = Phone { ctx: egui::Context::default(), app, time: 0.0, size: vec2(400.0, 800.0) };
+        phone.idle(1.5); // past the splash and the first screen's entrance
+        phone
+    }
+
+    /// One frame; returns how soon the app asked to be painted again.
+    fn frame(&mut self, events: Vec<egui::Event>) -> Duration {
+        self.time += 1.0 / 60.0;
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+        out.drop_without_applying_deltas();
+        delay
+    }
+
+    fn idle(&mut self, secs: f64) {
+        let end = self.time + secs;
+        while self.time < end {
+            self.frame(vec![]);
+        }
+    }
+
+    fn button(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+    }
+
+    /// Finger down at `from` and moved in `steps` frames to `to`, still down.
+    fn drag(&mut self, from: Pos2, to: Pos2, steps: usize) {
+        self.frame(vec![egui::Event::PointerMoved(from), Self::button(from, true)]);
+        for i in 1..=steps {
+            self.frame(vec![egui::Event::PointerMoved(from + (to - from) * (i as f32 / steps as f32))]);
+        }
+    }
+
+    /// The finger lifts at `at` and leaves the screen.
+    fn lift(&mut self, at: Pos2) {
+        self.frame(vec![Self::button(at, false)]);
+        self.frame(vec![egui::Event::PointerGone]);
+    }
+
+    /// Finger down at `from`, moved in `steps` frames to `to`, lifted there.
+    fn swipe(&mut self, from: Pos2, to: Pos2, steps: usize) {
+        self.drag(from, to, steps);
+        self.lift(to);
+    }
+}
+
+#[test]
+fn an_edge_swipe_opens_the_drawer_and_a_swipe_left_closes_it() {
+    let mut phone = Phone::paired();
+    assert!(!phone.app.drawer);
+    phone.swipe(pos2(5.0, 400.0), pos2(300.0, 410.0), 12);
+    assert!(phone.app.drawer, "released past halfway, the drawer stays open");
+    phone.idle(1.0);
+    assert!(phone.app.drawer);
+    phone.swipe(pos2(300.0, 400.0), pos2(20.0, 405.0), 12);
+    assert!(!phone.app.drawer, "a swipe left on the open drawer closes it");
+    phone.idle(1.0);
+    assert!(!phone.app.drawer && phone.app.swipe.is_none());
+}
+
+#[test]
+fn the_sheet_follows_the_finger_down_and_dismisses_past_a_distance_or_on_a_flick() {
+    // a 400 x 800 screen: the 304 pt sheet rests between y 480 and 784
+    let mut phone = Phone::paired();
+    phone.app.open_sheet(Sheet::Cancel("r1".into()));
+    phone.idle(1.0);
+    // a short, slow drag follows the finger, then springs back
+    phone.drag(pos2(200.0, 520.0), pos2(200.0, 560.0), 30);
+    assert!((phone.app.sheet_drag - 40.0).abs() < 1.0, "the sheet moved with the finger: {}", phone.app.sheet_drag);
+    phone.lift(pos2(200.0, 560.0));
+    assert!(phone.app.sheet.is_some(), "40 pt, slowly, is not a dismissal");
+    phone.idle(1.0);
+    assert_eq!(phone.app.sheet_drag, 0.0);
+    // a slow drag well past a third of the sheet dismisses it, with no flick needed
+    phone.swipe(pos2(200.0, 520.0), pos2(200.0, 680.0), 60);
+    assert!(phone.app.sheet.is_none(), "dragged 160 pt down: dismissed");
+    // a quick flick dismisses after a short distance
+    phone.app.open_sheet(Sheet::Cancel("r1".into()));
+    phone.idle(1.0);
+    phone.swipe(pos2(200.0, 520.0), pos2(200.0, 580.0), 3);
+    assert!(phone.app.sheet.is_none(), "a flick down dismisses");
+}
+
+#[test]
+fn a_toast_waiting_to_fade_does_not_keep_the_app_repainting() {
+    let mut phone = Phone::paired();
+    phone.app.tab = Tab::More; // a still screen: no ambient backdrop
+    phone.idle(1.5);
+    assert!(phone.frame(vec![]) > Duration::ZERO, "the still screen itself is idle");
+    let now = phone.time;
+    phone.app.say("Merged", OK, now, 5.0);
+    phone.idle(0.5); // past the toast's 0.32 s entrance
+    let delay = phone.frame(vec![]);
+    assert!(delay > Duration::from_secs(1), "a resting toast only needs a frame when it starts to fade, not {delay:?}");
+    phone.idle(4.6);
+    assert_eq!(phone.frame(vec![]), Duration::ZERO, "the fade itself animates");
+    phone.idle(1.0);
+    assert!(phone.app.toast.is_none());
+}
+
+#[test]
+fn system_bar_insets_survive_odd_screen_sizes() {
+    assert_eq!(bars(30.0, 760.0, 800.0), (30.0, 40.0));
+    assert_eq!(bars(30.0, 300.0, 800.0).1.round(), 480.0, "a keyboard taller than 60 % of the screen is capped");
+    // a window shrunk to almost nothing (split screen, a resize mid-way) leaves less than 16 pt for the cap
+    let (top, bottom) = bars(30.0, 10.0, 20.0);
+    assert!(top.is_finite() && (0.0..=20.0).contains(&bottom), "{bottom}");
+    for (t, b, h) in [(f32::NAN, f32::NAN, f32::NAN), (30.0, 700.0, f32::NAN), (f32::INFINITY, 0.0, 0.0), (30.0, f32::NAN, 800.0)] {
+        let (top, bottom) = bars(t, b, h);
+        assert!(top.is_finite() && bottom.is_finite() && bottom >= 0.0, "{t} {b} {h} gave {top} {bottom}");
+    }
+}
+
+#[derive(Default)]
+struct Store(std::collections::HashMap<String, String>);
+
+impl eframe::Storage for Store {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.into(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
+#[test]
+fn unpairing_forgets_the_desktop_so_the_next_launch_does_not_reconnect() {
+    let mut app = App::blank();
+    (app.host, app.port, app.token, app.paired) = ("192.168.1.5".into(), "47821".into(), "secret-token-1".into(), true);
+    (app.pair_host, app.pair_token) = (app.host.clone(), app.token.clone());
+    app.link = Some(channel());
+    app.unpair();
+    assert!(!app.paired && app.link.is_none(), "the live link stops");
+    let mut store = Store::default();
+    eframe::App::save(&mut app, &mut store);
+    let saved: Saved = eframe::get_value(&store, eframe::APP_KEY).expect("saved");
+    assert!(saved.host.is_empty() && saved.token.is_empty(), "App::new only reconnects with a saved host and token");
+    assert!(app.pair_token.is_empty(), "the token is not left in the pair screen's field either");
+}
+
+#[test]
+fn reconnecting_never_loses_an_action_in_flight() {
+    // a Retry, "Save and reconnect" or a new pairing while an action runs used to drop its result with the old
+    // link, so `busy` stayed set and every action button stayed disabled until the app restarted
+    let ctx = egui::Context::default();
+    let mut app = App::blank();
+    (app.host, app.port, app.token) = ("127.0.0.1".into(), "1".into(), "t".into()); // nothing listens: fails fast
+    app.connect(&ctx);
+    app.act(&ctx, serde_json::json!({ "op": "pause", "run": "r1" }));
+    assert!(app.busy);
+    app.connect(&ctx);
+    let start = std::time::Instant::now();
+    while app.busy && start.elapsed() < Duration::from_secs(10) {
+        app.drain(start.elapsed().as_secs_f64());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!app.busy, "the action's result arrived after the reconnect");
+    assert!(app.toast.as_ref().is_some_and(|t| t.color == ERR), "and its outcome still shows");
+}
+
+impl Phone {
+    fn key(key: Key) -> Vec<egui::Event> {
+        vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]
+    }
+
+    /// Android's Back button (winit reports it as BrowserBack), then a moment to settle.
+    fn back(&mut self) {
+        self.frame(Self::key(Key::BrowserBack));
+        self.frame(vec![]);
+    }
+}
+
+#[test]
+fn android_back_steps_back_one_layer_at_a_time() {
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r2".into(), ..Default::default() }], ..Default::default() });
+    phone.app.open_run("r2");
+    (phone.app.drawer, phone.app.sheet) = (true, Some(Sheet::Cancel("r2".into())));
+    phone.idle(0.2);
+    phone.back();
+    assert!(phone.app.sheet.is_none() && phone.app.drawer, "the sheet closes first");
+    phone.back();
+    assert!(!phone.app.drawer && phone.app.run.is_some(), "then the drawer");
+    phone.back();
+    assert!(phone.app.run.is_none() && phone.app.tab == Tab::Home, "then the open run");
+    phone.back();
+    assert!(phone.app.paired && phone.app.tab == Tab::Home, "Home with nothing open stays put");
+    // a page on More goes back to More, then to Home
+    (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+    phone.idle(0.2);
+    phone.back();
+    assert_eq!((phone.app.tab, phone.app.page), (Tab::More, None));
+    phone.back();
+    assert_eq!(phone.app.tab, Tab::Home);
+    // another tab goes to Home (not to a run left open behind it); Escape (a desktop keyboard) does the same
+    (phone.app.tab, phone.app.run) = (Tab::Agents, Some("r2".into()));
+    phone.idle(0.2);
+    phone.frame(Phone::key(Key::Escape));
+    assert_eq!((phone.app.tab, phone.app.run.as_deref()), (Tab::Home, Some("r2")));
+    phone.app.run = None;
+    // the pair screen opened over a paired app closes as its Cancel would
+    phone.app.pair_open = true;
+    phone.idle(0.2);
+    phone.back();
+    assert!(!phone.app.pair_open && phone.app.paired);
+}
+
+impl Phone {
+    fn unpaired() -> Self {
+        Phone { ctx: egui::Context::default(), app: App::blank(), time: 0.0, size: vec2(400.0, 800.0) }
+    }
+
+    /// Lets the app sleep the way the phone does: the next frame comes when the app asked for it (or after 16 ms,
+    /// whichever is later). Returns how many frames were painted and the delay asked for last.
+    fn sleep(&mut self, secs: f64) -> (usize, Duration) {
+        let end = self.time + secs;
+        let tick = 1.0 / 60.0;
+        let (mut frames, mut delay) = (0, Duration::ZERO);
+        while self.time < end {
+            delay = self.frame(vec![]); // moves the clock on by one tick itself
+            frames += 1;
+            let wait = delay.as_secs_f64().clamp(tick, (end - self.time).max(0.0) + tick);
+            self.time += wait - tick;
+        }
+        (frames, delay)
+    }
+}
+
+#[test]
+fn an_idle_home_lets_the_phone_sleep() {
+    let mut phone = Phone::paired();
+    let (_, delay) = phone.sleep(6.0);
+    assert!(delay >= Duration::from_secs(1), "the backdrop settles a few seconds after Home opens, not {delay:?}");
+    // something working keeps it moving
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r1".into(), status: "active".into(), ..Default::default() }], ..Default::default() });
+    let (_, delay) = phone.sleep(6.0);
+    assert!(delay < Duration::from_millis(200), "{delay:?}");
+}
+
+#[test]
+fn the_pair_screen_lets_the_phone_sleep_even_with_the_code_field_focused() {
+    let mut phone = Phone::unpaired();
+    let (_, delay) = phone.sleep(6.0);
+    assert!(delay >= Duration::from_secs(1), "the pair screen settles too, not {delay:?}");
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique("pair-code")));
+    phone.frame(vec![]);
+    assert!(phone.ctx.memory(|m| m.has_focus(Id::unique("pair-code"))));
+    let (frames, _) = phone.sleep(5.0);
+    // the caret blinks about 3.6 times a second: a frame per change, not one every 16 ms
+    assert!(frames <= 24, "{frames} frames in 5 s while the caret blinks");
+}
+
+#[test]
+fn a_working_run_on_the_runs_page_keeps_its_progress_glint_moving() {
+    let mut phone = Phone::paired();
+    let snap = Snapshot { runs: vec![run_with("active", &["accepted", "running"])], ..Default::default() };
+    (phone.app.snap, phone.app.tab, phone.app.page) = (Some(snap), Tab::More, Some(Page::Runs));
+    let (_, delay) = phone.sleep(3.0);
+    assert!(delay <= Duration::from_millis(40), "the glint runs at the live rate, not {delay:?}");
+    // offline, the run is not moving: the glint stops and the page sleeps
+    phone.app.conn = Conn::Down("gone".into());
+    let (_, delay) = phone.sleep(3.0);
+    assert!(delay >= Duration::from_secs(1), "{delay:?}");
+}
+
+#[test]
+fn the_address_and_port_fields_fit_a_very_narrow_window() {
+    // a split-screen sliver: the address field used to ask egui for a negative width (a debug assertion)
+    for w in [120.0, 150.0, 170.0] {
+        let mut phone = Phone::unpaired();
+        phone.size = vec2(w, 700.0);
+        phone.idle(1.5);
+        let mut phone = Phone::paired();
+        phone.size = vec2(w, 700.0);
+        (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+        phone.idle(1.0);
+    }
+}
+
+#[test]
+fn an_edge_swipe_over_the_suggestions_opens_only_the_drawer() {
+    let mut phone = Phone::paired();
+    // a touch screen, as on a phone: egui drag-scrolls only there
+    let touch = egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase: egui::TouchPhase::Cancel, pos: pos2(200.0, 300.0), force: None };
+    phone.frame(vec![touch]);
+    // on a 400 x 800 screen the suggestion row sits between y 568 and 644
+    phone.swipe(pos2(300.0, 606.0), pos2(120.0, 608.0), 12);
+    phone.idle(3.0); // past the fling
+    let scrolled = phone.app.suggest_scroll;
+    assert!(scrolled > 100.0, "a drag in the middle scrolls the row: {scrolled}");
+    phone.swipe(pos2(5.0, 606.0), pos2(300.0, 610.0), 12);
+    assert!(phone.app.drawer, "a swipe from the edge opens the drawer");
+    phone.idle(1.0);
+    assert_eq!(phone.app.suggest_scroll, scrolled, "and does not scroll the row under it");
+}
+
+#[test]
+fn settings_edits_wait_for_save_and_reconnect() {
+    let mut phone = Phone::paired();
+    (phone.app.host, phone.app.port) = ("127.0.0.1".into(), "47821".into());
+    (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+    phone.idle(1.0);
+    let host_field = Id::unique(("settings", "host"));
+    phone.ctx.memory_mut(|m| m.request_focus(host_field));
+    phone.frame(vec![]);
+    phone.frame(vec![egui::Event::Key { key: Key::End, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+    phone.frame(vec![egui::Event::Text("9".into())]);
+    phone.idle(0.2);
+    assert_eq!(phone.app.edit_host, "127.0.0.19", "the field shows the edit");
+    assert_eq!(phone.app.host, "127.0.0.1", "but the desktop stays as it was until Save and reconnect");
+    let mut store = Store::default();
+    eframe::App::save(&mut phone.app, &mut store);
+    let saved: Saved = eframe::get_value(&store, eframe::APP_KEY).expect("saved");
+    assert_eq!(saved.host, "127.0.0.1", "an unsaved edit is not written to storage either");
+    // leaving Settings discards the edit
+    phone.app.tab = Tab::Home;
+    phone.idle(0.5);
+    (phone.app.tab, phone.app.page) = (Tab::More, Some(Page::Settings));
+    phone.idle(0.5);
+    assert_eq!(phone.app.edit_host, "127.0.0.1");
+    // Save and reconnect commits it
+    (phone.app.edit_host, phone.app.edit_token) = (" 192.168.1.9 ".into(), "new-token".into());
+    let ctx = phone.ctx.clone();
+    phone.app.save_settings(&ctx, phone.time);
+    assert_eq!((phone.app.host.as_str(), phone.app.port.as_str(), phone.app.token.as_str()), ("192.168.1.9", "47821", "new-token"));
+}
+
+#[test]
+fn a_finished_pairing_moves_on_to_home_without_waiting_for_a_touch() {
+    let mut phone = Phone::unpaired();
+    phone.sleep(6.0); // the backdrop has settled, so nothing else asks for frames
+    let t = api::pair_target("192.168.1.20", "47821", "K7MW3P").unwrap();
+    phone.app.pair_to = Some(t);
+    let now = phone.time;
+    phone.app.on_pair(&phone.ctx.clone(), Ok("new-token".into()), now);
+    phone.app.link = None; // no real desktop here; keep the stream thread out of the test
+    phone.sleep(1.0); // the check mark draws and settles
+    let delay = phone.frame(vec![]);
+    assert!(phone.app.pairing_screen(phone.time));
+    assert!(delay <= Duration::from_millis(400), "Home is due in 0.3 s, but the next frame is in {delay:?}");
+}
+
+#[test]
+fn an_offline_run_on_home_or_in_the_drawer_lets_the_phone_sleep() {
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot { runs: vec![run_with("active", &["running"])], ..Default::default() });
+    phone.app.conn = Conn::Down("gone".into()); // the PC slept while the run was active
+    let (_, delay) = phone.sleep(6.0);
+    assert!(delay >= Duration::from_secs(1), "Home with a stale active run, not {delay:?}");
+    phone.app.drawer = true;
+    let (_, delay) = phone.sleep(6.0);
+    assert!(delay >= Duration::from_secs(1), "drawer with a stale active run, not {delay:?}");
+}
+
+#[test]
+fn unpairing_drops_a_pending_run_and_goal_clear() {
+    let mut phone = Phone::paired();
+    (phone.app.await_new, phone.app.clear_goal) = (Some("r1".into()), true);
+    phone.app.unpair();
+    assert!(phone.app.await_new.is_none() && !phone.app.clear_goal);
+}

@@ -66,8 +66,10 @@ function changed() {
 }
 setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 15000);
 
+// Only the events stream takes the token in the URL (EventSource cannot set headers), like the desktop.
 function authed(req, url) {
-  return req.headers.authorization === `Bearer ${TOKEN}` || url.searchParams.get('token') === TOKEN;
+  const query = url.pathname === '/api/events' ? url.searchParams.get('token') : null;
+  return req.headers.authorization === `Bearer ${TOKEN}` || query === TOKEN;
 }
 function send(res, code, body, headers = {}) {
   res.writeHead(code, { 'Content-Type': 'application/json', ...headers });
@@ -89,7 +91,8 @@ const validCode = (c) => typeof c === 'string' && c.length === 6 && [...c].every
 const noStore = { 'Cache-Control': 'no-store' };
 
 function pairPage(req, res, url) {
-  const code = url.searchParams.get('code');
+  const codes = url.searchParams.getAll('code'); // exactly one, like the desktop
+  const code = codes.length === 1 ? codes[0] : null;
   if (!validCode(code)) { res.writeHead(400, { 'Content-Type': 'text/plain', ...noStore }); return res.end('bad code'); }
   const host = `${req.socket.localAddress.replace(/^::ffff:/, '')}:${req.socket.localPort}`;
   const intent = `intent://pair?host=${host}&code=${code}#Intent;scheme=medusa;package=dev.medusa.remote;end`;
@@ -102,13 +105,16 @@ function pairPage(req, res, url) {
 }
 
 function exchange(req, res) {
-  if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' }, noStore);
-  let body = '';
-  req.on('data', (c) => { if (body.length <= 1024) body += c; });
+  // media type compared like the desktop: before any parameters, case-insensitive
+  const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/json') return send(res, 415, { error: 'unsupported_media_type' }, noStore);
+  const chunks = [];
+  let size = 0; // bytes, not characters: the limit is 1 KiB on the wire
+  req.on('data', (c) => { size += c.length; if (size <= 1024) chunks.push(c); });
   req.on('end', () => {
-    if (body.length > 1024) return send(res, 413, { error: 'body_too_large' }, noStore);
+    if (size > 1024) return send(res, 413, { error: 'body_too_large' }, noStore);
     let code;
-    try { code = JSON.parse(body).code; } catch { /* fall through */ }
+    try { code = JSON.parse(Buffer.concat(chunks).toString('utf8')).code; } catch { /* fall through */ }
     if (!validCode(code)) return send(res, 400, { error: 'invalid_request' }, noStore);
     if (!pair || now() >= pair.expires) return send(res, 410, { error: 'code_expired' }, noStore);
     if (code !== pair.code) {

@@ -30,7 +30,10 @@ struct Assessment {
     answer: String,
 }
 fn choose(a: Assessment) -> Result<V> {
-    if a.complexity > 5 || a.work_units > 10 || a.answer.trim().is_empty() {
+    if !(1..=5).contains(&a.complexity)
+        || !(1..=10).contains(&a.work_units)
+        || a.answer.trim().is_empty()
+    {
         return Err("Invalid assessment".into());
     }
     let candidate = match a.category.as_str() {
@@ -182,6 +185,19 @@ mod tests {
                 answer: "done".into(),
             };
             assert_eq!(choose(a).unwrap()["candidate"], expected)
+        }
+    }
+    #[test]
+    fn assessment_scores_below_one_are_rejected() {
+        for (c, w) in [(0, 3), (3, 0)] {
+            let a = Assessment {
+                category: "general".into(),
+                complexity: c,
+                work_units: w,
+                reason: String::new(),
+                answer: "done".into(),
+            };
+            assert!(choose(a).is_err(), "complexity {c}, work units {w}");
         }
     }
 }
