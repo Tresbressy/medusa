@@ -19,9 +19,21 @@ sparingly, generous spacing, quiet motion. Original to Medusa; it borrows no oth
 | `err` | `#EF7A6B` | `#C2412F` | blocked, failed |
 
 **Signature gradient** `medusa`: `#F4A261 → #E5636F → #9D6BF2` (apricot, coral rose, violet), 135°.
-Use it for: the primary action (send, start, pair), the brand mark, the active-run glow, the progress fill,
-focus rings at 40 % alpha. Never for body text or large backgrounds. Ambient backdrops use the same three
-colours as soft, low-alpha orbs.
+Never for body text or large backgrounds.
+
+**Desktop** uses the gradient only where it carries meaning: the **quota and progress fills** (an amount) and the
+**brand mark** (`medusa.svg`). Everything else is flat:
+
+- The one action that sets agents to work (the composer's send, Start run) is the rose stop as a solid `accent`
+  fill with `on-grad` ink (4.5:1 or more in every theme, tested). Other primary buttons are `text` on `bg`.
+- Focus is a single 2 px ring in `accent-ink` (3:1 or more on every surface, tested), with no halo. The composer
+  shows it as its border plus one inset pixel.
+- No glows, coloured shadows, ambient orbs or blurred decoration. Live state is a solid accent dot.
+- Palette swatches are the palette's background and accent split on the diagonal (two flat colours).
+- Status pills and the Review count are text, not bare dots.
+
+The phone keeps its own gradient uses, listed under Phone below (primary action, active-run glow, focus at 40 %
+alpha, the tab-switch front, the pairing halo).
 
 ## Phone (Grove, dark)
 
@@ -68,11 +80,27 @@ Inter (bundled on the phone, system stack first on desktop: `-apple-system, "SF 
 Touch targets at least 44 pt. Cards have no heavy borders: `surface` fill plus a 1 px `line`, and a soft shadow
 on light only.
 
+Desktop: every text button is 10 (primary and Start run included), so buttons in one row share a shape; pills are
+for chips and status only, and the composer's icon buttons are circles. A shape inside a padded container takes
+the container's radius minus the padding (menu rows 16 − 6, palette rows 22 − 8, the segmented control 10 − 3).
+Related items share one card split by hairlines (History totals, working agents in a run) rather than a card per
+item, and a card never sits inside another card or a sheet.
+
+Desktop surfaces: centered dialogs only for decisions (Confirm run); forms and settings (Run settings, a profile,
+Phone remote) open as a side sheet docked to the right edge, full height, so the page stays in view; menus (More,
+the composer's +) are dropdowns anchored to their button with arrow keys, Home/End, Enter and Escape.
+
 ## Motion
 
 Ease out `cubic-bezier(.22,1,.36,1)`; 160 ms for presses, 240 ms for enters, 320 ms for sheets.
 Press: scale to 0.97. Lists: 35 ms stagger, capped at 8 items, once per visit. Live state: gentle pulse, never
 blinking. Everything snaps to its end state when the system asks for reduced motion.
+
+Desktop: the pulse on live status (a working run or agent) is the only loop, and it stops when the work does.
+No launch splash, typed placeholder, word reveal, 3D tilt or rolling numbers. Loaders wait 300 ms, so a fast load
+shows none; past that the window shows its shape in flat blocks (no shimmer, no spinner), and progress is written
+as what is happening ("Refreshing usage", "Starting the phone remote", "Syncing the workspace"), never "Loading".
+A button that waits on the app says so in its label until it is done ("Pausing run", "Starting run").
 
 On the phone, screens never fade or slide into each other: they **morph**. A screen grows out of the shape that
 opened it (a card, a row, the pairing tile, a button) as an opaque container with no outline, whose rectangle, corner
@@ -89,4 +117,5 @@ surround is uncovered behind a lime-to-teal wavefront that sweeps the halo's das
 ## Icons
 
 Line icons, 1.75 px stroke at 24 px, round caps and joins, drawn on a 24 grid. Filled variants only for the
-selected tab.
+selected tab. Desktop draws every icon from one set (lucide) in `muted` or `text`, never gradient-stroked, and uses
+no emoji; provider marks are the only custom drawings.

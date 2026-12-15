@@ -1,9 +1,7 @@
-import React, { useRef } from 'react'
 import { History as HistoryIcon } from 'lucide-react'
 import type { Limit, Provider, Run, State } from './types'
 import { percentLeft, remaining } from './types'
 import { elapsed } from './feed'
-import { roll, tiltIn, useMotion } from './motion'
 import './modules.css'
 
 const norm = (p: string) => (p ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
@@ -49,43 +47,11 @@ export const summarize = (state: State) => {
 // One reading's lowest known limit, or a plain "Usage unknown" (never "Unknown remaining").
 export const leftLabel = (limits: Limit[]) => (remaining(limits) === null ? 'Usage unknown' : percentLeft(limits) + ' left')
 
-// Digits sit in clipped 0-9 strips so they can roll; the rendered transform is the final value.
-function Ticker({ value }: { value: string }) {
-  return (
-    <span className="ticker">
-      <span className="ticker-text">{value}</span>
-      {value.split('').map((c, i) =>
-        /\d/.test(c) ? (
-          <span className="tick" key={i} aria-hidden>
-            <span className="tick-strip" style={{ transform: `translateY(${-+c * 10}%)` }}>
-              {'0123456789'.split('').map((d) => (
-                <span key={d}>{d}</span>
-              ))}
-            </span>
-          </span>
-        ) : (
-          <span key={i} aria-hidden>
-            {c}
-          </span>
-        ),
-      )}
-    </span>
-  )
-}
 const pct = (rate: number | null) => (rate === null ? '—' : Math.round(rate * 100) + '%')
 const dur = (ms: number | null) => (ms === null ? '—' : elapsed(ms))
 
 export function History({ state, open }: { state: State; open: (runId: string) => void }) {
   const s = summarize(state)
-  const cards = useRef<HTMLDivElement>(null)
-  useMotion(
-    cards,
-    (el) => {
-      tiltIn(el.children)
-      return roll(el.querySelectorAll<HTMLElement>('.tick-strip'))
-    },
-    [],
-  )
   if (!s.rows.length)
     return (
       <div className="empty card history-empty">
@@ -96,42 +62,39 @@ export function History({ state, open }: { state: State; open: (runId: string) =
     )
   return (
     <div className="history">
-      <div className="history-cards" ref={cards}>
-        <div className="history-card">
-          <span>Runs completed</span>
-          <b>
-            <Ticker value={String(s.completed)} />
-          </b>
-        </div>
-        <div className="history-card">
-          <span>Agent calls</span>
-          <b>
-            <Ticker value={String(s.calls)} />
-          </b>
-        </div>
-        <div className="history-card">
-          <span>Average duration</span>
-          <b>{dur(s.avg)}</b>
-        </div>
-        <div className="history-card">
-          <span>Success rate</span>
+      {/* One card: three totals across the top, success per provider underneath. */}
+      <section className="history-stats" aria-label="Totals">
+        <dl className="history-totals">
+          <div>
+            <dt>Runs completed</dt>
+            <dd>{s.completed}</dd>
+          </div>
+          <div>
+            <dt>Agent calls</dt>
+            <dd>{s.calls}</dd>
+          </div>
+          <div>
+            <dt>Average duration</dt>
+            <dd>{dur(s.avg)}</dd>
+          </div>
+        </dl>
+        <div className="history-success">
+          <span>Accepted tasks by provider</span>
           {s.success.length ? (
             s.success.map((p) => (
               <small key={p.provider}>
                 {p.provider}
-                <b>
-                  <Ticker value={pct(p.rate)} />
-                </b>
+                <b>{pct(p.rate)}</b>
                 <span>
-                  {p.accepted}/{p.attempted}
+                  {p.accepted} of {p.attempted}
                 </span>
               </small>
             ))
           ) : (
-            <b>—</b>
+            <small>No finished tasks yet</small>
           )}
         </div>
-      </div>
+      </section>
       <table className="history-table">
         <thead>
           <tr>

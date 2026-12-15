@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { useMotion, useChange, enter, leave, shake, moving, stagger, tiltIn, reveal, typewrite, ease, ms } from './motion'
+import { useMotion, useChange, useAfter, enter, leave, shake, moving, stagger, ease, ms } from './motion'
 import { gsap } from 'gsap'
 import { createRoot } from 'react-dom/client'
 import {
@@ -10,7 +10,7 @@ import {
   CodeXml,
   ListChecks,
   Search,
-  WandSparkles,
+  Wrench,
   ArrowLeft,
   Sun,
   Moon,
@@ -32,7 +32,6 @@ import {
   Play,
   GitBranch,
   Monitor,
-  Settings2,
   Layers,
   ExternalLink,
   ShieldCheck,
@@ -43,7 +42,10 @@ import {
   Smartphone,
   Search as SearchIcon,
   CircleAlert,
-  Sparkles,
+  Pencil,
+  Settings as Gear,
+  PanelLeft,
+  Check,
 } from 'lucide-react'
 import { Feed } from './feed'
 import { Palette, usePaletteHotkey, type Command as PaletteCommand } from './palette'
@@ -66,6 +68,8 @@ import {
 import './ui.css'
 import { TeamPage } from './team-ui'
 import { currentPlan } from './plan'
+import { runActions, refreshLabel, taskMeta, reviewCount, type RunOp } from './labels'
+import { Menu, type MenuItem } from './menu'
 declare global {
   interface Window {
     medusa: {
@@ -94,6 +98,14 @@ const date = (n: number) =>
   new Date(n).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const folder = (p: string) => p.split(/[\\/]/).pop()
 const tray = location.hash === '#tray'
+// The command each provider's native CLI answers to.
+const cli: Record<Provider, string> = {
+  Codex: 'codex',
+  'Claude Code': 'claude',
+  Antigravity: 'agy',
+  Cursor: 'cursor-agent',
+  ChatGPT: 'web',
+}
 function Logo({ name }: { name: Provider }) {
   return (
     <span className={'logo l' + providers.indexOf(name)}>
@@ -127,21 +139,6 @@ function Logo({ name }: { name: Provider }) {
         <Orbit />
       )}
     </span>
-  )
-}
-// The signature gradient as an SVG paint server, so line icons can be stroked with it (url(#medusa-grad)).
-// User-space units: a straight icon stroke has a zero-height box and would vanish with bounding-box units.
-function GradientDefs() {
-  return (
-    <svg className="defs" width="0" height="0" aria-hidden focusable="false">
-      <defs>
-        <linearGradient id="medusa-grad" gradientUnits="userSpaceOnUse" x1="2" y1="2" x2="22" y2="22">
-          <stop offset="0" stopColor="var(--apricot)" />
-          <stop offset="0.5" stopColor="var(--rose)" />
-          <stop offset="1" stopColor="var(--violet)" />
-        </linearGradient>
-      </defs>
-    </svg>
   )
 }
 function Meter({ q }: { q?: Probe }) {
@@ -184,7 +181,7 @@ const suggestions = [
   { label: 'Write tests', icon: ListChecks, prompt: 'Write tests for ' },
   {
     label: 'Refactor code',
-    icon: WandSparkles,
+    icon: Wrench,
 
     prompt: 'Refactor the following code while preserving its behavior: ',
   },
@@ -195,12 +192,35 @@ const suggestions = [
     prompt: 'Find the cause of this issue and implement a fix: ',
   },
 ]
-function Modal({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
+// A centered dialog for decisions (confirm a run); `side` docks it to the right edge for forms and settings,
+// so the page they change stays in view beside it.
+function Modal({
+  title,
+  close,
+  side,
+  children,
+}: {
+  title: string
+  close: () => void
+  side?: boolean
+  children: React.ReactNode
+}) {
   const ref = useRef<HTMLElement>(null)
-  useMotion(ref, (el) => enter(el, { scale: 0.97, y: 12, duration: ms.sheet }), [])
+  useMotion(
+    ref,
+    // Side sheets slide in from the right; below 681 px they are bottom sheets and rise like the others.
+    (el) =>
+      enter(
+        el,
+        side && matchMedia('(min-width: 681px)').matches
+          ? { x: 24, y: 0, duration: ms.sheet }
+          : { scale: 0.97, y: 12, duration: ms.sheet },
+      ),
+    [],
+  )
   return (
     <div
-      className="overlay"
+      className={'overlay' + (side ? ' side' : '')}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close()
       }}
@@ -269,78 +289,6 @@ function usePreference(key: string, fallback: string) {
   ] as const
 }
 
-// Launch intro: once per window, under 850 ms, pointer-transparent; reduced motion skips it.
-let introEnd = 0
-const introLeft = () => Math.max(0, introEnd - performance.now()) / 1000
-function Intro() {
-  const ref = useRef<HTMLDivElement>(null)
-  const [on, setOn] = useState(() => !introEnd && moving() && !!(introEnd = performance.now() + 800))
-  React.useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const work = document.querySelectorAll('#root > aside, #root > main')
-    const tl = gsap
-      .timeline({ onComplete: () => setOn(false) })
-      .fromTo(el.querySelector('img'), { opacity: 0, scale: 0.8, y: 12 }, { opacity: 1, scale: 1, y: 0, duration: 0.4, ease: 'power3.out' })
-      .fromTo(el.querySelector('.intro-word'), { yPercent: 110 }, { yPercent: 0, duration: 0.4, ease: 'power3.out' }, 0.1)
-      .to(el.querySelector('.intro-mark'), { opacity: 0, scale: 1.04, y: -8, duration: 0.22 }, 0.46)
-      .to(el, { opacity: 0, duration: 0.3, ease: 'power2.out' }, 0.5)
-      // Sidebar and page scale about one shared point, so they move as one surface and never overflow.
-      .fromTo(
-        work,
-        { scale: 0.97, transformOrigin: (_: number, w: HTMLElement) => innerWidth / 2 - w.offsetLeft + 'px 45%' },
-        { scale: 1, duration: 0.3, ease: 'power3.out', clearProps: 'transform,transformOrigin' },
-        0.5,
-      )
-    return () => {
-      tl.kill()
-      gsap.set(work, { clearProps: 'transform,transformOrigin' })
-    }
-  }, [])
-  return on ? (
-    <div className="intro" ref={ref} aria-hidden>
-      <div className="intro-mark">
-        <img src="medusa.svg" width="72" height="72" alt="" />
-        <span className="intro-track">
-          <span className="intro-word">Medusa</span>
-        </span>
-      </div>
-    </div>
-  ) : null
-}
-// Headline words rise from muted to full ink; the text and spaces stay exactly as written.
-function Words({ text }: { text: string }) {
-  const ref = useRef<HTMLHeadingElement>(null)
-  useMotion(ref, (el) => void reveal(el.children, Math.max(0, introLeft() - 0.3)), [])
-  return <h1 ref={ref}>{text.split(/(\s+)/).map((w, i) => (i % 2 ? w : <span key={i}>{w}</span>))}</h1>
-}
-// Types the composer placeholder once per launch over the real one; focus or typing removes it at once.
-let typed = false
-function Ghost({ text, field }: { text: string; field: React.RefObject<HTMLTextAreaElement | null> }) {
-  const ref = useRef<HTMLSpanElement>(null)
-  const [on, setOn] = useState(() => !typed && moving() && (typed = true))
-  React.useLayoutEffect(() => {
-    if (!on) return
-    const input = field.current
-    const off = () => setOn(false)
-    if (document.activeElement === input) return off()
-    let hold: ReturnType<typeof setTimeout> | undefined
-    input?.addEventListener('focus', off)
-    const stop = typewrite(ref.current!, text, () => (hold = setTimeout(off, 1600)), introLeft() * 1000)
-    return () => {
-      stop()
-      clearTimeout(hold)
-      input?.removeEventListener('focus', off)
-    }
-  }, [on])
-  return on ? (
-    <span className="ghost" aria-hidden>
-      <span ref={ref} />
-      <i />
-    </span>
-  ) : null
-}
-
 // Holds unsaved edits; they are dropped when the modal unmounts (Escape or click outside).
 function Draft<T>({
   initial,
@@ -351,6 +299,26 @@ function Draft<T>({
 }) {
   const [value, set] = useState(initial)
   return <>{children(value, set)}</>
+}
+// Shown only when the first state takes longer than 300 ms: the shape of the window, not a spinner.
+function Opening() {
+  return (
+    <div className="opening" role="status">
+      <span className="sr-only">Opening your workspace</span>
+      {wide.matches && (
+        <div className="skeleton-side" aria-hidden>
+          {[60, 80, 70, 75, 65, 72].map((w, i) => (
+            <i key={i} style={{ width: w + '%' }} />
+          ))}
+        </div>
+      )}
+      <div className="skeleton-main" aria-hidden>
+        <i className="skeleton-title" />
+        <i className="skeleton-card" />
+        <i className="skeleton-card short" />
+      </div>
+    </div>
+  )
 }
 function App() {
   const [s, set] = useState<State>(),
@@ -370,16 +338,21 @@ function App() {
     [pinned, setPinned] = usePreference('sidebar', 'open'),
     [panelMode, setPanel] = useState(() => (wide.matches && pinned === 'open' ? 'nav' : '')),
     [expanded, expand] = useState(false),
-    [commanding, command] = useState(false)
+    [commanding, command] = useState(false),
+    [menu, openMenu] = useState<'' | 'more' | 'tools'>(''),
+    [pending, setPending] = useState('')
+  const moreButton = useRef<HTMLButtonElement>(null)
+  const toolsButton = useRef<HTMLButtonElement>(null)
+  const slow = useAfter(!s)
   usePaletteHotkey(() => command((v) => !v && !document.querySelector('dialog[open]')))
   const dark = mode === 'dark'
   const recent = history === 'show'
   const sidebar = useRef<HTMLElement>(null)
-  const menu = useRef<HTMLButtonElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
   const closePanel = () => {
     setPanel('')
     if (wide.matches) setPinned('closed')
-    requestAnimationFrame(() => menu.current?.focus())
+    requestAnimationFrame(() => toggle.current?.focus())
   }
   useEffect(() => {
     const resize = () => setPanel(wide.matches && pinned === 'open' ? 'nav' : '')
@@ -453,10 +426,10 @@ function App() {
     pillPage.current = to ? page : ''
   }, [page, panelMode, !!s])
   const recentList = useRef<HTMLDivElement>(null)
-  useMotion(recentList, (el) => void stagger(el.children, introLeft()), [panelMode === 'nav', !!s])
+  useMotion(recentList, (el) => void stagger(el.children), [panelMode === 'nav', !!s])
   const workerGrid = useRef<HTMLDivElement>(null)
-  useMotion(workerGrid, (el) => void tiltIn(el.children), [page, !!s])
-  if (!s) return null
+  useMotion(workerGrid, (el) => void stagger(el.children), [page, !!s])
+  if (!s) return slow ? <Opening /> : null
   const state = s
   async function send(op: string, data?: unknown) {
     try {
@@ -495,12 +468,14 @@ function App() {
   const refresh = (
     <button
       className="border"
-      aria-label="Refresh usage"
+      aria-label={tray ? refreshLabel(s.refreshing) : undefined}
+      title={tray ? refreshLabel(s.refreshing) : undefined}
+      aria-busy={s.refreshing}
       disabled={s.refreshing}
       onClick={() => send('refresh')}
     >
-      <RefreshCw className={s.refreshing ? 'spin' : ''} />
-      {!tray && 'Refresh'}
+      <RefreshCw />
+      {!tray && refreshLabel(s.refreshing)}
     </button>
   )
   function editProfile(p?: Profile) {
@@ -527,10 +502,11 @@ function App() {
             </div>
             <button
               className="border"
-              aria-label={'Edit ' + p.provider}
+              aria-label={'Edit ' + p.provider + ' profile'}
+              title={'Edit ' + p.provider + ' profile'}
               onClick={() => (tray ? send('show', 'Accounts') : editProfile(p))}
             >
-              <Settings2 />
+              <Pencil />
             </button>
           </div>
           <div className="line info">
@@ -541,7 +517,7 @@ function App() {
           <div className="line">
             <small>{matched && q ? 'Checked ' + time(q.updated) : 'No active reading'}</small>
             <button className="link" onClick={() => send('dashboard', p.provider)}>
-              Provider <ExternalLink />
+              Open usage page <ExternalLink />
             </button>
           </div>
         </article>
@@ -551,7 +527,6 @@ function App() {
   if (tray)
     return (
       <div className="tray">
-        <GradientDefs />
         <div className="line">
           <h2 className="row">
             <img src="medusa.svg" width="30" height="30" alt="" />
@@ -566,40 +541,36 @@ function App() {
         {toast}
       </div>
     )
+  const icons: Record<RunOp, React.ComponentType> = {
+    open: FolderOpen,
+    pause: Pause,
+    resume: Play,
+    cancel: Square,
+    merge: GitPullRequest,
+  }
   function controls(r: Run) {
-    const op = (key: string) => send(key, { run: r.id })
     return (
       <div className="row wrap">
-        {r.base && (
-          <button className="border" onClick={() => op('open')}>
-            <FolderOpen />
-            Workspace
-          </button>
-        )}
-        {['active', 'planning'].includes(r.status) && (
-          <button className="border" onClick={() => op('pause')}>
-            <Pause />
-            Pause
-          </button>
-        )}
-        {['paused', 'blocked'].includes(r.status) && (
-          <button className="border" onClick={() => op('resume')}>
-            <Play />
-            Resume
-          </button>
-        )}
-        {!['merged', 'cancelled'].includes(r.status) && (
-          <button className="border danger" onClick={() => op('cancel')}>
-            <Square />
-            Cancel
-          </button>
-        )}
-        {r.status === 'ready' && (
-          <button className="primary" onClick={() => op('merge')}>
-            <GitPullRequest />
-            Approve merge
-          </button>
-        )}
+        {runActions(r).map(({ op, label, busy, tone }) => {
+          const Icon = icons[op]
+          const waiting = pending === r.id + op
+          return (
+            <button
+              key={op}
+              className={tone === 'danger' ? 'border danger' : tone}
+              aria-busy={waiting}
+              disabled={!!pending && pending.startsWith(r.id)}
+              onClick={async () => {
+                setPending(r.id + op)
+                await send(op, { run: r.id })
+                setPending('')
+              }}
+            >
+              <Icon />
+              {waiting ? busy : label}
+            </button>
+          )
+        })}
       </div>
     )
   }
@@ -611,18 +582,33 @@ function App() {
             t = current?.tasks.find((t) => t.worker === p.id && working(t))
           const why = cfg.enabled.includes(p.id) ? reasonUnavailable(p, q, cfg.reserve) : 'Excluded'
           return (
-            <button className="card worker" key={p.id} onClick={() => editProfile(p)}>
+            <button
+              className="card worker"
+              key={p.id}
+              title={'Configure ' + p.provider}
+              onClick={() => editProfile(p)}
+            >
               <div className="line">
                 <Logo name={p.provider} />
                 <span
                   key={t?.status || why || 'ready'}
-                  className={'pill ' + (!why ? 'ok ' : '') + (t ? 'busy' : '')}
+                  className={'pill ' + (t ? 'busy' : !why ? 'ok' : '')}
                 >
                   <i />
-                  {t ? 'Working' : !q ? 'Unchecked' : !q.installed ? 'Missing' : why ? 'Setup' : 'Ready'}
+                  {t
+                    ? 'Working'
+                    : !q
+                      ? 'Not checked'
+                      : !q.installed
+                        ? 'Not installed'
+                        : why
+                          ? 'Needs setup'
+                          : 'Ready'}
                 </span>
               </div>
-              <h3>{p.provider}</h3>
+              <h3>
+                {p.provider} <code>{cli[p.provider]}</code>
+              </h3>
               <small title={t?.title || why || modelKey(p)}>
                 {t?.title || why || p.model || 'Native default'}
               </small>
@@ -649,8 +635,8 @@ function App() {
         {controls(run)}
       </div>
       <small>
-        {run.branch} · {run.settings.test} · {tasks.filter((t) => t.status === 'accepted').length}/
-        {tasks.length} accepted
+        {run.branch} · {run.settings.test} · {tasks.filter((t) => t.status === 'accepted').length} of{' '}
+        {tasks.length} tasks accepted
       </small>
       {tasks.map((t) => (
         <details key={t.id}>
@@ -659,9 +645,7 @@ function App() {
               {t.status}
             </span>{' '}
             {t.title}{' '}
-            <em>
-              {run.profiles.find((p) => p.id === t.worker)?.provider} · {t.minutes}m
-            </em>
+            <em>{taskMeta(run.profiles.find((p) => p.id === t.worker)?.provider, t.minutes)}</em>
           </summary>
           <p>{t.check}</p>
           <p>
@@ -672,7 +656,7 @@ function App() {
           <div className="row">
             {t.path && (
               <button className="border" onClick={() => send('open', { run: run.id, task: t.id })}>
-                Open in IDE <ArrowUpRight />
+                Open task in editor <ArrowUpRight />
               </button>
             )}
             {['queued', 'blocked'].includes(t.status) && (
@@ -711,7 +695,10 @@ function App() {
   }
   const start = async (settings: Settings) => {
     if (!state.root) return choose()
-    if (await send('start', { goal, settings })) {
+    setPending('start')
+    const ok = await send('start', { goal, settings })
+    setPending('')
+    if (ok) {
       write('')
       select('')
       configure(undefined)
@@ -732,11 +719,13 @@ function App() {
   }
   const lead = cfg.lead ? s.profiles.find((p) => p.id === cfg.lead)?.provider : 'Auto'
   const ready = new Set(active.map((p) => p.provider)).size
+  const toReview = all.filter((r) => r.status === 'ready').length
+  const navOpen = panelMode === 'nav'
   const commands: PaletteCommand[] = [
     { id: 'new', label: 'New task', icon: SquarePen, run: () => draft() },
     ...pages.map((p) => ({ id: 'go ' + p.name, label: 'Go to ' + p.name, icon: p.icon, run: () => navigate(p.name) })),
     { id: 'repo', label: 'Select repository', hint: folder(s.root), icon: FolderOpen, run: choose },
-    { id: 'refresh', label: 'Refresh agent usage', icon: RefreshCw, run: () => send('refresh') },
+    { id: 'refresh', label: 'Refresh usage', icon: RefreshCw, run: () => send('refresh') },
     { id: 'config', label: 'Run settings', icon: SlidersHorizontal, run: () => open('config') },
     { id: 'phone', label: 'Phone remote', icon: Smartphone, run: () => open('phone') },
     {
@@ -760,15 +749,45 @@ function App() {
     })),
   ]
   const eq = editing && s.probes[editing.provider]
+  // Desktop dropdowns: the header's More menu and the composer's + menu.
+  const menus: Record<'more' | 'tools', MenuItem[]> = {
+    more: [
+      {
+        id: 'repo',
+        label: s.root ? 'Change repository' : 'Select repository',
+        icon: FolderOpen,
+        hint: folder(s.root),
+        run: () => void choose(),
+      },
+      { id: 'config', label: 'Run settings', icon: SlidersHorizontal, hint: cfg.parallel + ' workers', run: () => open('config') },
+      { id: 'usage', label: 'Account usage', icon: Activity, run: () => navigate('Accounts') },
+      { id: 'phone', label: 'Phone remote', icon: Smartphone, run: () => open('phone') },
+      {
+        id: 'theme',
+        label: dark ? 'Switch to light mode' : 'Switch to dark mode',
+        icon: dark ? Sun : Moon,
+        run: () => setTheme(dark ? 'light' : 'dark'),
+      },
+    ],
+    tools: [
+      {
+        id: 'handoff',
+        label: 'Copy task and open ChatGPT',
+        icon: ArrowUpRight,
+        disabled: !goal.trim(),
+        run: () => void send('handoff', goal),
+      },
+      { id: 'config', label: 'Run settings', icon: SlidersHorizontal, run: () => open('config') },
+    ],
+  }
   const dock = (
     <div className="dock">
       <div className="composer">
-        {!goal && <Ghost text={current ? 'Draft your next task' : 'Ask Medusa'} field={input} />}
         <textarea
           ref={input}
           rows={1}
-          aria-label="Objective"
-          placeholder={current ? 'Draft your next task' : 'Ask Medusa'}
+          aria-label="Task for your agents"
+          placeholder={current ? 'Draft your next task' : 'Describe a task for your agents'}
           maxLength={8000}
           value={goal}
           onChange={(e) => write(e.target.value)}
@@ -787,10 +806,13 @@ function App() {
         <div className="line tools">
           <div className="row">
             <button
+              ref={toolsButton}
               className="round"
               aria-label="Task tools"
               title="Task tools"
-              onClick={() => open('tools')}
+              aria-haspopup="menu"
+              aria-expanded={menu === 'tools'}
+              onClick={() => openMenu(menu === 'tools' ? '' : 'tools')}
             >
               <Plus />
             </button>
@@ -801,23 +823,23 @@ function App() {
             </button>
           </div>
           <div className="row">
-            <button className="availability" title="Agents" onClick={() => navigate('Agents')}>
+            <button className="availability" title="Go to Agents" onClick={() => navigate('Agents')}>
               <i className={ready ? 'online' : ''} />
               {ready}
               <span className="label"> agent{ready === 1 ? '' : 's'}</span> ready
             </button>
             <button
               className="round"
-              aria-label="Configure agents"
-              title="Configure agents"
+              aria-label="Run settings"
+              title="Run settings"
               onClick={() => open('config')}
             >
               <SlidersHorizontal />
             </button>
             <button
               className="round submit"
-              aria-label="Review task"
-              title={current ? 'Wait for the current run' : 'Review task'}
+              aria-label="Review and start run"
+              title={current ? 'Wait for the current run to finish' : 'Review and start run'}
               disabled={!!current || !goal.trim()}
               onClick={requestRun}
             >
@@ -830,8 +852,6 @@ function App() {
   )
   return (
     <>
-      <GradientDefs />
-      <Intro />
       {panelMode && (
         <aside ref={sidebar} tabIndex={-1} aria-label={panelMode === 'nav' ? 'Navigation' : 'Settings'}>
           {panelMode === 'nav' ? (
@@ -839,7 +859,7 @@ function App() {
               <div className="brand">
                 <img src="medusa.svg" width="26" height="26" alt="" />
                 <span className="wordmark">Medusa</span>
-                <button className="round" aria-label="Close menu" onClick={closePanel}>
+                <button className="round close-nav" aria-label="Hide sidebar" onClick={closePanel}>
                   <X />
                 </button>
               </div>
@@ -860,7 +880,14 @@ function App() {
                     >
                       <Icon />
                       {name}
-                      {name === 'Review' && all.some((r) => r.status === 'ready') && <i />}
+                      {name === 'Review' && toReview > 0 && (
+                        <>
+                          <span className="count" aria-hidden>
+                            {toReview}
+                          </span>
+                          <span className="sr-only">, {reviewCount(toReview)}</span>
+                        </>
+                      )}
                     </button>
                   ))}
               </div>
@@ -879,6 +906,7 @@ function App() {
                         >
                           <i className="dot" data-status={r.status} aria-hidden />
                           <span title={r.goal}>{r.goal}</span>
+                          <span className="sr-only">, {r.status}</span>
                         </button>
                       ))
                     ) : (
@@ -889,7 +917,7 @@ function App() {
               )}
               <footer>
                 <button onClick={() => setPanel('settings')}>
-                  <Settings2 />
+                  <Gear />
                   Settings
                   <ChevronRight />
                 </button>
@@ -932,7 +960,7 @@ function App() {
                   <button key={id} aria-pressed={palette === id} onClick={() => setPalette(id)}>
                     <span className={'sample ' + id} />
                     {name}
-                    {palette === id && <span className="current">Active</span>}
+                    {palette === id && <Check className="current" aria-hidden />}
                   </button>
                 ))}
                 <h3>Workspace</h3>
@@ -953,7 +981,7 @@ function App() {
                   />
                 </label>
                 <label>
-                  Enter to review task
+                  Enter opens run review
                   <input
                     type="checkbox"
                     checked={submitKey === 'Enter'}
@@ -961,19 +989,20 @@ function App() {
                   />
                 </label>
                 <small>
-                  {submitKey === 'Enter' ? 'Shift+Enter adds a new line.' : 'Ctrl+Enter opens task review.'}
+                  {submitKey === 'Enter' ? 'Shift+Enter adds a new line.' : 'Ctrl+Enter opens run review.'}
                 </small>
-                <button className="border" onClick={() => open('config')}>
+                <h3>More</h3>
+                <button onClick={() => open('config')}>
                   <SlidersHorizontal />
                   Run settings
                   <ChevronRight />
                 </button>
-                <button className="border" onClick={() => open('phone')}>
+                <button onClick={() => open('phone')}>
                   <Smartphone />
                   Phone remote
                   <ChevronRight />
                 </button>
-                <button className="border" onClick={() => command(true)}>
+                <button onClick={() => command(true)}>
                   <SearchIcon />
                   Commands
                   <kbd>Ctrl K</kbd>
@@ -987,10 +1016,10 @@ function App() {
         <header>
           <div className="row">
             <button
-              ref={menu}
+              ref={toggle}
               className="round"
-              title="Menu"
-              aria-label={panelMode ? 'Hide sidebar' : 'Open menu'}
+              title={panelMode ? 'Hide sidebar' : 'Show sidebar'}
+              aria-label={panelMode ? 'Hide sidebar' : 'Show sidebar'}
               aria-expanded={!!panelMode}
               onClick={() => {
                 if (panelMode) return closePanel()
@@ -998,39 +1027,47 @@ function App() {
                 setPanel('nav')
               }}
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round">
-                <path d="M3 8h18M3 16h12" />
-              </svg>
+              <PanelLeft />
             </button>
             {home ? (
-              <button className="model" aria-label="Run settings" onClick={() => open('config')}>
-                Medusa <span>{lead}</span>
+              <button className="model" title="Run settings" onClick={() => open('config')}>
+                Medusa <span>Lead: {lead}</span>
                 <ChevronDown />
               </button>
             ) : (
-              <button className="model" onClick={() => navigate(pages[0].name)}>
-                <ArrowLeft />
-                Tasks
-              </button>
+              !navOpen && (
+                <button className="model" onClick={() => navigate(pages[0].name)}>
+                  <ArrowLeft />
+                  Back to Tasks
+                </button>
+              )
             )}
           </div>
           <div className="row">
+            {/* With the sidebar open these live there; the header keeps only what the sidebar lacks. */}
+            {!panelMode && (
+              <button
+                className="round"
+                aria-label="Open settings"
+                title="Settings"
+                onClick={() => setPanel('settings')}
+              >
+                <Gear />
+              </button>
+            )}
+            {!navOpen && (
+              <button className="round" aria-label="New task" title="New task" onClick={() => draft()}>
+                <SquarePen />
+              </button>
+            )}
             <button
-              className="round"
-              aria-label="Open settings"
-              title="Settings"
-              onClick={() => setPanel('settings')}
-            >
-              <Settings2 />
-            </button>
-            <button className="round" aria-label="New task" title="New task" onClick={() => draft()}>
-              <SquarePen />
-            </button>
-            <button
+              ref={moreButton}
               className="round"
               aria-label="More options"
               title="More options"
-              onClick={() => open('more')}
+              aria-haspopup="menu"
+              aria-expanded={menu === 'more'}
+              onClick={() => openMenu(menu === 'more' ? '' : 'more')}
             >
               <Ellipsis />
             </button>
@@ -1056,14 +1093,9 @@ function App() {
               </>
             ) : (
               <div className="welcome">
-                <div className="orbs" aria-hidden>
-                  <i />
-                  <i />
-                  <i />
-                </div>
                 <div className="row greet">
                   <img src="medusa.svg" width="36" height="36" alt="" />
-                  <Words text="What can I help with?" />
+                  <h1>What should your agents work on?</h1>
                 </div>
                 {dock}
                 {prompts === 'show' && (
@@ -1080,7 +1112,7 @@ function App() {
                         {label}
                       </button>
                     ))}
-                    {!expanded && <button onClick={() => expand(true)}>More</button>}
+                    {!expanded && <button onClick={() => expand(true)}>More suggestions</button>}
                   </div>
                 )}
               </div>
@@ -1104,41 +1136,19 @@ function App() {
                   refresh
                 ) : null}
               </div>
-              <button className="repo" onClick={choose} title={s.root}>
-                <FolderOpen />
-                <span>{folder(s.root) || 'Select repository'}</span>
-                <ChevronDown />
-              </button>
+              {/* Only pages whose content belongs to one repository show which one. */}
+              {['Agents', 'Review', 'History', 'Team workspace'].includes(page) && (
+                <button className="repo" onClick={choose} title={s.root}>
+                  <FolderOpen />
+                  <span>{folder(s.root) || 'Select repository'}</span>
+                  <ChevronDown />
+                </button>
+              )}
               {page === 'Agents' && (
                 <>
                   {grid()}
                   {run && <div className="section">{panel}</div>}
                 </>
-              )}
-              {page === 'Agents' && (
-                <section className="card panel section">
-                  <h2>Native runtimes</h2>
-                  {workers.map((p) => (
-                    <div key={p.id} className="line runtime">
-                      <b>{p.provider}</b>
-                      <code>
-                        {
-                          {
-                            Codex: 'codex',
-                            'Claude Code': 'claude',
-                            Antigravity: 'agy',
-                            Cursor: 'cursor-agent',
-                            ChatGPT: 'Web',
-                          }[p.provider]
-                        }
-                      </code>
-                      <span>{s.probes[p.provider]?.status || 'Not checked'}</span>
-                      <button onClick={() => editProfile(p)}>
-                        Configure <ChevronRight />
-                      </button>
-                    </div>
-                  ))}
-                </section>
               )}
               {page === 'Accounts' && (
                 <>
@@ -1186,7 +1196,7 @@ function App() {
                       ))
                     ) : (
                       <div className="empty">
-                        <Sparkles />
+                        <ChartNoAxesCombined />
                         <b>No measured runs yet</b>
                         <small>Unmeasured models start equally ranked.</small>
                       </div>
@@ -1228,73 +1238,8 @@ function App() {
       </main>
       {modal ? (
         <Layer key={modal} close={() => open('')}>
-          {['more', 'tools'].includes(modal) && (
-            <Modal title={modal === 'more' ? 'Workspace' : 'Task tools'} close={() => open('')}>
-              <div className="actions">
-                <button
-                  onClick={() => {
-                    open('')
-                    void choose()
-                  }}
-                >
-                  <FolderOpen />
-                  {s.root ? 'Change repository' : 'Select repository'}
-                </button>
-                <button onClick={() => open('config')}>
-                  <SlidersHorizontal />
-                  Run settings<small>{cfg.parallel} workers</small>
-                </button>
-                <button onClick={() => navigate('Agents')}>
-                  <Boxes />
-                  Agents
-                </button>
-                <button onClick={() => open('usage')}>
-                  <Activity />
-                  Usage
-                </button>
-                {modal === 'tools' ? (
-                  <button
-                    disabled={!goal.trim()}
-                    onClick={() => {
-                      open('')
-                      void send('handoff', goal)
-                    }}
-                  >
-                    <ArrowUpRight />
-                    Copy task and open ChatGPT
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => {
-                      setTheme(dark ? 'light' : 'dark')
-                    }}
-                  >
-                    {dark ? <Sun /> : <Moon />}
-                    {dark ? 'Light mode' : 'Dark mode'}
-                  </button>
-                )}
-              </div>
-            </Modal>
-          )}
-          {modal === 'usage' && (
-            <Modal title="Account usage" close={() => open('')}>
-              <div className="line">
-                {refresh}
-                <button
-                  className="link"
-                  onClick={() => {
-                    open('')
-                    go('Accounts')
-                  }}
-                >
-                  Manage accounts <ChevronRight />
-                </button>
-              </div>
-              {accounts()}
-            </Modal>
-          )}
           {modal === 'profile' && editing && (
-            <Modal title={editing.id ? 'Profile settings' : 'Add profile'} close={() => open('')}>
+            <Modal side title={editing.id ? 'Edit ' + editing.provider + ' profile' : 'Add profile'} close={() => open('')}>
               <label>
                 Provider
                 <select
@@ -1387,7 +1332,7 @@ function App() {
             </Modal>
           )}
           {['config', 'start'].includes(modal) && (
-            <Modal title={modal === 'start' ? 'Confirm run' : 'Run settings'} close={() => open('')}>
+            <Modal side={modal === 'config'} title={modal === 'start' ? 'Confirm run' : 'Run settings'} close={() => open('')}>
               <Draft initial={cfg}>
                 {(form, setForm) => {
                   const update = (v: Partial<Settings>) => setForm({ ...form, ...v })
@@ -1476,7 +1421,7 @@ function App() {
                               }
                             }}
                           >
-                            Save project defaults
+                            Save as project default
                           </button>
                           <button
                             className="primary"
@@ -1485,7 +1430,7 @@ function App() {
                               open('')
                             }}
                           >
-                            Apply once
+                            Use for next run
                           </button>
                         </div>
                       ) : (
@@ -1496,13 +1441,20 @@ function App() {
                             settings. Worktrees do not isolate system access.
                           </p>
                           <button
+                            aria-busy={pending === 'start'}
                             disabled={
-                              !eligible.length || (!!form.lead && !eligible.some((p) => p.id === form.lead))
+                              pending === 'start' ||
+                              !eligible.length ||
+                              (!!form.lead && !eligible.some((p) => p.id === form.lead))
                             }
                             className="submit wide"
                             onClick={() => start(form)}
                           >
-                            {eligible.length ? 'Start run' : 'Configure an eligible profile first'}{' '}
+                            {pending === 'start'
+                              ? 'Starting run'
+                              : eligible.length
+                                ? 'Start run'
+                                : 'Turn on a ready profile first'}{' '}
                             <ArrowUp />
                           </button>
                         </>
@@ -1514,7 +1466,7 @@ function App() {
             </Modal>
           )}
           {modal === 'phone' && (
-            <Modal title="Phone remote" close={() => open('')}>
+            <Modal side title="Phone remote" close={() => open('')}>
               <RemoteSettings />
             </Modal>
           )}
@@ -1522,6 +1474,15 @@ function App() {
         </Layer>
       ) : (
         toast
+      )}
+      {menu && (
+        <Menu
+          key={menu}
+          anchor={menu === 'more' ? moreButton.current : toolsButton.current}
+          label={menu === 'more' ? 'More options' : 'Task tools'}
+          items={menus[menu]}
+          close={() => openMenu('')}
+        />
       )}
       <Palette open={commanding} close={() => command(false)} commands={commands} />
     </>

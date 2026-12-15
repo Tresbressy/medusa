@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Smartphone, Copy, RefreshCw, Eye, EyeOff, Check } from 'lucide-react'
+import { Copy, RefreshCw, Eye, EyeOff, Check } from 'lucide-react'
 import { toCanvas } from 'qrcode'
-import { gsap } from 'gsap'
-import { useMotion } from './motion'
+import { useAfter, useMotion, enter } from './motion'
 import './remote.css'
 
 type Info = { on: boolean; token: string; addresses: string[]; port: number }
@@ -64,34 +63,9 @@ export function RemoteSettings() {
         color: { dark: '#141413ff', light: '#ffffffff' },
       }).catch((e) => setError(e.message))
   }, [url, pair?.status])
-  // A glowing pill opens into the QR frame for each new code.
-  useMotion(
-    frame,
-    (el) => {
-      gsap
-        .timeline()
-        .fromTo(el.querySelector('.qr-pill'), { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.14 })
-        .to(el.querySelector('.qr-pill'), { scaleX: 1.6, scaleY: 6.4, opacity: 0, duration: 0.3, ease: 'power3.inOut' })
-        .fromTo(
-          el.querySelector('.qr-frame'),
-          { opacity: 0, scaleX: 0.62, scaleY: 0.16 },
-          { opacity: 1, scaleX: 1, scaleY: 1, duration: 0.3, ease: 'power3.inOut', clearProps: 'opacity,transform' },
-          '<',
-        )
-    },
-    [pair?.id],
-  )
-  // Success flips in like a card turning over.
-  useMotion(
-    done,
-    (el) =>
-      void gsap.fromTo(
-        el,
-        { opacity: 0, rotationY: -90 },
-        { opacity: 1, rotationY: 0, duration: 0.4, ease: 'back.out(1.4)', transformPerspective: 600, clearProps: 'all' },
-      ),
-    [pair?.status],
-  )
+  // Each new code, and the paired tick, fades in once; nothing loops.
+  useMotion(frame, (el) => void enter(el, { y: 0, scale: 0.98 }), [pair?.id])
+  useMotion(done, (el) => void enter(el, { y: 0, scale: 0.9 }), [pair?.status])
   const change = async (on: boolean, reset = false) => {
     setBusy(true)
     setError('')
@@ -102,35 +76,66 @@ export function RemoteSettings() {
     }
     setBusy(false)
   }
-  const copy = (text: string) => navigator.clipboard.writeText(text).catch(() => {})
-  if (!info) return error ? <p className="remote-error">{error}</p> : null
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const id = setTimeout(() => setCopied(false), 1500)
+    return () => clearTimeout(id)
+  }, [copied])
+  const copy = (text: string) =>
+    navigator.clipboard
+      .writeText(text)
+      .then(() => setCopied(true))
+      .catch(() => {})
+  // Starting the server can take a moment; past 300 ms the sheet says so instead of staying blank.
+  const starting = useAfter(!info && !error)
+  const coding = useAfter(!!info?.on && !pair && !error)
+  if (!info)
+    return error ? (
+      <p className="remote-error">{error}</p>
+    ) : starting ? (
+      <p className="remote-wait" role="status">
+        Starting the phone remote
+      </p>
+    ) : null
   const pairing = (info.addresses[0] || '') + ' ' + info.token
   return (
     <section className="remote">
       <div className="remote-head">
-        <Smartphone size={18} />
         <div>
-          <h3>Phone remote</h3>
-          <p>Watch runs, start tasks, pause, stop and merge from the Medusa Android app on the same Wi-Fi.</p>
+          <label htmlFor="remote-on">Allow your phone to connect</label>
+          <p id="remote-about">
+            Watch runs, start tasks, pause, stop and merge from the Medusa Android app on the same Wi-Fi.
+          </p>
         </div>
-        <label className="remote-switch">
+        <span className="remote-switch">
           <input
+            id="remote-on"
             type="checkbox"
             role="switch"
             checked={info.on}
             disabled={busy}
+            aria-describedby="remote-about"
             onChange={(e) => change(e.target.checked)}
-            aria-label="Phone remote"
           />
           <span />
-        </label>
+        </span>
       </div>
       {info.on && (
         <div className="remote-body">
+          {!pair && coding && (
+            <div className="pairing" role="status">
+              <div className="qr">
+                <div className="qr-frame qr-wait" />
+              </div>
+              <div className="pair-info">
+                <b>Making a pairing code</b>
+              </div>
+            </div>
+          )}
           {pair && (
             <div className="pairing">
               <div className="qr" ref={frame} data-dim={expired || pair.status === 'locked' || undefined}>
-                <span className="qr-pill" aria-hidden />
                 <div className="qr-frame">
                   {pair.status === 'paired' ? (
                     <div className="qr-done" ref={done} role="status">
@@ -167,14 +172,14 @@ export function RemoteSettings() {
                   {pair.status === 'paired'
                     ? 'It stays paired until you make a new token. Each code works once.'
                     : pair.status === 'locked'
-                      ? 'Too many wrong codes. Make a new one.'
+                      ? 'Too many wrong codes. Make a new code to try again.'
                       : expired
-                        ? 'Code expired. Make a new one.'
+                        ? 'This code has expired. Make a new code.'
                         : 'Expires in ' + countdown(pair.expires - now)}
                 </small>
                 <button className="border" onClick={issue}>
                   <RefreshCw size={16} />
-                  {pair.status === 'paired' ? 'Pair another phone' : 'New code'}
+                  {pair.status === 'paired' ? 'Pair another phone' : 'Make a new code'}
                 </button>
               </div>
             </div>
@@ -188,13 +193,26 @@ export function RemoteSettings() {
             <div className="remote-row">
               <span>Token</span>
               <code>{show ? info.token : '•'.repeat(16)}</code>
-              <button aria-label={show ? 'Hide token' : 'Show token'} onClick={() => setShow(!show)}>
+              <button
+                aria-label={show ? 'Hide token' : 'Show token'}
+                title={show ? 'Hide token' : 'Show token'}
+                onClick={() => setShow(!show)}
+              >
                 {show ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
-              <button aria-label="Copy address and token" onClick={() => copy(pairing)}>
-                <Copy size={16} />
+              <button
+                aria-label={copied ? 'Copied' : 'Copy address and token'}
+                title={copied ? 'Copied' : 'Copy address and token'}
+                onClick={() => copy(pairing)}
+              >
+                {copied ? <Check size={16} /> : <Copy size={16} />}
               </button>
-              <button aria-label="New token" disabled={busy} onClick={() => change(true, true)}>
+              <button
+                aria-label="Make a new token and disconnect paired phones"
+                title="Make a new token and disconnect paired phones"
+                disabled={busy}
+                onClick={() => change(true, true)}
+              >
                 <RefreshCw size={16} />
               </button>
             </div>
