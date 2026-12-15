@@ -173,11 +173,11 @@ fn read_pnm(bytes: &[u8]) -> Option<Frame> {
         return None;
     }
     let rgba: Vec<u8> = match fields[0] {
-        "P6" => data.get(..w * h * 3)?.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        "P6" => data.get(..w * h * 3)?.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect(),
         "P5" => data.get(..w * h)?.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         _ => return None,
     };
-    let luma = rgba.chunks_exact(4).map(|c| ((c[0] as u32 * 77 + c[1] as u32 * 150 + c[2] as u32 * 29) >> 8) as u8).collect();
+    let luma = rgba.as_chunks::<4>().0.iter().map(|&[r, g, b, _]| ((r as u32 * 77 + g as u32 * 150 + b as u32 * 29) >> 8) as u8).collect();
     Some(Frame { width: w, height: h, rotation: 0, luma, preview: Some(Preview { width: w, height: h, rgba }) })
 }
 
