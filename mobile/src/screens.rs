@@ -2,6 +2,7 @@
 //! offline states. Each list scrolls under the floating chrome, so it pads itself with `Pad`.
 use super::*;
 use crate::api::{Agent, Task};
+use crate::usage;
 use crate::widgets::{bar, big_title, card, card_with, chip, empty_state, list_row, rise, section, tap_card};
 
 impl App {
@@ -344,7 +345,9 @@ impl App {
             return false;
         };
         let mut timer = false;
-        let events: Vec<_> = snap.events.iter().filter(|e| e.run.as_deref() == Some(id)).collect();
+        // a blocked run's reason is its main line, so the activity does not repeat it
+        let said = blocked_reason(&run);
+        let events: Vec<_> = snap.events.iter().filter(|e| e.run.as_deref() == Some(id) && Some(e.message.trim()) != said).collect();
         // the chat builds itself once per visit: the goal, then Medusa's reply (SSE updates do not replay it)
         let at = self.enter_at();
         let step = |i: usize| motion::stagger(time, at, i, 0.32);
@@ -396,10 +399,19 @@ impl App {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_space(42.0);
-                    let g = widgets::wrapped(ui, &status_line(&run), body_large(), TEXT, w - 46.0, 4);
+                    let g = widgets::wrapped(ui, &run_line(&run), body_large(), TEXT, w - 46.0, 6);
                     let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
                     ui.painter().galley(r.min, g, TEXT);
                 });
+                if let Some(hint) = blocked_hint(&run) {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(42.0);
+                        let g = widgets::wrapped(ui, hint, body(), MUTED, w - 46.0, 2);
+                        let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+                        ui.painter().galley(r.min, g, MUTED);
+                    });
+                }
                 if let Some(doing) = doing(&run).filter(|_| self.live()) {
                     // the "thinking" line: typing dots and a highlight sweeping across the words
                     ui.add_space(2.0);
@@ -535,13 +547,15 @@ impl App {
             ui.add_space(pad.top);
             self.pull_space(ui, time);
             let ready = snap.agents.iter().filter(|a| a.ready).count();
-            let sub = if snap.refreshing { "Refreshing usage…".to_string() } else { format!("{ready} of {} ready · quota left per provider", snap.agents.len()) };
+            let sub = if snap.refreshing { "Refreshing usage…".to_string() } else { format!("{ready} of {} ready · usage left per window", snap.agents.len()) };
             big_title(ui, "Agents", Some((&sub, MUTED)));
             if snap.agents.is_empty() {
                 empty_state(ui, Icon::Agents, "No agents yet", "Sign in to a provider in the desktop app.");
             }
+            let now = now_ms();
             for (i, a) in snap.agents.iter().enumerate() {
-                rise(ui, motion::stagger(time, at, i, 0.35), |ui| agent_card(ui, a, time));
+                let a = steady(ui.ctx(), a, snap.refreshing);
+                rise(ui, motion::stagger(time, at, i, 0.35), |ui| agent_card(ui, &a, now, time));
                 ui.add_space(2.0);
             }
             ui.add_space(8.0);
@@ -987,19 +1001,55 @@ fn event_row(ui: &mut Ui, message: &str, when: &str, color: Color32, last: bool)
     }
 }
 
-/// An agent: a ring gauge with the quota left, the provider and model, and its status.
-fn agent_card(ui: &mut Ui, a: &Agent, time: f64) {
+/// Why a blocked run stopped, in the desktop's own words, when the desktop says (API.md, `runs[].note`).
+fn blocked_reason(run: &Run) -> Option<&str> {
+    Some(run.note.trim()).filter(|n| run.status == "blocked" && !n.is_empty())
+}
+
+/// The run's main line under Medusa. A blocked run says why it stopped rather than only that it did.
+pub(crate) fn run_line(run: &Run) -> String {
+    match blocked_reason(run) {
+        Some(why) => {
+            let why = widgets::sentence(why);
+            if why.ends_with(['.', '!', '?']) { why } else { format!("{why}.") }
+        }
+        None if run.status == "blocked" => "Blocked. The desktop app shows why.".into(),
+        None => status_line(run),
+    }
+}
+
+/// What to do about a blocked run, under its reason; Resume and Cancel stay below.
+pub(crate) fn blocked_hint(run: &Run) -> Option<&'static str> {
+    (run.status == "blocked").then_some("Fix this on the desktop, then tap Resume to try again.")
+}
+
+/// The agent as last known: while the desktop refreshes usage, a reading that went missing (a probe still running)
+/// keeps showing the one before it, so a card never empties mid-refresh. Kept per agent in egui's memory.
+fn steady(ctx: &egui::Context, a: &Agent, refreshing: bool) -> Agent {
+    let id = Id::unique(("last-usage", &a.id));
+    let mut a = a.clone();
+    if let Some((left, limits)) = ctx.data(|d| d.get_temp::<(Option<f32>, Vec<crate::api::Window>)>(id)).filter(|_| refreshing) {
+        if a.left.is_none() {
+            a.left = left;
+        }
+        if a.limits.is_empty() {
+            a.limits = limits;
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (a.left, a.limits.clone())));
+    a
+}
+
+/// An agent: a ring gauge with the tightest window's percent left, the provider and model, its status, and under
+/// them the 5-hour and weekly windows with when each resets.
+fn agent_card(ui: &mut Ui, a: &Agent, now: f64, time: f64) {
     card(ui, |ui| {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::hover());
         let c = pos2(r.left() + 34.0, r.center().y);
         let shown = ui.ctx().animate_value_with_time(Id::unique(("left", &a.id)), a.left.unwrap_or(0.0) / 100.0, 0.7);
         let p = ui.painter();
-        let level = a.left.map(|l| if l > 50.0 { OK } else if l > 20.0 { WARN } else { ERR });
-        match level {
+        match a.left.map(usage::level) {
             Some(col) => {
-                if !motion::reduced() && a.ready {
-                    let _ = time;
-                }
                 paint::ring_gauge(p, c, 29.0, 5.0, shown, RAISED, |f| col.lerp_to_gamma(TEXT, 0.12 * (1.0 - f)));
                 widgets::text_at(p, c + vec2(0.0, -1.0), Align2::CENTER_CENTER, &format!("{:.0}", a.left.unwrap_or(0.0)), display(19.0), TEXT, -0.01);
                 p.text(c + vec2(0.0, 13.0), Align2::CENTER_CENTER, "% left", egui::FontId::new(9.5, theme::family("medium")), MUTED);
@@ -1018,9 +1068,18 @@ fn agent_card(ui: &mut Ui, a: &Agent, time: f64) {
         p.galley(pos2(x, r.top() + 8.0 + nh), model, MUTED);
         ui.scope_builder(UiBuilder::new().max_rect(Rect::from_min_max(pos2(x - 2.0, r.bottom() - 24.0), r.max)), |ui| {
             let color = if a.ready { OK } else { WARN };
-            let status = if a.left.is_none() && a.ready { format!("{} · quota unknown", a.status) } else { a.status.clone() };
+            let status = if a.left.is_none() && a.ready { format!("{} · usage unknown", a.status) } else { a.status.clone() };
             chip(ui, &status, color);
         });
+        ui.add_space(14.0);
+        usage::windows(ui, a, now, time);
+        let more = usage::others(a, now);
+        if !more.is_empty() {
+            ui.add_space(4.0);
+            let g = elided(ui, &more, caption(), FAINT, ui.available_width());
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
+            ui.painter().galley(r.min, g, FAINT);
+        }
     });
 }
 

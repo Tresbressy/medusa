@@ -7,12 +7,19 @@ const TOKEN = process.env.TOKEN || 'test-token';
 const now = () => Date.now();
 
 const FLOW = ['queued', 'running', 'reviewing', 'accepted'];
+const HOUR = 3600000;
+// Usage windows as the desktop sends them (API.md, agents[].limits); `left` is the tightest window.
+const win = (window, label, left, resetIn) => ({ window, label, left, reset: resetIn == null ? null : now() + resetIn });
 const state = {
   app: 'Medusa', version: 1, root: 'C:/code/medusa-demo', refreshing: false,
   agents: [
-    { id: 'codex-default', provider: 'Codex', label: 'Codex', model: 'gpt-6.3-astra', ready: true, status: 'Ready', left: 64 },
-    { id: 'claude-default', provider: 'Claude Code', label: 'Claude', model: 'opus-5.5', ready: true, status: 'Ready', left: 38 },
-    { id: 'cursor-default', provider: 'Cursor', label: 'Cursor', model: 'auto', ready: false, status: 'Not signed in', left: null },
+    { id: 'codex-default', provider: 'Codex', label: 'Codex', model: 'gpt-6.3-astra', ready: true, status: 'Ready', left: 64,
+      limits: [win('5h', '5-hour', 64, 2 * HOUR + 10 * 60000), win('week', 'Weekly', 81, 3 * 24 * HOUR + 5 * HOUR)] },
+    { id: 'claude-default', provider: 'Claude Code', label: 'Claude', model: 'opus-5.5', ready: true, status: 'Ready', left: 18,
+      limits: [win('5h', '5-hour', 18, 47 * 60000), win('week', 'Weekly', 52, 5 * 24 * HOUR), win('opus weekly', 'Opus weekly', 70, 5 * 24 * HOUR)] },
+    { id: 'antigravity-default', provider: 'Antigravity', label: 'Antigravity', model: 'gemini-3-pro', ready: true, status: 'Ready', left: 90,
+      limits: [win('5h', '5-hour', 90, null)] },
+    { id: 'cursor-default', provider: 'Cursor', label: 'Cursor', model: 'auto', ready: false, status: 'Not signed in', left: null, limits: [] },
   ],
   runs: [],
   events: [],
@@ -22,7 +29,7 @@ let seq = 0;
 function makeRun(goal, titles, status = 'active') {
   const id = `r${++seq}`;
   return {
-    id, goal, status, created: now(), branch: `medusa/${id}`,
+    id, goal, status, note: '', created: now(), branch: `medusa/${id}`,
     tasks: titles.map((title, i) => ({
       id: `${id}-t${i + 1}`, title, status: 'queued', worker: i % 2 ? 'Claude Code' : 'Codex',
       skill: ['Frontend', 'Backend', 'Tests'][i % 3], attempts: 0, started: null,
@@ -37,6 +44,12 @@ function log(message, run) {
 const done = makeRun('Fix login redirect loop', ['Reproduce bug', 'Patch auth guard'], 'ready');
 done.tasks.forEach((t) => { t.status = 'accepted'; t.attempts = 1; t.started = now() - 600000; });
 state.runs.unshift(done);
+// A run that stopped: the phone shows the note, the desktop's reason, as the main line (id r3).
+const stuck = makeRun('Upgrade the build to Node 24', [], 'blocked');
+stuck.note = 'No eligible lead. Check account links, usage and run settings.';
+state.runs.unshift(stuck);
+log('Preparing run', stuck.id);
+log(stuck.note, stuck.id);
 state.runs.unshift(makeRun('Add dark mode', ['Theme tokens', 'Settings toggle', 'Persist choice', 'Visual tests']));
 log('Run "Fix login redirect loop" is ready to merge', done.id);
 
@@ -50,7 +63,11 @@ setInterval(() => {
     if (t.status === 'running') { t.started = now(); t.attempts += 1; }
     log(`${t.worker} ${t.status === 'running' ? 'started' : t.status === 'reviewing' ? 'finished, reviewing' : 'accepted'} ${t.title}`, run.id);
   }
-  if (state.runs.some((r) => r.status === 'active')) state.agents[0].left = Math.max(5, state.agents[0].left - 1);
+  if (state.runs.some((r) => r.status === 'active')) {
+    const codex = state.agents[0];
+    codex.limits[0].left = Math.max(5, codex.limits[0].left - 1);
+    codex.left = Math.min(...codex.limits.map((l) => l.left));
+  }
   changed();
 }, 2000);
 
@@ -129,7 +146,15 @@ function exchange(req, res) {
 function act({ op, run: id, goal }) {
   if (op === 'refresh') {
     state.refreshing = true;
-    setTimeout(() => { state.refreshing = false; state.agents.forEach((a) => a.left !== null && (a.left = Math.floor(Math.random() * 100))); changed(); }, 1500);
+    setTimeout(() => {
+      state.refreshing = false;
+      for (const a of state.agents) {
+        for (const l of a.limits) if (l.left !== null) l.left = Math.floor(Math.random() * 100);
+        const known = a.limits.filter((l) => l.left !== null).map((l) => l.left);
+        a.left = known.length ? Math.min(...known) : null;
+      }
+      changed();
+    }, 1500);
     return null;
   }
   if (op === 'start') {
@@ -147,6 +172,7 @@ function act({ op, run: id, goal }) {
   if (!next) return `unknown op ${op}`;
   if (!next[1].includes(run.status)) return `cannot ${op} a ${run.status} run`;
   run.status = next[0];
+  run.note = op === 'resume' ? '' : run.note;
   log(`Run "${run.goal}" ${next[0]}`, run.id);
   return null;
 }

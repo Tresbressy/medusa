@@ -14,6 +14,7 @@ mod paint;
 mod scanner;
 mod screens;
 mod theme;
+mod usage;
 mod widgets;
 
 use api::{Msg, Run, Snapshot};

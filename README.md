@@ -30,7 +30,7 @@ The team service returns text only. It has no remote terminal, file editing or a
 
 Sign in with the official provider tools. Enable trusted profiles in **Accounts**, then **Run settings**. Unknown quota is blocked unless explicitly allowed. A missing native identity requires manual confirmation. Select active accounts in the provider itself before refreshing. One active worker per provider is supported. ChatGPT handoff copies your objective and opens its website.
 
-Medusa defaults to Astra Low for a default Codex profile when discovered. Local runs use Git worktrees and review changes before an explicit fast-forward merge. A clean original branch is required. Select an integration check or review manually. Fresh worktrees do not copy ignored dependencies. Repositories with a shared TASKS.md currently stop for manual owner coordination. Pausing waits for a batch boundary. Review preserved worktrees and any processes after interruption before resuming.
+Medusa defaults to Astra Low for a default Codex profile when discovered. Local runs use Git worktrees and review changes before an explicit fast-forward merge. A clean original branch is required. Select an integration check or review manually. Fresh worktrees do not copy ignored dependencies. The planner reads AGENTS.md (rules, first) and TASKS.md (shared work, whose assigned paths it leaves alone); long files are trimmed around a `[trimmed N characters]` marker to fit the lead's prompt, noted in the activity, and never stop a run. Pausing waits for a batch boundary. Review preserved worktrees and any processes after interruption before resuming.
 
 ## Shortcuts, history and notifications
 

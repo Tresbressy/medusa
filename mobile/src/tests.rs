@@ -1448,3 +1448,128 @@ fn a_run_opens_out_of_its_card_with_one_goal_and_shrinks_back_into_it() {
     assert!(most <= at_rest, "closing, the card leaves its own goal to the flying one: {most} > {at_rest}");
     assert_eq!(goals(&phone.painted()), 1, "back on Home, the card shows its goal again");
 }
+
+// ---------------------------------------------------------------- Agents: usage windows
+
+fn window(kind: &str, label: &str, left: Option<f32>, reset_in: Option<f64>) -> api::Window {
+    api::Window { window: kind.into(), label: label.into(), left, reset: reset_in.map(|ms| now_ms() + ms) }
+}
+
+fn agent(id: &str, provider: &str, status: &str, limits: Vec<api::Window>) -> api::Agent {
+    let left = limits.iter().filter_map(|w| w.left).reduce(f32::min);
+    api::Agent { id: id.into(), provider: provider.into(), model: "m".into(), ready: status == "Ready", status: status.into(), left, limits, ..Default::default() }
+}
+
+const H: f64 = 3_600_000.0;
+
+/// A phone on the Agents tab with these agents, settled.
+fn agents_phone(agents: Vec<api::Agent>) -> Phone {
+    let mut phone = Phone::paired();
+    phone.size = vec2(360.0, 1400.0);
+    phone.app.snap = Some(Snapshot { agents, ..Default::default() });
+    phone.app.tab = Tab::Agents;
+    phone.idle(1.5);
+    phone
+}
+
+#[test]
+fn agents_show_each_five_hour_and_weekly_window_with_when_it_resets() {
+    let codex = agent("codex", "Codex", "Ready", vec![
+        window("5h", "5-hour", Some(64.0), Some(2.0 * H + 10.0 * 60_000.0)),
+        window("week", "Weekly", Some(81.0), Some(9.0 * 24.0 * H)),
+    ]);
+    let claude = agent("claude", "Claude Code", "Ready", vec![
+        window("5h", "5-hour", Some(18.0), Some(47.0 * 60_000.0)),
+        window("week", "Weekly", Some(52.0), Some(3.0 * 24.0 * H)),
+        window("opus weekly", "Opus weekly", Some(70.0), None),
+    ]);
+    let mut phone = agents_phone(vec![codex, claude]);
+    let text = phone.shown();
+    for want in ["Codex", "Claude Code", "64% left", "81% left", "18% left", "52% left", "resets in 2h 10m", "resets in 47m", "resets in 9d", "Opus weekly 70% left"] {
+        assert!(text.contains(want), "{want:?} missing from the Agents screen:\n{text}");
+    }
+    assert_eq!(text.matches("5-hour").count(), 2, "one 5-hour window per card:\n{text}");
+    assert_eq!(text.matches("Weekly").count(), 2, "one weekly window per card (Opus weekly is not one):\n{text}");
+    // within the week the reset reads as a weekday
+    let day = usage::resets(now_ms() + 3.0 * 24.0 * H, now_ms());
+    assert!(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].iter().any(|d| day == format!("resets {d}")), "{day}");
+    assert!(text.contains(&day), "{day} missing:\n{text}");
+}
+
+#[test]
+fn an_unknown_window_shows_a_quiet_dash_not_nothing() {
+    // an old desktop without `limits`, an agent with only a 5-hour reading and one with nothing at all
+    let old = api::Agent { id: "old".into(), provider: "Codex".into(), ready: true, status: "Ready".into(), left: Some(40.0), ..Default::default() };
+    let half = agent("half", "Antigravity", "Ready", vec![window("5h", "5-hour", Some(90.0), None)]);
+    let none = agent("none", "Cursor", "CLI unavailable", vec![]);
+    let mut phone = agents_phone(vec![old, half, none]);
+    let text = phone.shown();
+    assert_eq!(text.matches("5-hour").count(), 3, "every card names both windows:\n{text}");
+    assert_eq!(text.matches("Weekly").count(), 3, "{text}");
+    assert_eq!(text.lines().filter(|l| *l == "—").count(), 5, "two dashes for the old desktop, one for Antigravity, two for Cursor:\n{text}");
+    assert!(text.contains("90% left") && text.contains("CLI unavailable") && text.contains("Cursor"), "{text}");
+}
+
+#[test]
+fn agent_cards_keep_their_contents_while_usage_refreshes() {
+    let before = vec![
+        agent("codex", "Codex", "Ready", vec![window("5h", "5-hour", Some(64.0), Some(H)), window("week", "Weekly", Some(81.0), Some(30.0 * H))]),
+        agent("claude", "Claude Code", "Usage unknown", vec![]),
+        agent("cursor", "Cursor", "CLI unavailable", vec![]),
+    ];
+    let mut phone = agents_phone(before.clone());
+    let settled = phone.shown();
+    // the desktop starts refreshing: a probe still running reports no usage for Codex yet
+    let mut during = before.clone();
+    (during[0].left, during[0].limits) = (None, vec![]);
+    phone.app.snap = Some(Snapshot { agents: during.clone(), refreshing: true, ..Default::default() });
+    for _ in 0..30 {
+        let text = phone.shown();
+        assert!(text.contains("Refreshing usage…"), "{text}");
+        for want in ["Codex", "Claude Code", "Cursor", "Usage unknown", "CLI unavailable", "64% left", "81% left", "64"] {
+            assert!(text.lines().any(|l| l == want || l.contains(want)), "{want:?} vanished mid-refresh:\n{text}");
+        }
+        // every line a card showed before still shows (the refresh only changes the subtitle and the button)
+        for line in settled.lines().filter(|l| !l.contains("ready ·") && !l.contains("Refresh") && !l.starts_with("resets")) {
+            assert!(text.lines().any(|l| l == line), "{line:?} vanished mid-refresh:\n{text}");
+        }
+    }
+    // once the refresh is over, the new reading shows, even if it is "unknown"
+    phone.app.snap = Some(Snapshot { agents: during, refreshing: false, ..Default::default() });
+    phone.idle(0.2);
+    let text = phone.shown();
+    assert!(!text.contains("64% left"), "{text}");
+    assert!(text.contains("Ready · usage unknown"), "{text}");
+}
+
+// ---------------------------------------------------------------- a blocked run says why
+
+#[test]
+fn a_blocked_run_shows_the_desktops_reason_as_its_main_line() {
+    let mut phone = Phone::paired();
+    phone.size = vec2(360.0, 800.0);
+    let note = "No eligible lead. Check account links, usage and run settings.";
+    let mut run = run_with("blocked", &[]);
+    run.note = note.into();
+    let events = vec![
+        api::Event { at: now_ms(), message: "Preparing run".into(), run: Some("r9".into()) },
+        api::Event { at: now_ms(), message: note.into(), run: Some("r9".into()) },
+    ];
+    phone.app.snap = Some(Snapshot { runs: vec![run.clone()], events, ..Default::default() });
+    phone.app.open_run("r9");
+    phone.idle(1.5);
+    let text = phone.shown();
+    assert!(!text.contains("Check the desktop app"), "{text}");
+    assert_eq!(text.lines().filter(|l| l.contains("No eligible lead")).count(), 1, "said once, not again in the activity:\n{text}");
+    assert!(text.contains("Fix this on the desktop, then tap Resume to try again."), "{text}");
+    assert!(text.contains("Preparing run"), "the rest of the activity stays:\n{text}");
+    assert!(text.contains("Resume") && text.contains("Cancel run"), "{text}");
+    // the reason reads as a sentence; a desktop that sends no note still says something useful
+    run.note = "codex · quota reserve".into();
+    assert_eq!(screens::run_line(&run), "Codex · quota reserve.");
+    run.note = "  ".into();
+    assert_eq!(screens::run_line(&run), "Blocked. The desktop app shows why.");
+    run.status = "active".into();
+    assert_eq!(screens::run_line(&run), status_line(&run), "only a blocked run changes its line");
+    assert_eq!(screens::blocked_hint(&run), None);
+}

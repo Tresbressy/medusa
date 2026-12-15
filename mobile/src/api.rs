@@ -44,7 +44,76 @@ pub struct Agent {
     pub ready: bool,
     #[serde(deserialize_with = "nullable")]
     pub status: String,
+    #[serde(deserialize_with = "number")]
     pub left: Option<f32>,
+    /// Usage windows (5-hour, weekly, others), tightest per window. Empty from desktops older than the field.
+    #[serde(deserialize_with = "windows")]
+    pub limits: Vec<Window>,
+}
+
+impl Agent {
+    /// The window named `kind` ("5h", "week"), if the desktop reported it.
+    pub fn window(&self, kind: &str) -> Option<&Window> {
+        self.limits.iter().find(|w| w.window == kind)
+    }
+}
+
+/// One usage window of an agent (API.md, `agents[].limits`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Window {
+    /// "5h", "week" or a short name of another limit.
+    pub window: String,
+    /// What to call it: "5-hour", "Weekly", "Opus weekly".
+    pub label: String,
+    /// Percent left, 0-100, or None when unknown.
+    pub left: Option<f32>,
+    /// When it resets, in epoch milliseconds.
+    pub reset: Option<f64>,
+}
+
+/// A finite number, or None for null, a missing field or anything else.
+fn number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_f64().filter(|n| n.is_finite()).map(|n| n as f32))
+}
+
+/// A string, or empty for null or anything else.
+fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => s,
+        _ => String::new(),
+    })
+}
+
+/// `limits` read leniently: a newer or older desktop, or one odd entry, must never drop the whole update.
+/// Entries that are not objects or name no window are skipped; odd values inside one read as unknown.
+fn windows<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Window>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let Some(items) = value.as_array() else { return Ok(Vec::new()) };
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(|x| x.trim().chars().take(40).collect::<String>()).unwrap_or_default();
+    Ok(items
+        .iter()
+        .filter(|v| v.is_object())
+        .filter_map(|v| {
+            let (window, label) = (s(v, "window"), s(v, "label"));
+            if window.is_empty() && label.is_empty() {
+                return None;
+            }
+            let left = v.get("left").and_then(|x| x.as_f64()).filter(|n| n.is_finite()).map(|n| n.clamp(0.0, 100.0) as f32);
+            let reset = v.get("reset").and_then(|x| x.as_f64()).filter(|n| n.is_finite() && *n > 0.0);
+            let label = if label.is_empty() { default_label(&window) } else { label };
+            Some(Window { window: if window.is_empty() { label.to_lowercase() } else { window }, label, left, reset })
+        })
+        .take(8)
+        .collect())
+}
+
+/// The label for a window the desktop sent without one.
+fn default_label(window: &str) -> String {
+    match window {
+        "5h" => "5-hour".into(),
+        "week" => "Weekly".into(),
+        w => w.into(),
+    }
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
@@ -56,6 +125,9 @@ pub struct Run {
     pub goal: String,
     #[serde(deserialize_with = "nullable")]
     pub status: String,
+    /// What the run is doing or, when blocked, why it stopped (the desktop's own words).
+    #[serde(deserialize_with = "text")]
+    pub note: String,
     #[serde(deserialize_with = "nullable")]
     pub created: f64,
     #[serde(deserialize_with = "nullable")]
@@ -585,6 +657,45 @@ mod tests {
         assert!(empty.runs.is_empty());
     }
 
+    #[test]
+    fn usage_windows_parse_and_tolerate_old_odd_and_broken_desktops() {
+        let json = r#"{"agents":[
+            {"id":"codex","left":40,"limits":[
+                {"window":"5h","label":"5-hour","left":40,"reset":1797250000000},
+                {"window":"week","label":"Weekly","left":61.5,"reset":null},
+                {"window":"opus weekly","label":"Opus weekly","left":null}]},
+            {"id":"old","left":12},
+            {"id":"nulls","left":null,"limits":null},
+            {"id":"junk","left":"lots","limits":[7,"x",null,{},{"window":5},{"window":"5h","left":"half","reset":"soon"},
+                {"window":"week","left":250,"reset":-4},{"label":"Credits","left":-3}]},
+            {"id":"wrong","limits":{"window":"5h"}}],
+            "runs":[{"id":"r1","status":"blocked","note":"No eligible lead."},{"id":"r2","note":17},{"id":"r3"}]}"#;
+        let s: Snapshot = serde_json::from_str(json).expect("odd usage values never drop the update");
+        let a = &s.agents[0];
+        assert_eq!(a.window("5h"), Some(&Window { window: "5h".into(), label: "5-hour".into(), left: Some(40.0), reset: Some(1797250000000.0) }));
+        assert_eq!(a.window("week").map(|w| (w.left, w.reset)), Some((Some(61.5), None)));
+        assert_eq!(a.limits[2].label, "Opus weekly");
+        assert_eq!(a.limits[2].left, None);
+        // a desktop from before `limits`: the field is simply empty and `left` still works
+        assert_eq!((s.agents[1].left, s.agents[1].limits.len()), (Some(12.0), 0));
+        assert!(s.agents[2].limits.is_empty() && s.agents[2].left.is_none());
+        // garbage: only entries that name a window survive, with what can be read of them
+        let junk = &s.agents[3];
+        assert_eq!(junk.left, None, "a string is not a percentage");
+        assert_eq!(
+            junk.limits,
+            vec![
+                Window { window: "5h".into(), label: "5-hour".into(), left: None, reset: None },
+                Window { window: "week".into(), label: "Weekly".into(), left: Some(100.0), reset: None },
+                Window { window: "credits".into(), label: "Credits".into(), left: Some(0.0), reset: None },
+            ]
+        );
+        assert!(s.agents[4].limits.is_empty(), "an object instead of a list reads as none");
+        // the run's note: the reason a blocked run stopped
+        assert_eq!(s.runs[0].note, "No eligible lead.");
+        assert_eq!((s.runs[1].note.as_str(), s.runs[2].note.as_str()), ("", ""));
+    }
+
     /// Runs `read_sse` over `bytes` fed `chunk` bytes at a time; returns the goals of the snapshots and the end reason.
     fn sse(bytes: &[u8], chunk: usize) -> (Vec<String>, Option<String>) {
         let mut goals = Vec::new();
@@ -889,6 +1000,8 @@ mod tests {
         let s: super::Snapshot = serde_json::from_str(json).unwrap();
         assert_eq!(s.app, "Medusa");
         assert_eq!(s.agents[0].left, Some(64.0));
+        assert_eq!(s.agents[0].window("5h").and_then(|w| w.left), Some(64.0));
+        assert_eq!(s.agents[0].window("week").map(|w| w.label.as_str()), Some("Weekly"));
         assert_eq!(s.runs[0].tasks[0].status, "running");
         assert_eq!(s.runs[0].tasks[0].started, Some(1797240100000.0));
         assert_eq!(s.events[0].run.as_deref(), Some("r1"));

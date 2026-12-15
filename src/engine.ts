@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import { mkdirSync, existsSync } from 'node:fs'
 import { Store } from './store'
 import { currentPlan } from './plan'
-import { invoke, probe } from './providers'
-import { clean, commit, git, head, inspect, integrate, parse, plan, ranked, recover, rules, verify } from './work'
+import { invoke, probe, promptLimit } from './providers'
+import { clean, commit, git, head, inspect, integrate, parse, plan, ranked, recover, rules, RULES_BUDGET, verify } from './work'
 import {
   providers,
   skills,
@@ -312,11 +312,6 @@ export class Engine {
       if (lead) r.lead = lead.id
       if (!r.base) {
         await clean(r.root)
-        rules(r.root)
-        if (existsSync(join(r.root, 'TASKS.md')))
-          throw Error(
-            'Shared TASKS.md requires explicit owner and file assignments. Automatic planning is disabled for this repository.',
-          )
         r.branchBase = (await git(r.root, 'symbolic-ref', '--short', 'HEAD')).trim()
         const base = await head(r.root)
         mkdirSync(join(this.home, 'work', r.id), { recursive: true })
@@ -331,11 +326,17 @@ export class Engine {
         r.note = [lead!.provider, lead!.model, lead!.effort, 'is planning'].filter(Boolean).join(' ')
         this.save(r, r.note)
         const context = (await git(r.path, 'ls-files')).slice(0, 4500)
+        const ask = `Plan this coding objective in the current repository. Read only. Follow repository instructions. Return ONLY JSON {"tasks":[{"id":"t1","title":"action","skill":"Backend","files":["src/a.ts"],"depends":[],"check":"acceptance criteria","minutes":20}]}. Give each task exclusive paths (files or directories without trailing slashes). No overlaps, no globs, no fileless tasks. IDs t1 through t24, dependencies first. Choose skills from ${skills}. Balance estimated effort for up to ${r.settings.parallel} workers. Define common interfaces first. AGENTS.md holds the repository's rules. TASKS.md is shared work: leave paths it assigns to someone else alone unless the objective asks for them. Either may be trimmed below; read the file for the rest.\nObjective: ${r.goal}\n`
+        const files = `\nFiles:\n${context}`
+        // Whatever the lead's CLI can take, less the rest of the prompt: long AGENTS.md or TASKS.md files are trimmed, never refused.
+        const room = promptLimit(lead!.provider) - ask.length - files.length - 100
+        const doc = rules(r.path, Math.max(2000, Math.min(RULES_BUDGET, room)))
+        if (doc.notes.length) this.save(r, doc.notes.join(' · '))
         const raw = await this.ask(
           r,
           lead!,
           r.path,
-          `Plan this coding objective in the current repository. Read only. Follow repository instructions. Return ONLY JSON {"tasks":[{"id":"t1","title":"action","skill":"Backend","files":["src/a.ts"],"depends":[],"check":"acceptance criteria","minutes":20}]}. Give each task exclusive paths (files or directories without trailing slashes). No overlaps, no globs, no fileless tasks. IDs t1 through t24, dependencies first. Choose skills from ${skills}. Balance estimated effort for up to ${r.settings.parallel} workers. Define common interfaces first.\nObjective: ${r.goal}\n${rules(r.path)}\nFiles:\n${context}`,
+          ask + doc.text + files,
           true,
           signal,
         )

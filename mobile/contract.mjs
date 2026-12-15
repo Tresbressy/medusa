@@ -38,12 +38,27 @@ test('the snapshot has the documented shape', async () => {
   const s = await (await fetch(base + '/api/state', { headers: auth })).json()
   assert.equal(s.app, 'Medusa')
   assert.equal(s.version, 1)
-  for (const a of s.agents) assert.ok(a.left === null || (a.left >= 0 && a.left <= 100))
+  const pct = (n) => n === null || (n >= 0 && n <= 100)
+  for (const a of s.agents) {
+    assert.ok(pct(a.left))
+    assert.ok(Array.isArray(a.limits) && a.limits.length <= 4, 'limits is a list of at most four windows')
+    for (const l of a.limits) {
+      assert.equal(typeof l.window, 'string')
+      assert.equal(typeof l.label, 'string')
+      assert.ok(pct(l.left) && (l.reset === null || l.reset > 0), JSON.stringify(l))
+    }
+    // the 5-hour window first, then the weekly one
+    const order = a.limits.map((l) => l.window).filter((w) => w === '5h' || w === 'week')
+    assert.deepEqual(order, [...order].sort((x, y) => (x === '5h' ? -1 : y === '5h' ? 1 : 0)))
+    const known = a.limits.filter((l) => l.left !== null).map((l) => l.left)
+    if (known.length) assert.equal(a.left, Math.min(...known), 'left is the tightest window')
+  }
   assert.ok(s.runs.length <= 20 && s.events.length <= 40)
   const runStates = ['planning', 'active', 'paused', 'blocked', 'testing', 'ready', 'cancelled', 'merged']
   const taskStates = ['queued', 'running', 'reviewing', 'accepted', 'blocked']
   for (const r of s.runs) {
     assert.ok(runStates.includes(r.status), r.status)
+    assert.equal(typeof r.note, 'string')
     for (const t of r.tasks) assert.ok(taskStates.includes(t.status), t.status)
   }
 })
