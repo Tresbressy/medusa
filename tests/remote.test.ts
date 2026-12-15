@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { timingSafeEqual } from 'node:crypto'
 import { get } from 'node:http'
-import { Remote, codeShape, pairLife, snapshot } from '../src/remote'
+import { Remote, codeShape, pairLife, snapshot, windows } from '../src/remote'
+import { quota } from '../src/providers'
 import { pairEvent } from '../src/remote-settings'
 
 vi.mock('node:crypto', async (load) => {
@@ -35,6 +36,81 @@ it('snapshot shows only the selected repository, events oldest first', () => {
   expect(s.agents).toMatchObject([{ provider: 'Codex', left: 40 }])
   expect(s.runs.map((r) => r.goal)).toEqual(['here'])
   expect(s.events.map((e) => e.message)).toEqual(['old', 'new'])
+})
+
+it('usage windows: Codex and Claude names become 5h and week, tightest first, at most four', () => {
+  // Codex app-server limits, parsed the way the desktop parses them.
+  const codex = quota({
+    codex: {
+      primary: { usedPercent: 22, windowDurationMins: 300, resetsAt: 1797250000 },
+      secondary: { usedPercent: 61, windowDurationMins: 10080, resetsAt: 1797600000 },
+    },
+  })
+  expect(codex.map((l) => l.name)).toEqual(['codex 5h', 'codex 7d'])
+  expect(windows(codex)).toEqual([
+    { window: '5h', label: '5-hour', left: 78, reset: 1797250000000 },
+    { window: 'week', label: 'Weekly', left: 39, reset: 1797600000000 },
+  ])
+  // Claude's rate_limit_info, weekly first and a model-specific weekly; also a second 5h reading that is tighter.
+  expect(
+    windows([
+      { name: 'seven_day', left: 90, reset: 2000 },
+      { name: 'five_hour', left: 55, reset: 1000 },
+      { name: 'seven_day_opus', left: 70 },
+      { name: 'Claude 5h', left: 40, reset: 1500 },
+    ]),
+  ).toEqual([
+    { window: '5h', label: '5-hour', left: 40, reset: 1500 },
+    { window: 'week', label: 'Weekly', left: 90, reset: 2000 },
+    { window: 'opus weekly', label: 'Opus weekly', left: 70, reset: null },
+  ])
+  // weekly / 10080 minutes / 300 minutes spellings, unknown values, junk and the cap.
+  expect(
+    windows([
+      { name: 'weekly', left: null },
+      { name: 'x 300m', left: 101.6, reset: NaN },
+      { name: 'credits', left: null, detail: '5 left' },
+      { name: 'a', left: 1 },
+      { name: 'b', left: 2 },
+      null as any,
+      { left: 3 } as any,
+    ]),
+  ).toEqual([
+    { window: '5h', label: '5-hour', left: 100, reset: null },
+    { window: 'week', label: 'Weekly', left: null, reset: null },
+    { window: 'credits', label: 'Credits', left: null, reset: null },
+    { window: 'a', label: 'A', left: 1, reset: null },
+  ])
+  // A known reading beats an unknown one for the same window.
+  expect(windows([{ name: '7d', left: null }, { name: 'gpt 7d', left: 12, reset: 9 }])).toEqual([
+    { window: 'week', label: 'Weekly', left: 12, reset: 9 },
+  ])
+  expect(windows([])).toEqual([])
+})
+
+it('snapshot sends each agent its usage windows next to left, and each run its note', () => {
+  const st = state()
+  st.probes.Codex!.limits = [
+    { name: 'codex 7d', left: 61, reset: 2000 },
+    { name: 'codex 5h', left: 40, reset: 1000 },
+  ]
+  st.runs[0].status = 'blocked'
+  st.runs[0].note = 'No eligible lead. Check account links, usage and run settings.'
+  const s = snapshot(st)
+  expect(s.agents[0]).toMatchObject({
+    left: 40,
+    limits: [
+      { window: '5h', label: '5-hour', left: 40, reset: 1000 },
+      { window: 'week', label: 'Weekly', left: 61, reset: 2000 },
+    ],
+  })
+  expect(s.runs[0]).toMatchObject({ status: 'blocked', note: 'No eligible lead. Check account links, usage and run settings.' })
+  // An agent whose provider was never probed still has the field, empty.
+  st.profiles.push({ id: 'Cursor', provider: 'Cursor', label: 'Cursor', model: '', monitor: false, allowUnknown: false })
+  st.settings.enabled.push('Cursor')
+  expect(snapshot(st).agents[1]).toMatchObject({ left: null, limits: [] })
+  // Survives the JSON trip unchanged: the phone parses exactly this.
+  expect(JSON.parse(JSON.stringify(snapshot(st))).agents[0].limits).toEqual(s.agents[0].limits)
 })
 
 it('serves state only with the token and rejects unknown actions', async () => {

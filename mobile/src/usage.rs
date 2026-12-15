@@ -1,0 +1,182 @@
+//! Usage windows on the Agents screen: each agent's 5-hour and weekly bars, and when each resets.
+use crate::api::{Agent, Window};
+use crate::theme::{ERR, FAINT, MUTED, OK, TEXT, WARN, caption, semibold};
+use crate::widgets::{bar_in, elided};
+use eframe::egui::{Id, Rect, Sense, Ui, pos2, vec2};
+
+/// The two windows every card shows, in order, with what to call them when the desktop sent no label.
+pub const MAIN: [(&str, &str); 2] = [("5h", "5-hour"), ("week", "Weekly")];
+
+const DAY: f64 = 86_400_000.0;
+const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/// When a window resets, relative to `now` (both epoch ms): "resets in 2h 10m" within a day, "resets Mon" within
+/// six days (the local weekday), "resets in 9d" past that, "resets now" once due.
+pub fn resets(reset: f64, now: f64) -> String {
+    let left = reset - now;
+    if left <= 30_000.0 {
+        return "resets now".into();
+    }
+    let mins = (left / 60_000.0).ceil() as u64;
+    match left {
+        l if l < 3_600_000.0 => format!("resets in {mins}m"),
+        l if l < DAY => match mins % 60 {
+            0 => format!("resets in {}h", mins / 60),
+            m => format!("resets in {}h {m}m", mins / 60),
+        },
+        l if l < 6.0 * DAY => format!("resets {}", WEEKDAYS[weekday(reset)]),
+        l => format!("resets in {}d", (l / DAY).round() as u64),
+    }
+}
+
+/// The local weekday (0 = Sunday) at epoch ms `ms`, from the C runtime so no time-zone crate is needed; UTC if
+/// the runtime cannot say.
+pub fn weekday(ms: f64) -> usize {
+    let t = (ms / 1000.0).floor() as i64;
+    #[repr(C, align(8))]
+    struct Tm([i32; 16]); // bigger than every libc `struct tm`; tm_wday is the seventh int
+    let mut tm = Tm([0; 16]);
+    #[cfg(unix)]
+    let ok = {
+        unsafe extern "C" {
+            fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
+        }
+        !unsafe { localtime_r(&t, &mut tm) }.is_null()
+    };
+    #[cfg(windows)]
+    let ok = {
+        unsafe extern "C" {
+            fn _localtime64_s(out: *mut Tm, t: *const i64) -> i32;
+        }
+        unsafe { _localtime64_s(&mut tm, &t) == 0 }
+    };
+    #[cfg(not(any(unix, windows)))]
+    let ok = false;
+    if ok && (0..7).contains(&tm.0[6]) {
+        tm.0[6] as usize
+    } else {
+        // 1 January 1970 was a Thursday
+        (t.div_euclid(86_400) + 4).rem_euclid(7) as usize
+    }
+}
+
+/// Green above half, amber above a fifth, red below: the same steps as the ring.
+pub fn level(left: f32) -> eframe::egui::Color32 {
+    if left > 50.0 {
+        OK
+    } else if left > 20.0 {
+        WARN
+    } else {
+        ERR
+    }
+}
+
+/// "64% left", or a quiet "—" when the window is unknown.
+pub fn value(w: Option<&Window>) -> String {
+    match w.and_then(|w| w.left) {
+        Some(l) => format!("{:.0}% left", l.floor()),
+        None => "—".into(),
+    }
+}
+
+/// The windows past the main two, on one line: "Opus weekly 70% left · resets Fri".
+pub fn others(a: &Agent, now: f64) -> String {
+    a.limits
+        .iter()
+        .filter(|w| !MAIN.iter().any(|(k, _)| *k == w.window))
+        .map(|w| {
+            let mut s = format!("{} {}", w.label, value(Some(w)));
+            if let Some(r) = w.reset {
+                s += &format!(", {}", resets(r, now));
+            }
+            s
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Height of [`windows`].
+pub const HEIGHT: f32 = 48.0;
+
+/// The 5-hour and weekly windows side by side: label and percent left, a thin bar, when it resets.
+pub fn windows(ui: &mut Ui, a: &Agent, now: f64, time: f64) {
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(w, HEIGHT), Sense::hover());
+    let gap = 16.0;
+    let col = ((w - gap) / 2.0).max(1.0);
+    for (i, (kind, fallback)) in MAIN.iter().enumerate() {
+        let x = r.left() + i as f32 * (col + gap);
+        let cell = Rect::from_min_size(pos2(x, r.top()), vec2(col, HEIGHT));
+        let win = a.window(kind);
+        let label = win.map_or(*fallback, |w| w.label.as_str());
+        let p = ui.painter();
+        let v = elided(ui, &value(win), semibold(13.0), if win.and_then(|w| w.left).is_some() { TEXT } else { FAINT }, col * 0.6);
+        let vw = v.size().x;
+        p.galley(pos2(cell.right() - vw, cell.top()), v, TEXT);
+        let l = elided(ui, label, caption(), MUTED, (col - vw - 6.0).max(1.0));
+        p.galley(pos2(cell.left(), cell.top() + 1.0), l, MUTED);
+        let left = win.and_then(|w| w.left);
+        let frac = ui.ctx().animate_value_with_time(Id::unique(("window", &a.id, *kind)), left.unwrap_or(0.0) / 100.0, 0.7);
+        let track = Rect::from_min_size(pos2(cell.left(), cell.top() + 21.0), vec2(col, 5.0));
+        bar_in(p, track, if left.is_some() { frac } else { 0.0 }, left.map(level), false, time);
+        if let Some(reset) = win.and_then(|w| w.reset) {
+            let g = elided(ui, &resets(reset, now), caption(), FAINT, col);
+            ui.painter().galley(pos2(cell.left(), cell.top() + 31.0), g, FAINT);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const M: f64 = 60_000.0;
+    const H: f64 = 60.0 * M;
+
+    #[test]
+    fn reset_times_read_compactly_relative_to_now() {
+        let now = 1_797_240_000_000.0;
+        assert_eq!(resets(now - H, now), "resets now", "a window past its reset");
+        assert_eq!(resets(now + 20_000.0, now), "resets now");
+        assert_eq!(resets(now + 61_000.0, now), "resets in 2m", "rounded up, never 'in 0m'");
+        assert_eq!(resets(now + 47.0 * M, now), "resets in 47m");
+        assert_eq!(resets(now + 2.0 * H + 10.0 * M, now), "resets in 2h 10m");
+        assert_eq!(resets(now + 3.0 * H, now), "resets in 3h");
+        assert_eq!(resets(now + 23.0 * H + 59.0 * M, now), "resets in 23h 59m");
+        let day = resets(now + 3.0 * 24.0 * H, now);
+        assert_eq!(day, format!("resets {}", WEEKDAYS[weekday(now + 3.0 * 24.0 * H)]));
+        assert_eq!(resets(now + 9.2 * 24.0 * H, now), "resets in 9d");
+    }
+
+    #[test]
+    fn weekdays_follow_the_calendar() {
+        // whatever the time zone, consecutive days are consecutive weekdays, and a week later it is the same day
+        let t = 1_797_249_600_000.0; // noon UTC, far from midnight in most zones
+        for k in 0..7 {
+            let d = weekday(t + k as f64 * DAY);
+            assert_eq!((d + 7 - weekday(t)) % 7, k);
+            assert_eq!(weekday(t + (k + 7) as f64 * DAY), d);
+        }
+        // 1 January 2026, noon UTC, was a Thursday in every zone within twelve hours of UTC
+        assert_eq!(weekday(1_767_268_800_000.0), 4);
+    }
+
+    #[test]
+    fn values_and_extra_windows() {
+        let w = |kind: &str, label: &str, left: Option<f32>, reset: Option<f64>| Window { window: kind.into(), label: label.into(), left, reset };
+        assert_eq!(value(Some(&w("5h", "5-hour", Some(63.9), None))), "63% left");
+        assert_eq!(value(Some(&w("5h", "5-hour", None, None))), "—");
+        assert_eq!(value(None), "—");
+        let a = Agent {
+            limits: vec![
+                w("5h", "5-hour", Some(10.0), None),
+                w("week", "Weekly", Some(90.0), None),
+                w("opus weekly", "Opus weekly", Some(70.0), Some(1000.0 + 47.0 * M)),
+                w("credits", "Credits", None, None),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(others(&a, 1000.0), "Opus weekly 70% left, resets in 47m · Credits —");
+        assert_eq!((level(51.0), level(50.0), level(20.0)), (OK, WARN, ERR));
+    }
+}

@@ -18,10 +18,14 @@ Returns a `Snapshot`:
   "refreshing": false,
   "agents": [
     { "id": "codex-default", "provider": "Codex", "label": "Codex", "model": "gpt-6.3-astra",
-      "ready": true, "status": "Ready", "left": 64 }
+      "ready": true, "status": "Ready", "left": 64,
+      "limits": [
+        { "window": "5h", "label": "5-hour", "left": 64, "reset": 1797250000000 },
+        { "window": "week", "label": "Weekly", "left": 81, "reset": 1797600000000 }
+      ] }
   ],
   "runs": [
-    { "id": "r1", "goal": "Add dark mode", "status": "active", "created": 1797240000000,
+    { "id": "r1", "goal": "Add dark mode", "status": "active", "note": "Working on 1 task", "created": 1797240000000,
       "branch": "medusa/r1",
       "tasks": [
         { "id": "t1", "title": "Theme tokens", "status": "running", "worker": "Codex",
@@ -33,6 +37,17 @@ Returns a `Snapshot`:
 ```
 
 - `agents[].left` is percent quota left, or `null` when unknown. `status` is the reason it is unavailable, or `Ready`.
+- `agents[].limits` lists the agent's usage windows, at most four: `5h` first, then `week`, then any others.
+  Each is `{ window, label, left, reset }`: `window` is `"5h"`, `"week"` or a short lowercase name of another
+  limit (e.g. `"opus weekly"`), `label` is what to call it (`"5-hour"`, `"Weekly"`, `"Opus weekly"`), `left` is
+  percent left 0–100 or `null` when unknown, and `reset` is when it resets in epoch milliseconds or `null`.
+  The desktop maps its provider limits onto windows: Codex `… 5h` / `… 7d` (300 / 10080 minute windows) and
+  Claude's `five_hour` / `seven_day`, `weekly`. Several limits for one window (per model group) count as the
+  tightest one, as `left` does, so `left` is the smallest `limits[].left`. The list is empty when nothing is
+  known. Desktops before this field send none: phones read a missing, `null` or malformed `limits` as empty,
+  and skip any entry they cannot read.
+- `runs[].note` is the desktop's line about the run: what it is doing, or for a `blocked` run why it stopped
+  (for example `No eligible lead. Check account links, usage and run settings.`). Fix the cause and `resume`.
 - `runs` newest first, at most 20. `events` newest last, at most 40.
 - Run `status`: `planning | active | paused | blocked | testing | ready | cancelled | merged`.
 - Task `status`: `queued | running | reviewing | accepted | blocked`.

@@ -148,8 +148,10 @@ Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound 
   composer, suggestion cards, the connection-lost banner, the side drawer, bottom sheets, toasts, gestures, the
   splash and `android_main`. Bars are drawn over the screen, which gets top and bottom padding so nothing hides under them.
 - `src/screens.rs`: the screens: Pair, Home (greeting or the open run as a chat: your goal on the right, Medusa's
-  reply with status, progress and a task timeline), Agents (quota rings), More and its pages (Runs, Activity,
+  reply with status, progress and a task timeline), Agents (quota rings with each agent's 5-hour and weekly windows and when they reset), More and its pages (Runs, Activity,
   History, Settings, About), and the offline and loading states.
+- `src/usage.rs`: an agent's usage windows on Agents: the 5-hour and weekly bars side by side (a quiet "—" when a
+  window is unknown) and when each resets ("resets in 2h 10m", "resets Mon").
 - `src/theme.rs`: DESIGN.md's tokens (the desktop's Grove palette, dark; radii, the 44 pt target) and type scale. Inter is bundled
   (`assets/fonts`, SIL Open Font License in `OFL.txt`) with egui's fonts as fallback for other scripts and emoji.
 - `src/paint.rs`: gradient fills and rings drawn as egui meshes with per-vertex colours (the 135 degree

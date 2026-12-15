@@ -278,11 +278,17 @@ type Adapter = {
     ctx: { bin: Bin; cwd: string; old?: Probe },
   ) => Promise<void>
   probeFailed?: string // status shown when the probe throws; 'Signed out' if unset
+  maxPrompt?: number // longest prompt the CLI accepts; unset when it reads the prompt from stdin
 }
+// Planning fits its context into this, so a long prompt never stops a run.
+export const promptLimit = (provider: Provider) => adapters[provider]?.maxPrompt ?? Infinity
 // Antigravity and Cursor share the same one-shot JSON interface.
-const oneShot: Pick<Adapter, 'args' | 'read'> = {
+// They take the prompt as a command-line argument, which Windows caps at 32767 characters in all.
+const argPrompt = 27000
+const oneShot: Pick<Adapter, 'args' | 'read' | 'maxPrompt'> = {
+  maxPrompt: argPrompt,
   args: (p, readonly, prompt) => {
-    if (prompt.length > 27000) throw Error('Prompt too large for the CLI')
+    if (prompt.length > argPrompt) throw Error('Prompt too large for the CLI')
     return {
       args: [
         '-p',
