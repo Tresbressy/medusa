@@ -16,6 +16,10 @@ eframe = { version = "0.38", default-features = false, features = ["default_font
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", default-features = false }
+rqrr = { version = "0.11", default-features = false } # in-app QR scanner (src/scanner.rs), pure Rust
+
+[dev-dependencies]
+qrcode = { version = "0.15", default-features = false, features = ["std"] } # renders real QR codes for the scanner tests
 
 # winit needs a windowing backend on Linux (CI and local testing); Windows and Android need none.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -45,8 +49,17 @@ target_sdk_version = 34
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
 
+# the in-app QR scanner (asked for at runtime, the first time the scanner opens)
+[[package.metadata.android.uses_permission]]
+name = "android.permission.CAMERA"
+
+# a phone without a camera can still install the app and pair by typing the code
+[[package.metadata.android.uses_feature]]
+name = "android.hardware.camera"
+required = false
+
 [package.metadata.android.application]
-label = "Medusa Remote"
+label = "Medusa"
 icon = "@mipmap/ic_launcher"
 uses_cleartext_traffic = true # plain http on the LAN
 has_code = true # android/MedusaActivity.java, added as classes.dex by android/build.ps1

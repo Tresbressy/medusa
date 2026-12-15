@@ -18,13 +18,17 @@
   font-size: 14px;
   text-align: center;
 }
+/* Working agents as one grouped list: a single card, rows split by hairlines. */
 .feed-workers {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  box-shadow: var(--shadow);
 }
 .feed-worker {
   display: grid;
@@ -32,10 +36,9 @@
   gap: 4px 16px;
   align-items: center;
   padding: 14px 18px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r2);
-  box-shadow: var(--shadow);
+}
+.feed-worker + .feed-worker {
+  border-top: 1px solid var(--line);
 }
 .feed-provider {
   color: var(--muted);
@@ -72,9 +75,6 @@
 .feed-phase[data-phase='running'] {
   background: color-mix(in srgb, var(--rose) 13%, transparent);
   color: var(--accent-ink);
-}
-.feed-phase[data-phase='running']::before {
-  background: var(--grad);
 }
 .feed-phase[data-phase='reviewing'] {
   background: color-mix(in srgb, var(--violet) 13%, transparent);
@@ -132,6 +132,9 @@
   background: var(--surface);
   list-style: none;
 }
+.feed-log:focus-visible {
+  outline-offset: 2px;
+}
 .feed-line {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -187,9 +190,6 @@
   border-bottom: 1px solid var(--line);
   color: var(--muted);
 }
-.palette-field svg {
-  stroke: url(#medusa-grad);
-}
 /* .palette-input beats the generic field style (border, margin, fixed height) that drew a box inside the box. */
 .palette .palette-input {
   height: auto;
@@ -218,13 +218,14 @@
   scrollbar-width: thin;
   list-style: none;
 }
+/* Inner radius = the sheet's 22 minus the list's 8 px inset. */
 .palette-item {
   display: flex;
   align-items: center;
   gap: 12px;
   min-height: 40px;
   padding: 0 12px;
-  border-radius: var(--r1);
+  border-radius: calc(var(--r3) - 8px);
   cursor: pointer;
   transition: background 160ms var(--ease);
 }
@@ -233,11 +234,9 @@
 }
 .palette-item[aria-selected='true'] {
   background: var(--press);
-  box-shadow: inset 2px 0 0 var(--rose);
 }
 .palette-item[aria-selected='true'] svg {
   color: var(--text);
-  stroke: url(#medusa-grad);
 }
 .palette-item[aria-disabled='true'] {
   color: var(--muted);
@@ -265,54 +264,50 @@
   text-align: center;
 }
 
-.history-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 12px;
-  position: relative;
-  isolation: isolate;
-  perspective: 1000px;
-}
-/* Static gradient glow, kept inside the box horizontally so it never adds sideways scroll. */
-.history-cards::before {
-  content: '';
-  position: absolute;
-  inset: -32px 0;
-  z-index: -1;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--rose) 10%, transparent), transparent);
-  pointer-events: none;
-}
-.history-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 18px;
+/* Totals and per-provider success in one card: three numbers in columns, providers in a row beneath. */
+.history-stats {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r2);
   box-shadow: var(--shadow);
 }
-.history-card > span {
+.history-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  margin: 0;
+}
+.history-totals > div {
+  padding: 18px;
+}
+.history-totals > div + div {
+  border-left: 1px solid var(--line);
+}
+.history-totals dt {
   color: var(--muted);
   font-size: 12.5px;
   font-weight: 500;
   letter-spacing: 0.01em;
 }
-.history-card > b {
+.history-totals dd {
+  margin: 6px 0 0;
   font: 650 30px/1.15 var(--display);
   letter-spacing: -0.02em;
 }
-/* Success rate spans the row; providers sit in columns, each name then its rate and count. */
-.history-card:last-child {
-  grid-column: 1 / -1;
+.history-success {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 8px 28px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--line);
 }
-.history-card:last-child > span {
+.history-success > span {
   grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
 }
-.history-card small {
+.history-success small {
   white-space: nowrap;
   display: flex;
   align-items: baseline;
@@ -320,39 +315,11 @@
   color: var(--muted);
   font-size: 13px;
 }
-.history-card small b {
+.history-success small b {
   margin-left: auto;
   color: var(--text);
   font-size: 15px;
   font-weight: 650;
-}
-/* Odometer digits: one clip per number keeps its width and height fixed while strips roll. */
-.history-card .ticker,
-.ticker span {
-  font-size: inherit;
-  color: inherit;
-}
-.ticker {
-  display: inline-flex;
-  height: 1.2em;
-  line-height: 1.2em;
-  overflow: hidden;
-  vertical-align: bottom;
-}
-.tick-strip {
-  display: block;
-}
-.tick-strip > span {
-  display: block;
-  height: 1.2em;
-}
-.ticker-text {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 .history-table {
   width: 100%;

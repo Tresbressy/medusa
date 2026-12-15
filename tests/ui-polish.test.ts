@@ -1,0 +1,202 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { runActions, refreshLabel, teamBusy, taskMeta, reviewCount } from '../src/labels'
+import { moveIndex } from '../src/menu'
+import { History } from '../src/history'
+import { Feed } from '../src/feed'
+import type { Run, State } from '../src/types'
+
+// Guards for the desktop polish pass (DESIGN.md "Desktop"): one icon set and no emoji, the signature gradient only on
+// quota fills, no coloured glows, nothing looping but live status, labels that say what a press does.
+const src = join(import.meta.dirname, '..', 'src')
+const read = (f: string) => readFileSync(join(src, f), 'utf8')
+const sources = readdirSync(src).filter((f) => /\.(tsx?|css|html)$/.test(f))
+const sheets = ['ui.css', 'modules.css', 'remote.css']
+
+/** Every declaration block in a stylesheet with its selector; at-rules such as @media are walked into. */
+function rules(css: string) {
+  const out: { selector: string; body: string }[] = []
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  let depth = 0
+  let start = 0
+  const heads: string[] = []
+  for (let i = 0; i < clean.length; i++) {
+    if (clean[i] === '{') {
+      heads[depth++] = clean.slice(start, i).trim()
+      start = i + 1
+    } else if (clean[i] === '}') {
+      const body = clean.slice(start, i)
+      const head = heads[--depth]
+      if (!head.startsWith('@') && !body.includes('{')) out.push({ selector: head, body })
+      start = i + 1
+    } else if (clean[i] === ';' && clean.lastIndexOf('{', i) < clean.lastIndexOf('}', i)) start = i + 1
+  }
+  return out
+}
+const all = sheets.flatMap((f) => rules(read(f)).map((r) => ({ ...r, file: f })))
+
+describe('cut the AI look', () => {
+  it('ships no emoji in any desktop source: icons come from lucide only', () => {
+    const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]/u
+    for (const f of sources) expect(emoji.test(read(f)), f).toBe(false)
+    for (const f of sources.filter((f) => f.endsWith('.tsx')))
+      for (const m of read(f).matchAll(/from '([^']+)'/g))
+        expect(/icons|heroicons|feather|phosphor|fontawesome/.test(m[1]), f + ' imports ' + m[1]).toBe(false)
+    // Sparkles and magic wands are the stock "AI" ornament; each icon here names the thing it stands for.
+    for (const f of sources.filter((f) => f.endsWith('.tsx'))) expect(read(f), f).not.toMatch(/\b(Wand)?Sparkles\b/)
+  })
+
+  it('keeps the signature gradient for quota fills only', () => {
+    const users = all.filter((r) => r.body.includes('var(--grad)')).map((r) => r.selector)
+    expect(users.length).toBeGreaterThan(0)
+    for (const s of users) expect(s, s).toMatch(/track/)
+    for (const f of sheets) expect(read(f)).not.toMatch(/url\(#medusa-grad\)|radial-gradient/)
+  })
+
+  it('draws no coloured glows or blurred decoration', () => {
+    for (const r of all) {
+      const shadows = [...r.body.matchAll(/box-shadow:([^;]+)/g)].map((m) => m[1])
+      for (const s of shadows) expect(s, r.file + ' ' + r.selector).not.toMatch(/--rose|--apricot|--violet/)
+      expect(r.body, r.selector).not.toMatch(/(^|[^-])filter:\s*blur/)
+    }
+  })
+
+  it('loops nothing but live status', () => {
+    const live = /^\.dot\[data-status='(active|planning|testing)'\]$|^\.busy i$|^\.pill\[data-status='(running|active)'\] i$|^\.check-mark\[data-status='running'\] i$/
+    const looping = all.filter((r) => /animation[^;]*infinite/.test(r.body))
+    expect(looping.length).toBeGreaterThan(0)
+    for (const r of looping)
+      for (const s of r.selector.split(',').map((x) => x.trim())) expect(s, r.file).toMatch(live)
+  })
+
+  it('nests radii: a menu row, palette row and segmented button sit inside their container by its padding', () => {
+    const body = (selector: string) => all.find((r) => r.selector === selector)?.body ?? ''
+    expect(body('.menu button')).toMatch(/border-radius: calc\(var\(--r2\) - 6px\)/)
+    expect(body('.menu')).toMatch(/padding: 6px/)
+    expect(body('.palette-item')).toMatch(/border-radius: calc\(var\(--r3\) - 8px\)/)
+    expect(body('.palette-list')).toMatch(/padding: 8px/)
+    expect(body('.mode button')).toMatch(/border-radius: calc\(var\(--r1\) - 3px\)/)
+    expect(body('.mode')).toMatch(/padding: 3px/)
+  })
+
+  it('gives every text button one 10 px radius: primary and the start action are not pills', () => {
+    for (const s of ['.primary', '.submit']) expect(all.find((r) => r.selector === s)?.body, s).not.toMatch(/--pill/)
+  })
+})
+
+describe('labels say what pressing does', () => {
+  const run = (status: Run['status'], base = 'C:/repo') => ({ status, base })
+  it('offers the actions a run allows, each a verb and its object', () => {
+    expect(runActions(run('active')).map((a) => a.label)).toEqual(['Open in editor', 'Pause run', 'Cancel run'])
+    expect(runActions(run('blocked')).map((a) => a.label)).toEqual(['Open in editor', 'Resume run', 'Cancel run'])
+    expect(runActions(run('ready', '')).map((a) => a.label)).toEqual(['Cancel run', 'Merge changes'])
+    expect(runActions(run('merged'))).toEqual([runActions(run('merged'))[0]])
+    expect(runActions(run('merged'))[0].op).toBe('open')
+    for (const status of ['planning', 'active', 'paused', 'blocked', 'testing', 'ready'] as const)
+      for (const a of runActions(run(status))) {
+        expect(a.label.split(' ').length, a.label).toBeGreaterThanOrEqual(2)
+        expect(a.busy, a.label).not.toMatch(/loading|working/i)
+      }
+    expect(runActions(run('active')).find((a) => a.op === 'cancel')?.tone).toBe('danger')
+  })
+
+  it('says what is refreshing and what the team workspace is doing', () => {
+    expect(refreshLabel(false)).toBe('Refresh usage')
+    expect(refreshLabel(true)).toBe('Refreshing usage')
+    const team = read('team-ui.tsx')
+    const ops = [...team.matchAll(/act\('(\w+)'/g)].map((m) => m[1])
+    expect(ops.length).toBeGreaterThan(5)
+    for (const op of ops) expect(teamBusy(op), op).not.toBe(teamBusy('?'))
+    expect(team).not.toMatch(/Working…|Loading/)
+  })
+
+  it('writes task estimates and the review count in words', () => {
+    expect(taskMeta('Codex', 12)).toBe('Codex · about 12 min')
+    expect(taskMeta(undefined, 5)).toBe('Unassigned · about 5 min')
+    expect(reviewCount(1)).toBe('1 run ready to review')
+    expect(reviewCount(3)).toBe('3 runs ready to review')
+  })
+
+  it('never shows a bare Loading', () => {
+    for (const f of sources.filter((f) => f.endsWith('.tsx'))) expect(read(f), f).not.toMatch(/['>]\s*Loading/)
+  })
+})
+
+describe('keyboard', () => {
+  const items = [{}, { disabled: true }, {}, {}]
+  it('menu arrows wrap and skip disabled items; Home and End jump to the ends', () => {
+    expect(moveIndex(items, -1, 'Home')).toBe(0)
+    expect(moveIndex(items, 0, 'ArrowDown')).toBe(2)
+    expect(moveIndex(items, 3, 'ArrowDown')).toBe(0)
+    expect(moveIndex(items, 0, 'ArrowUp')).toBe(3)
+    expect(moveIndex(items, -1, 'ArrowUp')).toBe(3)
+    expect(moveIndex(items, 2, 'End')).toBe(3)
+    expect(moveIndex([{ disabled: true }], 0, 'ArrowDown')).toBe(-1)
+  })
+  it('keeps a visible focus ring on every control', () => {
+    const focus = all.find((r) => r.selector === ':focus-visible')?.body ?? ''
+    expect(focus).toMatch(/outline: 2px solid var\(--focus\)/)
+    for (const r of all.filter((r) => /focus/.test(r.selector) && /outline:\s*(none|0)/.test(r.body)))
+      expect(r.body, r.selector).toMatch(/box-shadow|border-color|background/)
+  })
+  it('a menu can take focus while it is placed, and Escape closes it from anywhere', () => {
+    const menu = read('menu.tsx')
+    // A visibility:hidden element cannot be focused, so the first item would never get focus.
+    expect(menu).not.toMatch(/visibility: 'hidden'/)
+    expect(menu).toMatch(/addEventListener\('keydown', escape\)/)
+    expect(menu).toMatch(/anchor\?\.focus\(\)/)
+  })
+})
+
+describe('layout', () => {
+  it('the main column never grows past a narrow window', () => {
+    const main = all.find((r) => r.selector === 'main')?.body ?? ''
+    expect(main).toMatch(/grid-template-columns: minmax\(0, 1fr\)/)
+    expect(all.find((r) => r.selector === '.model')?.body).toMatch(/min-width: 0/)
+  })
+  it('a selected setting keeps its fill under the pointer', () => {
+    expect(all.find((r) => r.selector === ".preferences [aria-pressed='true']:enabled:hover")?.body).toMatch(
+      /var\(--press\)/,
+    )
+  })
+  it('a side sheet slides sideways only when it is shown at the side', () => {
+    expect(read('ui.tsx')).toMatch(/side && matchMedia\('\(min-width: 681px\)'\)\.matches/)
+    expect(read('ui.css')).toMatch(/@media \(min-width: 681px\)/)
+  })
+})
+
+describe('screens', () => {
+  const now = Date.now()
+  const task = (id: string, status: Run['tasks'][number]['status'], worker?: string) =>
+    ({ id, title: 'Task ' + id, files: [], depends: [], check: '', skill: 'Backend', minutes: 3, status, worker, attempts: 1, started: now - 5000 }) as Run['tasks'][number]
+  const profiles = [{ id: 'p1', provider: 'Codex', label: 'Work', model: '', monitor: false, allowUnknown: false }] as Run['profiles']
+  const make = (status: Run['status'], tasks: Run['tasks']) =>
+    ({ id: 'r1', root: 'C:/repo', base: '', branch: 'b', path: '', goal: 'Goal', settings: {} as Run['settings'], profiles, lead: '', tasks, created: now - 60000, status, note: '', head: '' }) as Run
+  const state = (runs: Run[]): State =>
+    ({ root: 'C:/repo', profiles, probes: {}, settings: {} as State['settings'], runs, events: [{ at: now, message: 'Started', run: 'r1' }], scores: {}, history: [], refreshing: false }) as State
+
+  it('History groups its totals in one card and shows plain numbers', () => {
+    const html = renderToStaticMarkup(createElement(History, { state: state([make('merged', [task('a', 'accepted', 'p1')])]), open: () => {} }))
+    expect(html.match(/class="history-stats"/g)).toHaveLength(1)
+    expect(html).not.toMatch(/tick-strip|history-card/)
+    expect(html).toMatch(/<dd>1<\/dd>/)
+    expect(html).toMatch(/1 of 1/)
+  })
+
+  it('Feed lists working agents in one group and keeps the log reachable by keyboard', () => {
+    const live = renderToStaticMarkup(createElement(Feed, { run: make('active', [task('a', 'running', 'p1'), task('b', 'reviewing', 'p1')]), state: state([]) }))
+    expect(live.match(/class="feed-workers"/g)).toHaveLength(1)
+    expect(live.match(/class="feed-worker"/g)).toHaveLength(2)
+    expect(live).toMatch(/<ol class="feed-log"[^>]*tabindex="0"[^>]*aria-label="Run activity"/)
+  })
+
+  it('Feed says nothing about idle workers once a run is finished, and explains planning', () => {
+    const done = renderToStaticMarkup(createElement(Feed, { run: make('merged', []), state: state([]) }))
+    expect(done).not.toMatch(/No worker is running/)
+    const planning = renderToStaticMarkup(createElement(Feed, { run: make('planning', []), state: state([]) }))
+    expect(planning).toMatch(/Planning the tasks/)
+  })
+})

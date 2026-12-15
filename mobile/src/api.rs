@@ -44,7 +44,76 @@ pub struct Agent {
     pub ready: bool,
     #[serde(deserialize_with = "nullable")]
     pub status: String,
+    #[serde(deserialize_with = "number")]
     pub left: Option<f32>,
+    /// Usage windows (5-hour, weekly, others), tightest per window. Empty from desktops older than the field.
+    #[serde(deserialize_with = "windows")]
+    pub limits: Vec<Window>,
+}
+
+impl Agent {
+    /// The window named `kind` ("5h", "week"), if the desktop reported it.
+    pub fn window(&self, kind: &str) -> Option<&Window> {
+        self.limits.iter().find(|w| w.window == kind)
+    }
+}
+
+/// One usage window of an agent (API.md, `agents[].limits`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Window {
+    /// "5h", "week" or a short name of another limit.
+    pub window: String,
+    /// What to call it: "5-hour", "Weekly", "Opus weekly".
+    pub label: String,
+    /// Percent left, 0-100, or None when unknown.
+    pub left: Option<f32>,
+    /// When it resets, in epoch milliseconds.
+    pub reset: Option<f64>,
+}
+
+/// A finite number, or None for null, a missing field or anything else.
+fn number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_f64().filter(|n| n.is_finite()).map(|n| n as f32))
+}
+
+/// A string, or empty for null or anything else.
+fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => s,
+        _ => String::new(),
+    })
+}
+
+/// `limits` read leniently: a newer or older desktop, or one odd entry, must never drop the whole update.
+/// Entries that are not objects or name no window are skipped; odd values inside one read as unknown.
+fn windows<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Window>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let Some(items) = value.as_array() else { return Ok(Vec::new()) };
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(|x| x.trim().chars().take(40).collect::<String>()).unwrap_or_default();
+    Ok(items
+        .iter()
+        .filter(|v| v.is_object())
+        .filter_map(|v| {
+            let (window, label) = (s(v, "window"), s(v, "label"));
+            if window.is_empty() && label.is_empty() {
+                return None;
+            }
+            let left = v.get("left").and_then(|x| x.as_f64()).filter(|n| n.is_finite()).map(|n| n.clamp(0.0, 100.0) as f32);
+            let reset = v.get("reset").and_then(|x| x.as_f64()).filter(|n| n.is_finite() && *n > 0.0);
+            let label = if label.is_empty() { default_label(&window) } else { label };
+            Some(Window { window: if window.is_empty() { label.to_lowercase() } else { window }, label, left, reset })
+        })
+        .take(8)
+        .collect())
+}
+
+/// The label for a window the desktop sent without one.
+fn default_label(window: &str) -> String {
+    match window {
+        "5h" => "5-hour".into(),
+        "week" => "Weekly".into(),
+        w => w.into(),
+    }
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
@@ -56,12 +125,63 @@ pub struct Run {
     pub goal: String,
     #[serde(deserialize_with = "nullable")]
     pub status: String,
+    /// What the run is doing or, when blocked, why it stopped (the desktop's own words).
+    #[serde(deserialize_with = "text")]
+    pub note: String,
     #[serde(deserialize_with = "nullable")]
     pub created: f64,
     #[serde(deserialize_with = "nullable")]
     pub branch: String,
     #[serde(deserialize_with = "nullable")]
     pub tasks: Vec<Task>,
+    /// How far the plan is, when the desktop counts it itself (`runs[].progress`, newer desktops). Missing, null
+    /// or malformed reads as None, and the phone counts the accepted tasks instead.
+    #[serde(deserialize_with = "progress")]
+    pub progress: Option<Progress>,
+}
+
+/// A run's plan counted by the desktop: `done` of `total` steps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub done: u32,
+    pub total: u32,
+}
+
+/// `{done, total}` with whole numbers, `done` at most `total`; anything else reads as None.
+fn progress<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Progress>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let n = |k: &str| v.get(k).and_then(|x| x.as_f64()).filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0 && *n < 1e6).map(|n| n as u32);
+    Ok(match (n("done"), n("total")) {
+        (Some(done), Some(total)) if done <= total => Some(Progress { done, total }),
+        _ => None,
+    })
+}
+
+/// A short line from the desktop (a step's result, why it is blocked, what it is doing): trimmed, one line, at
+/// most `max` characters (cut with "…"), None when missing, null, empty or not a string.
+fn line(v: serde_json::Value, max: usize) -> Option<String> {
+    let s = v.as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.is_empty() {
+        return None;
+    }
+    Some(if s.chars().count() > max { format!("{}…", s.chars().take(max - 1).collect::<String>().trim_end()) } else { s })
+}
+
+fn line_140<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(line(serde_json::Value::deserialize(d)?, 140))
+}
+
+fn line_200<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(line(serde_json::Value::deserialize(d)?, 200))
+}
+
+fn line_40<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(line(serde_json::Value::deserialize(d)?, 40))
+}
+
+/// A time in epoch milliseconds: a positive finite number, else None.
+fn epoch<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_f64().filter(|n| n.is_finite() && *n > 0.0))
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
@@ -79,7 +199,30 @@ pub struct Task {
     pub skill: String,
     #[serde(deserialize_with = "nullable")]
     pub attempts: u32,
+    #[serde(deserialize_with = "epoch")]
     pub started: Option<f64>,
+    /// What the step came to, once it is done (at most 140 characters).
+    #[serde(deserialize_with = "line_140")]
+    pub result: Option<String>,
+    /// Why it is blocked.
+    #[serde(deserialize_with = "line_200")]
+    pub reason: Option<String>,
+    /// The live progress line while it runs or is reviewed ("Writing the theme tokens").
+    #[serde(deserialize_with = "line_140")]
+    pub step: Option<String>,
+    /// When it was done, in epoch milliseconds.
+    #[serde(deserialize_with = "epoch")]
+    pub finished: Option<f64>,
+    /// Who has it ("Codex"); older desktops only send `worker`.
+    #[serde(deserialize_with = "line_40")]
+    pub agent: Option<String>,
+}
+
+impl Task {
+    /// Who has the step: `agent`, else the older `worker`.
+    pub fn who(&self) -> Option<&str> {
+        self.agent.as_deref().or(Some(self.worker.trim()).filter(|w| !w.is_empty()))
+    }
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
@@ -357,6 +500,40 @@ pub fn parse_link(uri: &str) -> Option<Target> {
     pair_target(h, p, code?).ok()
 }
 
+/// Shown when a scanned QR code is something else (a web link, Wi-Fi details, another app's code).
+pub const SCAN_NOT_MEDUSA: &str = "That QR code isn't a Medusa pairing code.";
+/// A Medusa-shaped code whose address is not on a private network.
+pub const SCAN_OUTSIDE: &str = "That code points outside your Wi-Fi network, so it can't be used for pairing.";
+/// A Medusa-shaped code that breaks any other rule.
+pub const SCAN_BAD: &str = "That Medusa code can't be used. Make a new code on the desktop and scan again.";
+
+/// A QR code read by the in-app scanner. Accepts the desktop's QR, exactly `http://<LAN IPv4>:<port>/pair?code=<code>`
+/// (API.md), and the deep link `medusa://pair?host=<LAN IPv4>:<port>&code=<code>`. Both go through `parse_link`, so a
+/// scan is held to the deep link's rules: a private IPv4 literal with a port, a code from `CODE_CHARS`, nothing else.
+pub fn parse_scanned(text: &str) -> Result<Target, &'static str> {
+    let link = if text.starts_with("medusa://pair?") {
+        text.to_string()
+    } else if let Some(rest) = text.strip_prefix("http://") {
+        // authority, then exactly "/pair?code=<code>": no userinfo, no other path, no other parameter
+        let Some((authority, path)) = rest.split_once('/') else { return Err(SCAN_NOT_MEDUSA) };
+        let Some(query) = path.strip_prefix("pair?") else { return Err(SCAN_NOT_MEDUSA) };
+        let Some(code) = query.strip_prefix("code=") else { return Err(SCAN_BAD) };
+        // '%' (an escaped colon is fine in a deep link's query, never in an address) and '&' (a second parameter)
+        if authority.contains(['%', '&', '=']) || code.contains(['&', '=']) {
+            return Err(SCAN_BAD);
+        }
+        format!("medusa://pair?host={authority}&code={code}")
+    } else {
+        return Err(SCAN_NOT_MEDUSA);
+    };
+    parse_link(&link).ok_or_else(|| {
+        // say why when the only problem is where it points
+        let host = link.split(['?', '&']).find_map(|kv| kv.strip_prefix("host=")).unwrap_or_default();
+        let ip = host.split(':').next().unwrap_or_default().parse::<std::net::Ipv4Addr>();
+        if ip.is_ok_and(|ip| !ip.is_private()) { SCAN_OUTSIDE } else { SCAN_BAD }
+    })
+}
+
 /// What the user should do about a failed exchange (API.md status table).
 pub fn pair_error(status: u16, error: &str) -> String {
     match (status, error) {
@@ -442,6 +619,75 @@ mod tests {
     }
 
     #[test]
+    fn scanned_codes_accept_the_desktop_qr_and_the_deep_link_only() {
+        let ok = Target { host: "192.168.1.20".into(), port: "47821".into(), code: "K7MW3P".into() };
+        assert_eq!(parse_scanned("http://192.168.1.20:47821/pair?code=K7MW3P"), Ok(ok.clone()));
+        assert_eq!(parse_scanned("medusa://pair?host=192.168.1.20:47821&code=K7MW3P"), Ok(ok.clone()));
+        assert_eq!(parse_scanned("medusa://pair?code=K7MW3P&host=192.168.1.20%3A47821"), Ok(ok));
+        assert!(parse_scanned("http://10.0.0.5:80/pair?code=ABCDEF").is_ok());
+        assert!(parse_scanned("http://172.31.255.1:65535/pair?code=ABCDEF").is_ok());
+        let not_ours = [
+            "",
+            "hello",
+            "https://192.168.1.20:47821/pair?code=K7MW3P", // the desktop serves plain http only
+            "HTTP://192.168.1.20:47821/pair?code=K7MW3P",
+            "http://192.168.1.20:47821",
+            "http://192.168.1.20:47821/",
+            "http://192.168.1.20:47821/api/pair?code=K7MW3P",
+            "http://192.168.1.20:47821/pairing?code=K7MW3P",
+            "http://192.168.1.20:47821/pair/?code=K7MW3P",
+            "http://192.168.1.20:47821/x/pair?code=K7MW3P",
+            "medusa://evil?host=192.168.1.20:47821&code=K7MW3P",
+            "WIFI:S:home;T:WPA;P:secret;;",
+            " http://192.168.1.20:47821/pair?code=K7MW3P",
+        ];
+        for bad in not_ours {
+            assert_eq!(parse_scanned(bad), Err(SCAN_NOT_MEDUSA), "{bad:?}");
+        }
+        let outside = [
+            "http://8.8.8.8:47821/pair?code=K7MW3P",
+            "http://127.0.0.1:47821/pair?code=K7MW3P",
+            "http://172.32.0.1:47821/pair?code=K7MW3P",
+            "medusa://pair?host=8.8.8.8:47821&code=K7MW3P",
+        ];
+        for bad in outside {
+            assert_eq!(parse_scanned(bad), Err(SCAN_OUTSIDE), "{bad:?}");
+        }
+        let broken = [
+            "http://192.168.1.20:47821/pair?code=K7MW3P&host=10.0.0.1:1", // extra parameter
+            "http://192.168.1.20:47821/pair?code=K7MW3P&code=ABCDEF",
+            "http://192.168.1.20:47821/pair?token=abc",
+            "http://192.168.1.20:47821/pair?code=K7MW3P#x",
+            "http://192.168.1.20:47821/pair?code=k7mw3p",
+            "http://192.168.1.20:47821/pair?code=K7MW3O",
+            "http://192.168.1.20:47821/pair?code=K7MW3",
+            "http://192.168.1.20:47821/pair?code=K7MW3P/",
+            "http://192.168.1.20:47821/pair?code=K7MW3P ",
+            "http://192.168.1.20:47821/pair?code=K7MW3P\n",
+            "http://user@192.168.1.20:47821/pair?code=K7MW3P", // userinfo
+            "http://user:pw@192.168.1.20:47821/pair?code=K7MW3P",
+            "http://192.168.1.20/pair?code=K7MW3P", // no port
+            "http://192.168.1.20:0/pair?code=K7MW3P",
+            "http://192.168.1.20:65536/pair?code=K7MW3P",
+            "http://192.168.1.20:047821/pair?code=K7MW3P",
+            "http://192.168.001.20:47821/pair?code=K7MW3P",
+            "http://192.168.1.20%3A47821/pair?code=K7MW3P",
+            "http://desktop.local:47821/pair?code=K7MW3P",
+            "http://[fe80::1]:47821/pair?code=K7MW3P",
+            "http://192.168.1.20:47821:1/pair?code=K7MW3P",
+            "http://192.168.1.20:47821/pair?code=K7MW3P+",
+            "medusa://pair?host=192.168.1.20:47821&code=K7MW3P&token=x",
+            "medusa://pair?host=192.168.1.20&code=K7MW3P",
+        ];
+        for bad in broken {
+            assert_eq!(parse_scanned(bad), Err(SCAN_BAD), "{bad:?}");
+        }
+        for msg in [SCAN_NOT_MEDUSA, SCAN_OUTSIDE, SCAN_BAD] {
+            assert!(msg.ends_with('.') && msg.chars().next().is_some_and(char::is_uppercase), "a plain sentence: {msg}");
+        }
+    }
+
+    #[test]
     fn typed_input_uses_the_same_rules() {
         assert!(pair_target("192.168.1.20", "47821", "K7MW3P").is_ok());
         assert!(pair_target(" 192.168.1.20", "47821", "K7MW3P").is_err());
@@ -480,6 +726,87 @@ mod tests {
         assert_eq!(s.events[0].message, "");
         let empty: Snapshot = serde_json::from_str("{}").unwrap();
         assert!(empty.runs.is_empty());
+    }
+
+    #[test]
+    fn usage_windows_parse_and_tolerate_old_odd_and_broken_desktops() {
+        let json = r#"{"agents":[
+            {"id":"codex","left":40,"limits":[
+                {"window":"5h","label":"5-hour","left":40,"reset":1797250000000},
+                {"window":"week","label":"Weekly","left":61.5,"reset":null},
+                {"window":"opus weekly","label":"Opus weekly","left":null}]},
+            {"id":"old","left":12},
+            {"id":"nulls","left":null,"limits":null},
+            {"id":"junk","left":"lots","limits":[7,"x",null,{},{"window":5},{"window":"5h","left":"half","reset":"soon"},
+                {"window":"week","left":250,"reset":-4},{"label":"Credits","left":-3}]},
+            {"id":"wrong","limits":{"window":"5h"}}],
+            "runs":[{"id":"r1","status":"blocked","note":"No eligible lead."},{"id":"r2","note":17},{"id":"r3"}]}"#;
+        let s: Snapshot = serde_json::from_str(json).expect("odd usage values never drop the update");
+        let a = &s.agents[0];
+        assert_eq!(a.window("5h"), Some(&Window { window: "5h".into(), label: "5-hour".into(), left: Some(40.0), reset: Some(1797250000000.0) }));
+        assert_eq!(a.window("week").map(|w| (w.left, w.reset)), Some((Some(61.5), None)));
+        assert_eq!(a.limits[2].label, "Opus weekly");
+        assert_eq!(a.limits[2].left, None);
+        // a desktop from before `limits`: the field is simply empty and `left` still works
+        assert_eq!((s.agents[1].left, s.agents[1].limits.len()), (Some(12.0), 0));
+        assert!(s.agents[2].limits.is_empty() && s.agents[2].left.is_none());
+        // garbage: only entries that name a window survive, with what can be read of them
+        let junk = &s.agents[3];
+        assert_eq!(junk.left, None, "a string is not a percentage");
+        assert_eq!(
+            junk.limits,
+            vec![
+                Window { window: "5h".into(), label: "5-hour".into(), left: None, reset: None },
+                Window { window: "week".into(), label: "Weekly".into(), left: Some(100.0), reset: None },
+                Window { window: "credits".into(), label: "Credits".into(), left: Some(0.0), reset: None },
+            ]
+        );
+        assert!(s.agents[4].limits.is_empty(), "an object instead of a list reads as none");
+        // the run's note: the reason a blocked run stopped
+        assert_eq!(s.runs[0].note, "No eligible lead.");
+        assert_eq!((s.runs[1].note.as_str(), s.runs[2].note.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn checklist_fields_parse_and_tolerate_old_and_broken_desktops() {
+        let long = "x".repeat(300);
+        let json = format!(r#"{{"runs":[
+            {{"id":"r1","status":"active","progress":{{"done":3,"total":7}},"tasks":[
+                {{"id":"t1","title":"Theme tokens","status":"accepted","agent":"Codex","result":"  Added   12 tokens\nand a dark map ","finished":1797240200000,"step":null,"reason":null}},
+                {{"id":"t2","title":"Switch","status":"running","agent":"Claude Code","step":"Wiring the toggle","started":1797240100000}},
+                {{"id":"t3","title":"Docs","status":"blocked","reason":"No eligible lead","worker":"Codex"}},
+                {{"id":"t4","title":"Tests","status":"queued","result":"{long}","agent":""}}]}},
+            {{"id":"r2","progress":{{"done":9,"total":2}},"tasks":[{{"id":"a","result":17,"reason":["x"],"step":{{}},"finished":"soon","agent":42,"started":"now"}}]}},
+            {{"id":"r3","progress":"half"}},
+            {{"id":"r4","progress":null}},
+            {{"id":"r5","progress":{{"done":1.5,"total":3}}}},
+            {{"id":"r6","progress":{{"done":-1,"total":3}}}},
+            {{"id":"r7"}}]}}"#);
+        let s: Snapshot = serde_json::from_str(&json).expect("checklist fields never drop the update");
+        let r1 = &s.runs[0];
+        assert_eq!(r1.progress, Some(Progress { done: 3, total: 7 }));
+        let t = &r1.tasks;
+        assert_eq!(t[0].result.as_deref(), Some("Added 12 tokens and a dark map"), "one trimmed line");
+        assert_eq!((t[0].finished, t[0].step.as_deref(), t[0].reason.as_deref()), (Some(1797240200000.0), None, None));
+        assert_eq!((t[0].who(), t[1].who()), (Some("Codex"), Some("Claude Code")));
+        assert_eq!(t[1].step.as_deref(), Some("Wiring the toggle"));
+        assert_eq!(t[2].reason.as_deref(), Some("No eligible lead"));
+        assert_eq!(t[2].who(), Some("Codex"), "an older desktop's worker stands in for the agent");
+        let r = t[3].result.as_deref().unwrap();
+        assert!(r.chars().count() == 140 && r.ends_with('…'), "a long result is cut to 140 characters: {}", r.chars().count());
+        assert_eq!(t[3].who(), None, "an empty agent is nobody");
+        // garbage reads as missing, and the run still arrives
+        let junk = &s.runs[1];
+        assert_eq!(junk.progress, None, "done past total is not a count");
+        let a = &junk.tasks[0];
+        assert_eq!((a.result.as_ref(), a.reason.as_ref(), a.step.as_ref(), a.finished, a.agent.as_ref(), a.started), (None, None, None, None, None, None));
+        for r in &s.runs[2..] {
+            assert_eq!(r.progress, None, "{}", r.id);
+        }
+        // a desktop from before the checklist: nothing new is set
+        let old: Snapshot = serde_json::from_str(r#"{"runs":[{"id":"r1","tasks":[{"id":"t1","status":"running","worker":"Codex"}]}]}"#).unwrap();
+        let t = &old.runs[0].tasks[0];
+        assert_eq!((t.result.as_ref(), t.step.as_ref(), t.finished, t.agent.as_ref(), old.runs[0].progress), (None, None, None, None, None));
     }
 
     /// Runs `read_sse` over `bytes` fed `chunk` bytes at a time; returns the goals of the snapshots and the end reason.
@@ -786,6 +1113,8 @@ mod tests {
         let s: super::Snapshot = serde_json::from_str(json).unwrap();
         assert_eq!(s.app, "Medusa");
         assert_eq!(s.agents[0].left, Some(64.0));
+        assert_eq!(s.agents[0].window("5h").and_then(|w| w.left), Some(64.0));
+        assert_eq!(s.agents[0].window("week").map(|w| w.label.as_str()), Some("Weekly"));
         assert_eq!(s.runs[0].tasks[0].status, "running");
         assert_eq!(s.runs[0].tasks[0].started, Some(1797240100000.0));
         assert_eq!(s.events[0].run.as_deref(), Some("r1"));

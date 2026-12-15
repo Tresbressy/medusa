@@ -26,16 +26,48 @@ export async function clean(path: string) {
   if (await git(path, 'status', '--porcelain', '--untracked-files=normal'))
     throw Error('Commit or stash pending changes in ' + path)
 }
-export function rules(root: string) {
-  return ['AGENTS.md', 'TASKS.md']
-    .map((name) => {
-      const path = join(root, name)
-      if (!existsSync(path)) return ''
-      const s = readFileSync(path, 'utf8')
-      if (s.length > 12000) throw Error(name + ' exceeds safe planning context')
-      return name + '\n' + s
+// What the planner reads of AGENTS.md (rules) and TASKS.md (shared work). Long files are normal, so they are never
+// refused: past the budget each keeps its start and end around a "[trimmed N characters]" marker, AGENTS.md first.
+export const RULES_BUDGET = 40000
+// TASKS.md keeps at least this share of the budget when AGENTS.md alone would fill it.
+const TASKS_SHARE = 0.25
+export type Rules = { text: string; notes: string[] }
+// The start of a long file usually holds its current work and the end its latest additions: keep both, on whole lines.
+export function trim(s: string, limit: number) {
+  if (s.length <= limit) return s
+  const mark = (n: number) => '\n[trimmed ' + n + ' characters]\n'
+  const keep = Math.max(0, limit - mark(s.length).length)
+  let start = s.slice(0, Math.ceil((keep * 2) / 3))
+  let end = s.slice(s.length - (keep - start.length))
+  const line = start.lastIndexOf('\n')
+  if (line > start.length / 2) start = start.slice(0, line)
+  const next = end.indexOf('\n')
+  if (next >= 0 && next < end.length / 2) end = end.slice(next + 1)
+  return start + mark(s.length - start.length - end.length) + end
+}
+export function rules(root: string, budget = RULES_BUDGET): Rules {
+  const read = (name: string) => {
+    const path = join(root, name)
+    return existsSync(path) ? readFileSync(path, 'utf8') : ''
+  }
+  const files = ['AGENTS.md', 'TASKS.md'].map((name) => ({ name, s: read(name) }))
+  const [agents, tasks] = files
+  // Each section's heading line counts against the budget too.
+  const room = Math.max(0, budget - files.reduce((n, f) => n + (f.s ? f.name.length + 2 : 0), 0))
+  const agentRoom = Math.min(agents.s.length, tasks.s ? Math.max(room - tasks.s.length, Math.floor(room * (1 - TASKS_SHARE))) : room)
+  const limits = [agentRoom, room - Math.min(agents.s.length, agentRoom)]
+  const notes: string[] = []
+  const text = files
+    .map((f, i) => {
+      if (!f.s) return ''
+      const kept = trim(f.s, limits[i])
+      if (kept !== f.s)
+        notes.push(f.name + ' trimmed to ' + kept.length + ' of ' + f.s.length + ' characters for planning')
+      return f.name + '\n' + kept
     })
+    .filter(Boolean)
     .join('\n')
+  return { text, notes }
 }
 export const parse = (s: string) =>
   JSON.parse(

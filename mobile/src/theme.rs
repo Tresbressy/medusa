@@ -1,31 +1,68 @@
-//! Medusa design tokens (DESIGN.md, dark palette), the bundled Inter type scale and the egui style built from them.
+//! Medusa design tokens (DESIGN.md, Grove dark palette), the bundled Inter type scale and the egui style built from them.
 use eframe::egui::{self, Color32, FontFamily, FontId, Stroke, TextStyle, text::LayoutJob, vec2};
 
-// ---------------------------------------------------------------- colour (DESIGN.md, dark)
+// ---------------------------------------------------------------- colour (DESIGN.md, Grove dark)
 
-pub const BG: Color32 = Color32::from_rgb(0x15, 0x14, 0x13);
-pub const SURFACE: Color32 = Color32::from_rgb(0x1e, 0x1d, 0x1b);
-pub const RAISED: Color32 = Color32::from_rgb(0x28, 0x27, 0x25);
+// The desktop's Grove palette, dark (src/ui.css `:root[data-palette='grove'][data-theme='dark']`): green-tinted
+// neutrals and a green signature gradient. Contrast against BG / SURFACE / RAISED is checked in the tests below.
+
+pub const BG: Color32 = Color32::from_rgb(0x12, 0x18, 0x15);
+/// Side panels (the drawer): a step between the background and a card.
+pub const PANEL: Color32 = Color32::from_rgb(0x15, 0x1c, 0x18);
+pub const SURFACE: Color32 = Color32::from_rgb(0x19, 0x21, 0x1d);
+pub const RAISED: Color32 = Color32::from_rgb(0x22, 0x2c, 0x27);
 /// One step above `raised`, for pressed controls sitting on a raised fill.
-pub const HIGH: Color32 = Color32::from_rgb(0x33, 0x32, 0x2f);
+pub const HIGH: Color32 = Color32::from_rgb(0x2c, 0x38, 0x32);
 /// `rgba(255,255,255,.08)` over the background.
 pub const LINE: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
-pub const TEXT: Color32 = Color32::from_rgb(0xf4, 0xf2, 0xed);
-pub const MUTED: Color32 = Color32::from_rgb(0xa3, 0x9f, 0x96);
-pub const FAINT: Color32 = Color32::from_rgb(0x6f, 0x6b, 0x64);
+/// A brighter hairline for hovered controls, `rgba(255,255,255,.11)`.
+pub const LINE_STRONG: Color32 = Color32::from_rgba_premultiplied(28, 28, 28, 28);
+pub const TEXT: Color32 = Color32::from_rgb(0xed, 0xf6, 0xe6);
+pub const MUTED: Color32 = Color32::from_rgb(0xa5, 0xb9, 0xab);
+/// Hints, meta and disabled text: 4.7:1 on a card, so it still reads as text.
+pub const FAINT: Color32 = Color32::from_rgb(0x7b, 0x8e, 0x81);
 pub const OK: Color32 = Color32::from_rgb(0x7c, 0xc3, 0x9a);
 pub const WARN: Color32 = Color32::from_rgb(0xe9, 0xb2, 0x5e);
 pub const ERR: Color32 = Color32::from_rgb(0xef, 0x7a, 0x6b);
+/// The connection-lost banner: a card with a red cast.
+pub const ERR_SURFACE: Color32 = Color32::from_rgb(0x2b, 0x1e, 0x1c);
 
-/// The signature gradient `medusa`: apricot, coral rose, violet.
-pub const APRICOT: Color32 = Color32::from_rgb(0xf4, 0xa2, 0x61);
-pub const CORAL: Color32 = Color32::from_rgb(0xe5, 0x63, 0x6f);
-pub const VIOLET: Color32 = Color32::from_rgb(0x9d, 0x6b, 0xf2);
+/// The signature gradient `medusa` (Grove): lime, jade, teal, at 135 degrees.
+pub const LIME: Color32 = Color32::from_rgb(0xb6, 0xd9, 0x8a);
+pub const JADE: Color32 = Color32::from_rgb(0x6c, 0xbf, 0x90);
+pub const TEAL: Color32 = Color32::from_rgb(0x4a, 0xa3, 0xb0);
+/// The accent: the primary button, the send button, focus rings and single-colour marks (the gradient's middle stop).
+pub const ACCENT: Color32 = JADE;
+/// The accent while pressed (the primary button held down): ink still reads on it.
+pub const ACCENT_DOWN: Color32 = Color32::from_rgb(0x5a, 0xa8, 0x7c);
 /// Quiet accents for icon badges (never for text blocks).
 pub const SKY: Color32 = Color32::from_rgb(0x7f, 0xb2, 0xd9);
 
-/// Ink on a gradient or coloured fill.
-pub const ON_ACCENT: Color32 = Color32::from_rgb(0x1a, 0x12, 0x10);
+/// Ink on a gradient or coloured fill: 6:1 or more on every gradient stop and on OK and ERR.
+pub const ON_ACCENT: Color32 = Color32::from_rgb(0x0e, 0x1a, 0x13);
+/// The Medusa mark in the app: neutral near-white, no hue and no glow (the launcher icon is the same mark in white
+/// on black). Kept neutral so it reads as the brand on every screen's palette.
+pub const MARK: Color32 = Color32::from_gray(0xf2);
+/// The ground of the mark's own disc (the brand avatar): neutral near-black, like the launcher icon's.
+pub const MARK_GROUND: Color32 = Color32::from_gray(0x0b);
+/// A result's preview card (Made here, Outputs): a page of the run's words, light on the dark screen, flat.
+pub const PAPER: Color32 = Color32::from_rgb(0xe9, 0xf0, 0xe4);
+/// Text on `PAPER`.
+pub const INK: Color32 = Color32::from_rgb(0x17, 0x20, 0x1b);
+/// Quieter text on `PAPER` (a date, the run's branch).
+pub const INK_MUTED: Color32 = Color32::from_rgb(0x4f, 0x5d, 0x54);
+/// Scrims and shadows under sheets and the drawer (use with `gamma_multiply`).
+pub const SCRIM: Color32 = Color32::from_rgb(0x03, 0x07, 0x05);
+/// Light washes: pressed cards, skeleton sweeps, the progress glint (use with `gamma_multiply`).
+pub const SHEEN: Color32 = Color32::WHITE;
+
+// Older names for the gradient stops (the warm palette's), kept so code written against them still builds.
+#[allow(dead_code)]
+pub const APRICOT: Color32 = LIME;
+#[allow(dead_code)]
+pub const CORAL: Color32 = JADE;
+#[allow(dead_code)]
+pub const VIOLET: Color32 = TEAL;
 
 // ---------------------------------------------------------------- shape, space, motion
 
@@ -144,15 +181,15 @@ pub fn style(ctx: &egui::Context) {
         v.window_stroke = Stroke::new(1.0, LINE);
         v.extreme_bg_color = RAISED; // text fields
         v.faint_bg_color = SURFACE;
-        v.hyperlink_color = APRICOT;
-        v.selection.bg_fill = CORAL.gamma_multiply(0.35);
-        v.selection.stroke = Stroke::new(1.5, CORAL.gamma_multiply(0.7)); // focused field outline
-        v.text_cursor.stroke = Stroke::new(2.0, APRICOT);
+        v.hyperlink_color = LIME;
+        v.selection.bg_fill = ACCENT.gamma_multiply(0.35);
+        v.selection.stroke = Stroke::new(1.5, ACCENT.gamma_multiply(0.7)); // focused field outline
+        v.text_cursor.stroke = Stroke::new(2.0, LIME);
         for (w, fill, stroke) in [
             (&mut v.widgets.noninteractive, SURFACE, LINE),
             (&mut v.widgets.inactive, RAISED, LINE),
-            (&mut v.widgets.hovered, HIGH, Color32::from_white_alpha(28)),
-            (&mut v.widgets.active, HIGH, CORAL.gamma_multiply(0.6)),
+            (&mut v.widgets.hovered, HIGH, LINE_STRONG),
+            (&mut v.widgets.active, HIGH, ACCENT.gamma_multiply(0.6)),
             (&mut v.widgets.open, RAISED, LINE),
         ] {
             w.bg_fill = fill;
@@ -183,5 +220,44 @@ mod tests {
             assert!(g.size().x > 20.0, "{font:?} lays out");
         }
         ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+    }
+
+    /// WCAG contrast ratio of two opaque colours.
+    pub(crate) fn contrast(a: Color32, b: Color32) -> f32 {
+        let lum = |c: Color32| {
+            let ch = |v: u8| {
+                let v = v as f32 / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn grove_colours_keep_their_contrast() {
+        // text: 4.5:1 or more on every fill it sits on
+        for bg in [BG, PANEL, SURFACE, RAISED] {
+            for (name, fg) in [("text", TEXT), ("muted", MUTED), ("ok", OK), ("warn", WARN), ("err", ERR), ("lime", LIME), ("jade", JADE)] {
+                assert!(contrast(fg, bg) >= 4.5, "{name} on {bg:?}: {:.2}", contrast(fg, bg));
+            }
+        }
+        for bg in [BG, SURFACE] {
+            assert!(contrast(FAINT, bg) >= 4.5, "faint text on {bg:?}: {:.2}", contrast(FAINT, bg));
+        }
+        assert!(contrast(TEXT, HIGH) >= 4.5 && contrast(ERR, ERR_SURFACE) >= 4.5);
+        // ink on the gradient, every stop, and on the solid status fills
+        for fill in [LIME, JADE, TEAL, OK, ERR, ACCENT_DOWN] {
+            assert!(contrast(ON_ACCENT, fill) >= 4.5, "ink on {fill:?}: {:.2}", contrast(ON_ACCENT, fill));
+        }
+        // UI marks (rings, icons, the teal end of a gradient stroke): 3:1 against the background
+        for mark in [TEAL, SKY, FAINT] {
+            assert!(contrast(mark, BG) >= 3.0 && contrast(mark, RAISED) >= 3.0, "{mark:?}");
+        }
+        // the preview card's words, and the near-white send button's ink
+        assert!(contrast(INK, PAPER) >= 7.0 && contrast(INK_MUTED, PAPER) >= 4.5, "{:.2} {:.2}", contrast(INK, PAPER), contrast(INK_MUTED, PAPER));
+        assert!(contrast(ON_ACCENT, TEXT) >= 7.0);
+        assert_eq!(contrast(TEXT, TEXT), 1.0);
     }
 }

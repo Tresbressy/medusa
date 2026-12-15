@@ -1,6 +1,6 @@
-# Medusa Remote
+# Medusa (phone)
 
-Phone remote for the Medusa desktop app. One Rust/egui codebase: Windows desktop (for testing) and Android.
+Medusa on your phone: drives the Medusa desktop app. One Rust/egui codebase: Windows desktop (for testing) and Android.
 It talks to the desktop's LAN API described in [API.md](API.md).
 
 ## Run on desktop
@@ -11,11 +11,12 @@ cargo run --release
 
 The window is phone-sized. Pair one of three ways:
 
-1. **QR (phone):** in **Medusa > Settings > Phone remote** scan the QR code with the phone camera, open the page and
-   tap **Open Medusa**. The app gets `medusa://pair?host=IP:PORT&code=XXXXXX` and trades the code for the token
+1. **QR (phone):** on the pair screen pick **Scan QR**, tap **Scan QR code** and point the phone at the QR code in **Medusa > Settings >
+   Phone remote**. The in-app scanner (`src/scanner.rs`) reads it and pairs right away; it asks for the camera the
+   first time. Scanning with the phone's own camera app still works: open the page and tap **Open Medusa**. The app gets `medusa://pair?host=IP:PORT&code=XXXXXX` and trades the code for the token
    (`POST /api/pair`, see [API.md](API.md#pairing)). If the phone is already paired it asks before replacing.
-2. **Code:** type the desktop IP, port and the 6-character code under the QR.
-3. **Advanced:** the old way, IP plus the token from the same settings page.
+2. **Code:** pick **Enter code** and type the desktop IP, port and the 6-character code under the QR.
+3. **Token:** under **Enter code**, **Use a token instead** takes the IP plus the token from the same settings page.
 
 Host and token are saved, so the next start connects on its own. Settings has **Pair with a QR code** (keeps the
 current desktop until the new one says yes) and **Unpair** (stops the link and forgets the saved host and token).
@@ -39,47 +40,123 @@ Enter in the mock's window for a new code. `CODE=K7MW3P` fixes the code, `PAIR_T
 Debug builds only (not in release):
 
 - `MEDUSA_SHOT=C:/tmp/shot` saves `shot_N.bmp` at 0.15, 0.4, 0.8, 1.6, 3 and 5 s (or at `MEDUSA_SHOT_AT=0.2,1,4`), then quits.
-- `MEDUSA_SCREEN=new | home | pair | agents | more | settings | runs | activity | about | drawer | <run id> | <run id>!`
+- `MEDUSA_SCREEN=new | home | pair | pair-code | pair-new | pair-ok | tasks | search | outputs | desktop | settings | runs | activity | history | about | drawer | <run id> | <run id>!`
   opens that screen first (`!` = the cancel sheet showing; with nothing saved it pairs with the mock at
-  `127.0.0.1`, token `test-token`).
+  `127.0.0.1`, token `test-token`). `pair-code` opens the pair screen on Enter code, `pair-new` opens it over the
+  paired app, `pair-ok` shows the paired check from 0.6 to 1.9 s. `MEDUSA_SEARCH=login` types into Tasks' search.
+- `MEDUSA_DEMO=1` shows a made-up desktop (`devshot::demo`: a working run with a seven-step checklist in every
+  state, a blocked one, one ready to merge, a merged one, two agents) instead of connecting, for screenshots.
 - `MEDUSA_SIZE=360x740` opens that window size instead of 440x860 (and does not restore the saved size), for layout
   checks on small and large phones. `MEDUSA_GOAL=...` prefills the composer.
 - `MEDUSA_LINK=medusa://pair?host=192.168.1.20:47821&code=K7MW3P` acts like a deep link at startup.
+- `MEDUSA_SCREEN=scan` opens the QR scanner (the desktop has no camera, so it shows "No camera available");
+  add `MEDUSA_SCAN=photo.ppm` (binary PPM or PGM) to play that still image as the camera, QR decoding included.
 - `MEDUSA_REDUCED=1` acts like Android's "remove animations".
+- `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;desktop@5;chat@6;settings@7` changes the screen at those seconds
+  as the matching tap would, so `MEDUSA_SHOT_AT` can catch transitions mid-way (also `tasks`, `outputs`, `search`,
+  `runs`, and `tick`, which has the demo desktop accept the running step so its checklist row ticks off).
 
 ## Motion
 
 `src/motion.rs` holds the kit: ease-out/in-out curves, time-based tweens and a 35 ms stagger (capped at 8 items), a
-damped spring (small overshoot, interruptible, and one that carries a finger's flick), and the ambient art (soft orbs,
-thin arcs, the Medusa mark traced from the desktop's `medusa.svg`). Timings follow DESIGN.md: 160 ms presses, 240 ms
+damped spring (small overshoot, interruptible, and one that carries a finger's flick), the `Drive` every screen
+transition runs on (a brisk, clamped spring for grows and sheets, an even glide for tab sweeps; it turns around mid-way
+from where it is), soft orbs (only under the pair screen's drops) and the Medusa mark traced from the desktop's `medusa.svg`; `src/morph.rs` is the shape-morph geometry both sides of a
+transition draw from (container transform, iris and reveal masks, the tile-to-viewfinder morph);
+`src/backdrop.rs` is the one gradient background, blended between each screen's target; `src/halo.rs` is the pair screen's dash halo and
+its reversed drops. Timings follow DESIGN.md: 160 ms presses, 240 ms
 entrances, 320 ms sheets. Everything reads egui's clock.
 
 The app repaints only as fast as what is on screen needs: every frame while something moves (a press, a sheet, a
-spring, a typed greeting); about 30 fps for live effects (the thinking shimmer, typing dots, the progress glint,
-skeletons, pull-to-refresh); about 11 fps for the ambient backdrop; once a second while a timer shows; otherwise it
-sleeps until data or a toast. With Android's **Remove animations** on, everything snaps to its final state and the
-shimmer, glint and breathing stop.
+spring, a transition); about 30 fps for live status that moves fast (typing dots, a running task's turning arc,
+pull-to-refresh while usage refreshes); about 24 fps for the pair screen's halo while it shows (it holds still while you
+type); about 11 fps while a working run's status dot pulses; once a second while a timer shows; otherwise it sleeps
+until data or a toast. Nothing loops for decoration: only live status (a run that is working) and the pair screen's
+field move on a screen at rest. A window nobody can see (minimised, covered, or the app in Android's background) draws
+nothing that moves and only wakes for data. With Android's **Remove animations** on, everything snaps to its final state
+and the pulses, dots, the halo and its drops stop.
 
 | Where | What moves |
 |---|---|
-| Launch | the Medusa mark traces itself in the signature gradient over drifting orbs, "Medusa" rises through a mask, then it fades into the real screen |
-| Pair screen | a glowing pill opens into a phone outline with a QR and a scan line; numbered gradient steps and the code card rise in; Advanced opens with a turning chevron |
-| Pair button | morphs into a narrower "Pairing" pill with orbiting dots; error: the code boxes shake; success: a green ring and check draw, then Home |
-| Home | the mark breathes over its glow, the greeting types itself with a gradient caret, the question reveals word by word, open runs and suggestion cards rise in |
-| Run (chat) | the goal rises in as your message, then Medusa's reply; while agents work, three dots bounce and the current step shimmers; the gradient progress bar glows and a glint travels along it |
-| Composer | grows with the text up to five lines; the focus ring fades in as a gradient; the send button morphs from grey to gradient, and to a spinner while sending |
-| Tab bar | a floating capsule; the selected tab's pill slides on a spring and its icon cross-fades to the filled one |
-| Drawer | follows a swipe from the left edge (or the menu button) and settles by flick speed, else by halfway; swipe left or tap the scrim to close |
-| Sheets | Cancel and Merge confirmations slide up on a spring over a dimmed screen; drag down to dismiss |
-| Pull to refresh | on Agents, pull down past the threshold to refresh usage (on Runs, Activity and History it reconnects when offline); the arrow turns with the pull, then spins until the desktop answers |
-| Navigation | content slides 28 pt from the side it came from and fades in |
+| Launch | the white Medusa mark traces itself, "Medusa" rises through a mask, then the cover closes like an iris onto the first screen's own mark (the pairing tile, or Home's mark); no frame, border or glow around it |
+| Pair screen | fine dashes on rings around the Medusa tile turn and breathe; a tap anywhere sends a drop in reverse (rings close in on the finger, lighting and pulling the dashes, and end in a bead); the Scan QR / Enter code toggle slides on a spring and the halo folds down for the code entry; the token way opens with a turning chevron |
+| Pair button | morphs into a narrower "Pairing" pill with orbiting dots; error: the code boxes shake; success: the tile's outline turns green, its mark undraws as a check draws in, then Home grows out of the tile with the check riding it |
+| Scanner | the pairing tile morphs into the viewfinder: its outline grows and splits into four brackets, the mark undraws while the three QR finder squares draw in along their own outlines (no bent in-between shapes), the camera opens through an iris, and the dimmed camera around it is uncovered behind a gradient wavefront that sweeps the halo's dashes away; the title, steps and buttons are uncovered by the same front and sit on dark scrims over the camera. Close, Back, "Enter the code instead" and a good scan run it backwards from where it is (a good scan drops the last camera frame first) |
+| Home | the white mark traces itself once as Home enters, then holds still; the greeting and question are simply there; open runs and suggestion cards rise in (the bottom fade sits under the cards, never over them). Nothing else moves |
+| Run (chat) | the goal rises in as your message, then Medusa's reply; while agents work, three dots bounce beside the current step and the running task's arc turns (live status, nothing else); the progress bar is a flat lime fill (green once ready) |
+| Composer | grows with the text up to five lines; a flat accent focus ring fades in; the round send button turns from grey to near-white (dark arrow) once there is something to send; the mic focuses the composer and brings the keyboard up, so its voice key is one tap away. A sent goal leaves the composer at once and shows as your message, with "Starting the run on your desktop…" under it; when the run arrives Home simply becomes it (no transition), and a refused start puts the goal back in the composer |
+| Checklist | a step's mark turns only while it runs or is reviewed; when the desktop accepts it, its tick draws in with a short pop (at once with reduced motion), the bar under "3 of 7 done" eases to the new count and the header's status line cross-fades |
+| Tab bar | a floating capsule of Chat, Tasks and Outputs with the Desktop's round button at its end; the selected tab's pill slides on a spring (onto the round button too) and its icon cross-fades to the filled one; the new tab's screen is uncovered whole and in place by a gradient front that rises from the tab bar to the top (brightest over the tapped tab) while the background blends to its palette, and the bar's title changes as the front reaches it. Tapping the old tab mid-way sends the front back down |
+| Drawer | follows a swipe from the left edge (just inside Android's back-gesture strip, see below; or the menu button) and settles by flick speed, else by halfway; swipe left or tap the scrim to close |
+| Sheets | Cancel and Merge confirmations, and the composer's + (goals to start from), grow out of the button that asked, over a dimmed screen, and shrink back into it (their words blend into the sheet and its hairline thins out before it lands on the button); drag down to dismiss |
+| Pull to refresh | on Desktop, pull down past the threshold to refresh usage (the only way: no refresh button); on Runs, Activity and History it reconnects when offline; the arrow turns with the pull, then spins until the desktop answers |
+| Loading | a fast connection shows nothing; after 300 ms the screen shows its shape in still blocks (no shimmer, no spinner) and says "Connecting to your desktop…"; offline it says it can't reach the desktop, with **Reconnect** |
+| Navigation | no fades or slides: a run grows out of its card or row (from Home, the overview, Outputs or a list; Back shrinks it back there), a page out of its row with its first rows in view from the first frame, the pair screen out of the row that opened it; tabs switch by the front above. The container is opaque with no outline, its colour turns from the card's into the background, and the content shows through an opening that spreads from the card's middle; Back reverses it from wherever it is. The screen left behind blends into the background as the container grows; going back, the outgoing screen blends into its container before the container cuts it, so nothing of the old screen shows past about 65 % of the way and nothing pops out at the end. The header shows one screen's title at a time; pieces that change fade out over a few frames and its words (the project's status line too) cross-fade when they change. The background is one gradient that blends to each screen's palette as the screen changes, and holds still at rest. Banner and toasts grow out of their own icon; toasts float just above the composer or the tab bar |
 | Buttons and cards | ease down to 97% while pressed, with a light haptic tick; toggles and picks use the selection tick |
+| Size | the whole UI is zoomed so the screen is about 392 points wide (zoom held between 0.9 and 1.3), so a small and a large phone show the same layout in proportion |
+
+## Text input and Back on Android
+
+**Typing.** NativeActivity's own view has no `InputConnection`, so a keyboard shown for it can only send bare key
+events: voice typing, autocorrect, Gboard's swipe-left-from-Backspace to delete words, held Backspace and the
+clipboard chip all need an editor to talk to and did nothing. A real Android field drawn over ours is not possible
+either: NativeActivity's surface belongs to Rust, and the view hierarchy is never drawn onto it. So
+`MedusaActivity` owns one never-drawn `EditText` and every egui text field is mirrored into it (`src/ime.rs`):
+
+- When a field takes egui's focus, Rust sends `imeOpen` (Android input type and IME options for that field, its
+  text, selection and place on screen); the EditText takes Android's focus and the keyboard comes up for it. The
+  composer is multi-line with sentence capitals and autocorrect and its Enter key reads **Send**; the address gets a
+  URL keyboard, the port the number pad, the pairing code capitals without suggestions, the token no suggestions and
+  no learning.
+- The keyboard talks to the EditText as to any app's field. Keys a keyboard sends (Backspace and its repeats,
+  Enter) are handed to the field directly; otherwise they would go down NativeActivity's input queue to Rust first.
+  Each change (text and selection, in UTF-16 offsets) goes to Rust with a change number, coalesced per burst, and
+  replaces the egui field's text and cursor.
+- egui still draws the field, places the cursor on a tap and takes hardware keys; a change made on the Rust side
+  (a tap, a hardware key, clearing the composer after a send, the code field upper-casing) goes back with `imeSet`,
+  based on the change number it saw. A change based on an older number is dropped, so neither side overwrites the
+  other's newer text. Text crosses JNI as UTF-8 bytes one way and UTF-16 the other, so emoji survive.
+- The keyboard's action key reaches Rust as `onImeAction`: Send starts the run (the composer clears once the
+  desktop says yes), Done puts the keyboard away. Losing the focus, or the field's screen going away, sends
+  `imeClose`. egui is never let ask NativeActivity for a keyboard of its own (it would hide this one).
+- The window still resizes for the keyboard, so `insets()` and `layout()` keep the composer and its Send button
+  above it, as before.
+
+On the desktop build the fields are plain egui `TextEdit`s; the tests turn the bridge on and read the commands it
+would send.
+
+**Back.** NativeActivity hands every key to Rust before the activity sees it, and winit marks it handled, so Back
+(the button, or the edge swipe, which Android turns into the same key) arrives as egui's `BrowserBack`. It steps back
+one layer: the scanner, else the drawer, else a sheet, else Tasks' search, else a page or the open run (back to the tab it was opened from), else another tab to Chat.
+On Home with nothing open (or the first pair screen) Rust calls `MedusaActivity.toBackground()`, which moves the
+task to the background like any app's first screen; finishing the activity would end winit's event loop, which
+cannot start again in the same process. A keyboard that is up takes the first Back itself, as usual. The app does
+not opt in to Android 13's `OnBackInvokedCallback` (cargo-apk cannot set `android:enableOnBackInvokedCallback`),
+so Android keeps sending the plain key, also with predictive back turned on; the system's back-to-home preview is
+not shown for this app. `onBackPressed` is overridden to background the app too, should a Back ever reach the
+activity.
+
+**The drawer and the back gesture.** With gesture navigation Android owns a strip at each screen edge for its back
+swipe; the app still sees the start of such a swipe until Android takes it over with a touch cancel and then sends
+Back. `MedusaActivity` reports the strip's width (`WindowInsets` system gesture insets, Android 10+) and the
+drawer's own 22 pt swipe strip starts where Android's ends, so a back swipe never drags the drawer. A drawer swipe
+that Android cancels anyway goes back to where it started instead of settling as if released. With button
+navigation the strip is 0 and the drawer swipe starts at the very edge.
 
 ## Tests
 
 ```
 cargo test     # API.md Snapshot example, deep-link and code validation, pairing errors, credential keeping, easing,
-               # spring, drawer settling, sheets, status wording, layout fits, icons and gradient geometry
+               # spring, drawer settling, sheets, status wording, layout fits, icons and gradient geometry, and the
+               # shape morphs (scanner out of the tile and back, turning around mid-way, cards into runs, no fades,
+               # reduced motion snapping, sleeping once a transition lands), Back's order and leaving the app at the
+               # root, the drawer staying out of Android's back-gesture strip and undoing a cancelled swipe, the +
+               # sheet filling the composer, the composer and Send over the keyboard, and the keyboard bridge
+               # (Android's edits replace the field's, stale ones are dropped, Send sends and clears, the focus
+               # moving between fields, UTF-16 offsets), and the polish rules: resting screens paint no gradient,
+               # buttons say what they do (and what is happening while their action runs), no loader for a fast
+               # connection and a still skeleton for a slow one, a sent goal showing at once and becoming its run,
+               # nothing moving in the background, idle Home sleeping
 ```
 
 ## Build the Android APK
@@ -129,20 +206,31 @@ Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound 
 ## Layout
 
 - `src/api.rs`: API.md types, the SSE reader thread (reconnects with backoff 1 s to 30 s), POST actions.
-- `src/lib.rs`: the egui app and its chrome: state, actions, the frame loop and repaint tiers, a top bar (large title
-  that collapses as the list scrolls, solid with a soft fade under it), the floating tab bar (Home, Agents, More), the
-  composer, suggestion cards, the connection-lost banner, the side drawer, bottom sheets, toasts, gestures, the
+- `src/lib.rs`: the egui app and its chrome: state, actions, the frame loop and repaint tiers, the floating header
+  (round menu or Back, the project's capsule with its name and live status, the chat's New run and desktop avatar or
+  Tasks' search), the floating tab bar (Chat, Tasks, Outputs, and the Desktop's round button), the composer (+, text,
+  mic, send), suggestion cards, the connection-lost banner, the side drawer, bottom sheets, toasts, gestures, the
   splash and `android_main`. Bars are drawn over the screen, which gets top and bottom padding so nothing hides under them.
-- `src/screens.rs`: the screens: Pair, Home (greeting or the open run as a chat: your goal on the right, Medusa's
-  reply with status, progress and a task timeline), Agents (quota rings), More and its pages (Runs, Activity,
-  History, Settings, About), and the offline and loading states.
-- `src/theme.rs`: DESIGN.md's tokens (colours, radii, the 44 pt target) and type scale. Inter is bundled
+- `src/screens.rs`: the screens: Pair; Chat (greeting, or the open run as a chat: your goal on the right, Medusa's
+  reply as a wide panel with a link to the step it is on and a short list, then the plan as a checklist the desktop
+  ticks off: each step's mark, agent, live step, result or reason, and "3 of 7 done"); Tasks (Important, All runs,
+  Made here, a grouped list, and search); Outputs (result cards); Desktop (the link, the agents with their 5-hour and
+  weekly windows, and its pages: Settings, Activity, History, About); Runs; and the offline and loading states.
+- `src/usage.rs`: an agent's usage windows on Desktop: the 5-hour and weekly bars side by side (a quiet "—" when a
+  window is unknown) and when each resets ("resets in 2h 10m", "resets Mon").
+- `src/theme.rs`: DESIGN.md's tokens (the desktop's Grove palette, dark; radii, the 44 pt target) and type scale. Inter is bundled
   (`assets/fonts`, SIL Open Font License in `OFL.txt`) with egui's fonts as fallback for other scripts and emoji.
-- `src/paint.rs`: gradient fills and rings drawn as egui meshes with per-vertex colours (the 135 degree
-  apricot, coral, violet signature), soft shadows and glows, round-capped lines, the text shimmer and typing dots.
+- `src/paint.rs`: meshes with per-vertex colours (the 135 degree lime, jade, teal signature, used only by
+  transitions and the pair screen's field), soft shadows, round-capped lines, the traced mark and typing dots.
 - `src/icons.rs`: Medusa's own line icons (1.75 pt strokes at 24 pt, round caps) and filled variants for the selected tab.
-- `src/widgets.rs`: pills, icon buttons, cards, list rows, chips, fields, bars, empty states and text helpers.
-- `src/motion.rs`: easing, tweens, stagger, springs, ambient art and the traced Medusa mark.
+- `src/widgets.rs`: pills, icon buttons, cards, grouped list rows, status chips, fields, flat bars, empty states and text helpers.
+- `src/motion.rs`: easing, tweens, stagger, springs, the transition `Drive`, orbs and the traced Medusa mark.
+- `src/morph.rs`: shape-morph geometry (container transform, masks, the tile-to-viewfinder morph). `src/backdrop.rs`: the blended gradient background.
+- `src/scanner.rs`: the in-app QR scanner: camera seam, YUV frames to an upright preview texture, a decode thread
+  (`rqrr`) fed only the newest frame, the viewfinder UI, and what a scanned code does (`api::parse_scanned`).
 - `src/android.rs`: JNI callbacks from `MedusaActivity.java` (deep links into one slot the UI drains, the
-  "remove animations" switch, haptics). `android/`: the activity and `build.ps1`.
+  "remove animations" switch, haptics, the scanner's Camera2 frames and camera state, the keyboard's edits and action
+  key, the back gesture's strip, Back at the root). `android/`: the activity and `build.ps1`.
+- `src/ime.rs`: the bridge between egui's text fields and the activity's EditText the keyboard types into (see
+  Text input and Back on Android).
 - `src/main.rs`: desktop entry. `src/devshot.rs`: debug-only screenshot hook. `src/tests.rs`: app-level tests.

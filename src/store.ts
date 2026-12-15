@@ -61,7 +61,11 @@ export class Store {
       if (!['merged', 'ready', 'cancelled', 'blocked'].includes(r.status)) {
         r.status = 'paused'
         r.note = 'Recovered run. Inspect worktrees and stop any surviving workers before resuming.'
-        for (const t of r.tasks) if (['running', 'reviewing'].includes(t.status)) t.status = 'blocked'
+        for (const t of r.tasks)
+          if (['running', 'reviewing'].includes(t.status)) {
+            t.status = 'blocked'
+            t.step = undefined
+          }
         this.put('runs', r.id, r)
       }
     const root = this.get<string>('projects', 'last') || ''

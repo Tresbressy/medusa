@@ -18,29 +18,95 @@ Returns a `Snapshot`:
   "refreshing": false,
   "agents": [
     { "id": "codex-default", "provider": "Codex", "label": "Codex", "model": "gpt-6.3-astra",
-      "ready": true, "status": "Ready", "left": 64 }
-  ],
-  "runs": [
-    { "id": "r1", "goal": "Add dark mode", "status": "active", "created": 1797240000000,
-      "branch": "medusa/r1",
-      "tasks": [
-        { "id": "t1", "title": "Theme tokens", "status": "running", "worker": "Codex",
-          "skill": "Frontend", "attempts": 1, "started": 1797240100000 }
+      "ready": true, "status": "Ready", "left": 64,
+      "limits": [
+        { "window": "5h", "label": "5-hour", "left": 64, "reset": 1797250000000 },
+        { "window": "week", "label": "Weekly", "left": 81, "reset": 1797600000000 }
       ] }
   ],
-  "events": [ { "at": 1797240100000, "message": "Codex started Theme tokens", "run": "r1" } ]
+  "runs": [
+    { "id": "r1", "goal": "Add dark mode", "status": "active", "note": "Working on 1 task", "created": 1797240000000,
+      "branch": "medusa/r1",
+      "progress": { "done": 1, "total": 4 },
+      "tasks": [
+        { "id": "t1", "title": "Theme tokens", "status": "running", "worker": "Codex",
+          "skill": "Frontend", "attempts": 1, "started": 1797240100000,
+          "agent": "Codex", "step": "Editing theme.ts", "result": null, "reason": null, "finished": null },
+        { "id": "t2", "title": "Settings toggle", "status": "accepted", "worker": "Claude Code",
+          "skill": "Frontend", "attempts": 1, "started": 1797240050000,
+          "agent": "Claude Code", "step": null, "reason": null, "finished": 1797240400000,
+          "result": "Settings has a Dark mode switch that applies the theme at once." },
+        { "id": "t3", "title": "Code block colours", "status": "blocked", "worker": "Codex",
+          "skill": "Frontend", "attempts": 2, "started": 1797240200000,
+          "agent": "Codex", "step": null, "result": null, "finished": null,
+          "reason": "The lead turned it down: code blocks still use the light palette." },
+        { "id": "t4", "title": "Visual tests", "status": "queued", "skill": "Testing", "attempts": 0,
+          "agent": null, "step": null, "result": null, "reason": null, "finished": null }
+      ] }
+  ],
+  "events": [ { "at": 1797240100000, "message": "Codex started Theme tokens", "run": "r1" } ],
+  "rev": 42
 }
 ```
 
 - `agents[].left` is percent quota left, or `null` when unknown. `status` is the reason it is unavailable, or `Ready`.
+- `agents[].limits` lists the agent's usage windows, at most four: `5h` first, then `week`, then any others.
+  Each is `{ window, label, left, reset }`: `window` is `"5h"`, `"week"` or a short lowercase name of another
+  limit (e.g. `"opus weekly"`), `label` is what to call it (`"5-hour"`, `"Weekly"`, `"Opus weekly"`), `left` is
+  percent left 0–100 or `null` when unknown, and `reset` is when it resets in epoch milliseconds or `null`.
+  The desktop maps its provider limits onto windows: Codex `… 5h` / `… 7d` (300 / 10080 minute windows) and
+  Claude's `five_hour` / `seven_day`, `weekly`. Several limits for one window (per model group) count as the
+  tightest one, as `left` does, so `left` is the smallest `limits[].left`. The list is empty when nothing is
+  known. Desktops before this field send none: phones read a missing, `null` or malformed `limits` as empty,
+  and skip any entry they cannot read.
+- `runs[].note` is the desktop's line about the run: what it is doing, or for a `blocked` run why it stopped
+  (for example `No eligible lead. Check account links, usage and run settings.`). Fix the cause and `resume`.
 - `runs` newest first, at most 20. `events` newest last, at most 40.
 - Run `status`: `planning | active | paused | blocked | testing | ready | cancelled | merged`.
 - Task `status`: `queued | running | reviewing | accepted | blocked`.
+- `rev` is a whole number that goes up each time the snapshot's content changes (it starts again from 1 when the
+  remote is switched on). A snapshot with the same `rev` as the last one adds nothing. See the long-poll below.
+
+### Run checklist
+
+Each run's `tasks` are its checklist, in plan order: one step per task the lead planned. The desktop's orchestrator
+ticks a step off when a worker finishes and the lead accepts the work. Every field below is always present and is
+`null` when it does not apply to the step's state, so a phone never shows a stale line:
+
+| field | type | when set |
+|---|---|---|
+| `agent` | string or `null` | who has the step, as people say it: the provider, plus the profile name when it has one (`"Codex"`, `"Codex · Work"`). Set while `running` / `reviewing` (the worker that did it), once `accepted` and when `blocked` (who had it last); `null` while `queued`. |
+| `step` | string or `null` | the step's live progress line, at most 80 characters (`"Running npm test"`, `"Editing theme.ts"`, `"Claude Code is reviewing the change"`). Only while `running` or `reviewing`. Agent noise such as usage updates is left out. |
+| `result` | string or `null` | what the step delivered: one plain sentence of at most 140 characters, from the worker's summary or the lead's review, never a diff or code. Only once `accepted`. |
+| `reason` | string or `null` | why the step stopped, in plain words, at most 140 characters (`"The lead turned it down: …"`, `"The agent ran out of time."`). Set when `blocked`, and while `queued` for a retry after a failed attempt. |
+| `finished` | epoch ms or `null` | when the lead accepted it. Only once `accepted`. |
+
+`attempts` counts tries, retries included (a step blocks after its second failed try; Resume sets it back to 0).
+`worker`, `skill` and `started` are unchanged; `worker` is absent until the step was first assigned.
+
+`runs[].progress` is `{ "done": <accepted steps>, "total": <steps> }`, for a summary such as "3 of 7 done".
+A run that is still planning has `{ "done": 0, "total": 0 }` and no steps.
+
+Desktops before the checklist send none of these fields: read a missing `agent`, `step`, `result`, `reason`,
+`finished` or `progress` as `null` (count `progress` from `tasks`), and a missing `rev` as 0.
+
+### Live updates
+
+A change on the desktop (a step starts, moves on, is accepted or blocks) reaches a connected phone within about
+250 ms: the events stream pushes the new snapshot at most every 250 ms, and only when its content changed. A phone
+that cannot keep the stream open can long-poll `GET /api/state?since=<rev>` instead (below).
+
+### Long-poll: `GET /api/state?since=<rev>`
+
+With `since` equal to the desktop's current `rev`, the request is held until the snapshot changes and then answers
+with the new snapshot (within about 250 ms of the change), or after 25 s with the unchanged one. Any other `since`
+(older, newer after a desktop restart, or malformed) answers at once, like a plain `GET /api/state`. Turning the
+remote off answers held requests with `503`. Responses use `Cache-Control: no-store`.
 
 ## GET /api/events
 
 Server-Sent Events. Sends `data: <Snapshot JSON>` right away and after every change
-(at most every 250 ms). A `: ping` comment every 15 s keeps the connection open.
+(at most every 250 ms, and never twice for the same `rev`). A `: ping` comment every 15 s keeps the connection open.
 
 ## POST /api/action
 
@@ -58,7 +124,9 @@ Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`.
 ## Pairing
 
 The phone scans a QR code on the desktop, the browser opens a landing page, and its **Open Medusa** link hands
-host and code to the app, which trades the code for the token. No token is ever in a URL or QR code.
+host and code to the app, which trades the code for the token. The app's own scanner reads the same QR directly and
+skips the landing page; it accepts exactly `http://<LAN IPv4>:<port>/pair?code=<code>` (or the `medusa://pair` link
+below) under the same rules as the link. No token is ever in a URL or QR code.
 
 ### Pairing challenge
 

@@ -6,13 +6,19 @@ const PORT = Number(process.env.PORT || 47821);
 const TOKEN = process.env.TOKEN || 'test-token';
 const now = () => Date.now();
 
-const FLOW = ['queued', 'running', 'reviewing', 'accepted'];
+const HOUR = 3600000;
+// Usage windows as the desktop sends them (API.md, agents[].limits); `left` is the tightest window.
+const win = (window, label, left, resetIn) => ({ window, label, left, reset: resetIn == null ? null : now() + resetIn });
 const state = {
   app: 'Medusa', version: 1, root: 'C:/code/medusa-demo', refreshing: false,
   agents: [
-    { id: 'codex-default', provider: 'Codex', label: 'Codex', model: 'gpt-6.3-astra', ready: true, status: 'Ready', left: 64 },
-    { id: 'claude-default', provider: 'Claude Code', label: 'Claude', model: 'opus-5.5', ready: true, status: 'Ready', left: 38 },
-    { id: 'cursor-default', provider: 'Cursor', label: 'Cursor', model: 'auto', ready: false, status: 'Not signed in', left: null },
+    { id: 'codex-default', provider: 'Codex', label: 'Codex', model: 'gpt-6.3-astra', ready: true, status: 'Ready', left: 64,
+      limits: [win('5h', '5-hour', 64, 2 * HOUR + 10 * 60000), win('week', 'Weekly', 81, 3 * 24 * HOUR + 5 * HOUR)] },
+    { id: 'claude-default', provider: 'Claude Code', label: 'Claude', model: 'opus-5.5', ready: true, status: 'Ready', left: 18,
+      limits: [win('5h', '5-hour', 18, 47 * 60000), win('week', 'Weekly', 52, 5 * 24 * HOUR), win('opus weekly', 'Opus weekly', 70, 5 * 24 * HOUR)] },
+    { id: 'antigravity-default', provider: 'Antigravity', label: 'Antigravity', model: 'gemini-3-pro', ready: true, status: 'Ready', left: 90,
+      limits: [win('5h', '5-hour', 90, null)] },
+    { id: 'cursor-default', provider: 'Cursor', label: 'Cursor', model: 'auto', ready: false, status: 'Not signed in', left: null, limits: [] },
   ],
   runs: [],
   events: [],
@@ -22,10 +28,12 @@ let seq = 0;
 function makeRun(goal, titles, status = 'active') {
   const id = `r${++seq}`;
   return {
-    id, goal, status, created: now(), branch: `medusa/${id}`,
+    id, goal, status, note: '', created: now(), branch: `medusa/${id}`,
     tasks: titles.map((title, i) => ({
       id: `${id}-t${i + 1}`, title, status: 'queued', worker: i % 2 ? 'Claude Code' : 'Codex',
       skill: ['Frontend', 'Backend', 'Tests'][i % 3], attempts: 0, started: null,
+      // the checklist fields (API.md "Run checklist"): null until they apply
+      agent: null, step: null, result: null, reason: null, finished: null,
     })),
   };
 }
@@ -35,33 +43,98 @@ function log(message, run) {
 }
 
 const done = makeRun('Fix login redirect loop', ['Reproduce bug', 'Patch auth guard'], 'ready');
-done.tasks.forEach((t) => { t.status = 'accepted'; t.attempts = 1; t.started = now() - 600000; });
+const doneResults = ['Reproduced the loop: the guard redirects to /login while the session cookie is still being set.',
+  'The auth guard now waits for the session to load before it redirects.'];
+done.tasks.forEach((t, i) => {
+  Object.assign(t, { status: 'accepted', attempts: 1, started: now() - 600000, agent: t.worker,
+    result: doneResults[i], finished: now() - 480000 + i * 60000 });
+});
 state.runs.unshift(done);
-state.runs.unshift(makeRun('Add dark mode', ['Theme tokens', 'Settings toggle', 'Persist choice', 'Visual tests']));
+// A run that stopped: the phone shows the note, the desktop's reason, as the main line (id r3).
+const stuck = makeRun('Upgrade the build to Node 24', [], 'blocked');
+stuck.note = 'No eligible lead. Check account links, usage and run settings.';
+state.runs.unshift(stuck);
+log('Preparing run', stuck.id);
+log(stuck.note, stuck.id);
+// The live checklist (id r3): two steps done with results, one running with a live line, one blocked with its
+// reason, three to do. It advances every 2 s so the phone can watch steps tick off.
+const dark = makeRun('Add dark mode', ['Theme tokens', 'Settings toggle', 'Persist choice', 'Code block colours',
+  'Visual tests', 'Contrast check', 'Theming guide']);
+Object.assign(dark.tasks[0], { status: 'accepted', attempts: 1, started: now() - 900000, agent: 'Codex',
+  result: 'Added light and dark colour tokens in theme.ts and switched the app shell to use them.', finished: now() - 700000 });
+Object.assign(dark.tasks[1], { status: 'accepted', attempts: 1, started: now() - 650000, agent: 'Claude Code',
+  result: 'Settings has a Dark mode switch that applies the theme at once.', finished: now() - 400000 });
+Object.assign(dark.tasks[2], { status: 'running', attempts: 1, started: now() - 90000, agent: 'Codex', step: 'Editing the files' });
+Object.assign(dark.tasks[3], { status: 'blocked', attempts: 2, started: now() - 300000, worker: 'Antigravity', agent: 'Antigravity',
+  reason: 'The lead turned it down: code blocks still use the light palette in dark mode.' });
+state.runs.unshift(dark);
+log('Codex → Persist choice', dark.id);
 log('Run "Fix login redirect loop" is ready to merge', done.id);
 
-// Every 2 s move the first unfinished task of each active run one step forward.
+// What a working step says while it runs, then what the lead writes when it accepts it (like the desktop's
+// checklist: a live line from the agent's progress, one plain sentence of at most 140 characters once done).
+const LINES = ['Reading the existing code', 'Editing the files', 'Running npm test'];
+const result = (t) => `${t.title} is in place and its checks pass.`;
+// Every 2 s move the working step of each active run one line forward: through its progress lines, to review, to
+// done; then the next step to do starts. With nothing left to start the run is ready, or blocked if a step is.
 setInterval(() => {
   for (const run of state.runs) {
     if (run.status !== 'active') continue;
-    const t = run.tasks.find((x) => x.status !== 'accepted');
-    if (!t) { run.status = 'ready'; log(`Run "${run.goal}" is ready to merge`, run.id); continue; }
-    t.status = FLOW[FLOW.indexOf(t.status) + 1];
-    if (t.status === 'running') { t.started = now(); t.attempts += 1; }
-    log(`${t.worker} ${t.status === 'running' ? 'started' : t.status === 'reviewing' ? 'finished, reviewing' : 'accepted'} ${t.title}`, run.id);
+    const t = run.tasks.find((x) => x.status === 'running' || x.status === 'reviewing');
+    if (t && t.status === 'running') {
+      const i = LINES.indexOf(t.step);
+      if (i < LINES.length - 1) t.step = LINES[i + 1];
+      else {
+        Object.assign(t, { status: 'reviewing', step: 'Claude Code is reviewing the change' });
+        log(`Review requested · ${t.title}`, run.id);
+      }
+      continue;
+    }
+    if (t) {
+      Object.assign(t, { status: 'accepted', step: null, reason: null, result: result(t), finished: now() });
+      log(`Accepted · ${t.title}`, run.id);
+      continue;
+    }
+    const next = run.tasks.find((x) => x.status === 'queued');
+    if (next) {
+      Object.assign(next, { status: 'running', started: now(), attempts: next.attempts + 1, agent: next.worker,
+        step: 'Starting work', reason: null });
+      log(`${next.worker} → ${next.title}`, run.id);
+    } else if (run.tasks.some((x) => x.status === 'blocked')) {
+      run.status = 'blocked';
+      run.note = 'Task needs attention. Inspect feedback and reassign or retry.';
+      log(run.note, run.id);
+    } else {
+      run.status = 'ready';
+      log(`Run "${run.goal}" is ready to merge`, run.id);
+    }
   }
-  if (state.runs.some((r) => r.status === 'active')) state.agents[0].left = Math.max(5, state.agents[0].left - 1);
+  if (state.runs.some((r) => r.status === 'active')) {
+    const codex = state.agents[0];
+    codex.limits[0].left = Math.max(5, codex.limits[0].left - 1);
+    codex.left = Math.min(...codex.limits.map((l) => l.left));
+  }
   changed();
 }, 2000);
 
+// The snapshot as sent: each run with its checklist progress, and `rev`, which moves on every change.
+let rev = 1;
+const snap = () => ({
+  ...state,
+  runs: state.runs.map((r) => ({ ...r, progress: { done: r.tasks.filter((t) => t.status === 'accepted').length, total: r.tasks.length } })),
+  rev,
+});
 const clients = new Set();
+const waiters = new Set(); // long-polls: GET /api/state?since=<rev>
 let pending = null;
 function changed() {
   if (pending) return;
   pending = setTimeout(() => { // at most every 250 ms, like the real app
     pending = null;
-    const msg = `data: ${JSON.stringify(state)}\n\n`;
-    for (const res of clients) res.write(msg);
+    rev += 1;
+    const body = JSON.stringify(snap());
+    for (const wake of [...waiters]) wake(body);
+    for (const res of clients) res.write(`data: ${body}\n\n`);
   }, 250);
 }
 setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 15000);
@@ -99,7 +172,7 @@ function pairPage(req, res, url) {
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", ...noStore });
   res.end(`<!doctype html><meta name=viewport content="width=device-width"><body style="font:18px sans-serif;background:#262624;color:#faf9f5;padding:24px">
-<h1>Pair Medusa Remote</h1><p>Desktop ${host}, code <b>${code}</b></p>
+<h1>Pair Medusa</h1><p>Desktop ${host}, code <b>${code}</b></p>
 <p><a href="${intent}" style="display:inline-block;background:#d97757;color:#262624;padding:14px 22px;border-radius:24px;text-decoration:none">Open Medusa</a></p>
 <p>Or type the IP, port and code in the app.</p></body>`);
 }
@@ -129,7 +202,15 @@ function exchange(req, res) {
 function act({ op, run: id, goal }) {
   if (op === 'refresh') {
     state.refreshing = true;
-    setTimeout(() => { state.refreshing = false; state.agents.forEach((a) => a.left !== null && (a.left = Math.floor(Math.random() * 100))); changed(); }, 1500);
+    setTimeout(() => {
+      state.refreshing = false;
+      for (const a of state.agents) {
+        for (const l of a.limits) if (l.left !== null) l.left = Math.floor(Math.random() * 100);
+        const known = a.limits.filter((l) => l.left !== null).map((l) => l.left);
+        a.left = known.length ? Math.min(...known) : null;
+      }
+      changed();
+    }, 1500);
     return null;
   }
   if (op === 'start') {
@@ -147,6 +228,9 @@ function act({ op, run: id, goal }) {
   if (!next) return `unknown op ${op}`;
   if (!next[1].includes(run.status)) return `cannot ${op} a ${run.status} run`;
   run.status = next[0];
+  run.note = op === 'resume' ? '' : run.note;
+  // Resume retries blocked steps from scratch, like the desktop; their reason goes once they start again.
+  if (op === 'resume') for (const t of run.tasks) if (t.status === 'blocked') Object.assign(t, { status: 'queued', attempts: 0, reason: null });
   log(`Run "${run.goal}" ${next[0]}`, run.id);
   return null;
 }
@@ -156,10 +240,23 @@ http.createServer((req, res) => {
   if (req.method === 'GET' && url.pathname === '/pair') return pairPage(req, res, url); // the only public routes
   if (req.method === 'POST' && url.pathname === '/api/pair') return exchange(req, res);
   if (!authed(req, url)) return send(res, 401, { error: 'unauthorized' });
-  if (req.method === 'GET' && url.pathname === '/api/state') return send(res, 200, state);
+  if (req.method === 'GET' && url.pathname === '/api/state') {
+    const since = url.searchParams.get('since');
+    if (since === null || !/^\d{1,15}$/.test(since) || Number(since) !== rev) return send(res, 200, snap(), noStore);
+    const wake = (body) => { // held until the next change, 25 s at most, like the desktop
+      clearTimeout(timer);
+      waiters.delete(wake);
+      res.writeHead(200, { 'Content-Type': 'application/json', ...noStore });
+      res.end(body ?? JSON.stringify(snap()));
+    };
+    const timer = setTimeout(() => wake(), 25000);
+    waiters.add(wake);
+    req.on('close', () => { clearTimeout(timer); waiters.delete(wake); });
+    return;
+  }
   if (req.method === 'GET' && url.pathname === '/api/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-    res.write(`data: ${JSON.stringify(state)}\n\n`);
+    res.write(`data: ${JSON.stringify(snap())}\n\n`);
     clients.add(res);
     req.on('close', () => clients.delete(res));
     return;
