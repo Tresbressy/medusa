@@ -1,5 +1,6 @@
-//! Deep links and the system "remove animations" switch, sent by android/MedusaActivity.java over JNI.
-//! Links land in one slot that `App::ui` drains, so a link that arrives before egui starts is not lost.
+//! Deep links, the system "remove animations" switch and the scanner's camera, between Rust and
+//! android/MedusaActivity.java over JNI. Links land in one slot that `App::ui` drains, so a link that arrives before
+//! egui starts is not lost. Camera frames and states go to src/scanner.rs.
 use eframe::egui::Context;
 use std::sync::{Mutex, OnceLock};
 
@@ -35,9 +36,29 @@ pub fn haptic(kind: Haptic) {
         return; // "remove animations" users get the meaningful ones only
     }
     #[cfg(target_os = "android")]
-    jni_exports::haptic(kind as i32);
+    jni_exports::call_activity(c"haptic", c"(I)V", &[jni_sys::jvalue { i: kind as i32 }]);
     #[cfg(not(target_os = "android"))]
     let _ = kind;
+}
+
+/// Starts (asking for the camera permission first if needed) or stops MedusaActivity's Camera2 capture.
+#[cfg(target_os = "android")]
+pub fn camera(on: bool) {
+    jni_exports::call_activity(if on { c"cameraStart" } else { c"cameraStop" }, c"()V", &[]);
+}
+
+/// Opens this app's page in Android settings, where a camera permission denied for good can be turned on.
+#[cfg(target_os = "android")]
+pub fn open_app_settings() {
+    jni_exports::call_activity(c"openAppSettings", c"()V", &[]);
+}
+
+/// Asks egui for a frame from any thread (a camera frame or state arrived). Does nothing before egui starts.
+#[cfg_attr(not(any(target_os = "android", debug_assertions)), allow(dead_code))] // camera sources only
+pub fn wake() {
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
 }
 
 pub fn take_link() -> Option<String> {
@@ -59,13 +80,13 @@ fn deliver(uri: String) {
 
 #[cfg(target_os = "android")]
 mod jni_exports {
-    use jni_sys::{JNI_OK, JNIEnv, JavaVM, jboolean, jclass, jobject, jstring, jvalue};
+    use jni_sys::{JNI_OK, JNIEnv, JavaVM, jboolean, jclass, jint, jobject, jstring, jvalue};
     use std::ffi::CStr;
 
-    /// Calls `MedusaActivity.haptic(int)` on the activity that started the app. Runs on egui's thread, which
-    /// android-activity has already attached to the JVM; attaching again is a no-op. Any Java exception is
-    /// cleared so a missing method can never crash the app.
-    pub fn haptic(kind: i32) {
+    /// Calls a void method of the activity that started the app (`haptic(int)`, `cameraStart()`, ...). Runs on
+    /// egui's thread, which android-activity has already attached to the JVM; attaching again is a no-op. Any Java
+    /// exception is cleared so a missing method can never crash the app.
+    pub fn call_activity(name: &CStr, sig: &CStr, args: &[jvalue]) {
         let Some(app) = crate::ANDROID.get() else { return };
         let (vm, activity) = (app.vm_as_ptr() as *mut JavaVM, app.activity_as_ptr() as jobject);
         if vm.is_null() || activity.is_null() {
@@ -94,9 +115,8 @@ mod jni_exports {
             if class.is_null() {
                 return;
             }
-            let id = method(env, class, c"haptic".as_ptr(), c"(I)V".as_ptr());
+            let id = method(env, class, name.as_ptr(), sig.as_ptr());
             if !id.is_null() {
-                let args = [jvalue { i: kind }];
                 call(env, activity, id, args.as_ptr());
             }
             if check(env) != 0 {
@@ -130,5 +150,63 @@ mod jni_exports {
         if let Some(ctx) = super::CTX.get() {
             ctx.request_repaint();
         }
+    }
+
+    /// A direct ByteBuffer's bytes, or None. The JVM keeps the buffer alive for the duration of the native call.
+    ///
+    /// SAFETY: `env` and `buf` must be valid for the current native call; the slice must not outlive it.
+    unsafe fn direct<'a>(env: *mut JNIEnv, buf: jobject) -> Option<&'a [u8]> {
+        if buf.is_null() {
+            return None;
+        }
+        // SAFETY: as the caller promises; both functions only read the buffer object.
+        unsafe {
+            let (addr, cap) = ((**env).GetDirectBufferAddress?, (**env).GetDirectBufferCapacity?);
+            let (ptr, len) = (addr(env, buf) as *const u8, cap(env, buf));
+            if ptr.is_null() || len <= 0 {
+                return None;
+            }
+            Some(std::slice::from_raw_parts(ptr, len as usize))
+        }
+    }
+
+    /// One camera frame from MedusaActivity's ImageReader thread: the three YUV_420_888 planes as direct buffers,
+    /// their strides, the size and the sensor rotation. Copied into a `scanner::Frame` before returning (Java closes
+    /// the Image right after), and only while the scanner is open.
+    #[unsafe(no_mangle)]
+    #[allow(clippy::too_many_arguments)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onFrame(
+        env: *mut JNIEnv,
+        _: jclass,
+        y: jobject,
+        y_stride: jint,
+        u: jobject,
+        v: jobject,
+        uv_stride: jint,
+        uv_pixel: jint,
+        width: jint,
+        height: jint,
+        rotation: jint,
+    ) {
+        use crate::scanner::{android_camera, frame_from_yuv};
+        if !android_camera::wants_frames() {
+            return;
+        }
+        let n = |x: jint| usize::try_from(x).ok();
+        let (Some(ys), Some(uvs), Some(uvp), Some(w), Some(h), Some(rot)) = (n(y_stride), n(uv_stride), n(uv_pixel), n(width), n(height), n(rotation)) else {
+            return;
+        };
+        // SAFETY: called by the JVM with a valid env and live buffers that stay valid until this call returns.
+        let planes = unsafe { (direct(env, y), direct(env, u), direct(env, v)) };
+        let (Some(y), Some(u), Some(v)) = planes else { return };
+        if let Some(frame) = frame_from_yuv(y, ys, u, v, uvs, uvp, w, h, rot as u32) {
+            android_camera::submit(frame);
+        }
+    }
+
+    /// The camera's state changed (MedusaActivity `CAM_*`, the same numbers as `scanner::CamState`).
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onCamera(_: *mut JNIEnv, _: jclass, state: jint) {
+        crate::scanner::android_camera::set_state(state);
     }
 }

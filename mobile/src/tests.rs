@@ -492,10 +492,11 @@ fn a_tap_anywhere_on_the_pair_screen_sends_a_drop_in_reverse() {
     assert!(phone.frame(vec![]) == Duration::ZERO, "every frame while it runs");
     // a tap on a real control starts one too, and the control still gets it
     let scan = Phone::spot("scan");
-    let before = crate::screens::SCANNER_OPENED.with(|n| n.get());
+    assert!(phone.app.scanner.is_none());
     phone.tap(scan.center());
     assert_eq!(phone.app.halo.ripples(), 2);
-    assert_eq!(crate::screens::SCANNER_OPENED.with(|n| n.get()), before + 1, "Scan code still opens the scanner");
+    assert!(phone.app.scanner.is_some(), "Scan code still opens the scanner");
+    phone.app.close_scanner();
     phone.idle(0.1);
     assert!(phone.app.halo_idle, "a tapped button does not count as typing: the halo keeps breathing");
     // many taps overlap, capped
@@ -681,4 +682,187 @@ fn unpairing_drops_a_pending_run_and_goal_clear() {
     (phone.app.await_new, phone.app.clear_goal) = (Some("r1".into()), true);
     phone.app.unpair();
     assert!(phone.app.await_new.is_none() && !phone.app.clear_goal);
+}
+
+// ---------------------------------------------------------------- the in-app QR scanner
+
+/// A camera that records what the app asks of it, reports the state a test sets and plays the frames it is given.
+#[derive(Clone)]
+struct TestCam {
+    log: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
+    frames: std::sync::Arc<std::sync::Mutex<Vec<scanner::Frame>>>,
+    /// The state the camera goes to on start.
+    on_start: scanner::CamState,
+    state: scanner::CamState,
+}
+
+impl TestCam {
+    fn new(on_start: scanner::CamState) -> Self {
+        TestCam { log: Default::default(), frames: Default::default(), on_start, state: scanner::CamState::Off }
+    }
+
+    fn calls(&self) -> Vec<&'static str> {
+        self.log.lock().unwrap().clone()
+    }
+}
+
+impl scanner::Camera for TestCam {
+    fn start(&mut self) {
+        self.log.lock().unwrap().push("start");
+        self.state = self.on_start;
+    }
+    fn stop(&mut self) {
+        self.log.lock().unwrap().push("stop");
+        self.state = scanner::CamState::Off;
+    }
+    fn state(&self) -> scanner::CamState {
+        self.state
+    }
+    fn take_frame(&mut self) -> Option<scanner::Frame> {
+        self.frames.lock().unwrap().pop()
+    }
+    fn open_settings(&mut self) {
+        self.log.lock().unwrap().push("settings");
+    }
+}
+
+impl Phone {
+    /// The pair screen with a test camera, past the splash.
+    fn scanning(paired: bool, on_start: scanner::CamState) -> (Self, TestCam) {
+        let mut phone = if paired { Phone::paired() } else { Phone::unpaired() };
+        let cam = TestCam::new(on_start);
+        phone.app.camera = Box::new(cam.clone());
+        phone.app.pair_open = paired;
+        phone.idle(1.5);
+        phone.app.open_scanner();
+        phone.idle(0.6); // past the scanner's entrance
+        (phone, cam)
+    }
+}
+
+fn qr_frame(text: &str) -> scanner::Frame {
+    let (w, h) = (480, 360);
+    let luma = scanner::tests::qr_image(text, w, h, (110.0, 50.0), 5.0, 0.2, 12);
+    let rgba = luma.iter().flat_map(|&g| [g, g, g, 255]).collect();
+    scanner::Frame { width: w, height: h, rotation: 90, luma, preview: Some(scanner::Preview { width: w, height: h, rgba }) }
+}
+
+#[test]
+fn the_scanner_opens_over_the_pair_screen_and_back_closes_it_and_the_camera() {
+    let (mut phone, cam) = Phone::scanning(false, scanner::CamState::Running);
+    assert!(phone.app.scanner.is_some());
+    assert_eq!(cam.calls(), ["start"]);
+    phone.app.open_scanner(); // a second tap while it opens changes nothing
+    assert_eq!(cam.calls(), ["start"]);
+    phone.back();
+    assert!(phone.app.scanner.is_none(), "Back closes the scanner");
+    assert_eq!(cam.calls(), ["start", "stop"], "and turns the camera off");
+    assert!(!phone.app.paired && phone.app.pair == PairState::Idle, "back on the pair screen");
+    // over a paired app's "Pair a new desktop", Back closes only the scanner, then the pair screen as before
+    let (mut phone, cam) = Phone::scanning(true, scanner::CamState::Running);
+    phone.back();
+    assert!(phone.app.scanner.is_none() && phone.app.pair_open, "the pair screen stays");
+    phone.back();
+    assert!(!phone.app.pair_open && phone.app.paired);
+    assert_eq!(cam.calls(), ["start", "stop"]);
+}
+
+#[test]
+fn a_scanned_pairing_code_closes_the_scanner_and_starts_pairing() {
+    let (mut phone, cam) = Phone::scanning(false, scanner::CamState::Running);
+    let at = phone.time;
+    phone.app.on_scanned(&phone.ctx.clone(), &["WIFI:S:x;;".into(), "http://10.255.255.1:47821/pair?code=K7MW3P".into()], at);
+    assert!(phone.app.scanner.is_none(), "a usable code closes the scanner");
+    assert_eq!(cam.calls(), ["start", "stop"]);
+    assert_eq!(phone.app.pair, PairState::Pairing);
+    let t = phone.app.pair_to.clone().unwrap();
+    assert_eq!((t.host.as_str(), t.port.as_str(), t.code.as_str()), ("10.255.255.1", "47821", "K7MW3P"));
+    assert_eq!((phone.app.pair_host.as_str(), phone.app.code.as_str()), ("10.255.255.1", "K7MW3P"), "the form shows it too");
+    // over a paired app it pairs right away too, and the pair screen stays up while it does
+    let (mut phone, _) = Phone::scanning(true, scanner::CamState::Running);
+    let at = phone.time;
+    phone.app.on_scanned(&phone.ctx.clone(), &["medusa://pair?host=10.255.255.1:47821&code=ABCDEF".into()], at);
+    assert!(phone.app.pair_open && phone.app.pair == PairState::Pairing && phone.app.token == "t", "the old token stays until it succeeds");
+}
+
+#[test]
+fn a_real_qr_frame_from_the_camera_is_decoded_and_starts_pairing() {
+    let (mut phone, cam) = Phone::scanning(false, scanner::CamState::Running);
+    cam.frames.lock().unwrap().push(qr_frame("http://10.255.255.1:47821/pair?code=K7MW3P"));
+    let started = std::time::Instant::now();
+    while phone.app.scanner.is_some() && started.elapsed() < Duration::from_secs(20) {
+        phone.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(10)); // the decoder runs on its own thread
+    }
+    assert!(phone.app.scanner.is_none(), "decoded within 20 s");
+    assert_eq!(phone.app.pair, PairState::Pairing);
+    assert_eq!(phone.app.pair_to.as_ref().map(|t| t.code.as_str()), Some("K7MW3P"));
+    assert_eq!(cam.calls(), ["start", "stop"]);
+}
+
+#[test]
+fn a_code_that_is_not_for_medusa_shows_a_message_and_keeps_scanning() {
+    let (mut phone, cam) = Phone::scanning(false, scanner::CamState::Running);
+    let at = phone.time;
+    phone.app.on_scanned(&phone.ctx.clone(), &["https://example.com/menu".into()], at);
+    let sc = phone.app.scanner.as_ref().expect("still scanning");
+    assert_eq!(sc.message(), Some(api::SCAN_NOT_MEDUSA));
+    assert_eq!(cam.calls(), ["start"], "the camera keeps running");
+    assert_eq!(phone.app.pair, PairState::Idle, "nothing is sent");
+    let at = phone.time;
+    phone.app.on_scanned(&phone.ctx.clone(), &["http://8.8.8.8:47821/pair?code=K7MW3P".into()], at);
+    assert_eq!(phone.app.scanner.as_ref().and_then(|s| s.message()), Some(api::SCAN_OUTSIDE), "says why this one can't be used");
+    // the message goes away a few seconds after the code leaves the view, and the scanner stays open
+    phone.idle(5.0);
+    assert_eq!(phone.app.scanner.as_ref().map(|s| s.message()), Some(None));
+}
+
+#[test]
+fn closing_the_scanner_any_way_stops_the_camera_once() {
+    let (mut phone, cam) = Phone::scanning(false, scanner::CamState::Running);
+    phone.app.close_scanner();
+    phone.app.close_scanner();
+    assert_eq!(cam.calls(), ["start", "stop"]);
+    // "Enter the code instead" (the bottom pill on a 400 x 800 screen) closes it too
+    phone.app.open_scanner();
+    phone.idle(0.6);
+    phone.tap(pos2(200.0, 748.0));
+    assert!(phone.app.scanner.is_none(), "tapped Enter the code instead");
+    assert_eq!(cam.calls(), ["start", "stop", "start", "stop"]);
+    // a pairing link arriving while it is open wins
+    phone.app.open_scanner();
+    let ctx = phone.ctx.clone();
+    phone.app.on_link(&ctx, "medusa://pair?host=10.255.255.1:47821&code=K7MW3P", phone.time);
+    assert!(phone.app.scanner.is_none());
+    assert_eq!(cam.calls().last(), Some(&"stop"));
+}
+
+#[test]
+fn a_denied_camera_offers_to_ask_again_or_open_settings() {
+    let (mut phone, cam) = Phone::scanning(false, scanner::CamState::Denied);
+    // the main action sits above "Enter the code instead"
+    phone.tap(pos2(200.0, 692.0));
+    assert_eq!(cam.calls(), ["start", "stop", "start"], "Allow camera asks again");
+    let (mut phone, cam) = Phone::scanning(false, scanner::CamState::DeniedForever);
+    phone.tap(pos2(200.0, 692.0));
+    assert_eq!(cam.calls(), ["start", "settings"], "Open settings once Android stops asking");
+    assert!(phone.app.scanner.is_some(), "and stays open to pick up the camera on return");
+}
+
+#[test]
+fn an_idle_scanner_without_frames_lets_the_phone_sleep() {
+    for state in [scanner::CamState::Starting, scanner::CamState::NoCamera, scanner::CamState::Denied] {
+        let (mut phone, _) = Phone::scanning(false, state);
+        let (frames, delay) = phone.sleep(6.0);
+        assert!(delay >= Duration::from_secs(1), "{state:?}: no busy loop, not {delay:?}");
+        assert!(frames < 60, "{state:?}: {frames} frames in 6 s");
+    }
+    // a message waiting to fade only wakes the app when it is due
+    let (mut phone, _) = Phone::scanning(false, scanner::CamState::Starting);
+    phone.sleep(6.0);
+    let at = phone.time;
+    phone.app.on_scanned(&phone.ctx.clone(), &["hello".into()], at);
+    phone.idle(0.5);
+    let delay = phone.frame(vec![]);
+    assert!(delay > Duration::from_secs(2), "{delay:?}");
 }

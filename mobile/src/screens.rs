@@ -1166,19 +1166,3 @@ fn resume_cards_with(avail: f32, open: usize, greet_h: f32, head_h: f32, row_h: 
 
 /// A row on the More tab: badge icon and tint, label, trailing value, and the page it opens.
 type MoreRow = (Icon, Color32, &'static str, String, Option<Page>);
-
-// STUB: replaced by the scanner work
-#[cfg(test)]
-thread_local! {
-    // How often the stub was asked to open the scanner (tests read it).
-    pub(crate) static SCANNER_OPENED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-// STUB: replaced by the scanner work
-impl App {
-    /// Opens the in-app QR scanner. Stub until the scanner lands: it only records the call.
-    pub(crate) fn open_scanner(&mut self) {
-        #[cfg(test)]
-        SCANNER_OPENED.with(|n| n.set(n.get() + 1));
-    }
-}

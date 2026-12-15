@@ -11,8 +11,9 @@ cargo run --release
 
 The window is phone-sized. Pair one of three ways:
 
-1. **QR (phone):** in **Medusa > Settings > Phone remote** show the QR code, then on the phone's pair screen pick
-   **Scan QR** and tap **Scan code** (or scan it with the phone camera, open the page and tap **Open Medusa**). The app gets `medusa://pair?host=IP:PORT&code=XXXXXX` and trades the code for the token
+1. **QR (phone):** on the pair screen pick **Scan QR**, tap **Scan code** and point the phone at the QR code in **Medusa > Settings >
+   Phone remote**. The in-app scanner (`src/scanner.rs`) reads it and pairs right away; it asks for the camera the
+   first time. Scanning with the phone's own camera app still works: open the page and tap **Open Medusa**. The app gets `medusa://pair?host=IP:PORT&code=XXXXXX` and trades the code for the token
    (`POST /api/pair`, see [API.md](API.md#pairing)). If the phone is already paired it asks before replacing.
 2. **Code:** pick **Enter code** and type the desktop IP, port and the 6-character code under the QR.
 3. **Token:** under **Enter code**, **Use a token instead** takes the IP plus the token from the same settings page.
@@ -46,6 +47,8 @@ Debug builds only (not in release):
 - `MEDUSA_SIZE=360x740` opens that window size instead of 440x860 (and does not restore the saved size), for layout
   checks on small and large phones. `MEDUSA_GOAL=...` prefills the composer.
 - `MEDUSA_LINK=medusa://pair?host=192.168.1.20:47821&code=K7MW3P` acts like a deep link at startup.
+- `MEDUSA_SCREEN=scan` opens the QR scanner (the desktop has no camera, so it shows "No camera available");
+  add `MEDUSA_SCAN=photo.ppm` (binary PPM or PGM) to play that still image as the camera, QR decoding included.
 - `MEDUSA_REDUCED=1` acts like Android's "remove animations".
 
 ## Motion
@@ -146,6 +149,8 @@ Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound 
 - `src/icons.rs`: Medusa's own line icons (1.75 pt strokes at 24 pt, round caps) and filled variants for the selected tab.
 - `src/widgets.rs`: pills, icon buttons, cards, list rows, chips, fields, bars, empty states and text helpers.
 - `src/motion.rs`: easing, tweens, stagger, springs, ambient art and the traced Medusa mark.
+- `src/scanner.rs`: the in-app QR scanner: camera seam, YUV frames to an upright preview texture, a decode thread
+  (`rqrr`) fed only the newest frame, the viewfinder UI, and what a scanned code does (`api::parse_scanned`).
 - `src/android.rs`: JNI callbacks from `MedusaActivity.java` (deep links into one slot the UI drains, the
-  "remove animations" switch, haptics). `android/`: the activity and `build.ps1`.
+  "remove animations" switch, haptics, the scanner's Camera2 frames and camera state). `android/`: the activity and `build.ps1`.
 - `src/main.rs`: desktop entry. `src/devshot.rs`: debug-only screenshot hook. `src/tests.rs`: app-level tests.
