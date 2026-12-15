@@ -112,10 +112,12 @@ it('a run in a repository with a huge TASKS.md plans and finishes instead of blo
   const { e, run, prompts } = await plannedWith({ 'AGENTS.md': 'Keep it simple.\n', 'TASKS.md': tasks })
   expect(run.status, run.note).toBe('ready')
   expect(prompts).toHaveLength(1)
-  expect(prompts[0]).toContain('AGENTS.md\nKeep it simple.\n')
-  expect(prompts[0]).toContain('TASKS.md\n# Shared work\n')
-  expect(prompts[0]).toMatch(/\[trimmed \d+ characters\]/)
-  expect(prompts[0]).toContain('\nObjective: hello\n')
+  // Git on Windows checks the files out with CRLF line endings.
+  const prompt = prompts[0].replace(/\r\n/g, '\n')
+  expect(prompt).toContain('AGENTS.md\nKeep it simple.\n')
+  expect(prompt).toContain('TASKS.md\n# Shared work\n')
+  expect(prompt).toMatch(/\[trimmed \d+ characters\]/)
+  expect(prompt).toContain('\nObjective: hello\n')
   // The trim is a note in the activity, not an error.
   expect(e.state.events.some((v) => v.run === run.id && /^TASKS\.md trimmed to \d+ of \d+ characters for planning$/.test(v.message))).toBe(true)
 }, 30000)
