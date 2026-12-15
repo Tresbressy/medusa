@@ -55,16 +55,21 @@ impl App {
             self.tile = Some(tile_rect);
             self.anchor(Anchor::Tile, tile_rect, morph::tile_radius(tile), SURFACE, None, time);
             // the scanner draws the tile while it grows out of it or shrinks back into it, from the same geometry
-            let scanning = self.scanner.is_some() || self.scan_last.is_some();
+            // (once it has landed back in the tile the pair screen draws the tile again, in the same frame the
+            // scanner stops drawing it: a frame with neither showed an empty tile)
+            let scanning = self.scanner.is_some() || (self.scan_last.is_some() && !self.scan.settled_at(0.0));
             let front = scanning.then(|| {
                 let vf = crate::scanner::viewfinder(ctx.content_rect(), top);
-                morph::ScanMorph { tile: tile_rect, vf, screen: ctx.content_rect() }.front(self.scan.value())
+                let t = self.scan.value();
+                let (fc, fr) = morph::ScanMorph { tile: tile_rect, vf, screen: ctx.content_rect() }.front(t);
+                // the sweep eases off as the scanner closes back onto the tile, so the dashes are all home before
+                // it lands (they would snap back in one frame)
+                (fc, fr, motion::ease_in_out(t / 0.3))
             });
             let p = ui.painter();
             self.halo.paint(p, halo::Field { rect: field, centre: c, hole: tile * 0.74 + 8.0 }, time, 1.0, ok, front);
             self.halo.paint_rings(p, time);
-            let breathe = 0.5 + 0.5 * (self.halo.clock() * 1.1).sin();
-            motion::orb(p, c, tile * 1.45, ACCENT.lerp_to_gamma(OK, ok).gamma_multiply(0.16 + 0.06 * breathe));
+            // no glow behind the tile: the mark is monochrome (the paired state lights its own green below)
             paint::shadow(p, tile_rect, morph::tile_radius(tile), 18.0, 0.55);
             if !scanning {
                 // the mark traces itself as the screen opens, unless the splash has just drawn it into the tile;
@@ -73,7 +78,7 @@ impl App {
                 let trace = if fresh { 1.0 } else { motion::ease_in_out(motion::linear(time, at + 0.1, 0.9)) };
                 let mark = trace * (1.0 - success.map_or(0.0, |t| motion::ease_in_out(motion::linear(time, t, 0.35))));
                 let geo = morph::ScanMorph { tile: tile_rect, vf: tile_rect, screen: ctx.content_rect() };
-                geo.paint_tile(p, 0.0, morph::Look { ok, mark, breathe }, |_, _| {});
+                geo.paint_tile(p, 0.0, morph::Look { ok, mark }, |_, _| {});
             }
             if let Some(t) = success {
                 let ring = motion::tween(time, t, 0.45);
@@ -276,8 +281,8 @@ impl App {
                 let breathe = if motion::reduced() { 0.0 } else { ((self.drift * 1.1).sin() as f32) * 0.5 + 0.5 };
                 let fresh = self.splash.is_some_and(|sp| self.enter_at() <= sp + 0.56);
                 let trace = if fresh { 1.0 } else { motion::ease_in_out(motion::linear(time, self.enter_at(), 0.8)) };
-                motion::orb(ui.painter(), r.center(), (70.0 + 8.0 * breathe) * (0.4 + 0.6 * trace), ACCENT.gamma_multiply(0.22));
-                paint::gradient_mark(ui.painter(), r.shrink(4.0), trace, 1.4, 1.0);
+                // monochrome, with no glow under it: it breathes in its stroke instead
+                paint::mark(ui.painter(), r.shrink(4.0), trace, 1.4 + 0.25 * breathe, 1.0);
                 ui.add_space(10.0);
                 widgets::typed(ui, hello, display(30.0), time, at);
                 ui.add_space(-2.0);
@@ -753,9 +758,7 @@ impl App {
                     ui.add_space(8.0);
                     ui.vertical_centered(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(112.0, 112.0), Sense::hover());
-                        let k = motion::tween(time, at, 0.8);
-                        motion::orb(ui.painter(), r.center(), 110.0, ACCENT.gamma_multiply(0.24 * k));
-                        paint::gradient_mark(ui.painter(), r.shrink(8.0), motion::ease_in_out(motion::linear(time, at, 0.9)), 1.6, 1.0);
+                        paint::mark(ui.painter(), r.shrink(8.0), motion::ease_in_out(motion::linear(time, at, 0.9)), 1.6, 1.0);
                         ui.add_space(8.0);
                         widgets::text_at(ui.painter(), pos2(r.center().x, ui.cursor().top()), Align2::CENTER_TOP, "Medusa", display(26.0), TEXT, -0.02);
                         ui.add_space(34.0);

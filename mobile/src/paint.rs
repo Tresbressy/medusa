@@ -2,7 +2,7 @@
 //! anti-aliased feather), gradient strokes, soft shadows and glows, round-capped polylines, the text shimmer,
 //! typing dots and ring gauges. The signature gradient lives here too.
 use crate::motion;
-use crate::theme::{JADE, LIME, ON_ACCENT, SCRIM, SHEEN, TEAL};
+use crate::theme::{JADE, LIME, MARK, MARK_GROUND, SCRIM, TEAL};
 use eframe::egui::{Color32, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
@@ -296,21 +296,20 @@ pub fn typing_dots(p: &Painter, left_center: Pos2, time: f64, color: Color32) {
     }
 }
 
-/// The Medusa mark painted with the signature gradient (each outline coloured along 135 degrees).
-pub fn gradient_mark(p: &Painter, rect: Rect, t: f32, width: f32, alpha: f32) {
+/// The Medusa mark: its outlines traced up to `t` in the neutral mark colour, scaled by `alpha`. Monochrome, with
+/// no gradient and no glow, like the launcher icon.
+pub fn mark(p: &Painter, rect: Rect, t: f32, width: f32, alpha: f32) {
+    let c = MARK.gamma_multiply(alpha.clamp(0.0, 1.0));
     for pts in motion::mark_paths(rect, t) {
-        color_line(p, &pts, width * 3.5, |q| medusa(along(rect, 135.0, q)).gamma_multiply(0.10 * alpha));
-        color_line(p, &pts, width, |q| medusa(along(rect, 135.0, q)).gamma_multiply(alpha));
+        color_line(p, &pts, width, |_| c);
     }
 }
 
-/// The brand avatar: the mark in dark ink on a gradient disc (light ink would fade on the lime end).
+/// The brand avatar: the white mark on a near-black disc with a faint neutral rim, as on the launcher icon.
 pub fn avatar(p: &Painter, c: Pos2, r: f32) {
-    gradient_circle(p, c, r, 1.0);
-    // a soft top highlight gives the disc some volume
-    let hl = Rect::from_center_size(c - vec2(0.0, r * 0.35), vec2(r * 1.3, r * 0.9));
-    glow(p, hl.shrink(r * 0.3), r * 0.3, r * 0.3, Vec2::ZERO, |_| SHEEN.gamma_multiply(0.07));
-    motion::logo(p, Rect::from_center_size(c, Vec2::splat(r * 1.5)), 1.0, ON_ACCENT, (r / 10.0).max(1.0));
+    p.circle_filled(c, r, MARK_GROUND);
+    p.circle_stroke(c, r - 0.5, Stroke::new(1.0, Color32::from_gray(255).gamma_multiply(0.16)));
+    mark(p, Rect::from_center_size(c, Vec2::splat(r * 1.5)), 1.0, (r / 11.0).max(1.0), 1.0);
 }
 
 /// A tab sweep's front at height `y` across `xs`: a fine line of light in the signature colours (lime on the

@@ -514,7 +514,6 @@ impl App {
             (Some(tex), CamState::Running) => Some((tex.id(), sc.shape)),
             _ => None,
         };
-        let breathe = 0.5 + 0.5 * (self.halo.clock() * 1.1).sin();
 
         egui::Area::new(Id::unique("scanner")).fade_in(false).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             ui.set_min_size(screen.size());
@@ -555,10 +554,12 @@ impl App {
                 Some(pic) => morph::band(&p, &inner, &outer, 10, Some(pic), &|q| Color32::from_gray((255.0 * dim(q)) as u8)),
                 None => morph::band(&p, &inner, &outer, 10, None, &|q| shade(ground(q), 0.55 + dim(q))),
             }
-            morph::wavefront(&p, fc, fr, morph::FRONT_TRAIL, screen, 0.85);
+            // the front's light comes up as it leaves the tile and dies away as it closes back onto it, so no ring
+            // of light is left hugging the tile while the morph lands
+            morph::wavefront(&p, fc, fr, morph::FRONT_TRAIL, screen, 0.85 * motion::ease_in_out(t / 0.3));
 
             // the tile becoming the viewfinder, with the camera opening through its middle
-            let look = morph::Look { ok: 0.0, mark: 1.0, breathe };
+            let look = morph::Look { ok: 0.0, mark: 1.0 };
             geo.paint_tile(&p, t, look, |p, iris| {
                 let ring = morph::resample(&iris.outline(), 160);
                 match &pic {

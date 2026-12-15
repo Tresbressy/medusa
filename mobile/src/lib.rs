@@ -245,6 +245,10 @@ struct App {
     toast_floor: Option<f32>,
     /// Zoom the UI so the screen is about [`DESIGN_W`] points wide (off in tests, which pick their own sizes).
     fit_zoom: bool,
+    /// The Agents refresh arrow's angle and when it was last drawn.
+    spin: (f32, f64),
+    /// How far a closing sheet's content has blended into it, and when.
+    sheet_hide: (f32, f64),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -359,16 +363,61 @@ struct Nav<S> {
     sweep: bool,
     /// When it started (a run's goal flies up from its card only if the card was there then).
     at: f64,
+    /// How far the screen being left has gone into the background (0..1), in a grow: the screen underneath as
+    /// the new one grows over it, or the content of the one shrinking back into its card. Nothing of the old
+    /// screen stays in view once the new one owns the screen, and nothing of it vanishes in one frame.
+    leave: Leave,
+}
+
+/// How the screen a grow leaves goes: `base` blends into the background under a screen growing over it, `top`
+/// (the content of a screen shrinking back into its card) blends into its container's colour. Each follows the
+/// geometry, and eases over a few frames instead of jumping when the transition turns around.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Leave {
+    base: f32,
+    top: f32,
+    last: Option<f64>,
 }
 
 /// How long a tab sweep takes, front from the tab bar to the top.
 const SWEEP_SECS: f32 = 0.32;
 
+/// 0 below `a`, 1 above `b`, eased between.
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    motion::ease_in_out((x - a) / (b - a))
+}
+
+impl Leave {
+    /// The screen underneath has blended into the background by this far into a grow (0.45 of the progress,
+    /// about 40 % of its time).
+    const BASE: (f32, f32) = (0.04, 0.45);
+    /// A screen shrinking back has blended into its container by the time it is this small (about half its time).
+    const TOP: (f32, f32) = (0.3, 0.62);
+
+    fn follow(&mut self, t: f32, forward: bool, now: f64) {
+        let dt = self.last.replace(now).map_or(0.0, |l| (now - l) as f32).clamp(0.0, 0.1);
+        let base = if forward { smooth(Self::BASE.0, Self::BASE.1, t) } else { 0.0 };
+        let top = if forward { 0.0 } else { 1.0 - smooth(Self::TOP.0, Self::TOP.1, t) };
+        // the geometry's own pace is well under this; a turn-around eases over about four frames
+        let max = if motion::reduced() { 1.0 } else { 16.0 * dt };
+        self.base += (base - self.base).clamp(-max, max);
+        self.top += (top - self.top).clamp(-max, max);
+    }
+}
+
 impl<S: PartialEq + Clone> Nav<S> {
     fn new(from: S, to: S, back: bool, hint: Option<Anchor>, sweep: bool, at: f64) -> Self {
-        let mut drive = if sweep { motion::Drive::glide(0.0, SWEEP_SECS) } else { motion::Drive::at(if back { 1.0 } else { 0.0 }) };
+        let mut drive = if sweep { motion::Drive::glide(0.0, SWEEP_SECS) } else { motion::Drive::brisk(if back { 1.0 } else { 0.0 }) };
         drive.set(if back { 0.0 } else { 1.0 });
-        if back { Nav { base: to, top: from, drive, hint, sweep, at } } else { Nav { base: from, top: to, drive, hint, sweep, at } }
+        let leave = Leave::default();
+        if back { Nav { base: to, top: from, drive, hint, sweep, at, leave } } else { Nav { base: from, top: to, drive, hint, sweep, at, leave } }
+    }
+
+    /// Steps the transition to `now`; returns its progress.
+    fn step(&mut self, now: f64) -> f32 {
+        let t = self.drive.step(now);
+        self.leave.follow(t, self.drive.target() >= 0.5, now);
+        t
     }
 
     /// The progress as drawn: a sweep's even glide eased out (fast off the tab bar, landing softly at the top);
@@ -442,11 +491,11 @@ impl App {
             root_nav: None,
             anchors: Default::default(),
             nav_hint: None,
-            scan: motion::Drive::with_speed(0.0, 10.0),
+            scan: motion::Drive::brisk(0.0),
             scan_last: None,
             tile: None,
             last_grow: None,
-            sheet_m: motion::Drive::at(0.0),
+            sheet_m: motion::Drive::brisk(0.0),
             banner_m: motion::Drive::at(0.0),
             banner_why: String::new(),
             greet_at: None,
@@ -466,6 +515,8 @@ impl App {
             camera: scanner::platform_camera(),
             toast_floor: None,
             fit_zoom: false,
+            spin: (0.0, 0.0),
+            sheet_hide: (0.0, 0.0),
         }
     }
 
@@ -691,7 +742,7 @@ impl App {
         }
         self.nav_hint = None;
         if let Some(nav) = &mut self.nav {
-            let t = nav.drive.step(time);
+            let t = nav.step(time);
             if !nav.drive.moving() {
                 self.shown = if t >= 1.0 { nav.top.clone() } else { nav.base.clone() };
                 self.nav = None;
@@ -725,7 +776,7 @@ impl App {
             self.screen_changed(time, back);
         }
         if let Some(nav) = &mut self.root_nav {
-            let t = nav.drive.step(time);
+            let t = nav.step(time);
             if !nav.drive.moving() {
                 self.root_shown = if t >= 1.0 { nav.top } else { nav.base };
                 self.root_nav = None;
@@ -1098,12 +1149,15 @@ impl App {
         if nav.base != cur {
             block(ui, full, "root-base-block");
         }
+        // the screen being left blends into the background as the other grows over it
+        sink(ui.painter(), ground, full, nav.leave.base);
         let own = if nav.top == Root::Pair { Anchor::PairRow } else { Anchor::Tile };
         let from = self.origin(nav.hint.as_ref(), own, full, time);
         let grow = morph::Grow::new(from.shape, morph::Shape::new(full, 0.0));
         self.last_grow = Some(grow);
         grow.fill(ui.painter(), t, from.fill, |q| ground.at(full, q));
-        timer |= self.draw_root(ui, ctx, nav.top, nav.top == cur, top, bottom, now, time, Some(Mask::Grow(grow, t)), ground);
+        let veil = Veil { k: nav.leave.top, from: from.fill, ground: *ground, full };
+        timer |= self.draw_root(ui, ctx, nav.top, nav.top == cur, top, bottom, now, time, Some(Mask::Grow(grow, t, Some(veil))), ground);
         if nav.top != cur {
             block(ui, grow.at(t).rect, "root-top-block");
         } else if displaced(grow.content(t), full) {
@@ -1190,6 +1244,10 @@ impl App {
         let lay = self.layout(&cur, full, top, bottom, banner);
         // the screen whose bar shows: one title at a time, never two overlapping or one half cut
         let mut bar_screen = cur.clone();
+        // how much of that bar's own title and buttons shows (0..1), and the screen whose bar it hands over to or
+        // takes over from: the old ones leave before the bar changes and the new ones come in after, never cut
+        let mut bar_k = 1.0;
+        let mut bar_other: Option<Screen> = None;
         // a tab sweep's front: where it is, how far it has come, and the x of the tab it rises from
         let mut front: Option<(f32, f32, f32)> = None;
         match &nav {
@@ -1216,7 +1274,17 @@ impl App {
                 front = Some((y, e, x));
                 // the bar changes as the front reaches it: from then on the whole screen under it is the new one
                 // (the front's light then passes over the new title)
-                bar_screen = if y > lay.bar.bottom() { n.base.clone() } else { n.top.clone() };
+                let (yb, span) = (lay.bar.bottom(), (lay.bar.bottom() - full.top()).max(1.0));
+                (bar_screen, bar_other, bar_k) = if y > yb {
+                    // the old bar leaves over about five frames, before the front gets near it (a front this
+                    // fast would otherwise take it in two)
+                    (n.base.clone(), Some(n.top.clone()), smooth(yb, yb + 90.0, y).min(1.0 - smooth(0.18, 0.48, n.drive.value())))
+                } else {
+                    (n.top.clone(), Some(n.base.clone()), smooth(0.0, 0.6, (yb - y) / span))
+                };
+                if !n.drive.moving() {
+                    bar_k = 1.0;
+                }
             }
             Some(n) => {
                 let t = n.drive.value();
@@ -1224,6 +1292,9 @@ impl App {
                 if n.base != cur {
                     block(ui, full, "nav-base-block");
                 }
+                // the screen being left blends into the background as the new one grows over it, so none of it
+                // (a large title, the card above) stays beside the container once that owns the screen
+                sink(ui.painter(), ground, full, n.leave.base);
                 let from = self.origin(n.hint.as_ref(), n.top.anchor(), full, time);
                 // the page or run grows with its first rows (just under the bar) held at the container's top
                 let lead = self.layout(&n.top, full, top, bottom, banner).pad.top;
@@ -1231,8 +1302,12 @@ impl App {
                 let head = self.flying_goal(n).map_or(0.0, |(_, (at, size))| (at.y - from.shape.rect.top() + size * 1.4 + 8.0).max(0.0));
                 let grow = morph::Grow::new(from.shape, morph::Shape::new(full, 0.0)).pinned(lead).headed(head);
                 self.last_grow = Some(grow);
-                grow.fill(ui.painter(), t, from.fill, |q| ground.at(full, q));
-                timer |= self.draw_screen(ui, ctx, &n.top, n.top == cur, top, bottom, now, time, banner, Some(Mask::Grow(grow, t)), !shared, ground);
+                // shrinking back with its content gone, the container lets the card it stands in for come through
+                // as it lands
+                let hole = n.leave.top * (1.0 - smooth(0.0, 0.12, t));
+                grow.fill_open(ui.painter(), t, from.fill, |q| ground.at(full, q), hole);
+                let veil = Veil { k: n.leave.top, from: from.fill, ground: *ground, full };
+                timer |= self.draw_screen(ui, ctx, &n.top, n.top == cur, top, bottom, now, time, banner, Some(Mask::Grow(grow, t, Some(veil))), !shared, ground);
                 if n.top != cur {
                     block(ui, grow.at(t).rect, "nav-top-block");
                 } else if displaced(grow.content(t), full) {
@@ -1241,7 +1316,8 @@ impl App {
                     block(ui, full, "nav-top-moving");
                 }
                 // the bar changes half way
-                bar_screen = if t >= 0.5 { n.top.clone() } else { n.base.clone() };
+                (bar_screen, bar_other) = if t >= 0.5 { (n.top.clone(), Some(n.base.clone())) } else { (n.base.clone(), Some(n.top.clone())) };
+                bar_k = smooth(0.0, 0.2, (t - 0.5).abs());
             }
         }
 
@@ -1260,7 +1336,9 @@ impl App {
             let rest = Rect::from_min_max(full.min, pos2(full.right(), y));
             ground.paint(&ui.painter().with_clip_rect(rest.intersect(ui.clip_rect())), full);
         }
-        self.top_bar(ui, ctx, lay.bar, top, &bar_screen, time, ground, nav.as_ref());
+        ui.scope_builder(UiBuilder::new().max_rect(full).id_salt("top-bar"), |ui| {
+            self.top_bar(ui, ctx, lay.bar, top, &bar_screen, (bar_k, bar_other.as_ref()), time, ground, nav.as_ref());
+        });
         if let Some((y, e, x)) = front {
             paint::sweep_front(ui.painter(), full.x_range(), y, x, e);
         }
@@ -1329,7 +1407,9 @@ impl App {
     /// as a sweep's front passes it, or half way through a grow), so two titles never overlap and none is ever
     /// cut; a run's goal travels up from the card it was opened from.
     #[allow(clippy::too_many_arguments)]
-    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, shown: &Screen, time: f64, ground: &backdrop::Backdrop, nav: Option<&Nav<Screen>>) {
+    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, shown: &Screen, hand: (f32, Option<&Screen>), time: f64, ground: &backdrop::Backdrop, nav: Option<&Nav<Screen>>) {
+        // `hand`: how much of this bar's own title and buttons shows, and the screen it hands over to (or takes
+        // over from); a button the two bars share stays put
         // the list dissolves into it through a short fade; a hairline appears once the list scrolls under
         let bare = *shown == Screen::Home;
         let scrolled = if *shown == self.screen() { (self.scroll / 12.0).clamp(0.0, 1.0) } else { 0.0 };
@@ -1347,27 +1427,71 @@ impl App {
         let row = Rect::from_min_max(pos2(rect.left() + 8.0, rect.top() + top + 6.0), pos2(rect.right() - 8.0, rect.bottom() - 6.0));
         let left = Rect::from_center_size(pos2(row.left() + TAP / 2.0, row.center().y), vec2(TAP, TAP));
         let right = Rect::from_center_size(pos2(row.right() - TAP / 2.0, row.center().y), vec2(TAP, TAP));
-        if matches!(shown, Screen::Page(_)) {
-            if tapped(&widgets::icon_button(ui, left, "back", Icon::Back, TEXT)) {
-                self.page = None;
+        let (k, other) = hand;
+        // which button each side shows: a button both bars have stays whole; one that changes shrinks away and
+        // the new one grows in (a small piece, so a short fade goes with it)
+        let left_of = |s: &Screen| matches!(s, Screen::Page(_));
+        let right_of = |s: &Screen| match s {
+            Screen::Home | Screen::Run(_) => 1,
+            Screen::Agents => 2,
+            _ => 0,
+        };
+        let lk = if other.is_some_and(|o| left_of(o) != left_of(shown)) { k } else { 1.0 };
+        let rk = if other.is_some_and(|o| right_of(o) != right_of(shown)) { k } else { 1.0 };
+        let leaving = |ui: &mut Ui, at: Rect, kk: f32, add: &mut dyn FnMut(&mut Ui, Rect)| {
+            if kk <= 0.01 {
+                return;
             }
-        } else if tapped(&widgets::icon_button(ui, left, "menu", Icon::Menu, TEXT)) {
-            self.drawer = true;
-            ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER)));
+            ui.scope(|ui| {
+                ui.multiply_opacity(kk);
+                add(ui, Rect::from_center_size(at.center(), at.size() * (0.6 + 0.4 * kk)));
+            });
+        };
+        if matches!(shown, Screen::Page(_)) {
+            leaving(ui, left, lk, &mut |ui, r| {
+                if tapped(&widgets::icon_button(ui, r, "back", Icon::Back, TEXT)) {
+                    self.page = None;
+                }
+            });
+        } else {
+            leaving(ui, left, lk, &mut |ui, r| {
+                if tapped(&widgets::icon_button(ui, r, "menu", Icon::Menu, TEXT)) {
+                    self.drawer = true;
+                    ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER)));
+                }
+            });
         }
         let title_w = row.width() - 2.0 * TAP - 16.0;
         let band = Rect::from_min_max(pos2(left.right(), row.top()), pos2(right.left(), row.bottom()));
         // a run's goal flying between the card it was opened from and the header: only out of a card that was on
         // Home when the run opened (a run opened another way, or another tab, never borrows a stale card)
         let flying = nav.and_then(|n| self.flying_goal(n).map(|(id, t)| (id, t, n.drive.value())));
+        // Home's title, under a goal setting off: it leaves over about five frames from the tap (the spring
+        // would take it in two), and comes back as the goal lands in its card
+        let home_k = nav.map_or(1.0, |n| {
+            if n.drive.target() >= 0.5 { 1.0 - smooth(0.0, 0.085, (time - n.at) as f32) } else { 1.0 - smooth(0.0, 0.3, n.drive.value()) }
+        });
+        // the run's line under its goal: in as the goal arrives; out over four frames as it sets off back down
+        // (it falls through where the line sits)
+        let sub_k = |t: f32| {
+            nav.map_or(1.0, |n| if n.drive.target() >= 0.5 { smooth(0.8, 0.97, t) } else { 1.0 - smooth(0.0, 0.07, (time - n.at) as f32) })
+        };
         match &flying {
-            // the goal is the run's title: the run's line shows under it once the goal has landed above it
-            Some((id, _, t)) => {
-                if matches!(shown, Screen::Run(_)) && *t >= 0.97 {
-                    self.bar_title(ui, &p, shown, band, title_w, Some(id.as_str()), time);
+            // the goal is the run's title: once it has landed the run's own title takes its place, and the run's
+            // line comes in under it as the goal arrives; Home's title leaves as soon as the goal sets off (it
+            // would sit where the goal lands)
+            Some((id, _, t)) => match shown {
+                Screen::Run(_) if *t >= 0.97 => self.bar_title(ui, &p, shown, band, title_w, None, (1.0, 1.0), time),
+                // (its line only once the goal is all but there: the goal rises past where the line sits)
+                Screen::Run(_) => self.bar_title(ui, &p, shown, band, title_w, Some(id.as_str()), (0.0, sub_k(*t)), time),
+                _ => {
+                    if home_k > 0.01 {
+                        self.bar_title(ui, &p, shown, band, title_w, None, (home_k, home_k), time);
+                    }
                 }
-            }
-            None => self.bar_title(ui, &p, shown, band, title_w, None, time),
+            },
+            None if k > 0.01 => self.bar_title(ui, &p, shown, band, title_w, None, (k, k), time),
+            None => {}
         }
         if let Some((id, (from, size), t)) = flying
             && t < 0.97
@@ -1393,17 +1517,21 @@ impl App {
             FLEW.with(|f| f.set(true));
         }
         if bare || matches!(shown, Screen::Run(_)) {
-            if tapped(&widgets::icon_button(ui, right, "compose", Icon::Compose, TEXT)) {
-                self.new_run();
-            }
+            leaving(ui, right, rk, &mut |ui, r| {
+                if tapped(&widgets::icon_button(ui, r, "compose", Icon::Compose, TEXT)) {
+                    self.new_run();
+                }
+            });
         } else if *shown == Screen::Agents {
             let refreshing = self.snap.as_ref().is_some_and(|s| s.refreshing);
-            let resp = widgets::icon_button(ui, right, "refresh", Icon::Dot, Color32::TRANSPARENT);
-            let spin = if refreshing && !motion::reduced() { time as f32 * 6.0 } else { 0.0 };
-            icons::refresh(&p, right.center(), 22.0, if refreshing { LIME } else { TEXT }, spin);
-            if tapped(&resp) {
-                self.refresh_usage(ctx);
-            }
+            let (spin, lit) = self.refresh_spin(ctx, refreshing, time);
+            leaving(ui, right, rk, &mut |ui, r| {
+                let resp = widgets::icon_button(ui, r, "refresh", Icon::Dot, Color32::TRANSPARENT);
+                icons::refresh(ui.painter(), r.center(), 22.0 * r.width() / TAP, TEXT.lerp_to_gamma(LIME, lit), spin);
+                if tapped(&resp) {
+                    self.refresh_usage(ctx);
+                }
+            });
         }
     }
 
@@ -1424,10 +1552,14 @@ impl App {
 
     /// Draws `s`'s bar title in the middle of `band` (the run whose goal is `flying` draws only its line).
     #[allow(clippy::too_many_arguments)]
-    fn bar_title(&mut self, ui: &Ui, p: &egui::Painter, s: &Screen, band: Rect, title_w: f32, flying: Option<&str>, time: f64) {
+    /// `k`: how much of the title and of the line under it shows (they leave and arrive with the bar's change).
+    fn bar_title(&mut self, ui: &Ui, p: &egui::Painter, s: &Screen, band: Rect, title_w: f32, flying: Option<&str>, k: (f32, f32), time: f64) {
         #[cfg(test)]
         BAR_TITLES.with(|b| b.borrow_mut().push(format!("{s:?}")));
-        let p = p.clone();
+        let (title_k, sub_k) = k;
+        let under = p.clone();
+        let mut p = p.clone();
+        p.multiply_opacity(title_k);
         let center = band.center();
         let (title, sub, always) = self.bar_text(s);
         if !always {
@@ -1447,6 +1579,11 @@ impl App {
         if !is_flying {
             p.galley(pos2(center.x - g.size().x / 2.0, center.y - h / 2.0), g.clone(), TEXT);
         }
+        if sub_k <= 0.01 {
+            return;
+        }
+        let mut p = under;
+        p.multiply_opacity(sub_k);
         let sy = center.y - h / 2.0 + g.size().y;
         let sx = center.x - (sg.size().x + 10.0) / 2.0;
         let live = self.live() && self.snap.as_ref().is_some_and(|sn| sn.runs.iter().any(|r| working(&r.status)));
@@ -1457,6 +1594,28 @@ impl App {
         }
         p.circle_filled(dot, 3.0, color);
         p.galley(pos2(sx + 10.0, sy), sg, MUTED);
+    }
+
+    /// The Agents refresh arrow: it spins while usage refreshes and, once the desktop answers, carries on to the
+    /// end of its turn and settles there (it never jumps back), its colour easing back from lime. The angle and
+    /// how lit it is.
+    fn refresh_spin(&mut self, ctx: &egui::Context, refreshing: bool, time: f64) -> (f32, f32) {
+        use std::f32::consts::TAU;
+        let lit = if motion::reduced() { refreshing as u8 as f32 } else { ctx.animate_bool_with_time(Id::unique("refresh-lit"), refreshing, 0.25) };
+        let (mut a, last) = self.spin;
+        let dt = ((time - last) as f32).clamp(0.0, 0.1);
+        if motion::reduced() {
+            a = 0.0;
+        } else if refreshing {
+            a = (a + dt * 6.0).rem_euclid(TAU);
+        } else if a > 0.0 {
+            let rest = TAU - a;
+            let step = (rest * 8.0).clamp(1.5, 6.0) * dt;
+            a = if step >= rest { 0.0 } else { a + step };
+            motion::busy();
+        }
+        self.spin = (a, time);
+        (a, lit)
     }
 
     /// Connection state for the bar: label and dot colour.
@@ -1896,11 +2055,22 @@ impl App {
         );
         let grow = morph::Grow::new(from, morph::Shape::new(rest, 28.0));
         let shape = grow.at(m);
+        // closing, its words and buttons blend into the sheet's colour before it lands on the button (they are
+        // never left to be cut away by the shrinking shape); reopening mid-way brings them back over a few frames
+        let hide = if self.sheet.is_some() { 0.0 } else { 1.0 - smooth(0.45, 0.85, m) };
+        let (was, last) = self.sheet_hide;
+        let max = if motion::reduced() { 1.0 } else { 16.0 * ((time - last) as f32).clamp(0.0, 0.1) };
+        let hide = was + (hide - was).clamp(-max, max);
+        self.sheet_hide = (hide, time);
         egui::Area::new(Id::unique("sheet-panel")).fade_in(false).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             let p = ui.painter().clone();
             paint::shadow(&p, shape.rect, shape.radius, 30.0, 0.6 * m);
             grow.fill(&p, m, RAISED, |_| SURFACE);
-            paint::stroke_outline(&p, &shape.outline(), 1.0, |_| LINE);
+            // its hairline thins out as it lands on the button (which has none), rather than going in one frame
+            let line = smooth(0.0, 0.35, m);
+            if line > 0.0 {
+                paint::stroke_outline(&p, &shape.outline(), line, |_| LINE.gamma_multiply(line));
+            }
             let tf = grow.content(m);
             ui.set_clip_rect((tf.inverse() * shape.rect.shrink(1.0).intersect(grow.reveal(m))).intersect(ui.clip_rect()));
             ui.with_visual_transform(tf, |ui| {
@@ -1941,6 +2111,11 @@ impl App {
                         }
                     });
                 });
+                if hide > 0.001 {
+                    let k = motion::ease_in_out(m);
+                    let fill = morph::blend(RAISED, SURFACE, k).gamma_multiply(hide.min(1.0));
+                    paint::fill_outline(ui.painter(), &paint::rounded_outline(rest, [28.0; 4]), |_| fill);
+                }
             });
             if displaced(tf, rest) {
                 // growing or shrinking: its buttons are hit where they rest, not where they are drawn
@@ -1980,13 +2155,9 @@ impl App {
         let grow = morph::Grow::new(target.shape, morph::Shape::new(Rect::from_center_size(tc, Vec2::splat(2.0 * far)), far));
         let cover = grow.at(1.0 - out);
         if target.fill.a() == 0 {
-            // Home's mark has no tile: the iris (a circle all the way) closes as the background itself, lit by the
-            // same glow the mark sits on, so it meets the screen under it without an edge
-            let lit = |d: f32| {
-                let a = if d < 33.3 { 1.0 - 0.45 * d / 33.3 } else { 0.55 * (1.0 - (d - 33.3) / 40.7).max(0.0) };
-                (0.22 * a).clamp(0.0, 1.0)
-            };
-            disc(&p, tc, cover.rect.width() / 2.0, |q| ground.at(screen, q).lerp_to_gamma(ACCENT, lit(q.distance(tc))).to_opaque());
+            // Home's mark has no tile: the iris (a circle all the way) closes as the background itself, so it meets
+            // the screen under it without an edge (the mark has no glow to light)
+            disc(&p, tc, cover.rect.width() / 2.0, |q| ground.at(screen, q));
         } else {
             grow.fill(&p, 1.0 - out, target.fill, |q| ground.at(screen, q));
         }
@@ -1994,7 +2165,7 @@ impl App {
         let clip = cover.rect.shrink(cover.radius.min(cover.rect.width() / 2.0) * (1.0 - std::f32::consts::FRAC_1_SQRT_2)).intersect(screen);
         let p = p.with_clip_rect(clip);
         let m = morph::lerp_rect(big, mark, out);
-        paint::gradient_mark(&p, m, draw, 1.8 - 0.6 * out, 1.0);
+        paint::mark(&p, m, draw, 1.8 - 0.6 * out, 1.0);
         // the wordmark rises through a mask the size of its final line, and is covered up by the closing iris
         let rise = motion::ease_out(((s - 0.2) / 0.35) as f32);
         let g = p.layout_job(theme::job("Medusa", display_bold(32.0), TEXT, -0.02, f32::INFINITY));
@@ -2195,14 +2366,19 @@ pub(crate) fn displaced(tf: TSTransform, rect: Rect) -> bool {
 fn layer(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, full: Rect, mask: Option<Mask>, add: impl FnOnce(&mut Ui)) {
     #[cfg(test)]
     LAYER_OPACITY.with(|o| o.set(o.get().min(ui.opacity())));
+    // every way in draws the content one scope down, as the grow's visual transform does: the content's ids (a
+    // list's scroll state) stay the same from inside a transition to the settled screen, so a run's chat, stuck
+    // to its bottom while it grew, does not show its top for a frame as it lands
     ui.scope_builder(UiBuilder::new().max_rect(full).id_salt(salt), |ui| match mask {
-        None => add(ui),
+        None => {
+            ui.scope(add);
+        }
         Some(Mask::Clip(clip)) => {
             // whole and in place, only cut to the part a sweep has uncovered (taps outside it miss it too)
             ui.set_clip_rect(clip.intersect(ui.clip_rect()));
-            add(ui);
+            ui.scope(add);
         }
-        Some(Mask::Grow(g, t)) => {
+        Some(Mask::Grow(g, t, veil)) => {
             let tf = g.content(t);
             // the clip is given in layout space; the visual transform moves it onto the container. The content
             // shows through the fill's opening from the first frame (held at its top), so it is never an empty
@@ -2213,8 +2389,23 @@ fn layer(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, full: Rect, 
                 // over its first rows or in the room kept there for the card's title
                 clip.min.y = clip.min.y.max(y);
             }
+            let veil = veil.filter(|v| v.k > 0.001);
+            if veil.is_some_and(|v| v.k >= 0.999) {
+                // wholly blended into the container: nothing of it is drawn, not even outside the round corners
+                clip = Rect::from_min_size(clip.min, Vec2::ZERO);
+            }
             ui.set_clip_rect(clip);
-            ui.with_visual_transform(tf, add);
+            ui.with_visual_transform(tf, |ui| {
+                add(ui);
+                if let Some(v) = veil {
+                    // the container's own colour over the content, in the content's layout space (the transform
+                    // moves it onto the container), cut to the opening the content shows through
+                    let inv = tf.inverse();
+                    let shape: Vec<Pos2> = g.iris(t).outline().into_iter().map(|q| inv * q).collect();
+                    let k = motion::ease_in_out(t);
+                    paint::fill_outline(ui.painter(), &shape, |q| morph::blend(v.from, v.ground.at(v.full, tf * q), k).gamma_multiply(v.k));
+                }
+            });
         }
     });
 }
@@ -2251,10 +2442,29 @@ fn disc(p: &egui::Painter, c: Pos2, r: f32, color: impl Fn(Pos2) -> Color32) {
 /// How a screen drawn inside a transition is masked.
 #[derive(Clone, Copy, Debug)]
 enum Mask {
-    /// Inside a container growing out of a card or row, at that progress.
-    Grow(morph::Grow, f32),
+    /// Inside a container growing out of a card or row, at that progress, blended this far into the container's
+    /// own colour (a screen shrinking back into its card leaves before the container lands).
+    Grow(morph::Grow, f32, Option<Veil>),
     /// Whole and in place, showing only inside this rectangle (a tab sweep).
     Clip(Rect),
+}
+
+/// A screen's content blending into its container's colour: `k` how far (0..1), `from` the colour of the shape
+/// the container grew out of, `ground` the background the container's colour turns into.
+#[derive(Clone, Copy, Debug)]
+struct Veil {
+    k: f32,
+    from: Color32,
+    ground: backdrop::Backdrop,
+    full: Rect,
+}
+
+/// Paints the background over `full`, `k` of the way (0..1): the screen under a grow blending into it.
+fn sink(p: &egui::Painter, ground: &backdrop::Backdrop, full: Rect, k: f32) {
+    if k <= 0.001 {
+        return;
+    }
+    paint::fill_outline(p, &paint::rounded_outline(full, [0.0; 4]), |q| ground.at(full, q).gamma_multiply(k));
 }
 
 /// Where a tab sweep's front is at `e` (eased): from `start` (the tab bar) up to the top of `full`.

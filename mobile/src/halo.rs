@@ -75,14 +75,10 @@ impl Halo {
         self.ripples.len()
     }
 
-    /// The idle clock, for things that breathe with the halo.
-    pub fn clock(&self) -> f32 {
-        self.clock as f32
-    }
-
-    /// The dashes in `at`. `fade` (0..1) fades the whole halo, `ok` (0..1) turns it to the success green.
+    /// The dashes in `at`. `fade` (0..1) fades the whole halo, `ok` (0..1) turns it to the success green, `front`
+    /// is the scanner's wavefront (centre, radius and how strongly it sweeps the dashes outward).
     /// Returns how many dashes were drawn.
-    pub fn paint(&self, p: &Painter, at: Field, now: f64, fade: f32, ok: f32, front: Option<(Pos2, f32)>) -> usize {
+    pub fn paint(&self, p: &Painter, at: Field, now: f64, fade: f32, ok: f32, front: Option<(Pos2, f32, f32)>) -> usize {
         let Field { rect: field, centre: c, hole } = at;
         if fade <= 0.0 || field.width() < 1.0 || field.height() < 1.0 {
             return 0;
@@ -135,12 +131,12 @@ impl Halo {
                 alpha = (alpha + boost * fade * 0.9).min(1.0);
                 // the scanner's wavefront sweeps the dashes outward ahead of it, so they stream off the screen
                 // into the dimmed surround instead of being cut by it
-                if let Some((fc, fr)) = front {
+                if let Some((fc, fr, k)) = front {
                     let d = q - fc;
                     let len = d.length().max(1e-3);
                     let lead = fr + 36.0;
-                    if len < lead + 120.0 {
-                        let push = (lead + 120.0 - len).min(160.0) * 0.55;
+                    if len < lead + 120.0 && k > 0.0 {
+                        let push = (lead + 120.0 - len).min(160.0) * 0.55 * k;
                         q += d / len * push;
                         boost += 0.6 * (push / 88.0).min(1.0);
                     }

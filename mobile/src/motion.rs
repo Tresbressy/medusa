@@ -103,6 +103,9 @@ pub struct Drive {
     target: f32,
     /// Angular frequency (1/s): about 5 / `omega` seconds to settle.
     omega: f32,
+    /// Damping ratio: 1 is critically damped (never passes the target); a little under 1 arrives sooner and
+    /// passes it by a hair, which the clamped value hides, instead of creeping the last few points.
+    zeta: f32,
     /// A glide instead of a spring: seconds to cross 0..1 at an even pace (0 = spring). The caller eases it,
     /// so a turn-around mid-way retraces the same curve back from wherever it is.
     secs: f32,
@@ -112,17 +115,20 @@ pub struct Drive {
 impl Drive {
     /// Resting at `x`, settling in about 0.45 s once moved.
     pub const fn at(x: f32) -> Self {
-        Drive { x, v: 0.0, target: x, omega: 12.0, secs: 0.0, last: None }
+        Drive { x, v: 0.0, target: x, omega: 12.0, zeta: 1.0, secs: 0.0, last: None }
     }
 
     /// Resting at `x`, gliding at an even pace that crosses 0..1 in `secs` once moved (the caller eases it).
     pub const fn glide(x: f32, secs: f32) -> Self {
-        Drive { x, v: 0.0, target: x, omega: 12.0, secs, last: None }
+        Drive { x, v: 0.0, target: x, omega: 12.0, zeta: 1.0, secs, last: None }
     }
 
-    /// The same, with its own speed (`omega`, 1/s).
-    pub const fn with_speed(x: f32, omega: f32) -> Self {
-        Drive { x, v: 0.0, target: x, omega, secs: 0.0, last: None }
+
+    /// A brisk one for screen changes: 98 % of the way in about 0.27 s and there at 0.33 s, with no long tail
+    /// (a critically damped spring creeps over its last few points for a quarter of a second, which reads as the
+    /// old screen lingering). It passes the target by under half a percent, which the clamped value never shows.
+    pub const fn brisk(x: f32) -> Self {
+        Drive { x, v: 0.0, target: x, omega: 16.0, zeta: 0.85, secs: 0.0, last: None }
     }
 
     /// Heads for `target`, from wherever it is now.
@@ -151,7 +157,7 @@ impl Drive {
         while dt > 0.0 {
             let h = dt.min(1.0 / 240.0);
             let w = self.omega;
-            self.v += (w * w * (self.target - self.x) - 2.0 * w * self.v) * h;
+            self.v += (w * w * (self.target - self.x) - 2.0 * self.zeta * w * self.v) * h;
             self.x += self.v * h;
             dt -= h;
         }
@@ -313,14 +319,6 @@ pub fn mark_paths(rect: Rect, t: f32) -> Vec<Vec<Pos2>> {
     out
 }
 
-/// Draws the Medusa mark into the square `rect`, each outline traced up to fraction `t` (0..1).
-pub fn logo(p: &Painter, rect: Rect, t: f32, color: Color32, width: f32) {
-    for drawn in mark_paths(rect, t) {
-        p.line(drawn.clone(), Stroke::new(width * 4.0, color.gamma_multiply(0.12)));
-        p.line(drawn, Stroke::new(width, color));
-    }
-}
-
 /// Ease-out progress (0..1) of a press: things pressed ease down to 97 % and spring back on release.
 pub fn press_scale(k: f32) -> f32 {
     1.0 - 0.03 * k.clamp(0.0, 1.0)
@@ -399,6 +397,26 @@ mod tests {
         assert_eq!(d.step(9.0), 1.0, "reduced motion snaps");
         assert!(!d.moving());
         reduce_here(false);
+    }
+
+    #[test]
+    fn a_brisk_drive_lands_without_a_long_tail_and_never_shows_its_overshoot() {
+        let mut d = Drive::brisk(0.0);
+        d.step(0.0);
+        d.set(1.0);
+        let (mut t, mut landed, mut prev) = (0.0, None, 0.0);
+        while t < 1.0 {
+            t += 1.0 / 60.0;
+            let x = d.step(t);
+            assert!((0.0..=1.0).contains(&x) && x >= prev, "rises, clamped: {prev} -> {x}");
+            prev = x;
+            if landed.is_none() && x >= 0.998 {
+                landed = Some(t);
+            }
+        }
+        let landed = landed.expect("lands");
+        assert!(landed < 0.36, "there in about a third of a second, not {landed}");
+        assert!(d.settled_at(1.0));
     }
 
     #[test]

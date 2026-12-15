@@ -38,6 +38,11 @@ pub const SKY: Color32 = Color32::from_rgb(0x7f, 0xb2, 0xd9);
 
 /// Ink on a gradient or coloured fill: 6:1 or more on every gradient stop and on OK and ERR.
 pub const ON_ACCENT: Color32 = Color32::from_rgb(0x0e, 0x1a, 0x13);
+/// The Medusa mark in the app: neutral near-white, no hue and no glow (the launcher icon is the same mark in white
+/// on black). Kept neutral so it reads as the brand on every screen's palette.
+pub const MARK: Color32 = Color32::from_gray(0xf2);
+/// The ground of the mark's own disc (the brand avatar): neutral near-black, like the launcher icon's.
+pub const MARK_GROUND: Color32 = Color32::from_gray(0x0b);
 /// Scrims and shadows under sheets and the drawer (use with `gamma_multiply`).
 pub const SCRIM: Color32 = Color32::from_rgb(0x03, 0x07, 0x05);
 /// Light washes: pressed cards, skeleton sweeps, the progress glint (use with `gamma_multiply`).

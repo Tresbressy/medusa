@@ -43,8 +43,10 @@ The phone app uses the desktop's **Grove** palette in its dark theme (`src/ui.cs
 | `on-accent` | `#0E1A13` | ink on the gradient and status fills (6:1 or more on every stop) |
 
 **Signature gradient** (Grove): `#B6D98A → #6CBF90 → #4AA3B0` (lime, jade, teal), 135°. Jade is the single accent
-for glows and focus. A working run reads lime, a ready one `ok`. The launcher icon is the mark in `on-accent` ink on
-the gradient. `theme.rs` tests the text and ink pairs above for 4.5:1 and the teal, sky and faint marks for 3:1.
+for glows and focus. A working run reads lime, a ready one `ok`. The Medusa mark itself is monochrome: a white
+mark on a black squircle for the launcher icon (it stands out on light wallpapers and stays legible on dark ones), and
+near-white `mark` (`#F2F2F2`) strokes with no gradient and no glow wherever the app draws it (splash, pairing tile,
+Home, About, the drawer's avatar on a near-black disc). `theme.rs` tests the text and ink pairs above for 4.5:1 and the teal, sky and faint marks for 3:1.
 
 The pair screen: a field of short dashes on rings around the mark's tile (tangential, brighter at the centre,
 dissolving at the edges) turns and breathes slowly; a tap sends a drop in reverse, its rings closing in on the
@@ -79,7 +81,13 @@ opened it (a card, a row, the pairing tile, a button) as an opaque container wit
 radius and colour (the origin's colour into the background) follow one spring; its content shows from the first frame
 through an opening that spreads from the origin's middle (a page and a run are held at their first rows, a run's goal
 rides the container's top as the card's title), never faded in, and going back runs the same geometry in reverse from
-wherever it is. Switching tabs uncovers the new screen whole and in place behind a thin signature-gradient front that
+wherever it is. Whatever the old screen shows leaves promptly and never pops: growing, the screen underneath blends
+into the background by about 40 % of the way; shrinking back, the outgoing content blends into its container by
+about half way, before the container cuts it; bar titles, bar buttons, a sheet's words and hairline, the scanner's
+wavefront and the halo's push thin or fade over a few frames; nothing of the old screen shows past about 65 % of a
+transition, and every frame that is still moving at the end matches the screen it lands on. Grows run on a
+slightly underdamped spring (about 0.33 s, its overshoot clamped away) instead of a long critically damped tail.
+Switching tabs uncovers the new screen whole and in place behind a thin signature-gradient front that
 rises from the tab bar (brightest over the tapped tab) while the background blends to its palette. The phone's UI is
 zoomed to a design width of about 392 points (between 0.9 and 1.3 times), so every phone shows the same proportions. Behind every screen one gradient background blends between each screen's own palette target. The signature
 move: opening the scanner turns the pairing tile into the viewfinder (the outline grows and splits into four

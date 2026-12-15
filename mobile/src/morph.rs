@@ -10,7 +10,7 @@
 //! from the tile behind a gradient wavefront.
 use crate::motion;
 use crate::paint::{self, along, medusa};
-use crate::theme::{OK, SURFACE};
+use crate::theme::{MARK, OK, SURFACE};
 use eframe::egui::epaint::{Vertex, WHITE_UV};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape as EShape, TextureId, Vec2, emath::TSTransform, pos2, vec2};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -173,9 +173,23 @@ impl Grow {
     /// When the container holds the shape it came from (a card growing into a screen), the fill spreads around
     /// that shape and through it from its middle, instead of covering it at once.
     pub fn fill(&self, p: &Painter, t: f32, from_color: Color32, ground: impl Fn(Pos2) -> Color32) {
+        self.fill_open(p, t, from_color, ground, 0.0);
+    }
+
+    /// The same, with the shape it came from showing through a hole `hole` of the way open (0..1, from that
+    /// shape's middle to its edges): a container that stands in for its card while it shrinks back (its content
+    /// already gone) lets the card come through it as it lands, instead of the card's lines appearing at once.
+    pub fn fill_open(&self, p: &Painter, t: f32, from_color: Color32, ground: impl Fn(Pos2) -> Color32, hole: f32) {
         let s = self.at(t);
         let k = motion::ease_in_out(t);
         let col = |q: Pos2| blend(from_color, ground(q), k);
+        let hole = hole.clamp(0.0, 1.0);
+        if hole > 0.0 && !self.opens(&s) && s.rect.expand(0.5).contains_rect(self.from.rect) {
+            let dot = Shape::new(Rect::from_center_size(self.from.rect.center(), Vec2::ZERO), 0.0);
+            let open = dot.lerp(&self.from, motion::ease_out(hole));
+            band(p, &open.ring(), &s.ring(), 6, None, &col);
+            return;
+        }
         if self.opens(&s) && t < IRIS {
             band(p, &self.from.ring(), &s.ring(), 6, None, &col);
             let iris = self.iris(t);
@@ -339,13 +353,11 @@ pub fn tile_radius(side: f32) -> f32 {
     side * 0.27
 }
 
-/// How the tile reads at the moment: `ok` turns it the success green, `mark` traces the mark (0..1), `breathe`
-/// is its glow's slow pulse.
+/// How the tile reads at the moment: `ok` turns its outline the success green, `mark` traces the mark (0..1).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Look {
     pub ok: f32,
     pub mark: f32,
-    pub breathe: f32,
 }
 
 /// The pairing tile becoming the scanner's viewfinder. `tile` is the tile on the pair screen, `vf` the
@@ -378,12 +390,13 @@ impl ScanMorph {
         Shape::new(Rect::from_center_size(f.rect.center(), f.rect.size() * k), f.radius * k)
     }
 
-    /// The wavefront behind which the scanner's surround is uncovered: centred on the frame, starting at its
-    /// corners and passing the screen's far corner by 85 % of the way.
+    /// The wavefront behind which the scanner's surround is uncovered: centred on the frame, starting inside it
+    /// (so at rest no ring of the dim surround is left around the tile: it would vanish in one frame as the
+    /// scanner lands back in the tile) and passing the screen's far corner by 85 % of the way.
     pub fn front(&self, t: f32) -> (Pos2, f32) {
         let f = self.frame(t);
         let c = f.rect.center();
-        let r0 = f.rect.size().length() / 2.0;
+        let r0 = f.rect.width().min(f.rect.height()) / 2.0 - 1.0;
         let far = [self.screen.left_top(), self.screen.right_top(), self.screen.left_bottom(), self.screen.right_bottom()]
             .into_iter()
             .map(|q| q.distance(c))
@@ -407,14 +420,9 @@ impl ScanMorph {
     pub fn paint_tile(&self, p: &Painter, t: f32, look: Look, iris: impl FnOnce(&Painter, Shape)) {
         let t = t.clamp(0.0, 1.0);
         let f = self.frame(t);
-        let (a, _) = phases(t);
-        // the body: a surface tile with a soft gradient rim; it thins to a ring around the opening and is gone
-        // once the opening fills the frame
+        // the body: a surface tile (no glow around it: the mark is monochrome); it is a ring around the opening
+        // and gone once the opening fills the frame
         if t < 1.0 {
-            let rim = (0.08 + 0.04 * look.breathe) * (1.0 - a);
-            if rim > 0.0 {
-                paint::gradient_glow(p, f.rect, f.radius, 10.0, rim);
-            }
             paint::fill_outline(p, &f.outline(), |_| SURFACE);
         }
         let open = self.iris(t);
@@ -433,13 +441,14 @@ impl ScanMorph {
     /// clean shapes: the mark undraws along its own strokes while the finder squares draw themselves in at their
     /// places (the way the paired check replaces the mark), the data modules pop up in place, and then the
     /// squares are absorbed into the brackets. No outline is ever bent between two shapes.
-    fn paint_mark(&self, p: &Painter, t: f32, look: Look) {
+    pub(crate) fn paint_mark(&self, p: &Painter, t: f32, look: Look) {
         let f = self.frame(t);
         let (a, b) = phases(t);
         let side = f.rect.width();
         let qr = lerp_rect(f.rect.shrink(side * 0.19), f.rect, b);
         let module = qr.width() / 21.0;
-        let colour = |q: Pos2| medusa(along(f.rect, 135.0, q)).lerp_to_gamma(OK, look.ok);
+        // the mark and the QR it becomes are monochrome, like the launcher icon: no hue, no glow
+        let colour = |_: Pos2| MARK;
         // the mark goes in the first part, the squares come in over the second (they overlap a little)
         let draw = motion::ease_in_out((a - 0.35) / 0.65);
         // the QR's data modules pop up in place once the squares are coming, and shrink away into the brackets
@@ -455,9 +464,6 @@ impl ScanMorph {
             }
         }
         for line in self.mark_lines(t, look) {
-            if line.glow {
-                paint::color_line(p, &line.pts, line.width * 3.5, |q| colour(q).gamma_multiply(0.10));
-            }
             paint::color_line(p, &line.pts, line.width, colour);
         }
     }
@@ -513,7 +519,8 @@ impl ScanMorph {
 pub struct MarkLine {
     pub pts: Vec<Pos2>,
     pub width: f32,
-    /// The mark's strokes carry its soft glow.
+    /// A stroke of the mark itself (not of a finder square).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub glow: bool,
 }
 
@@ -645,8 +652,12 @@ mod tests {
         assert_eq!(g.iris(1.0), g.frame(1.0));
         let (c, r) = g.front(1.0);
         assert!(g.screen.left_top().distance(c) < r && g.screen.right_bottom().distance(c) < r);
-        let (_, r0) = g.front(0.0);
-        assert!((r0 - g.tile.size().length() / 2.0).abs() < 1e-3, "the wavefront starts at the tile's corners");
+        let (c0, r0) = g.front(0.0);
+        assert!(r0 < g.tile.width() / 2.0, "the wavefront starts inside the tile");
+        // so at rest the dim surround between the tile and the front is nothing at all
+        let inner = resample(&g.frame(0.0).outline(), 240);
+        let outer = rays_to_circle(&inner, c0, r0, g.screen.expand(2000.0));
+        assert!(inner.iter().zip(&outer).all(|(a, b)| a.distance(*b) < 1e-3), "no ring of the surround is left around the tile");
     }
 
     #[test]
@@ -749,7 +760,7 @@ mod tests {
     fn the_mark_turns_into_the_finder_squares_through_clean_shapes_only() {
         // half way the mark's outlines were bent toward the squares: a broken, distorted mark
         let g = geo();
-        let look = Look { ok: 0.0, mark: 1.0, breathe: 0.0 };
+        let look = Look { ok: 0.0, mark: 1.0 };
         for i in 0..=40 {
             let t = i as f32 / 40.0;
             let f = g.frame(t);

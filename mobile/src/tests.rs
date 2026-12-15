@@ -1270,7 +1270,9 @@ fn the_bar_shows_one_screens_title_at_a_time_and_never_a_runs_goal_on_another_ta
         let titles = Phone::bar_titles();
         assert!(titles.len() <= 1, "one title at a time: {titles:?}");
         let fly = FLEW.with(|f| f.get());
-        assert!(!(fly && titles.iter().any(|t| t == "Home")), "the goal never flies over Home's title");
+        // Home's title only leaves (it does not vanish in one frame) while the goal is still down by its card
+        let t = phone.app.nav.as_ref().map_or(1.0, |n| n.drive.value());
+        assert!(!(fly && titles.iter().any(|t| t == "Home") && t > 0.5), "the goal never flies over Home's title");
         flew |= fly;
     }
     assert!(flew, "opened from its card, the goal flies up into the bar");
@@ -1572,4 +1574,321 @@ fn a_blocked_run_shows_the_desktops_reason_as_its_main_line() {
     run.status = "active".into();
     assert_eq!(screens::run_line(&run), status_line(&run), "only a blocked run changes its line");
     assert_eq!(screens::blocked_hint(&run), None);
+}
+
+// ---------------------------------------------------------------- outgoing screens leave promptly and smoothly
+
+/// A piece of text as the eye sees it in one frame. `k`: how much of it shows, its alpha times the part of it
+/// not cut by its clip or covered by what is painted after it (0..1). `fade`: how faded the part of it that is
+/// not wiped away shows (its alpha under any see-through veils), if any of it is: a front or a container
+/// covering it wipes it away as it passes, which is motion; a piece going see-through is a fade, which must be
+/// gradual.
+#[derive(Clone, Copy, Debug)]
+struct Look {
+    k: f32,
+    fade: Option<f32>,
+    rect: Rect,
+}
+
+type Film = std::collections::HashMap<String, Look>;
+
+/// What can cover text painted before it: filled triangles (plain meshes, rectangles, circles) and how opaque.
+enum Cover {
+    Tris(Vec<[(Pos2, f32); 3]>, Rect),
+    Rect(Rect, f32),
+    Circle(Pos2, f32, f32),
+}
+
+impl Cover {
+    /// How much of the point this covers (0..1).
+    fn at(&self, q: Pos2) -> f32 {
+        fn inside(q: Pos2, [a, b, c]: [Pos2; 3]) -> bool {
+            let s = |p: Pos2, r: Pos2| (r - p).x * (q - p).y - (r - p).y * (q - p).x;
+            let (d1, d2, d3) = (s(a, b), s(b, c), s(c, a));
+            !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+        }
+        match self {
+            Cover::Tris(t, bounds) => {
+                if !bounds.contains(q) {
+                    return 0.0;
+                }
+                t.iter().filter(|t| inside(q, [t[0].0, t[1].0, t[2].0])).map(|t| t[0].1.min(t[1].1).min(t[2].1)).fold(0.0, f32::max)
+            }
+            Cover::Rect(r, a) => if r.contains(q) { *a } else { 0.0 },
+            Cover::Circle(c, r, a) => if c.distance(q) <= *r { *a } else { 0.0 },
+        }
+    }
+}
+
+impl Phone {
+    /// Runs one frame and returns how each string in it shows (the place it shows most, if drawn twice).
+    fn looks(&mut self) -> Film {
+        self.looks_with(vec![])
+    }
+
+    fn looks_with(&mut self, events: Vec<egui::Event>) -> Film {
+        enum Item {
+            Text(String, Rect, f32, Rect),
+            Cover(Cover, Rect),
+        }
+        fn text_alpha(t: &egui::epaint::TextShape) -> f32 {
+            let mut a = 0u8;
+            for row in &t.galley.rows {
+                for (i, v) in row.visuals.mesh.vertices.iter().enumerate() {
+                    let c = match t.override_text_color {
+                        Some(o) if row.visuals.glyph_vertex_range.contains(&i) => o,
+                        _ if v.color == Color32::PLACEHOLDER => t.fallback_color,
+                        _ => v.color,
+                    };
+                    a = a.max(c.a());
+                }
+            }
+            a as f32 / 255.0 * t.opacity_factor.min(1.0)
+        }
+        fn walk(s: &egui::Shape, clip: Rect, out: &mut Vec<Item>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, out)),
+                egui::Shape::Text(t) => out.push(Item::Text(t.galley.text().to_string(), t.visual_bounding_rect(), text_alpha(t), clip)),
+                egui::Shape::Mesh(m) if m.texture_id == egui::TextureId::default() => {
+                    let v = &m.vertices;
+                    let tris = m.indices.chunks_exact(3).map(|i| [0, 1, 2].map(|k| (v[i[k] as usize].pos, v[i[k] as usize].color.a() as f32 / 255.0))).collect();
+                    out.push(Item::Cover(Cover::Tris(tris, m.calc_bounds()), clip));
+                }
+                egui::Shape::Rect(r) if r.fill.a() > 0 => out.push(Item::Cover(Cover::Rect(r.rect, r.fill.a() as f32 / 255.0), clip)),
+                egui::Shape::Circle(c) if c.fill.a() > 0 => out.push(Item::Cover(Cover::Circle(c.center, c.radius, c.fill.a() as f32 / 255.0), clip)),
+                _ => {}
+            }
+        }
+        self.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), events, ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let mut items = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, c.clip_rect, &mut items));
+        out.drop_without_applying_deltas();
+        let screen = Rect::from_min_size(Pos2::ZERO, self.size);
+        let mut film = Film::new();
+        for (i, item) in items.iter().enumerate() {
+            let Item::Text(text, rect, alpha, clip) = item else { continue };
+            if text.trim().is_empty() {
+                continue;
+            }
+            // a grid of points over the glyphs: each is wiped (cut off or under something opaque) or shows
+            // through whatever see-through veils lie over it
+            let (mut sum, mut open, mut n) = (0.0, 0, 0);
+            for gy in 0..3 {
+                for gx in 0..5 {
+                    let q = rect.min + rect.size() * vec2((gx as f32 + 0.5) / 5.0, (gy as f32 + 0.5) / 3.0);
+                    n += 1;
+                    if !clip.contains(q) || !screen.contains(q) {
+                        continue;
+                    }
+                    let mut show = 1.0;
+                    for later in &items[i + 1..] {
+                        if let Item::Cover(c, cclip) = later
+                            && cclip.contains(q)
+                        {
+                            let a = c.at(q);
+                            if a >= 0.99 {
+                                show = 0.0;
+                                break;
+                            }
+                            show *= 1.0 - a;
+                        }
+                    }
+                    if show > 0.0 {
+                        sum += show;
+                        open += 1;
+                    }
+                }
+            }
+            let look = Look { k: alpha * sum / n as f32, fade: (open > 0).then(|| alpha * sum / open as f32), rect: *rect };
+            let e = film.entry(text.clone()).or_insert(look);
+            if look.k > e.k || e.fade.is_none() && look.fade.is_some() {
+                *e = look;
+            }
+        }
+        film
+    }
+
+    /// Frames from the one given `first` (what starts the transition) while `busy`, as `looks` sees them; then
+    /// the first frame after.
+    fn film(&mut self, first: Vec<egui::Event>, busy: impl Fn(&App) -> bool) -> (Vec<Film>, Film) {
+        // (a tap takes effect as the finger lifts; the transition shows from the frame after)
+        let mut frames = vec![self.looks_with(first)];
+        if !busy(&self.app) {
+            frames = vec![self.looks()];
+        }
+        assert!(busy(&self.app), "it started");
+        loop {
+            let f = self.looks();
+            if !busy(&self.app) {
+                return (frames, f);
+            }
+            frames.push(f);
+            assert!(frames.len() < 200, "the transition lands");
+        }
+    }
+
+    /// A tap at `at` up to the frame before the finger lifts; returns the events of the lift.
+    fn press(&mut self, at: Pos2) -> Vec<egui::Event> {
+        self.frame(vec![egui::Event::PointerMoved(at), Self::button(at, true)]);
+        vec![Self::button(at, false), egui::Event::PointerGone]
+    }
+}
+
+/// Checks one transition's frames. The outgoing screen's words (fully shown before, not shown after):
+/// - are gone by 65 % of its frames;
+/// - never fade by more than half in one frame, and are never dropped from one frame to the next while still
+///   showing more than half (a front or a container wiping them away as it passes is fine).
+///
+/// And whatever the last moving frame shows is still there, in the same place, once it lands.
+fn leaves_cleanly(what: &str, before: &Film, frames: &[Film], after: &Film) {
+    let mut outgoing: Vec<&String> = before.iter().filter(|(s, l)| l.k > 0.9 && !after.contains_key(*s)).map(|(s, _)| s).collect();
+    outgoing.sort();
+    assert!(!outgoing.is_empty(), "{what}: the old screen shows something the new one does not");
+    assert!(frames.len() >= 4, "{what}: it moves over a few frames, not {}", frames.len());
+    let late = (frames.len() as f32 * 0.65).ceil() as usize;
+    let k = |f: &Film, s: &String| f.get(s).map_or(0.0, |l| l.k);
+    for s in &outgoing {
+        for (i, f) in frames.iter().enumerate().skip(late) {
+            assert!(k(f, s) < 0.03, "{what}: {s:?} from the old screen still shows ({:.2}) in frame {i} of {}", k(f, s), frames.len());
+        }
+        let mut last = before[*s];
+        for (i, f) in frames.iter().enumerate() {
+            match f.get(*s) {
+                None => assert!(last.k <= 0.5, "{what}: {s:?} shows ({:.2}) and is gone the next frame ({i} of {})", last.k, frames.len()),
+                Some(l) => {
+                    if let (Some(a), Some(b)) = (last.fade, l.fade) {
+                        assert!(a - b <= 0.5, "{what}: {s:?} fades from {a:.2} to {b:.2} in one frame ({i} of {})", frames.len());
+                    }
+                    last = *l;
+                }
+            }
+            if f.get(*s).is_none() {
+                last = Look { k: 0.0, fade: None, rect: last.rect };
+            }
+        }
+    }
+    let end = frames.last().unwrap();
+    for (s, l) in end {
+        if l.k < 0.5 {
+            continue;
+        }
+        // (a line still typing itself out, like the greeting, shows as more of itself)
+        let a = after.get(s).or_else(|| after.iter().find(|(a, _)| a.starts_with(s.as_str())).map(|(_, l)| l));
+        let a = a.copied().unwrap_or(Look { k: 0.0, fade: None, rect: Rect::NOTHING });
+        assert!(a.k > 0.5, "{what}: {s:?} shows ({:.2}) in the last moving frame and is gone ({:.2}) once it lands", l.k, a.k);
+        assert!((l.rect.left_top() - a.rect.left_top()).length() < 12.0, "{what}: {s:?} jumps from {:?} to {:?} as it lands", l.rect.center(), a.rect.center());
+    }
+}
+
+#[test]
+fn every_transition_takes_the_old_screen_away_in_time_and_nothing_pops_as_it_lands() {
+    let busy_nav = |a: &App| a.nav.is_some();
+    // tab sweeps, both ways
+    let mut phone = Phone::paired();
+    let home = phone.looks();
+    let lift = phone.press(Phone::spot("tab-agents").center());
+    let (frames, agents) = phone.film(lift, busy_nav);
+    leaves_cleanly("Home to Agents", &home, &frames, &agents);
+    phone.idle(1.0);
+    let agents = phone.looks();
+    let lift = phone.press(Phone::spot("tab-home").center());
+    let (frames, home) = phone.film(lift, busy_nav);
+    leaves_cleanly("Agents to Home", &agents, &frames, &home);
+
+    // a More row growing into its page, and the page shrinking back
+    let mut phone = Phone::paired();
+    phone.app.tab = Tab::More;
+    phone.idle(1.5);
+    let more = phone.looks();
+    phone.app.page = Some(Page::Settings);
+    let (frames, settings) = phone.film(vec![], busy_nav);
+    leaves_cleanly("More to Settings", &more, &frames, &settings);
+    phone.idle(1.0);
+    let settings = phone.looks();
+    let (frames, more) = phone.film(Phone::key(Key::BrowserBack), busy_nav);
+    leaves_cleanly("Settings back to More", &settings, &frames, &more);
+
+    // a run out of its card, and back into it
+    let mut phone = Phone::paired();
+    let run = Run { id: "r7".into(), goal: "Add dark mode".into(), status: "ready".into(), ..Default::default() };
+    phone.app.snap = Some(Snapshot { runs: vec![run], ..Default::default() });
+    phone.idle(1.5);
+    let card = phone.app.anchors.get(&Anchor::Run("r7".into())).expect("Home shows the run's card").shape;
+    let home = phone.looks();
+    let lift = phone.press(card.rect.center());
+    let (frames, run) = phone.film(lift, busy_nav);
+    leaves_cleanly("card to run", &home, &frames, &run);
+    phone.idle(1.0);
+    let run = phone.looks();
+    let (frames, home) = phone.film(Phone::key(Key::BrowserBack), busy_nav);
+    leaves_cleanly("run back into its card", &run, &frames, &home);
+
+    // Home growing out of the pairing tile once paired
+    let mut phone = Phone::unpaired();
+    phone.idle(1.5);
+    phone.app.pair_to = Some(api::pair_target("192.168.1.20", "47821", "K7MW3P").unwrap());
+    let now = phone.time;
+    phone.app.on_pair(&phone.ctx.clone(), Ok("new-token".into()), now);
+    phone.app.link = None; // no real desktop here
+    let mut paired = phone.looks();
+    while phone.app.root_nav.as_ref().is_none_or(|n| n.top != Root::Main) {
+        paired = phone.looks();
+    }
+    let (frames, home) = phone.film(vec![], |a| a.root_nav.is_some());
+    leaves_cleanly("paired to Home", &paired, &frames, &home);
+
+    // a sheet sliding away
+    let mut phone = Phone::paired();
+    phone.app.open_sheet(Sheet::Cancel("r1".into()));
+    phone.idle(1.0);
+    let sheet = phone.looks();
+    let lift = phone.press(Phone::spot("sheet-no").center());
+    let (frames, home) = phone.film(lift, |a| a.sheet_last.is_some() && !a.sheet_m.settled_at(0.0));
+    leaves_cleanly("the sheet closing", &sheet, &frames, &home);
+
+    // the scanner shrinking back into its tile
+    let (mut phone, _cam) = Phone::scanning(false, scanner::CamState::NoCamera);
+    phone.idle(1.0);
+    let scanner = phone.looks();
+    let (frames, pair) = phone.film(Phone::key(Key::BrowserBack), |a| a.scan_last.is_some());
+    leaves_cleanly("the scanner closing", &scanner, &frames, &pair);
+}
+
+#[test]
+fn the_medusa_mark_paints_in_neutral_colours_only() {
+    // the mark is monochrome everywhere, like the launcher icon: no green gradient and no glow
+    let ctx = egui::Context::default();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0));
+    let geo = morph::ScanMorph { tile: Rect::from_center_size(pos2(200.0, 200.0), vec2(96.0, 96.0)), vf: scanner::viewfinder(screen, 0.0), screen };
+    let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+    let out = ctx.run_ui(raw, |ui| {
+        let p = ui.painter();
+        for t in [0.3, 0.7, 1.0] {
+            paint::mark(p, Rect::from_center_size(pos2(200.0, 400.0), vec2(80.0, 80.0)), t, 1.6, 1.0);
+        }
+        paint::mark(p, Rect::from_center_size(pos2(100.0, 400.0), vec2(40.0, 40.0)), 1.0, 1.2, 0.5);
+        paint::avatar(p, pos2(60.0, 60.0), 22.0);
+        // the pairing tile's mark on its way to the finder squares and the QR
+        for t in [0.0, 0.2, 0.4, 0.6, 0.8] {
+            geo.paint_mark(p, t, morph::Look { ok: 0.0, mark: 1.0 });
+        }
+    });
+    let (shapes, ppp) = (out.shapes.clone(), out.pixels_per_point);
+    out.drop_without_applying_deltas();
+    let mut vertices = 0;
+    for prim in ctx.tessellate(shapes, ppp) {
+        if let egui::epaint::Primitive::Mesh(m) = prim.primitive {
+            for v in &m.vertices {
+                let [r, g, b, _] = v.color.to_array();
+                let spread = r.max(g).max(b) - r.min(g).min(b);
+                assert!(spread <= 2, "the mark paints {:?}, which has a hue", v.color);
+                vertices += 1;
+            }
+        }
+    }
+    assert!(vertices > 100, "it painted the marks: {vertices} vertices");
 }
