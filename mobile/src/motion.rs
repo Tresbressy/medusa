@@ -106,29 +106,26 @@ pub struct Drive {
     /// Damping ratio: 1 is critically damped (never passes the target); a little under 1 arrives sooner and
     /// passes it by a hair, which the clamped value hides, instead of creeping the last few points.
     zeta: f32,
-    /// A glide instead of a spring: seconds to cross 0..1 at an even pace (0 = spring). The caller eases it,
-    /// so a turn-around mid-way retraces the same curve back from wherever it is.
-    secs: f32,
     last: Option<f64>,
 }
 
 impl Drive {
     /// Resting at `x`, settling in about 0.45 s once moved.
     pub const fn at(x: f32) -> Self {
-        Drive { x, v: 0.0, target: x, omega: 12.0, zeta: 1.0, secs: 0.0, last: None }
+        Drive { x, v: 0.0, target: x, omega: 12.0, zeta: 1.0, last: None }
     }
-
-    /// Resting at `x`, gliding at an even pace that crosses 0..1 in `secs` once moved (the caller eases it).
-    pub const fn glide(x: f32, secs: f32) -> Self {
-        Drive { x, v: 0.0, target: x, omega: 12.0, zeta: 1.0, secs, last: None }
-    }
-
 
     /// A brisk one for screen changes: 98 % of the way in about 0.27 s and there at 0.33 s, with no long tail
     /// (a critically damped spring creeps over its last few points for a quarter of a second, which reads as the
     /// old screen lingering). It passes the target by under half a percent, which the clamped value never shows.
     pub const fn brisk(x: f32) -> Self {
-        Drive { x, v: 0.0, target: x, omega: 16.0, zeta: 0.85, secs: 0.0, last: None }
+        Drive { x, v: 0.0, target: x, omega: 16.0, zeta: 0.85, last: None }
+    }
+
+    /// A tab switch's pages morphing between their buttons and the page: 98 % of the way in about a third of a
+    /// second, landing softly (it passes the target by about a tenth of a percent, which the clamped value hides).
+    pub const fn morph(x: f32) -> Self {
+        Drive { x, v: 0.0, target: x, omega: 14.0, zeta: 0.88, last: None }
     }
 
     /// Heads for `target`, from wherever it is now.
@@ -146,14 +143,6 @@ impl Drive {
         // a slow phone still lands on time: frames up to 10 fps count in full (the small steps keep the
         // spring stable), only a longer stall is cut short
         let mut dt = ((now - last) as f32).clamp(0.0, 0.1);
-        if self.secs > 0.0 {
-            let step = dt / self.secs;
-            self.x = if self.target > self.x { (self.x + step).min(self.target) } else { (self.x - step).max(self.target) };
-            if self.x != self.target {
-                busy();
-            }
-            return self.value();
-        }
         while dt > 0.0 {
             let h = dt.min(1.0 / 240.0);
             let w = self.omega;

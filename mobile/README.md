@@ -55,14 +55,19 @@ Debug builds only (not in release):
 - `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;desktop@5;chat@6;settings@7` changes the screen at those seconds
   as the matching tap would, so `MEDUSA_SHOT_AT` can catch transitions mid-way (also `tasks`, `outputs`, `search`,
   `runs`, and `tick`, which has the demo desktop accept the running step so its checklist row ticks off).
+- `MEDUSA_TOUCH=390,35@1;44,831@3` taps a real finger at those screenshot pixels at those seconds (down on one
+  frame, up on the next), so any control can be pressed for a shot. `MEDUSA_DT=0.0167` runs the app's clock at that
+  many seconds per frame however slowly frames draw, so a film of `MEDUSA_SHOT_AT` frames shows every step of a
+  transition, the same on any machine.
 
 ## Motion
 
 `src/motion.rs` holds the kit: ease-out/in-out curves, time-based tweens and a 35 ms stagger (capped at 8 items), a
 damped spring (small overshoot, interruptible, and one that carries a finger's flick), the `Drive` every screen
-transition runs on (a brisk, clamped spring for grows and sheets, an even glide for tab sweeps; it turns around mid-way
-from where it is), soft orbs (only under the pair screen's drops) and the Medusa mark traced from the desktop's `medusa.svg`; `src/morph.rs` is the shape-morph geometry both sides of a
-transition draw from (container transform, iris and reveal masks, the tile-to-viewfinder morph);
+transition runs on (a brisk, clamped spring for grows and sheets, and a slightly softer one for tab morphs, both
+landing in about a third of a second; it turns around mid-way from where it is), soft orbs (only under the pair screen's drops) and the Medusa mark traced from the desktop's `medusa.svg`; `src/morph.rs` is the shape-morph geometry both sides of a
+transition draw from (container transform, iris and reveal masks, the tile-to-viewfinder morph, and the tab morph:
+a page as a shape between its tab button and the whole screen, its live content scaled inside it);
 `src/backdrop.rs` is the one gradient background, blended between each screen's target; `src/halo.rs` is the pair screen's dash halo and
 its reversed drops. Timings follow DESIGN.md: 160 ms presses, 240 ms
 entrances, 320 ms sheets. Everything reads egui's clock.
@@ -86,12 +91,12 @@ and the pulses, dots, the halo and its drops stop.
 | Run (chat) | the goal rises in as your message, then Medusa's reply; while agents work, three dots bounce beside the current step and the running task's arc turns (live status, nothing else); the progress bar is a flat lime fill (green once ready) |
 | Composer | grows with the text up to five lines; a flat accent focus ring fades in; the round send button turns from grey to near-white (dark arrow) once there is something to send; the mic focuses the composer and brings the keyboard up, so its voice key is one tap away. A sent goal leaves the composer at once and shows as your message, with "Starting the run on your desktop…" under it; when the run arrives Home simply becomes it (no transition), and a refused start puts the goal back in the composer |
 | Checklist | a step's mark turns only while it runs or is reviewed; when the desktop accepts it, its tick draws in with a short pop (at once with reduced motion), the bar under "3 of 7 done" eases to the new count and the header's status line cross-fades |
-| Tab bar | a floating capsule of Chat, Tasks and Outputs with the Desktop's round button at its end; the selected tab's pill slides on a spring (onto the round button too) and its icon cross-fades to the filled one; the new tab's screen is uncovered whole and in place by a gradient front that rises from the tab bar to the top (brightest over the tapped tab) while the background blends to its palette, and the bar's title changes as the front reaches it. Tapping the old tab mid-way sends the front back down |
+| Tab bar | a floating capsule of Chat, Tasks and Outputs with the Desktop's round button at its end; the pages morph between the tabs as shapes: the page left shrinks into its own tab button while the tapped tab's page grows out of its button (rising out of the bar, its corners going from the pill's round ends to a card's and squaring off onto the screen), each with its real content scaled inside it, never an empty box and never a fade or a slide. The selected pill moves in step with the pages (onto the round button too), and the header's pieces morph between the two pages' (capsules change width, icons shrink away and grow back, the project capsule stretches into the chat's). A page opened from the header (the avatar opens Desktop, the project capsule Tasks) grows out of that instead. Tapping another tab mid-way turns every page round from where it is, three at once if need be; a page is wholly in its button for the spring's last few percent, so nothing lingers over the bar |
 | Drawer | follows a swipe from the left edge (just inside Android's back-gesture strip, see below; or the menu button) and settles by flick speed, else by halfway; swipe left or tap the scrim to close |
 | Sheets | Cancel and Merge confirmations, and the composer's + (goals to start from), grow out of the button that asked, over a dimmed screen, and shrink back into it (their words blend into the sheet and its hairline thins out before it lands on the button); drag down to dismiss |
 | Pull to refresh | on Desktop, pull down past the threshold to refresh usage (the only way: no refresh button); on Runs, Activity and History it reconnects when offline; the arrow turns with the pull, then spins until the desktop answers |
 | Loading | a fast connection shows nothing; after 300 ms the screen shows its shape in still blocks (no shimmer, no spinner) and says "Connecting to your desktop…"; offline it says it can't reach the desktop, with **Reconnect** |
-| Navigation | no fades or slides: a run grows out of its card or row (from Home, the overview, Outputs or a list; Back shrinks it back there), a page out of its row with its first rows in view from the first frame, the pair screen out of the row that opened it; tabs switch by the front above. The container is opaque with no outline, its colour turns from the card's into the background, and the content shows through an opening that spreads from the card's middle; Back reverses it from wherever it is. The screen left behind blends into the background as the container grows; going back, the outgoing screen blends into its container before the container cuts it, so nothing of the old screen shows past about 65 % of the way and nothing pops out at the end. The header shows one screen's title at a time; pieces that change fade out over a few frames and its words (the project's status line too) cross-fade when they change. The background is one gradient that blends to each screen's palette as the screen changes, and holds still at rest. Banner and toasts grow out of their own icon; toasts float just above the composer or the tab bar |
+| Navigation | no fades or slides: a run grows out of its card or row (from Home, the overview, Outputs or a list; Back shrinks it back there), a page out of its row with its first rows in view from the first frame, the pair screen out of the row that opened it, Tasks' search results out of the search button (the field sliding out of the button's side; closing shrinks them back with the words searched still in them); tabs switch by the morph above. The run grows out of the very row or card tapped, even when another card stands for the same run, and a screen leaving into a small button is tucked into it for the spring's last few percent. The container is opaque with no outline, its colour turns from the card's into the background, and the content shows through an opening that spreads from the card's middle; Back reverses it from wherever it is. The screen left behind blends into the background as the container grows; going back, the outgoing screen blends into its container before the container cuts it, so nothing of the old screen shows past about 65 % of the way and nothing pops out at the end. The header shows one screen's title at a time; pieces that change between screens morph (capsules change width and shape, icons shrink away and grow back in their place) and none fades; its words (the project's status line too) cross-fade when they change in place. The background is one gradient that blends to each screen's palette as the screen changes, and holds still at rest. Banner and toasts grow out of their own icon; toasts float just above the composer or the tab bar |
 | Buttons and cards | ease down to 97% while pressed, with a light haptic tick; toggles and picks use the selection tick |
 | Size | the whole UI is zoomed so the screen is about 392 points wide (zoom held between 0.9 and 1.3), so a small and a large phone show the same layout in proportion |
 
@@ -156,7 +161,10 @@ cargo test     # API.md Snapshot example, deep-link and code validation, pairing
                # moving between fields, UTF-16 offsets), and the polish rules: resting screens paint no gradient,
                # buttons say what they do (and what is happening while their action runs), no loader for a fast
                # connection and a still skeleton for a slow one, a sent goal showing at once and becoming its run,
-               # nothing moving in the background, idle Home sleeping
+               # nothing moving in the background, idle Home sleeping, and the tab morph (each page shrinks into
+               # or grows out of its own button with its content inside, a tap mid-way carries every page on from
+               # where it is, the pill in step, the header's avatar and capsule as origins), search growing out of
+               # its button and back, and a run growing out of the row tapped
 ```
 
 ## Build the Android APK

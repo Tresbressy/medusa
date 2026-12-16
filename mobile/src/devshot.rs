@@ -6,6 +6,9 @@
 //! `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;agents@5;home@6;settings@7` changes the screen at those seconds as the
 //! matching tap would (`run` opens the first run from its card, `send` sends a goal from Home), so shots can catch
 //! transitions mid-way. `tick` accepts the demo's running step (its checklist row ticks off).
+//! `MEDUSA_DT=0.0167` runs egui's clock at that many seconds per frame, however long a frame takes to draw, so shots
+//! (`MEDUSA_SHOT_AT`) and scripted acts land on the same animation frames on any machine, even under a slow
+//! software renderer.
 //! `MEDUSA_DEMO=1` shows the made-up desktop in [`demo`] instead of connecting, for screenshots of every state.
 use eframe::egui::{Context, Pos2, ViewportCommand, pos2};
 use std::sync::OnceLock;
@@ -15,6 +18,49 @@ static TAKEN: AtomicUsize = AtomicUsize::new(0);
 static TAPPED: AtomicUsize = AtomicUsize::new(0);
 static ACTED: AtomicUsize = AtomicUsize::new(0);
 static START: OnceLock<f64> = OnceLock::new();
+static FRAMES: AtomicUsize = AtomicUsize::new(0);
+
+static TOUCHED: AtomicUsize = AtomicUsize::new(0);
+
+/// `MEDUSA_TOUCH=x,y@s` (or several, `;`-separated): a real finger tap at x,y (screenshot pixels) s seconds after
+/// the first frame: down on that frame, up on the next, so any control can be pressed for a shot.
+pub fn touch(ctx: &Context, raw: &mut eframe::egui::RawInput) {
+    use eframe::egui::{Event, Modifiers, PointerButton};
+    let Ok(spec) = std::env::var("MEDUSA_TOUCH") else { return };
+    let taps: Vec<(Pos2, f64)> = spec
+        .split(';')
+        .filter_map(|t| {
+            let (xy, at) = t.split_once('@')?;
+            let (x, y) = xy.split_once(',')?;
+            Some((pos2(x.trim().parse().ok()?, y.trim().parse().ok()?), at.trim().parse().ok()?))
+        })
+        .collect();
+    let n = TOUCHED.load(Ordering::SeqCst);
+    let Some(&(px, at)) = taps.get(n / 2) else { return };
+    let Some(now) = raw.time else { return };
+    let start = *START.get_or_init(|| now);
+    if now - start < at {
+        return;
+    }
+    let pos = (px.to_vec2() / ctx.pixels_per_point()).to_pos2();
+    let down = n.is_multiple_of(2);
+    if down {
+        raw.events.push(Event::PointerMoved(pos));
+    }
+    raw.events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE });
+    if !down {
+        raw.events.push(Event::PointerGone);
+    }
+    TOUCHED.store(n + 1, Ordering::SeqCst);
+}
+
+/// With `MEDUSA_DT` set, the clock advances that much per frame (see the module's notes).
+pub fn fixed_clock(raw: &mut eframe::egui::RawInput) {
+    let Some(dt) = std::env::var("MEDUSA_DT").ok().and_then(|v| v.parse::<f64>().ok()).filter(|d| *d > 0.0) else { return };
+    let n = FRAMES.fetch_add(1, Ordering::SeqCst);
+    raw.time = Some(n as f64 * dt);
+    raw.predicted_dt = dt as f32;
+}
 
 pub fn tick(ctx: &Context) {
     let Ok(prefix) = std::env::var("MEDUSA_SHOT") else { return };
@@ -114,7 +160,10 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
         "outputs" => tab(app, Tab::Outputs),
         "agents" | "more" | "desktop" => tab(app, Tab::Desktop),
         "search" => {
-            tab(app, Tab::Tasks);
+            // from Tasks the results grow out of the search button, as a tap on it does
+            if app.tab != Tab::Tasks || app.page.is_some() {
+                tab(app, Tab::Tasks);
+            }
             app.search = Some("dark".into());
         }
         "tick" => {
