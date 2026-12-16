@@ -2739,13 +2739,16 @@ impl Phone {
     }
 }
 
+/// Puts the app on one screen for a layout check.
+type Setup = dyn Fn(&mut App);
+
 #[test]
 fn every_list_scrolls_clear_of_the_composer_and_the_tab_bar_and_no_text_runs_off_the_screen() {
     // with long words everywhere and many runs, at the smallest and a large phone: scrolled to its end, the last
     // row of every screen sits above the floating composer and tab bar, and nothing is drawn past the side edges
     let hints = ["Ask Medusa to build something", "What should Medusa build?", "Build something", "Start another run", "New run"];
     for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
-        let screens: [(&str, &dyn Fn(&mut App)); 11] = [
+        let screens: [(&str, &Setup); 11] = [
             ("run", &|a| a.run = Some("r1".into())),
             ("blocked run", &|a| a.run = Some("r3".into())),
             ("tasks", &|a| a.tab = Tab::Tasks),
