@@ -491,6 +491,20 @@
   border-top: 1px solid var(--line);
 }
 
+.pool-how {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.pool-how .pool-pillars {
+  margin-top: var(--s3);
+  margin-left: 22px;
+}
+
+.pool-setup {
+  border-color: var(--line-strong);
+}
+
 .pool-ledger-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -499,6 +513,11 @@
   border-bottom: 1px solid var(--line);
   font-size: 13.5px;
   line-height: 1.45;
+}
+
+.pool-ledger-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .pool-ledger-row:last-child {
@@ -560,6 +579,13 @@
   color: var(--muted);
 }
 
+:root[data-theme='light'] .pill[data-status='Accepted'],
+:root[data-theme='light'] .pill[data-status='Processing'],
+:root[data-theme='light'] .pill[data-avail='ok'],
+:root[data-theme='light'] .pill[data-avail='busy'] {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .pill[data-status='Accepted'] i,
   .pill[data-status='Processing'] i {
@@ -568,6 +594,7 @@
 }
 
 @media (max-width: 599px) {
+  .pool-how .pool-pillars,
   .pool-diff-head,
   .pool-diff {
     margin-left: 0;

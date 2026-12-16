@@ -180,6 +180,72 @@ function CopyButton({
   )
 }
 
+function PoolPillars() {
+  return (
+    <div className="pool-pillars">
+      <div className="pool-pillar">
+        <strong>
+          <ListChecks /> Auto-routed tasks
+        </strong>
+        <small>
+          Default Auto routing schedules team compute first, then volunteers, then organization API calls with
+          approval.
+        </small>
+      </div>
+      <div className="pool-pillar">
+        <strong>
+          <Users /> Opt-in worker offers
+        </strong>
+        <small>
+          Contributors set their own volunteer or compute mode, model, daily cap, slots, and UTC hours. No
+          automatic subscription sharing.
+        </small>
+      </div>
+      <div className="pool-pillar">
+        <strong>
+          <RefreshCw /> Signed local sync
+        </strong>
+        <small>
+          Members sign requests, offers, approvals and patches locally. Owner sync schedules offers and runs
+          approved calls.
+        </small>
+      </div>
+    </div>
+  )
+}
+
+function PoolCallout({
+  title,
+  body,
+  action,
+  primary,
+  onClick,
+  className = 'panel card',
+}: {
+  title: string
+  body: string
+  action: string
+  primary?: boolean
+  onClick: () => void
+  className?: string
+}) {
+  return (
+    <section className={className}>
+      <div className="pool-head">
+        <div className="pool-head-meta">
+          <h2>{title}</h2>
+          <p>{body}</p>
+        </div>
+        <div className="pool-head-actions">
+          <button type="button" className={primary ? 'primary' : 'border'} onClick={onClick}>
+            {action} <ArrowUpRight aria-hidden />
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 function PoolOverview({ note }: { note?: string }) {
   return (
     <section className="panel card pool-intro">
@@ -195,41 +261,23 @@ function PoolOverview({ note }: { note?: string }) {
           </p>
         </div>
       </div>
-      <div className="pool-pillars">
-        <div className="pool-pillar">
-          <strong>
-            <ListChecks /> Auto-routed tasks
-          </strong>
-          <small>
-            Default Auto routing schedules team compute first, then volunteers, then organization API calls
-            with approval.
-          </small>
-        </div>
-        <div className="pool-pillar">
-          <strong>
-            <Users /> Opt-in worker offers
-          </strong>
-          <small>
-            Contributors set their own volunteer or compute mode, model, daily cap, slots, and UTC hours. No
-            automatic subscription sharing.
-          </small>
-        </div>
-        <div className="pool-pillar">
-          <strong>
-            <RefreshCw /> Signed local sync
-          </strong>
-          <small>
-            Members sign requests, offers, approvals and patches locally. Owner sync schedules offers and runs
-            approved calls.
-          </small>
-        </div>
-      </div>
+      <PoolPillars />
       {note && <small>{note}</small>}
     </section>
   )
 }
 
-export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: string) => void }) {
+export function TeamPage({
+  root,
+  usePlan,
+  pool = false,
+  navigate = () => {},
+}: {
+  root: string
+  usePlan: (goal: string) => void
+  pool?: boolean
+  navigate?: (page: 'Team workspace' | 'Team Pool') => void
+}) {
   const [info, set] = useState<Info>(),
     [error, warn] = useState(''),
     [busy, wait] = useState(''),
@@ -337,7 +385,26 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
   if (!root)
     return (
       <div className="team">
-        <PoolOverview note="No repository selected. Select a Git repository above to host, join, or sync a team workspace." />
+        {pool ? (
+          <>
+            <PoolOverview note="No repository selected. Select a Git repository above to host, join, or sync a team workspace." />
+            <PoolCallout
+              className="panel card pool-setup"
+              title="Set up Team workspace"
+              body="Select a Git repository above, then open Team workspace to create or join a shared folder and enable Team Pool."
+              action="Team workspace"
+              primary
+              onClick={() => navigate('Team workspace')}
+            />
+          </>
+        ) : (
+          <PoolCallout
+            title="Repository required"
+            body="No repository selected. Select a Git repository above to host, join, or sync a team workspace."
+            action="Open Team Pool"
+            onClick={() => navigate('Team Pool')}
+          />
+        )}
       </div>
     )
 
@@ -410,6 +477,27 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
   const events = [...(t?.events ?? [])].sort((a, b) => b.at - a.at)
   const selectedRoute = ROUTES.find((r) => r.id === route) ?? ROUTES[0]
 
+  const roleLabel = host ? 'Owner' : isManager ? 'Manager' : 'Member'
+  const headMeta = t && (
+    <div className="pool-head-meta">
+      <div className="pool-head-title">
+        <h2>{pool ? 'Pool overview' : host ? 'Workspace owner' : isManager ? 'Workspace manager' : 'Team member'}</h2>
+        <span className="pill" data-status={t.paused ? 'paused' : 'ready'}>
+          <i />
+          {t.paused ? 'Pool paused' : 'Pool active'}
+        </span>
+        {pool && <span className="pill">{roleLabel}</span>}
+        {info?.pendingPool && <span className="pill">Awaiting owner sync</span>}
+      </div>
+      <p>
+        {t.dir} · Revision {t.revision}
+      </p>
+      <p>
+        {t.used} / {t.cap} organization calls reserved · {t.day} UTC
+      </p>
+    </div>
+  )
+
   return (
     <fieldset disabled={!!busy} className="team" aria-busy={!!busy}>
       <p className="team-status" role="status">
@@ -436,176 +524,94 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
           </button>
         </div>
       )}
-      {!t ? (
-        <>
-          <PoolOverview />
-          <div className="pair section">
-            <section className="panel card">
-              <h2>Host a workspace</h2>
-              <p>
-                Choose an empty folder synced across the team, outside your source repository. Only your
-                computer can authorize organization spending.
-              </p>
-              <button type="button" className="primary" onClick={() => act('create')}>
-                Choose folder and create
-              </button>
-            </section>
-            <section className="panel card">
-              <h2>Join a workspace</h2>
-              <label>
-                Owner public key
-                <input value={owner} onChange={(e) => pin(e.target.value.trim())} />
-              </label>
-              <button
-                type="button"
-                className="border"
-                disabled={owner.length !== 64}
-                onClick={() => act('join', { owner })}
-              >
-                Choose shared folder and join
-              </button>
-            </section>
+      {t && info?.pendingPool && (
+        <div className="pool-banner" data-tone="pending" role="status">
+          <div className="pool-banner-body">
+            <RefreshCw />
+            <span>Signed pool action awaiting owner sync to take effect across the team.</span>
           </div>
-          {keyBox}
-        </>
-      ) : (
+        </div>
+      )}
+      {t?.paused && (
+        <div className="pool-banner" data-tone="warn" role="status">
+          <div className="pool-banner-body">
+            <Pause />
+            <span>Team pool is paused by the owner. New pool offers are held until resumed.</span>
+          </div>
+        </div>
+      )}
+      {!t ? (
+        pool ? (
+          <>
+            <PoolOverview />
+            <PoolCallout
+              className="panel card pool-setup"
+              title="No team workspace connected"
+              body="Host a shared workspace folder or join with an owner public key in Team workspace to submit tasks, share worker offers, and lend organization calls."
+              action="Team workspace"
+              primary
+              onClick={() => navigate('Team workspace')}
+            />
+          </>
+        ) : (
+          <>
+            <PoolCallout
+              title="Workspace setup"
+              body="Create a shared team folder or join an existing workspace with an owner public key."
+              action="Open Team Pool"
+              onClick={() => navigate('Team Pool')}
+            />
+            <div className="pair section">
+              <section className="panel card">
+                <h2>Host a workspace</h2>
+                <p>
+                  Choose an empty folder synced across the team, outside your source repository. Only your
+                  computer can authorize organization spending.
+                </p>
+                <button type="button" className="primary" onClick={() => act('create')}>
+                  Choose folder and create
+                </button>
+              </section>
+              <section className="panel card">
+                <h2>Join a workspace</h2>
+                <label>
+                  Owner public key
+                  <input value={owner} onChange={(e) => pin(e.target.value.trim())} />
+                </label>
+                <button
+                  type="button"
+                  className="border"
+                  disabled={owner.length !== 64}
+                  onClick={() => act('join', { owner })}
+                >
+                  Choose shared folder and join
+                </button>
+              </section>
+            </div>
+            {keyBox}
+          </>
+        )
+      ) : !pool ? (
         <>
-          {info?.pendingPool && (
-            <div className="pool-banner" data-tone="pending" role="status">
-              <div className="pool-banner-body">
-                <RefreshCw />
-                <span>Signed pool action awaiting owner sync to take effect across the team.</span>
-              </div>
-            </div>
-          )}
-          {t.paused && (
-            <div className="pool-banner" data-tone="warn" role="status">
-              <div className="pool-banner-body">
-                <Pause />
-                <span>Team pool is paused by the owner. New pool offers are held until resumed.</span>
-              </div>
-            </div>
-          )}
-
           <section className="panel card">
             <div className="pool-head">
-              <div className="pool-head-meta">
-                <div className="pool-head-title">
-                  <h2>{host ? 'Workspace owner' : isManager ? 'Workspace manager' : 'Team member'}</h2>
-                  <span className="pill" data-status={t.paused ? 'paused' : 'ready'}>
-                    <i />
-                    {t.paused ? 'Pool paused' : 'Pool active'}
-                  </span>
-                  {info?.pendingPool && <span className="pill">Awaiting owner sync</span>}
-                </div>
-                <p>
-                  {t.dir} · Revision {t.revision}
-                </p>
-                <p>
-                  {t.used} / {t.cap} organization calls reserved · {t.day} UTC
-                </p>
-              </div>
+              {headMeta}
               <div className="pool-head-actions">
-                {host && (
-                  <button
-                    type="button"
-                    className="border"
-                    onClick={() => act('pauseAll', { paused: !t.paused })}
-                  >
-                    {t.paused ? <Play /> : <Pause />}
-                    {t.paused ? 'Resume team pool' : 'Pause team pool'}
-                  </button>
-                )}
                 <button type="button" className="border" onClick={() => act('sync')}>
                   <RefreshCw />
                   Sync workspace
                 </button>
+                <button type="button" className="primary" onClick={() => navigate('Team Pool')}>
+                  Open Team Pool <ArrowUpRight aria-hidden />
+                </button>
               </div>
             </div>
 
-            <label className="pool-check">
-              <input
-                type="checkbox"
-                checked={!!info.autoSync}
-                onChange={(e) => act('autoSync', { enabled: e.target.checked })}
-              />
-              Sync every 30 seconds while this project is selected. Runs approved calls and opted-in local
-              models.
-            </label>
-            <div className="pool-stats" aria-label="Team Pool summary">
-              <div className="pool-stat">
-                <span className="pool-stat-label">Remaining daily org calls</span>
-                <b className="pool-stat-value">
-                  {orgRemaining} / {t.cap}
-                </b>
-                <div className="track" aria-hidden>
-                  <i className={orgPct <= 20 ? 'low' : ''} style={{ width: orgPct + '%' }} />
-                </div>
-              </div>
-              <div className="pool-stat">
-                <span className="pool-stat-label">Your org calls left</span>
-                <b className="pool-stat-value">{me ? `${myRemaining} / ${me.cap}` : 'Not added'}</b>
-                <small>{me ? `${current ? me.used : 0} used today` : 'Share key with owner'}</small>
-              </div>
-              <div className="pool-stat">
-                <span className="pool-stat-label">Workers available now</span>
-                <b className="pool-stat-value">
-                  {availableWorkers.length} / {offeredWorkers.length}
-                </b>
-                <small>
-                  {totalFreeSlots} of {totalSlots} slots open · {pad2(utcHour)}:
-                  {pad2(new Date(now).getUTCMinutes())} UTC
-                </small>
-              </div>
-              <div className="pool-stat">
-                <span className="pool-stat-label">Task progress</span>
-                <b className="pool-stat-value">
-                  {completeJobs} / {t.jobs.length} done
-                </b>
-                <small>
-                  {activePoolJobs} active · {queuedJobs} queued
-                </small>
-              </div>
-            </div>
-
-            {me && (
-              <details open={!!me.lend || !!me.borrowLimit}>
-                <summary>Shared organization calls · {Math.min(orgRemaining, shared)} available</summary>
-                <p>
-                  Lend up to your daily allocation. Unused calls can be withdrawn by setting this to zero. The
-                  workspace limit still applies.
-                </p>
-                <div className="line">
-                  <label>
-                    Calls to lend per day
-                    <input
-                      type="number"
-                      min={0}
-                      max={me.cap}
-                      value={lend ?? me.lend ?? 0}
-                      onChange={(e) => setLend(clampInt(e.target.value, 0, me.cap))}
-                    />
-                  </label>
-                  <button
-                    className="border"
-                    disabled={!me.cap || info.pendingPool}
-                    onClick={() => act('lend', { lend: lend ?? me.lend ?? 0 })}
-                  >
-                    Save lending limit
-                  </button>
-                </div>
-                <small>
-                  Today · {current ? (me.lent ?? 0) : 0} lent · {current ? (me.borrowed ?? 0) : 0} of{' '}
-                  {me.borrowLimit ?? 0} borrowed. Eligible requests borrow automatically after your allocation
-                  runs out.
-                </small>
-              </details>
-            )}
             {host && (
               <details>
                 <summary>
-                  Organization keys · OpenAI {info.openai ? 'configured' : 'missing'} · Anthropic{' '}
-                  {info.anthropic ? 'configured' : 'missing'}
+                  Organization keys · OpenAI {info?.openai ? 'configured' : 'missing'} · Anthropic{' '}
+                  {info?.anthropic ? 'configured' : 'missing'}
                 </summary>
                 <p>
                   Use dedicated organization API keys with provider spending limits. Keys stay encrypted on
@@ -679,6 +685,269 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
             )}
           </section>
 
+          <section className="panel card section">
+            <div className="pool-section-head">
+              <h2>
+                <Users /> Members & borrowing limits
+              </h2>
+              <small>
+                {t.members.length} member{t.members.length === 1 ? '' : 's'}
+              </small>
+            </div>
+            <div className="pool-members">
+              {t.members.map((m) => (
+                <div className="pool-member" key={m.key}>
+                  <div className="pool-member-main">
+                    <div className="pool-member-title">
+                      <b>{m.name}</b>
+                      {m.key === t.owner && <span className="pill">Owner</span>}
+                      {m.manager && m.key !== t.owner && <span className="pill">Manager</span>}
+                      {!m.cap && (
+                        <span className="pill" data-avail="muted">
+                          Disabled
+                        </span>
+                      )}
+                      <code title={m.key}>{m.key.slice(0, 12)}…</code>
+                    </div>
+                    <small>
+                      {m.used}/{m.cap} org calls · borrow limit {m.borrowLimit ?? 0}/day
+                      {current && m.borrowed ? ` (${m.borrowed} borrowed today)` : ''}
+                      {m.lend ? ` · lending ${m.lend}/day` : ''}
+                    </small>
+                  </div>
+                  {host && (
+                    <div className="pool-member-side">
+                      <button
+                        type="button"
+                        className="border"
+                        aria-label={'Edit ' + m.name}
+                        onClick={() => edit({ ...m, manager: !!m.manager })}
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+            {host && (
+              <>
+                <div className="pair">
+                  <label>
+                    Member name
+                    <input value={member.name} onChange={(e) => edit({ ...member, name: e.target.value })} />
+                  </label>
+                  <label>
+                    Daily calls · 0 disables membership
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000}
+                      value={member.cap}
+                      onChange={(e) => edit({ ...member, cap: clampInt(e.target.value, 0, 1000) })}
+                    />
+                  </label>
+                </div>
+                <label>
+                  Extra shared calls allowed per day
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={member.borrowLimit ?? 0}
+                    onChange={(e) => edit({ ...member, borrowLimit: clampInt(e.target.value, 0, 1000) })}
+                  />
+                </label>
+                <label>
+                  Member public key
+                  <input
+                    value={member.key}
+                    onChange={(e) => edit({ ...member, key: e.target.value.trim() })}
+                  />
+                </label>
+                <label className="pool-check">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(member.manager || member.key === t.owner)}
+                    disabled={member.key === t.owner}
+                    onChange={(e) => edit({ ...member, manager: e.target.checked })}
+                  />
+                  <span>Manager (can update policy & approve organization assessments)</span>
+                </label>
+                <div className="row wrap">
+                  <button type="button" className="border" onClick={() => act('member', member)}>
+                    Save member
+                  </button>
+                  {(member.key || member.name) && (
+                    <button type="button" onClick={() => edit(EMPTY_MEMBER)}>
+                      Cancel edit
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+
+          <section className="card panel section">
+            <h2>
+              <ShieldCheck /> Routing policy for organization calls
+            </h2>
+            <p>
+              Applies to organization API calls only (Auto tasks try team compute and volunteer workers
+              first).
+            </p>
+            <p>
+              GPT-6.3 Astra Low evaluates every organization assessment. Only tasks scoring at least 4/5 with
+              three or more work units qualify. The owner must approve each premium call.
+            </p>
+            {['coding', 'visual'].map((c, i) => {
+              const r = t.records[c]
+              return (
+                <p key={c}>
+                  <b>{i ? 'Visual · Astra Max' : 'Coding · Opus 5.5'}</b> — {r?.wins || 0} wins in{' '}
+                  {r?.total || 0} comparisons
+                </p>
+              )
+            })}
+            <p>
+              Arena snapshots · Dec 12 coding and Dec 13 frontend, 2026. Astra Max ranked ahead of Opus Max in
+              both. Opus is a coding challenger, not an assumed winner. A challenger becomes preferred after
+              winning at least two thirds of three or more comparisons.
+            </p>
+          </section>
+
+          {keyBox}
+        </>
+      ) : (
+        <>
+          <section className="panel card">
+            <div className="pool-head">
+              {headMeta}
+              <div className="pool-head-actions">
+                {host && (
+                  <button
+                    type="button"
+                    className="border"
+                    onClick={() => act('pauseAll', { paused: !t.paused })}
+                  >
+                    {t.paused ? <Play /> : <Pause />}
+                    {t.paused ? 'Resume team pool' : 'Pause team pool'}
+                  </button>
+                )}
+                <button type="button" className="border" onClick={() => act('sync')}>
+                  <RefreshCw />
+                  Sync workspace
+                </button>
+                <button type="button" className="border" onClick={() => navigate('Team workspace')}>
+                  Team workspace <ArrowUpRight aria-hidden />
+                </button>
+              </div>
+            </div>
+
+            <label className="pool-check">
+              <input
+                type="checkbox"
+                checked={!!info?.autoSync}
+                onChange={(e) => act('autoSync', { enabled: e.target.checked })}
+              />
+              Sync every 30 seconds while this project is selected. Runs approved calls and opted-in local
+              models.
+            </label>
+            <div className="pool-stats" aria-label="Team Pool summary">
+              <div className="pool-stat">
+                <span className="pool-stat-label">Remaining daily org calls</span>
+                <b className="pool-stat-value">
+                  {orgRemaining} / {t.cap}
+                </b>
+                <div className="track" aria-hidden>
+                  <i className={orgPct <= 20 ? 'low' : ''} style={{ width: orgPct + '%' }} />
+                </div>
+              </div>
+              <div className="pool-stat">
+                <span className="pool-stat-label">Your org calls left</span>
+                <b className="pool-stat-value">{me ? `${myRemaining} / ${me.cap}` : 'Not added'}</b>
+                <small>{me ? `${current ? me.used : 0} used today` : 'Share key with owner'}</small>
+              </div>
+              <div className="pool-stat">
+                <span className="pool-stat-label">Workers available now</span>
+                <b className="pool-stat-value">
+                  {availableWorkers.length} / {offeredWorkers.length}
+                </b>
+                <small>
+                  {totalFreeSlots} of {totalSlots} slots open · {pad2(utcHour)}:
+                  {pad2(new Date(now).getUTCMinutes())} UTC
+                </small>
+              </div>
+              <div className="pool-stat">
+                <span className="pool-stat-label">Task progress</span>
+                <b className="pool-stat-value">
+                  {completeJobs} / {t.jobs.length} done
+                </b>
+                <small>
+                  {activePoolJobs} active · {queuedJobs} queued
+                </small>
+              </div>
+            </div>
+
+            <details className="pool-how">
+              <summary>How Team Pool works</summary>
+              <PoolPillars />
+            </details>
+          </section>
+
+          <section className="panel card pool-lend-card">
+            <div className="pool-section-head">
+              <h2>Shared organization calls · {Math.min(orgRemaining, shared)} available</h2>
+              {me ? (
+                <span className="pill" data-avail={me.lend ? 'ok' : 'muted'}>
+                  {me.lend ? `Lending ${me.lend}/day` : 'Not lending'}
+                </span>
+              ) : (
+                <span className="pill" data-avail="muted">
+                  Not added
+                </span>
+              )}
+            </div>
+            <p>
+              Lend up to your daily allocation. Unused calls can be withdrawn by setting this to zero. The
+              workspace limit still applies.
+            </p>
+            {me ? (
+              <>
+                <div className="line">
+                  <label>
+                    Calls to lend per day
+                    <input
+                      type="number"
+                      min={0}
+                      max={me.cap}
+                      value={lend ?? me.lend ?? 0}
+                      onChange={(e) => setLend(clampInt(e.target.value, 0, me.cap))}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="border"
+                    disabled={!me.cap || info?.pendingPool}
+                    onClick={() => act('lend', { lend: lend ?? me.lend ?? 0 })}
+                  >
+                    Save lending limit
+                  </button>
+                </div>
+                <small>
+                  Today · {current ? (me.lent ?? 0) : 0} lent · {current ? (me.borrowed ?? 0) : 0} of{' '}
+                  {me.borrowLimit ?? 0} borrowed. Eligible requests borrow automatically after your allocation
+                  runs out.
+                </small>
+              </>
+            ) : (
+              <p className="pool-note">
+                Ask the owner in Team workspace to add your public key before lending or borrowing
+                organization calls.
+              </p>
+            )}
+          </section>
+
           <div className="pair section">
             <section className="panel card pool-stretch">
               <div className="pool-section-head">
@@ -727,7 +996,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
                   </button>
                   <button
                     type="button"
-                    className="primary"
+                    className="submit"
                     disabled={!goal.trim() || !me?.cap || t.paused}
                     onClick={() => act('submit', { goal, route, split })}
                   >
@@ -862,7 +1131,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
                   <button
                     type="button"
                     className="primary"
-                    disabled={!!info.pendingPool || (!offerForm.volunteer && !offerForm.model.trim())}
+                    disabled={!!info?.pendingPool || (!offerForm.volunteer && !offerForm.model.trim())}
                     onClick={() =>
                       act('offer', {
                         offer: {
@@ -1173,113 +1442,47 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
             )
           })}
 
-          <section className="panel card section">
-            <div className="pool-section-head">
-              <h2>
-                <Users /> Members & worker availability
-              </h2>
-              <small>
-                {availableWorkers.length} worker{availableWorkers.length === 1 ? '' : 's'} ready ·{' '}
-                {totalFreeSlots}/{totalSlots} open slots
-              </small>
-            </div>
-            <div className="pool-members">
-              {workerRows.map(({ member: m, activeSlots, status }) => (
-                <div className="pool-member" key={m.key}>
-                  <div className="pool-member-main">
-                    <div className="pool-member-title">
-                      <b>{m.name}</b>
-                      {m.key === t.owner && <span className="pill">Owner</span>}
-                      {m.manager && m.key !== t.owner && <span className="pill">Manager</span>}
-                      <code title={m.key}>{m.key.slice(0, 12)}…</code>
-                    </div>
-                    <small>
-                      {m.offer
-                        ? `${m.offer.volunteer ? 'Volunteer' : 'Compute'} · ${m.offer.model || 'Default model'} · ${activeSlots}/${m.offer.slots} slots · limit ${m.offer.limit}/day · ${formatUtcWindow(m.offer.start, m.offer.end)}`
-                        : 'No worker offer shared'}
-                      {m.contributed != null ? ` · ${m.contributed} contributed` : ''}
-                    </small>
-                  </div>
-                  <div className="pool-member-side">
-                    <span className="pill" data-avail={status.tone}>
-                      {status.label}
-                    </span>
-                    <small>
-                      {m.used}/{m.cap} org calls
-                    </small>
-                    {host && (
-                      <button
-                        type="button"
-                        className="border"
-                        aria-label={'Edit ' + m.name}
-                        onClick={() => edit({ ...m, manager: !!m.manager })}
-                      >
-                        Edit
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-            {host && (
-              <>
-                <div className="pair">
-                  <label>
-                    Member name
-                    <input value={member.name} onChange={(e) => edit({ ...member, name: e.target.value })} />
-                  </label>
-                  <label>
-                    Daily calls · 0 disables membership
-                    <input
-                      type="number"
-                      min={0}
-                      max={1000}
-                      value={member.cap}
-                      onChange={(e) => edit({ ...member, cap: clampInt(e.target.value, 0, 1000) })}
-                    />
-                  </label>
-                </div>
-                <label>
-                  Extra shared calls allowed per day
-                  <input
-                    type="number"
-                    min={0}
-                    max={1000}
-                    value={member.borrowLimit ?? 0}
-                    onChange={(e) => edit({ ...member, borrowLimit: clampInt(e.target.value, 0, 1000) })}
-                  />
-                </label>
-                <label>
-                  Member public key
-                  <input
-                    value={member.key}
-                    onChange={(e) => edit({ ...member, key: e.target.value.trim() })}
-                  />
-                </label>
-                <label className="pool-check">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(member.manager || member.key === t.owner)}
-                    disabled={member.key === t.owner}
-                    onChange={(e) => edit({ ...member, manager: e.target.checked })}
-                  />
-                  <span>Manager (can update policy & approve organization assessments)</span>
-                </label>
-                <div className="row wrap">
-                  <button type="button" className="border" onClick={() => act('member', member)}>
-                    Save member
-                  </button>
-                  {(member.key || member.name) && (
-                    <button type="button" onClick={() => edit(EMPTY_MEMBER)}>
-                      Cancel edit
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-          </section>
-
           <div className="pair section">
+            <section className="panel card">
+              <div className="pool-section-head">
+                <h2>
+                  <Users /> Members & worker availability
+                </h2>
+                <small>
+                  {availableWorkers.length} worker{availableWorkers.length === 1 ? '' : 's'} ready ·{' '}
+                  {totalFreeSlots}/{totalSlots} open slots
+                </small>
+              </div>
+              <div className="pool-members">
+                {workerRows.map(({ member: m, activeSlots, status }) => (
+                  <div className="pool-member" key={m.key}>
+                    <div className="pool-member-main">
+                      <div className="pool-member-title">
+                        <b>{m.name}</b>
+                        {m.key === t.owner && <span className="pill">Owner</span>}
+                        {m.manager && m.key !== t.owner && <span className="pill">Manager</span>}
+                        <code title={m.key}>{m.key.slice(0, 12)}…</code>
+                      </div>
+                      <small>
+                        {m.offer
+                          ? `${m.offer.volunteer ? 'Volunteer' : 'Compute'} · ${m.offer.model || 'Default model'} · ${activeSlots}/${m.offer.slots} slots · limit ${m.offer.limit}/day · ${formatUtcWindow(m.offer.start, m.offer.end)}`
+                          : 'No worker offer shared'}
+                        {m.contributed != null ? ` · ${m.contributed} contributed` : ''}
+                      </small>
+                    </div>
+                    <div className="pool-member-side">
+                      <span className="pill" data-avail={status.tone}>
+                        {status.label}
+                      </span>
+                      <small>
+                        {m.used}/{m.cap} org calls
+                      </small>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
             <section className="card panel">
               <h2>
                 <Activity /> Activity ledger
@@ -1299,37 +1502,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
                 </p>
               )}
             </section>
-
-            <section className="card panel">
-              <h2>
-                <ShieldCheck /> Routing policy for organization calls
-              </h2>
-              <p>
-                Applies to organization API calls only (Auto tasks try team compute and volunteer workers
-                first).
-              </p>
-              <p>
-                GPT-6.3 Astra Low evaluates every organization assessment. Only tasks scoring at least 4/5
-                with three or more work units qualify. The owner must approve each premium call.
-              </p>
-              {['coding', 'visual'].map((c, i) => {
-                const r = t.records[c]
-                return (
-                  <p key={c}>
-                    <b>{i ? 'Visual · Astra Max' : 'Coding · Opus 5.5'}</b> — {r?.wins || 0} wins in{' '}
-                    {r?.total || 0} comparisons
-                  </p>
-                )
-              })}
-              <p>
-                Arena snapshots · Dec 12 coding and Dec 13 frontend, 2026. Astra Max ranked ahead of Opus Max
-                in both. Opus is a coding challenger, not an assumed winner. A challenger becomes preferred
-                after winning at least two thirds of three or more comparisons.
-              </p>
-            </section>
           </div>
-
-          {keyBox}
         </>
       )}
     </fieldset>

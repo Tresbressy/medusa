@@ -7,6 +7,7 @@ import {
   GitPullRequest,
   ChartNoAxesCombined,
   Layers,
+  Network,
   Monitor,
   History as HistoryIcon,
   type LucideIcon,
@@ -15,7 +16,7 @@ import { progress, progressLabel } from './checklist'
 import type { Profile, Run, State } from './types'
 
 export type Place = 'Chat' | 'Tasks' | 'Outputs' | 'Desktop'
-export type DesktopPage = 'Agents' | 'Accounts' | 'History' | 'Intelligence' | 'Team workspace'
+export type DesktopPage = 'Agents' | 'Accounts' | 'History' | 'Intelligence' | 'Team workspace' | 'Team Pool'
 export type Page = Place | DesktopPage
 
 export type ModalName = '' | 'profile' | 'config' | 'start' | 'phone'
@@ -58,13 +59,14 @@ export const destinations: { name: Page; icon: LucideIcon; blurb: string }[] = [
   { name: 'History', icon: HistoryIcon, blurb: 'Past runs, time taken and agent calls per provider.' },
   { name: 'Intelligence', icon: ChartNoAxesCombined, blurb: 'Performance measured from your local runs.' },
   { name: 'Team workspace', icon: Layers, blurb: 'Share project decisions and manage organization spending.' },
+  { name: 'Team Pool', icon: Network, blurb: 'Share worker capacity, lend calls and route team tasks.' },
 ]
 export const desktopPages = (team: boolean): DesktopPage[] => [
   'Agents',
   'Accounts',
   'History',
   'Intelligence',
-  ...(team ? (['Team workspace'] as const) : []),
+  ...(team ? (['Team workspace', 'Team Pool'] as const) : []),
 ]
 export const placeFor = (page: Page): Place => places.find((p) => p.name === page)?.name ?? 'Desktop'
 

@@ -508,7 +508,7 @@ app.whenReady().then(() => {
             result.team?.jobs.some((j) => j.stage === 'Offered' && j.worker === result.key)
           )
             new Notification({ title: 'Team Pool', body: 'A team task is available for review.', icon })
-              .on('click', () => show('Team workspace'))
+              .on('click', () => show('Team Pool'))
               .show()
         }
       } catch (e) {

@@ -1,3 +1,13 @@
+# Dedicated Team Pool (2026-12-16)
+
+Codex coordinated Antigravity Gemini 4 Hydrogen XHigh for Medusa 1.1.1. Desktop now has its own Team Pool row and native page transitions. Team workspace remains admin.
+
+Changes cover `src/navigation.ts`, `src/pages.tsx`, `src/ui.tsx`, `src/main.ts`, `src/team-ui.tsx`, `src/pool.css`, `tests/navigation.test.ts` and `smoke.mjs`.
+
+Verification is complete. 189 desktop tests including 11 pool tests, 3 Rust service tests, 156 phone tests, 12 mock contract checks, 2 website tests, lint, build and full desktop smoke passed. Packaged 1.1.1 launch to Team Pool and shortcut/back were checked. No live billing, Ollama or physical phone tests were run.
+
+---
+
 # Team Pool (2026-12-16)
 
 Codex coordinated desktop, scheduler, Git worker and mobile changes. Antigravity Gemini 4 Hydrogen XHigh contributed the dashboard. Implemented opt-in organization call lending, local inference, signed offers, volunteer tasks, patch review, approvals and mobile controls. See [Team Pool](README.md#team-pool).

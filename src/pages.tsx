@@ -478,7 +478,10 @@ export function Desktop({ team, navigate, phone, settings }: DesktopProps) {
       <small className="machine-line">Local workspace · Windows · {currentPlan().name}</small>
       <div className="groups">
         <div className="group card">{pagesOn.filter((p) => ['Agents', 'Accounts'].includes(p)).map(page)}</div>
-        <div className="group card">{pagesOn.filter((p) => !['Agents', 'Accounts'].includes(p)).map(page)}</div>
+        {pagesOn.includes('Team Pool') && <div className="group card">{page('Team Pool')}</div>}
+        <div className="group card">
+          {pagesOn.filter((p) => !['Agents', 'Accounts', 'Team Pool'].includes(p)).map(page)}
+        </div>
         <div className="group card">
           {row('Phone remote', <Smartphone className="lead" />, 'Pair a phone and manage remote access.', phone)}
           {row('Settings', <Gear className="lead" />, 'Appearance, workspace and commands.', settings)}

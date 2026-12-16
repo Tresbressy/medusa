@@ -110,7 +110,7 @@ describe('search', () => {
 })
 
 describe('destinations', () => {
-  it('lists the four places then the five Desktop pages', () => {
+  it('lists the four places then the six Desktop pages', () => {
     expect(destinations.map((d) => d.name)).toEqual([
       'Chat',
       'Tasks',
@@ -121,6 +121,7 @@ describe('destinations', () => {
       'History',
       'Intelligence',
       'Team workspace',
+      'Team Pool',
     ])
     expect(destinations.every((d) => !!d.icon && !!d.blurb)).toBe(true)
   })
@@ -128,9 +129,16 @@ describe('destinations', () => {
     for (const p of desktopPages(true)) expect(placeFor(p)).toBe('Desktop')
     expect(destinations.slice(0, 4).map((d) => placeFor(d.name))).toEqual(['Chat', 'Tasks', 'Outputs', 'Desktop'])
   })
-  it('offers Team workspace only when the plan has it', () => {
+  it('offers Team workspace and Team Pool only when the plan has it', () => {
     expect(desktopPages(false)).toEqual(['Agents', 'Accounts', 'History', 'Intelligence'])
-    expect(desktopPages(true)).toContain('Team workspace')
+    expect(desktopPages(true)).toEqual([
+      'Agents',
+      'Accounts',
+      'History',
+      'Intelligence',
+      'Team workspace',
+      'Team Pool',
+    ])
   })
 })
 
@@ -226,7 +234,14 @@ describe('pages', () => {
     for (const name of ['Agents', 'Accounts', 'History', 'Intelligence', 'Phone remote', 'Settings'])
       expect(off).toContain(name)
     expect(off).not.toContain('Team workspace')
+    expect(off).not.toContain('Team Pool')
     expect(count(off, /class="group card"/g)).toBe(3)
-    expect(html(createElement(Desktop, { ...props, team: true }))).toContain('Team workspace')
+    const on = html(createElement(Desktop, { ...props, team: true }))
+    expect(on).toContain('Team workspace')
+    expect(on).toContain('Team Pool')
+    expect(on).toContain('data-go="Team Pool"')
+    expect(on).toContain('data-go="Accounts"')
+    expect(on.indexOf('data-go="Accounts"')).toBeLessThan(on.indexOf('data-go="Team Pool"'))
+    expect(on.indexOf('data-go="Team Pool"')).toBeLessThan(on.indexOf('data-go="Team workspace"'))
   })
 })
