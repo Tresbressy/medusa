@@ -41,7 +41,7 @@ import {
 } from './navigation'
 import { tapped, transit } from './morph'
 import { currentPlan } from './plan'
-import type { State, Settings, Profile } from './types'
+import type { State, Settings, Profile, Update } from './types'
 import { TeamPage } from './team-ui'
 import { refreshLabel } from './labels'
 import { Menu, type MenuItem } from './menu'
@@ -98,6 +98,7 @@ function Opening() {
 }
 function App() {
   const [s, set] = useState<State>(),
+    [update, setUpdate] = useState<Update>({ version: '', status: 'idle' }),
     [page, go] = useState<Page>('Chat'),
     [goal, write] = useState(''),
     [settings, configure] = useState<Settings>(),
@@ -245,8 +246,9 @@ function App() {
       (shown ? surface : under).current?.focus({ preventScroll: true })
   }, [page, shown?.id])
   useEffect(() => {
-    const stop = [api.listen('state', set), api.listen('page', navigate)]
+    const stop = [api.listen('state', set), api.listen('page', navigate), api.listen('update', setUpdate)]
     api.send('state').then(set)
+    api.send('update').then(setUpdate)
     const key = (e: KeyboardEvent) => {
       // The palette and the menus take their own Escape.
       if (e.key === 'Escape' && !e.defaultPrevented) {
@@ -549,6 +551,8 @@ function App() {
               draft={draft}
               settings={() => setPanel('settings')}
               close={closePanel}
+              update={update}
+              act={(step) => void send('update', step)}
             />
           ) : (
             <Preferences
@@ -565,6 +569,8 @@ function App() {
               commands={() => command(true)}
               back={() => setPanel('nav')}
               close={closePanel}
+              update={update}
+              act={(step) => void send('update', step)}
             />
           )}
         </aside>

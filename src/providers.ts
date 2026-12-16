@@ -293,13 +293,15 @@ export async function invoke(
       if (m.is_error) failure = result || 'Agent failed'
     }
     if (m.type === 'turn.failed') failure = m.error?.message || 'Turn failed'
+    // Newer Claude versions list every window; older ones put a single one at the top.
     const rate = m.rate_limit_info
-    if (rate?.utilization != null)
-      progress('Usage updated', {
-        name: rate.rateLimitType || 'Claude',
-        left: Math.max(0, Math.floor(100 * (1 - rate.utilization))),
-        reset: reset(rate.resetsAt),
-      })
+    for (const [name, w] of Object.entries<any>(rate?.unifiedWindows ?? { [rate?.rateLimitType || 'Claude']: rate }))
+      if (w?.utilization != null)
+        progress('Usage updated', {
+          name,
+          left: Math.max(0, Math.floor(100 * (1 - w.utilization))),
+          reset: reset(w.resetsAt),
+        })
   }
   const call = (args: string[], input = '') =>
     command(bin.file, [...bin.args, ...args], cwd, signal, input, 1800000, onLine)

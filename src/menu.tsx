@@ -55,6 +55,9 @@ export function Menu({
   }, [])
   useEffect(() => {
     const away = (e: MouseEvent) => {
+      // A press on <html> landed on a movement; morph.ts sends it again to what is really under the pointer.
+      // Closing here as well would let that second press, on the menu's own button, open the menu again.
+      if (e.target === document.documentElement) return
       if (!ref.current?.contains(e.target as Node) && !anchor?.contains(e.target as Node)) close()
     }
     // Escape closes it from anywhere, even if focus has moved out of the list.

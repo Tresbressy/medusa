@@ -54,6 +54,8 @@ try {
   if (app.windows().length < 2) await app.waitForEvent('window', { timeout: 10000 })
   await Promise.all(app.windows().map((w) => w.waitForURL(/index\.html/, { timeout: 10000 })))
   main = app.windows().find((w) => !w.url().endsWith('#tray'))
+  // Someone using this PC may click the test window; Windows drops that input, while Playwright's still arrives.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.setEnabled(false)))
   // A click or key lands, then its movement ends, before the next line looks. `raw` steps interrupt on purpose.
   const still = () => raw || main.waitForFunction(() => !document.documentElement.dataset.look)
   const proto = Object.getPrototypeOf(main.locator('body'))
@@ -157,7 +159,7 @@ try {
     assert.equal(await main.locator('.project b').innerText(), 'repo')
     assert.equal(await main.locator('.project small').innerText(), 'Idle')
     assert.equal(await main.locator('link[rel="icon"]').getAttribute('href'), 'medusa.svg')
-    await main.locator('.welcome img').evaluate((img) => img.decode())
+    assert.equal(await main.locator('.drawn-mark path').count(), 4)
     assert.match(await main.locator('h1').innerText(), greetingRe)
     assert.equal(await main.locator('p.ask').innerText(), 'What should your agents work on?')
     await snap('preview')
@@ -288,6 +290,41 @@ try {
     await main.waitForTimeout(400)
     assert.equal(await fill('Dark'), surface)
     await main.mouse.move(700, 600)
+  })
+  await step('update button: download, percentage, restart, in Settings and the sidebar', async () => {
+    // Only the look is tested here: the updater's own reports are held back and nothing is downloaded.
+    const offer = (u) =>
+      app.evaluate(({ BrowserWindow }, u) => {
+        const page = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().endsWith('#tray')).webContents
+        page.plain ??= page.send
+        page.send = (key, ...rest) => key === 'update' || page.plain(key, ...rest)
+        if (u) page.plain('update', u)
+        else page.send = page.plain
+      }, u)
+    const at = { version: '1.1.0', next: '9.9.9' }
+    await offer({ ...at, status: 'latest' })
+    await button('Up to date. Check again').waitFor()
+    await offer({ ...at, status: 'available' })
+    await button('Download update 9.9.9').waitFor()
+    await main.waitForTimeout(400)
+    await main.screenshot({ path: 'dist/update-settings.png' })
+    await button('Back to menu').click()
+    await button('Download update 9.9.9').waitFor()
+    await main.waitForTimeout(400)
+    await main.screenshot({ path: 'dist/update-available.png' })
+    await offer({ ...at, status: 'downloading', percent: 42 })
+    assert.equal(await button('Downloading update 42%').isDisabled(), true)
+    await main.waitForTimeout(400)
+    await main.screenshot({ path: 'dist/update-downloading.png' })
+    await offer({ ...at, status: 'ready' })
+    await button('Restart to update').waitFor()
+    await fits()
+    await main.waitForTimeout(400)
+    await main.screenshot({ path: 'dist/update-ready.png' })
+    await offer({ ...at, status: 'idle' })
+    await main.locator('aside .update').waitFor({ state: 'detached' })
+    await offer()
+    await button('Settings').click()
   })
   await step('suggestions preference survives a reload; palette stays medusa', async () => {
     await main.getByLabel('Show task suggestions').uncheck()
@@ -538,6 +575,25 @@ try {
       await main.waitForFunction((t) => document.querySelector('h1')?.innerText === t, title)
       await rest()
     }
+  })
+  await step('More options clicked again and again opens and closes in turn; labels cannot be selected', async () => {
+    const b = await button('More options').boundingBox()
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
+    for (const gap of [60, 150, 300, 700])
+      for (const times of [2, 3]) {
+        for (let n = 0; n < times; n++) {
+          await main.mouse.click(x, y, { delay: 40 })
+          await main.waitForTimeout(gap)
+        }
+        await main.waitForTimeout(200)
+        await rest()
+        assert.equal(await main.getByRole('menu').count(), times % 2, `${times} clicks ${gap} ms apart`)
+        if (times % 2) await main.keyboard.press('Escape')
+      }
+    await place('Chat')
+    const title = await main.locator('h1').first().boundingBox()
+    await main.mouse.dblclick(title.x + title.width / 2, title.y + title.height / 2)
+    assert.equal(await main.evaluate(() => String(getSelection())), '')
   })
   await step('a click on a button icon during a movement counts too', async () => {
     await main.locator('.body [data-run-id="r3"]').first().click()

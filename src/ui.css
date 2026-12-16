@@ -105,6 +105,26 @@ p,
 dialog {
   margin: 0;
 }
+/* An app, not a page: labels, titles and pictures cannot be selected or dragged. What people type, what agents
+   write and the codes they need to copy still can. */
+body {
+  user-select: none;
+}
+img {
+  -webkit-user-drag: none;
+}
+input,
+textarea,
+pre,
+code,
+.bubble,
+.reply,
+.step-detail,
+.feed-log,
+.toast,
+.remote-error {
+  user-select: text;
+}
 button,
 select,
 input,

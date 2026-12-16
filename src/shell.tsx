@@ -23,6 +23,8 @@ import {
   Settings as Gear,
   PanelLeft,
   Check,
+  Download,
+  RefreshCw,
 } from 'lucide-react'
 import './shell.css' // before run-view, which brings its own sheet: shell, then run
 import { useMotion, moving, stagger, ease, ms } from './motion'
@@ -40,7 +42,7 @@ import {
 import { currentPlan } from './plan'
 import { reviewCount } from './labels'
 import { RunMark } from './run-view'
-import type { Run } from './types'
+import type { Run, Update } from './types'
 export const suggestions = [
   { label: 'Build a feature', icon: CodeXml, prompt: 'Build a feature that ' },
   { label: 'Fix a bug', icon: Bug, prompt: 'Fix this bug: ' },
@@ -58,6 +60,28 @@ export const suggestions = [
     prompt: 'Find the cause of this issue and implement a fix: ',
   },
 ]
+// One button through the whole update: check, download while the app stays usable, restart. The sidebar shows it
+// only when there is something to install; Settings always does.
+function UpdateButton({ update, act }: { update: Update; act: (step: 'check' | 'download' | 'restart') => void }) {
+  const { status, next, percent = 0 } = update
+  const busy = status === 'checking' || status === 'downloading'
+  return (
+    <button
+      className={['available', 'ready'].includes(status) ? 'update primary' : 'update'}
+      aria-busy={busy}
+      disabled={busy}
+      onClick={() => act(status === 'available' ? 'download' : status === 'ready' ? 'restart' : 'check')}
+    >
+      {status === 'available' || status === 'downloading' ? <Download /> : <RefreshCw />}
+      {status === 'idle' && 'Check for updates'}
+      {status === 'checking' && 'Checking for updates'}
+      {status === 'latest' && 'Up to date. Check again'}
+      {status === 'available' && `Download update ${next}`}
+      {status === 'downloading' && `Downloading update ${percent}%`}
+      {status === 'ready' && 'Restart to update'}
+    </button>
+  )
+}
 // The navigation panel's contents; App owns the <aside> around them.
 let listed = false
 export function Sidebar({
@@ -70,6 +94,8 @@ export function Sidebar({
   draft,
   settings,
   close,
+  update,
+  act,
 }: {
   page: Page
   runs: Run[]
@@ -80,6 +106,8 @@ export function Sidebar({
   draft: DraftGoal
   settings: () => void
   close: () => void
+  update: Update
+  act: React.ComponentProps<typeof UpdateButton>['act']
 }) {
   // The selected background slides between places; a Desktop page keeps Desktop selected.
   const place = placeFor(page)
@@ -159,6 +187,7 @@ export function Sidebar({
         </>
       )}
       <footer>
+        {['available', 'downloading', 'ready'].includes(update.status) && <UpdateButton update={update} act={act} />}
         <button onClick={settings}>
           <Gear />
           Settings
@@ -170,7 +199,7 @@ export function Sidebar({
           </div>
           <div>
             <b>Local workspace</b>
-            <small>Windows · v1.0 · {currentPlan().name}</small>
+            <small>Windows · v{update.version} · {currentPlan().name}</small>
           </div>
         </div>
       </footer>
@@ -192,6 +221,8 @@ export function Preferences({
   commands,
   back,
   close,
+  update,
+  act,
 }: {
   dark: boolean
   recent: boolean
@@ -206,6 +237,8 @@ export function Preferences({
   commands: () => void
   back: () => void
   close: () => void
+  update: Update
+  act: React.ComponentProps<typeof UpdateButton>['act']
 }) {
   return (
     <>
@@ -279,6 +312,9 @@ export function Preferences({
           Commands
           <kbd>Ctrl K</kbd>
         </button>
+        <h3>Updates</h3>
+        <UpdateButton update={update} act={act} />
+        <small>You have version {update.version}.</small>
       </div>
     </>
   )

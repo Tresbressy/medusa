@@ -41,6 +41,15 @@ it('reports shared quota windows and enforces reserve', async () => {
   p.identity = 'Someone else'
   expect(reasonUnavailable(p, q, 10)).toBe('Switch native account')
 })
+it('a linked Claude Code is ready before its first call, and still stops at a known limit', async () => {
+  const q = { ...(await fake('Claude Code', '')), limits: [], updated: 0 } as Awaited<ReturnType<typeof probe>>
+  const p = new Store(':memory:').load().profiles.find((p) => p.provider === 'Claude Code')!
+  p.identity = 'Claude Code'
+  expect(reasonUnavailable(p, q, 10)).toBe('')
+  expect(reasonUnavailable(p, { ...q, limits: [{ name: 'five_hour', left: 5 }] }, 10)).toBe('Quota reserve')
+  expect(reasonUnavailable(p, { ...q, status: 'Usage limit reached' }, 10)).toBe('Usage limit reached')
+  expect(reasonUnavailable(p, { ...q, status: 'Signed out' }, 10)).toBe('Signed out')
+})
 it('rejects overlapping paths and dependency cycles', () => {
   for (const f of ['FILE0.txt', 'file0.txt/child', '../x', '.git/config', 'C:/x']) {
     expect(() => plan(JSON.stringify({ tasks: [tasks[0], { ...tasks[1], files: [f] }] }))).toThrow()

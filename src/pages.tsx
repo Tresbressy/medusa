@@ -50,6 +50,7 @@ import {
   type Provider,
   type Probe,
 } from './types'
+import mark from './medusa.svg'
 import './pages.css'
 const time = (n: number) => new Date(n).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const date = (n: number) =>
@@ -131,7 +132,7 @@ function Limits({ q }: { q?: Probe }) {
         q.limits.map((l, i) => (
           <div key={i} className="limit">
             <div className="line">
-              <b>{l.name}</b>
+              <b>{l.name.replaceAll('_', ' ')}</b>
               <span>
                 {l.left !== null ? l.left + '% left' : l.detail || 'Unknown'}
                 <Low left={l.left} />
@@ -238,6 +239,8 @@ function RunRow({ run, openRun }: { run: Run; openRun: OpenRun }) {
   )
 }
 const newest = (a: Run, b: Run) => b.created - a.created
+// The mark's snakes without their tile. Home draws them as lines, like the phone app's first screen.
+const outlines = [...mark.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1])
 export function Home({ runs, suggestions: show, openRun, append }: HomeProps) {
   const [more, setMore] = useState(false)
   const open = runs
@@ -247,7 +250,11 @@ export function Home({ runs, suggestions: show, openRun, append }: HomeProps) {
   return (
     <div className="welcome">
       <div className="greet">
-        <img src="medusa.svg" width="56" height="56" alt="" />
+        <svg className="drawn-mark" viewBox="250 380 1550 1320" aria-hidden>
+          {outlines.map((d) => (
+            <path key={d} d={d} pathLength={1} />
+          ))}
+        </svg>
         <h1>{greeting(new Date().getHours())}</h1>
         <p className="ask">What should your agents work on?</p>
       </div>
@@ -441,7 +448,7 @@ export function Desktop({ team, navigate, phone, settings }: DesktopProps) {
   return (
     <>
       <Title page="Desktop" />
-      <small className="machine-line">Local workspace · Windows · v1.0 · {currentPlan().name}</small>
+      <small className="machine-line">Local workspace · Windows · {currentPlan().name}</small>
       <div className="groups">
         <div className="group card">{pagesOn.filter((p) => ['Agents', 'Accounts'].includes(p)).map(page)}</div>
         <div className="group card">{pagesOn.filter((p) => !['Agents', 'Accounts'].includes(p)).map(page)}</div>

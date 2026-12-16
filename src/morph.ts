@@ -66,10 +66,11 @@ const stop = () => playing.splice(0).forEach((a) => a.cancel())
 // and goes to whatever is under the pointer, so clicking fast never loses one.
 if (typeof document !== 'undefined')
   document.addEventListener('click', async (e) => {
-    if (!e.isTrusted || e.target !== root() || !latest) return
+    if (!e.isTrusted || e.target !== root()) return
     const { clientX, clientY } = e
-    latest.skipTransition()
-    await latest.finished.catch(() => {})
+    // The movement may have ended between the press and the release; the click is still owed.
+    latest?.skipTransition()
+    await latest?.finished.catch(() => {})
     // The live page answers again a frame or two after its pictures are gone.
     let el: Element | null = null
     for (let i = 0; i < 6 && (!el || el === root()); i++) {

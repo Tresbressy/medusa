@@ -173,14 +173,16 @@ export function ProfileForm({
             <input type="checkbox" checked={link} onChange={(e) => bind(e.target.checked)} />
             Link current native login {eq?.identity ? '' : '(I verified this account)'}
           </label>
-          <label className="row">
-            <input
-              type="checkbox"
-              checked={editing.allowUnknown}
-              onChange={(e) => edit({ ...editing, allowUnknown: e.target.checked })}
-            />
-            Allow dispatch with unknown usage
-          </label>
+          {editing.provider !== 'Claude Code' && (
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={editing.allowUnknown}
+                onChange={(e) => edit({ ...editing, allowUnknown: e.target.checked })}
+              />
+              Allow dispatch with unknown usage
+            </label>
+          )}
           <label className="row">
             <input
               type="checkbox"

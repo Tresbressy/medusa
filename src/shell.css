@@ -154,6 +154,22 @@ aside button {
 aside button > svg {
   color: var(--muted);
 }
+aside .update {
+  font-variant-numeric: tabular-nums; /* the percentage counts without jitter */
+}
+aside .update:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+aside .update.primary {
+  font-weight: 600;
+}
+aside .update.primary > svg {
+  color: inherit;
+}
+aside .update > svg:last-child {
+  margin-inline-start: 0; /* the rule above is for trailing arrows */
+}
 aside .round {
   width: 32px;
   min-height: 32px;
@@ -221,6 +237,7 @@ aside .chosen .count {
   gap: 1px;
   /* The list scrolls on its own, so the footer stays put; a very short window scrolls the whole panel. */
   flex: 0 1 auto;
+  align-content: start; /* one or two rows keep their height */
   min-height: 104px;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -234,7 +251,7 @@ aside .chosen .count {
 .recent button:focus-visible {
   outline-offset: -2px;
 }
-.recent small {
+.recent button small {
   flex: none;
   margin-inline-start: auto;
 }

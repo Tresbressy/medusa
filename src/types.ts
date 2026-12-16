@@ -129,10 +129,19 @@ export const reasonUnavailable = (p: Profile, q: Probe | undefined, reserve: num
   if (['Signed out', 'API billing', 'Usage limit reached'].includes(q.status)) return q.status
   const left = remaining(q.limits)
   if (left !== null && left <= reserve) return 'Quota reserve'
+  // Claude Code reports usage only while it works, so waiting for a reading first would block it for good.
   if (
+    p.provider !== 'Claude Code' &&
     (left === null || q.limits.some((l) => l.left === null) || Date.now() - q.updated > 300000) &&
     !p.allowUnknown
   )
     return 'Usage unknown'
   return ''
+}
+// The app's own update: `next` is the version on offer, `percent` the download so far.
+export type Update = {
+  version: string
+  status: 'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'ready'
+  next?: string
+  percent?: number
 }

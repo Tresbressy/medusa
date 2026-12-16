@@ -1,6 +1,12 @@
 # Medusa for Windows
 
-Run [Medusa](release/win-unpacked/Medusa.exe) with its directory intact, or install [Medusa Setup](release/Medusa%20Setup%201.0.0.exe). These local builds are unsigned. Close hides the window. Quit from the tray.
+Install the newest `Medusa-Setup` from [Releases](https://github.com/agnsha/medusa/releases/latest). The builds are unsigned. Close hides the window. Quit from the tray.
+
+## Updates
+
+Medusa looks for a new release when it opens and every four hours. When there is one, the sidebar shows **Download update**. Keep working while it downloads, then click **Restart to update**. **Settings > Updates** checks at once. The repository is private, so Medusa uses the GitHub sign-in that Git keeps on your PC, and that account needs access to this repository. If there is none, **Check for updates** opens GitHub's sign-in.
+
+To publish an update, raise `version` in `package.json`, commit and push, then run `$env:GH_TOKEN = gh auth token; npm run release` in PowerShell.
 
 ## Set up a team
 
@@ -28,7 +34,7 @@ The team service returns text only. It has no remote terminal, file editing or a
 
 ## Local agents
 
-Sign in with the official provider tools. Enable trusted profiles in **Accounts**, then **Run settings**. Unknown quota is blocked unless explicitly allowed. A missing native identity requires manual confirmation. Select active accounts in the provider itself before refreshing. One active worker per provider is supported. ChatGPT handoff copies your objective and opens its website.
+Sign in with the official provider tools. Enable trusted profiles in **Accounts**, then **Run settings**. Unknown quota is blocked unless explicitly allowed, except for Claude Code, which reports usage only while it works. A missing native identity requires manual confirmation. Select active accounts in the provider itself before refreshing. One active worker per provider is supported. ChatGPT handoff copies your objective and opens its website.
 
 Medusa defaults to Astra Low for a default Codex profile when discovered. Local runs use Git worktrees and review changes before an explicit fast-forward merge. A clean original branch is required. Select an integration check or review manually. Fresh worktrees do not copy ignored dependencies. The planner reads AGENTS.md (rules, first) and TASKS.md (shared work, whose assigned paths it leaves alone); long files are trimmed around a `[trimmed N characters]` marker to fit the lead's prompt, noted in the activity, and never stop a run. Pausing waits for a batch boundary. Review preserved worktrees and any processes after interruption before resuming.
 

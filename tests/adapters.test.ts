@@ -22,6 +22,16 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
 })`,
 )
 const where: Record<string, string> = { node: join(bin, 'node.exe') }
+// What Claude Code 2.1 really sends: usage per window, nothing at the top level.
+writeFileSync(
+  join(bin, 'claude.js'),
+  `const w = (utilization, resetsAt) => ({ utilization, resetsAt, status: 'allowed' })
+console.log(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: 1797376800,
+  rateLimitType: 'five_hour', unifiedWindows: { five_hour: w(0.23, 1797376800), seven_day: w(0.03, 1797645600) } } }))
+console.log(JSON.stringify({ type: 'result', is_error: false, result: 'ready' }))`,
+)
+writeFileSync(join(bin, 'claude.cmd'), `"%_prog%"  "%dp0%\\claude.js" %*\r\n`)
+where.claude = join(bin, 'claude.cmd')
 for (const name of ['codex', 'cursor-agent']) {
   writeFileSync(join(bin, name + '.cmd'), `"%_prog%"  "%dp0%\\echo.js" %*\r\n`)
   where[name] = join(bin, name + '.cmd')
@@ -73,6 +83,16 @@ it('Cursor gets the prompt as an argument and its JSON result is read', async ()
     argv: ['-p', 'the prompt', '--output-format', 'json', '--model', 'm1'],
     input: '',
   })
+})
+it('Claude Code usage is read from every window it reports', async () => {
+  const limits: unknown[] = []
+  const p = { id: '', provider: 'Claude Code' as const, label: '', model: '', monitor: false, allowUnknown: false }
+  const said = await invoke(p, bin, 'hi', true, new AbortController().signal, (_, l) => void (l && limits.push(l)))
+  expect(said).toBe('ready')
+  expect(limits).toEqual([
+    { name: 'five_hour', left: 77, reset: 1797376800000 },
+    { name: 'seven_day', left: 97, reset: 1797645600000 },
+  ])
 })
 it('ChatGPT stays a manual handoff', async () => {
   await expect(call('ChatGPT', false)).rejects.toThrow('CLI unavailable')

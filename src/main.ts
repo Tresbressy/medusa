@@ -19,6 +19,7 @@ import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
 import { Remote, addresses, port } from './remote'
+import { Updater } from './update'
 const organization = {
   openai: process.env.MEDUSA_ORG_OPENAI_KEY ?? process.env.NEXUS_ORG_OPENAI_KEY,
   anthropic: process.env.MEDUSA_ORG_ANTHROPIC_KEY ?? process.env.NEXUS_ORG_ANTHROPIC_KEY,
@@ -29,6 +30,7 @@ delete process.env.MEDUSA_ORG_OPENAI_KEY
 delete process.env.MEDUSA_ORG_ANTHROPIC_KEY
 let workspace: Workspace
 let remote: Remote | undefined
+let updater: Updater
 const seen = new Map<string, string>()
 const alerts: Record<string, string> = {
   ready: 'Ready to review and merge',
@@ -221,6 +223,14 @@ async function action(op: string, data: any) {
       return
     case 'refresh':
       return engine.refresh()
+    case 'update':
+      if (data === 'check') await updater.check(true)
+      if (data === 'download') await updater.download()
+      if (data === 'restart') {
+        if (engine.controller || workspace.busy) throw Error('Pause or finish the active run before updating')
+        updater.restart()
+      }
+      return updater.state
     case 'select': {
       if (workspace.busy) throw Error('Finish the active team operation first')
       const picked = await dialog.showOpenDialog(main, {
@@ -360,6 +370,9 @@ app.whenReady().then(() => {
       return { error: err instanceof Error ? err.message : String(err) }
     }
   })
+  updater = new Updater(app.getVersion(), app.isPackaged, () => {
+    if (main && !main.isDestroyed()) main.webContents.send('update', updater.state)
+  })
   main = windowFor(false)
   popup = windowFor(true)
   main.once('ready-to-show', () => show())
@@ -391,5 +404,7 @@ app.whenReady().then(() => {
     setInterval(() => {
       if (engine.controller || popup.isVisible() || main.isVisible()) void engine.refresh()
     }, 120000)
+    void updater.check(false)
+    setInterval(() => void updater.check(false), 4 * 3600000)
   }
 })
