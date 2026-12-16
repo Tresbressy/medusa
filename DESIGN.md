@@ -182,7 +182,7 @@ the composer's +) are dropdowns anchored to their button with arrow keys, Home/E
 
 ## Motion
 
-One curve for every animation on both apps: ease-in-out cubic, `cubic-bezier(0.65, 0, 0.35, 1)` (GSAP `power2.inOut`, `--ease` in CSS, `motion::ease` on the phone). 160 ms for presses, 240 ms for enters, 320 ms for sheets.
+One calm curve for every animation on both apps: sine ease-in-out, `cubic-bezier(0.37, 0, 0.63, 1)` (GSAP `sine.inOut`, `--ease` in CSS, `motion::ease` on the phone). Short and small: 140 ms for presses, 200 ms for enters, 260 ms for sheets, 320 ms for page morphs; slides of 16 px at most and scales no smaller than 0.97.
 Press: scale to 0.97. Lists: 35 ms stagger, capped at 8 items, once per visit. Live state: gentle pulse, never
 blinking. Everything snaps to its end state when the system asks for reduced motion.
 

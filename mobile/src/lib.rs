@@ -2109,7 +2109,7 @@ impl App {
         let c = c.clamp(0.0, 1.0);
         let y = text.center().y - (g.size().y + sh * c) / 2.0;
         let under = y + g.size().y;
-        let sub_y = under + (text.bottom() + 1.0 - under).max(0.0) * (2.0 * (1.0 - c)).min(1.0);
+        let sub_y = under + (text.bottom() + 1.0 - under).max(0.0) * motion::ease(1.0 - c); // over the whole morph, no one-frame drop
         for (t, o) in titles {
             let g = fit(&t, semibold(17.0), TEXT);
             let mut tp = p.clone();
@@ -2287,7 +2287,8 @@ impl App {
         }
 
         // the text: grows to five lines, then scrolls
-        let text_rect = Rect::from_min_max(pos2(plus.right() - 4.0, rect.top()), pos2(mic.left() - 2.0, rect.bottom()));
+        // starts where the + ends, so the whole + takes its taps
+        let text_rect = Rect::from_min_max(pos2(plus.right(), rect.top()), pos2(mic.left() - 2.0, rect.bottom()));
         let enter = focused && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
         if enter {
             ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
@@ -2303,11 +2304,11 @@ impl App {
                 let out = egui::TextEdit::multiline(&mut self.goal)
                     .id(id)
                     // a custom frame replaces the theme's, so the padding lives on the frame
-                    .frame(Frame::NONE.inner_margin(Margin { left: 4, right: 4, top: 15, bottom: 13 }))
+                    .frame(Frame::NONE.inner_margin(Margin { left: 0, right: 4, top: 15, bottom: 13 }))
                     .hint_text(RichText::new(hint).color(FAINT))
                     .font(egui::FontId::proportional(16.5))
                     .desired_rows(1)
-                    .desired_width(text_rect.width() - 8.0)
+                    .desired_width(text_rect.width() - 4.0)
                     .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
                     .show(ui);
                 text_h = out.galley.size().y;

@@ -3122,3 +3122,14 @@ fn no_hairline_runs_over_a_cards_rounded_corner() {
         }
     }
 }
+
+#[test]
+fn every_part_of_the_plus_button_opens_the_starters() {
+    for dx in [-21.0_f32, 0.0, 12.0, 18.0, 21.0] {
+        let mut phone = Phone::paired();
+        phone.size = vec2(412.0, 915.0);
+        phone.idle(0.5);
+        phone.tap(Phone::spot("plus").center() + vec2(dx, 0.0));
+        assert_eq!(phone.app.sheet, Some(Sheet::Prompts), "a tap {dx} px from the middle of + opens the starters");
+    }
+}

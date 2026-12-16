@@ -35,11 +35,10 @@ pub fn take_busy() -> bool {
     BUSY.replace(false)
 }
 
-/// The one easing curve for every animation in the app (the owner's ask): ease-in-out cubic, the same curve as
-/// the PC's `cubic-bezier(0.65, 0, 0.35, 1)`. Slow start, slow landing, never past the end.
+/// The one easing curve for every animation in the app (the owner's ask): sine ease-in-out, the PC's
+/// `cubic-bezier(0.37, 0, 0.63, 1)`. A gentle start and landing, half a cubic's top speed, never past the end.
 pub fn ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
+    (1.0 - (std::f32::consts::PI * t.clamp(0.0, 1.0)).cos()) / 2.0
 }
 
 /// Raw 0..1 progress of an animation that started at `start` and lasts `dur` seconds. 1 when motion is reduced.
@@ -64,11 +63,11 @@ pub fn stagger(now: f64, start: f64, i: usize, dur: f32) -> f32 {
     tween(now, start + i.min(8) as f64 * 0.035, dur)
 }
 
-/// A value kept in egui memory under `id` that eases to `target` over 0.3 s on the one curve. A new target
+/// A value kept in egui memory under `id` that eases to `target` over 0.24 s on the one curve. A new target
 /// mid-way starts a new ease from where it is, so nothing jumps.
 pub fn follow(ctx: &Context, id: Id, target: f32, now: f64) -> f32 {
     let (from, to, start) = ctx.data(|d| d.get_temp::<(f32, f32, f64)>(id)).unwrap_or((target, target, now));
-    let x = if reduced() { to } else { from + (to - from) * ease(((now - start) as f32 / 0.3).clamp(0.0, 1.0)) };
+    let x = if reduced() { to } else { from + (to - from) * ease(((now - start) as f32 / 0.24).clamp(0.0, 1.0)) };
     // (a value that has landed keeps its end as its start, so memory's first field always reads where it is at rest)
     let (from, to, start) = if to != target { (x, target, now) } else if x == to { (to, to, start) } else { (from, to, start) };
     if x != to {
@@ -96,19 +95,19 @@ impl Drive {
         Drive { x, from: x, target: x, dur, start: None }
     }
 
-    /// Resting at `x`, 0.45 s to move.
+    /// Resting at `x`, 0.34 s to move.
     pub const fn at(x: f32) -> Self {
-        Drive::with(x, 0.45)
-    }
-
-    /// For screen changes: 0.3 s.
-    pub const fn brisk(x: f32) -> Self {
-        Drive::with(x, 0.3)
-    }
-
-    /// A tab switch's pages morphing between their buttons and the page: 0.34 s.
-    pub const fn morph(x: f32) -> Self {
         Drive::with(x, 0.34)
+    }
+
+    /// For screen changes: 0.24 s.
+    pub const fn brisk(x: f32) -> Self {
+        Drive::with(x, 0.24)
+    }
+
+    /// A tab switch's pages morphing between their buttons and the page: 0.28 s.
+    pub const fn morph(x: f32) -> Self {
+        Drive::with(x, 0.28)
     }
 
     /// Heads for `target`, from wherever it is now.
@@ -306,8 +305,8 @@ mod tests {
         follow(&ctx, id, 0.0, 0.0);
         follow(&ctx, id, 1.0, 0.0);
         let x = follow(&ctx, id, 1.0, 0.1);
-        assert!((x - ease(0.1 / 0.3)).abs() < 1e-5, "{x}");
-        assert_eq!(follow(&ctx, id, 1.0, 0.31), 1.0, "there in 0.3 s, no overshoot");
+        assert!((x - ease(0.1 / 0.24)).abs() < 1e-5, "{x}");
+        assert_eq!(follow(&ctx, id, 1.0, 0.25), 1.0, "there in 0.24 s, no overshoot");
         // turned round mid-way: starts again from where it is, no jump
         follow(&ctx, id, 0.0, 1.0);
         let y = follow(&ctx, id, 1.0, 1.1);

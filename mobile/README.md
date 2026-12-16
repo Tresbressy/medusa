@@ -62,8 +62,8 @@ Debug builds only (not in release):
 
 ## Motion
 
-`src/motion.rs` holds the kit: one easing curve for everything (`ease`, ease-in-out cubic, the PC's
-`cubic-bezier(0.65, 0, 0.35, 1)`), time-based tweens and a 35 ms stagger (capped at 8 items), `follow` (a value that
+`src/motion.rs` holds the kit: one easing curve for everything (`ease`, sine ease-in-out, the PC's
+`cubic-bezier(0.37, 0, 0.63, 1)`), time-based tweens and a 35 ms stagger (capped at 8 items), `follow` (a value that
 eases to its target over 0.3 s, for the drawer, sheets and toggles), the `Drive` every screen transition runs on (0.3 s
 for grows and sheets, 0.34 s for tab morphs; a new target mid-way eases on from where it is), soft orbs (only under the pair screen's drops) and the Medusa mark traced from the desktop's `medusa.svg`; `src/morph.rs` is the shape-morph geometry both sides of a
 transition draw from (container transform, iris and reveal masks, the tile-to-viewfinder morph, and the tab morph:

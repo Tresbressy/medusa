@@ -1,5 +1,5 @@
 /* Medusa desktop. Black, white and mint, nothing else (DESIGN.md): the background is 60 %, text and lines 30 %, mint 10 %.
-   Dark is the default; light is :root[data-theme='light']. Radii 10 / 16 / 22 / pill, 4-pt spacing, one ease-in-out curve (--ease) for all motion
+   Dark is the default; light is :root[data-theme='light']. Radii 10 / 16 / 22 / pill, 4-pt spacing, one calm curve (--ease) for all motion
    that snaps under reduced motion. No glows, no gradients, nothing that loops except live status. */
 * {
   box-sizing: border-box;
@@ -22,7 +22,7 @@
   --sans: -apple-system, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif;
   --display: -apple-system, 'SF Pro Display', 'Segoe UI Variable Display', 'Segoe UI', Inter, system-ui, sans-serif;
   --mono: 'Cascadia Mono', 'SF Mono', ui-monospace, Consolas, monospace;
-  --ease: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease: cubic-bezier(0.37, 0, 0.63, 1);
   /* Colour, dark (the default). Secondary surfaces and text are opaque equivalents of white tints, so contrast is
      predictable and held by tests/ui-contrast.test.ts. */
   --bg: #080e0b;

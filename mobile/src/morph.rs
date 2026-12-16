@@ -229,7 +229,7 @@ impl TabMorph {
     pub fn at(&self, t: f32) -> Shape {
         let t = t.clamp(0.0, 1.0);
         let (a, b) = (self.tab.rect, self.page);
-        let lead = 1.0 - (1.0 - t) * (1.0 - t);
+        let lead = t + 0.5 * t * (1.0 - t); // the top leads a little, without a jump
         let mix = |p: f32, q: f32, k: f32| p + (q - p) * k;
         let rect = Rect::from_min_max(pos2(mix(a.left(), b.left(), t), mix(a.top(), b.top(), lead)), pos2(mix(a.right(), b.right(), t), mix(a.bottom(), b.bottom(), t)));
         let square = 1.0 - motion::ease((t - 0.7) / 0.3);

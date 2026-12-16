@@ -183,53 +183,53 @@
 }
 @keyframes from-right {
   from {
-    transform: translateX(32px);
+    transform: translateX(14px);
   }
 }
 @keyframes from-below {
   from {
-    transform: translateY(40px);
+    transform: translateY(16px);
   }
 }
 @keyframes from-above {
   from {
-    transform: translateY(-40px);
+    transform: translateY(-16px);
   }
 }
 @keyframes to-below {
   to {
     opacity: 0;
-    transform: translateY(28px);
+    transform: translateY(12px);
   }
 }
 @keyframes to-above {
   to {
     opacity: 0;
-    transform: translateY(-28px);
+    transform: translateY(-12px);
   }
 }
 @keyframes step-back {
   to {
     opacity: 0;
-    transform: scale(0.96);
+    transform: scale(0.98);
   }
 }
 @keyframes step-up {
   from {
     opacity: 0;
-    transform: scale(0.96);
+    transform: scale(0.98);
   }
 }
 @keyframes swell {
   from {
     opacity: 0;
-    transform: scale(0.92);
+    transform: scale(0.97);
   }
 }
 @keyframes sink {
   to {
     opacity: 0;
-    transform: scale(0.94);
+    transform: scale(0.97);
   }
 }
 

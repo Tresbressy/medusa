@@ -282,7 +282,7 @@ mod tests {
         let on = pos2(l.ring(0), 0.0);
         let (pull, glow) = l.at_point(on);
         assert!(glow > 0.5 && pull.x < 0.0, "pulled toward the touch point: {pull:?} {glow}");
-        let (_, between) = l.at_point(pos2(l.ring(0) + 15.0, 0.0));
+        let (_, between) = l.at_point(pos2(l.ring(0) / 2.0, 0.0)); // inside the first ring, where none passes
         assert!(between < glow);
     }
 
