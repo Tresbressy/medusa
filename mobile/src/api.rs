@@ -19,6 +19,7 @@ pub struct Snapshot {
     pub version: u32,
     #[serde(deserialize_with = "nullable")]
     pub root: String,
+    pub pool: Option<Pool>,
     #[serde(deserialize_with = "nullable")]
     pub refreshing: bool,
     #[serde(deserialize_with = "nullable")]
@@ -27,6 +28,28 @@ pub struct Snapshot {
     pub runs: Vec<Run>,
     #[serde(deserialize_with = "nullable")]
     pub events: Vec<Event>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Pool {
+    pub revision: u64,
+    pub remaining: u32,
+    pub volunteers: u32,
+    pub compute: u32,
+    pub sharing: bool,
+    pub can_approve: bool,
+    pub jobs: Vec<PoolJob>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PoolJob {
+    pub id: String,
+    pub goal: String,
+    pub stage: String,
+    pub can_accept: bool,
+    pub can_approve: bool,
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]

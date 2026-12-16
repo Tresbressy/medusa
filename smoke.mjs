@@ -388,6 +388,29 @@ try {
     await main.getByText('Assess with Astra Low').waitFor()
     await fits()
     await snap('team-preview')
+    await main.setViewportSize({ width: 1080, height: 830 })
+    await main.getByText(/Shared organization calls/).first().click()
+    await main.getByLabel('Calls to lend per day').fill('2')
+    await button('Save lending limit').click()
+    await main.getByText(/Shared organization calls.*2 available/).waitFor()
+    await button('Save worker offer').click()
+    await button('Quick pause').waitFor()
+    await main.getByLabel(/Queue each line/).check()
+    await main.getByPlaceholder(/Describe the engineering/).fill('Volunteer task one\nVolunteer task two')
+    await button('Sign and send to owner').click()
+    await button('Sync workspace').click()
+    await button('Accept task').click()
+    await main.getByPlaceholder(/Write your findings/).fill('Volunteer result')
+    await button('Send answer').click()
+    await main.getByText('Owner response').waitFor()
+    await button('Quick pause').click()
+    await main.getByText(/Shared organization calls.*0 available/).waitFor()
+    await button('Pause team pool').click()
+    await button('Resume team pool').click()
+    await button('Pause team pool').waitFor()
+    await fits()
+    await main.locator('.body').first().evaluate((el) => el.scrollTo(0, 0))
+    await snap('pool-preview')
   })
 
   // ---- Preference migration (real state, no runs) ----
@@ -1062,8 +1085,6 @@ try {
 
   assert.deepEqual(errors, [])
   console.log('42 captures written to dist/medusa-<mode>-<width>-<screen>.png')
-  console.log('Encrypted project key, signed task submission and owner queue passed')
-  console.log('Desktop navigation, popup, four worker cards, run overrides, tray and renderer fixtures passed')
 } finally {
   await app.close()
 }

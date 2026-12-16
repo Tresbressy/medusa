@@ -6,7 +6,16 @@ import { progress, step } from './checklist'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
-export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh']
+export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'poolPause', 'poolAccept', 'poolApprove']
+export type PoolSnapshot = {
+  revision: number
+  remaining: number
+  volunteers: number
+  compute: number
+  sharing: boolean
+  canApprove: boolean
+  jobs: { id: string; goal: string; stage: string; canAccept: boolean; canApprove: boolean }[]
+}
 
 // Only the selected repository is visible to the phone.
 export const projectRuns = (s: State) => s.runs.filter((r) => r.root === s.root)
@@ -60,13 +69,14 @@ const tightest = (ws: Window[]) => {
   return known.length ? Math.min(...known) : null
 }
 
-export function snapshot(s: State) {
+export function snapshot(s: State, pool?: PoolSnapshot) {
   const runs = projectRuns(s)
   const ids = new Set(runs.map((r) => r.id))
   return {
     app: 'Medusa',
     version: 1,
     root: s.root,
+    pool,
     refreshing: s.refreshing,
     agents: s.profiles
       .filter((p) => s.settings.enabled.includes(p.id))
@@ -176,6 +186,7 @@ export class Remote {
     public act: (op: string, data: any) => Promise<unknown>,
     public token: string,
     public onPair: (e: PairEvent) => void = () => {},
+    public pool?: () => PoolSnapshot | undefined,
   ) {}
   // A new code replaces the previous one at once.
   issuePair() {
@@ -204,7 +215,7 @@ export class Remote {
   // The snapshot as sent: its JSON with `rev` added at the end. `rev` only moves when the content changed, so a
   // phone can tell a new snapshot from a repeat and a long-poll never wakes for nothing.
   body() {
-    const core = JSON.stringify(snapshot(this.state()))
+    const core = JSON.stringify(snapshot(this.state(), this.pool?.()))
     if (core !== this.last) {
       this.last = core
       this.rev++
@@ -330,6 +341,17 @@ export class Remote {
           try {
             const data = JSON.parse(body || '{}')
             if (!ops.includes(data.op)) throw Error('Unknown action')
+            if (data.op.startsWith('pool')) {
+              const pool = this.pool?.()
+              if (!pool || data.root !== this.state().root || data.revision !== pool.revision)
+                throw Error('Team workspace changed. Review the latest pool first.')
+              const job = pool.jobs.find((j) => j.id === data.id)
+              if (
+                (data.op === 'poolPause' && !pool.sharing) ||
+                (data.op === 'poolAccept' && !job?.canAccept) ||
+                (data.op === 'poolApprove' && !(pool.canApprove && job?.canApprove))
+              ) throw Error('Team action unavailable')
+            }
             await this.act(data.op, data)
             send(200, { ok: true })
           } catch (e: any) {

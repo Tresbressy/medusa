@@ -24,6 +24,17 @@ export const refreshLabel = (refreshing: boolean) => (refreshing ? 'Refreshing u
 
 // What the team workspace is doing while an operation runs, instead of a bare "Working".
 const teamLines: Record<string, string> = {
+  offer: 'Saving worker offer',
+  poolPause: 'Pausing worker offer',
+  pauseAll: 'Updating team pool status',
+  approve: 'Approving organization assessment',
+  accept: 'Accepting pool task',
+  release: 'Releasing pool task',
+  patch: 'Exporting tracked git patch',
+  answer: 'Submitting task answer',
+  review: 'Opening patch in separate worktree',
+  autoSync: 'Saving sync preferences',
+  lend: 'Updating shared calls',
   get: 'Reading the team workspace',
   sync: 'Syncing the workspace',
   create: 'Creating the workspace',

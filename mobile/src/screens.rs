@@ -795,6 +795,38 @@ impl App {
                 });
             });
             ui.add_space(14.0);
+            if let Some(pool) = &snap.pool {
+                group_head(ui, "Team pool");
+                ui.add_space(6.0);
+                card(ui, |ui| {
+                    ui.label(RichText::new(format!("{} API calls left today", pool.remaining)).font(body()).color(TEXT));
+                    ui.label(RichText::new(format!("{} volunteers · {} compute workers", pool.volunteers, pool.compute)).font(body()).color(MUTED));
+                    let mut control = |ui: &mut Ui, label: &str, op, id: &str| {
+                        ui.add_enabled_ui(self.live() && !self.busy, |ui| {
+                            let b = pill(ui, label, None, Kind::Secondary, ui.available_width());
+                            if tapped(&b) {
+                                self.hint(Anchor::Sheet, b.rect, b.rect.height() / 2.0, RAISED, time);
+                                self.open_sheet(Sheet::Pool { op, root: snap.root.clone(), revision: pool.revision, id: id.into() });
+                            }
+                        });
+                    };
+                    if pool.sharing {
+                        control(ui, "Pause sharing", "poolPause", "");
+                    }
+                    for job in &pool.jobs {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(&job.stage).font(body()).color(MUTED));
+                        ui.label(RichText::new(&job.goal).font(body()).color(TEXT));
+                        if job.can_accept {
+                            control(ui, "Volunteer", "poolAccept", &job.id);
+                        }
+                        if pool.can_approve && job.can_approve {
+                            control(ui, "Approve API call", "poolApprove", &job.id);
+                        }
+                    }
+                });
+                ui.add_space(14.0);
+            }
             group_head(ui, "Agents & usage");
             ui.add_space(6.0);
             if snap.agents.is_empty() {

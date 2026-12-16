@@ -1789,6 +1789,25 @@ fn agents_phone(agents: Vec<api::Agent>) -> Phone {
 }
 
 #[test]
+fn team_pool_hides_manager_actions_from_members() {
+    let mut phone = agents_phone(vec![]);
+    let snap: Snapshot = serde_json::from_str(r#"{"pool":{
+        "revision":4,"remaining":8,"volunteers":1,"compute":2,"sharing":true,"canApprove":false,
+        "jobs":[{"id":"a","goal":"Build search","stage":"Submitted","canAccept":true,"canApprove":true}]
+    }}"#).unwrap();
+    phone.app.snap = Some(snap);
+    phone.idle(0.5);
+    let text = phone.shown();
+    for want in ["8 API calls left today", "Build search", "Pause sharing", "Volunteer"] {
+        assert!(text.contains(want), "{text}");
+    }
+    assert!(!text.contains("Approve API call"));
+    phone.app.snap.as_mut().unwrap().pool.as_mut().unwrap().can_approve = true;
+    phone.idle(0.5);
+    assert!(phone.shown().contains("Approve API call"));
+}
+
+#[test]
 fn agents_show_each_five_hour_and_weekly_window_with_when_it_resets() {
     let codex = agent("codex", "Codex", "Ready", vec![
         window("5h", "5-hour", Some(64.0), Some(2.0 * H + 10.0 * 60_000.0)),

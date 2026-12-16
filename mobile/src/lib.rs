@@ -110,6 +110,7 @@ enum Conn {
 enum Sheet {
     Cancel(String),
     Merge(String),
+    Pool { op: &'static str, root: String, revision: u64, id: String },
     Prompts,
 }
 
@@ -1194,6 +1195,12 @@ impl App {
         let (op, id) = match &sheet {
             Sheet::Cancel(id) => ("cancel", id),
             Sheet::Merge(id) => ("merge", id),
+            Sheet::Pool { op, root, revision, id } => {
+                if self.live() && !self.busy {
+                    self.act(ctx, serde_json::json!({ "op": op, "root": root, "revision": revision, "id": id }));
+                }
+                return;
+            }
             Sheet::Prompts => return,
         };
         self.act(ctx, serde_json::json!({ "op": op, "run": id }));
@@ -1351,6 +1358,9 @@ fn done_message(op: &str) -> &'static str {
         "cancel" => "Run cancelled",
         "merge" => "Merged",
         "refresh" => "Refreshing usage",
+        "poolPause" => "Pause requested",
+        "poolAccept" => "Volunteer request sent",
+        "poolApprove" => "Approval sent",
         _ => "Done",
     }
 }
@@ -2594,6 +2604,15 @@ impl App {
         let branch = run.as_ref().map(|r| r.branch.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| "its branch".into());
         let (title, text, yes, no, yes_kind) = match sheet {
             Sheet::Prompts => ("Start from", String::new(), "", "", Kind::Primary),
+            Sheet::Pool { op: "poolPause", .. } => (
+                "Pause sharing?", "Stop offering this desktop for new team tasks.".into(), "Pause", "Not now", Kind::Primary,
+            ),
+            Sheet::Pool { op: "poolAccept", .. } => (
+                "Volunteer for this task?", "Request this assignment. Start work yourself on the desktop.".into(), "Volunteer", "Not now", Kind::Primary,
+            ),
+            Sheet::Pool { .. } => (
+                "Approve one call?", "Send task and context to the paid API at owner sync. The team sees the response.".into(), "Approve", "Not now", Kind::Primary,
+            ),
             Sheet::Cancel(_) => (
                 "Cancel this run?",
                 format!("{goal} stops now. Finished work stays on {branch}; nothing is merged."),
@@ -2940,7 +2959,7 @@ const PROJECT_GROUND: Color32 = HIGH;
 fn sheet_run(s: &Sheet) -> Option<&String> {
     match s {
         Sheet::Cancel(id) | Sheet::Merge(id) => Some(id),
-        Sheet::Prompts => None,
+        Sheet::Prompts | Sheet::Pool { .. } => None,
     }
 }
 

@@ -1,3 +1,13 @@
+# Team Pool (2026-12-16)
+
+Codex coordinated desktop, scheduler, Git worker and mobile changes. Antigravity Gemini 4 Hydrogen XHigh contributed the dashboard. Implemented opt-in organization call lending, local inference, signed offers, volunteer tasks, patch review, approvals and mobile controls. See [Team Pool](README.md#team-pool).
+
+Migrated in place onto `origin/pc-phone-ui` (`632ed35`, Medusa 1.1.1) with the local `main` website (`website/`) preserved (Codex orchestration and Antigravity Gemini 4 Hydrogen High conflict resolution). Post-migration verification passed locally for Medusa 1.1.1: 189 desktop tests, 3 Rust team tests, 156 mobile tests, 12 mobile mock contract checks, 2 website tests, strict types, and packaged Team Pool UI checks (lending, batch routing, volunteer return and pause). Live provider billing and physical phone checks were not run.
+
+Pre-migration verification (before migrating onto `pc-phone-ui`): verified locally with 136 desktop tests, 3 Rust team tests, 2 website tests, 138 mobile tests and Electron smoke. Git isolation and explicit merge used temporary repositories. Organization calls and Ollama responses were simulated. Live provider billing, a physical phone and synchronization between separate PCs remain unverified.
+
+---
+
 # Phone UI on the PC, black, white and green (2026-12-15)
 
 Design: `docs/superpowers/specs/2026-12-15-pc-phone-ui-design.md`. Plan: `docs/superpowers/plans/2026-12-15-pc-phone-ui.md`.

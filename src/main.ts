@@ -18,6 +18,7 @@ import { Engine } from './engine'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
+import { exportPatch } from './pool-worker'
 import { Remote, addresses, port } from './remote'
 import { Updater } from './update'
 const organization = {
@@ -72,7 +73,11 @@ function broadcast() {
     const was = seen.get(r.id)
     seen.set(r.id, r.status)
     if (was && was !== r.status && alerts[r.status] && Notification.isSupported() && !main?.isFocused())
-      new Notification({ title: r.goal.slice(0, 80), body: alerts[r.status], icon })
+      new Notification({
+        title: r.goal.slice(0, 80),
+        body: alerts[r.status],
+        icon,
+      })
         .on('click', () => show())
         .show()
   }
@@ -83,13 +88,21 @@ function remoteSaved(): { on: boolean; token: string } | undefined {
   const saved = engine.store.get<RemoteSaved>('projects', 'remote')
   if (!saved?.token) return
   try {
-    return { on: saved.on, token: safeStorage.decryptString(Buffer.from(saved.token, 'base64')) }
+    return {
+      on: saved.on,
+      token: safeStorage.decryptString(Buffer.from(saved.token, 'base64')),
+    }
   } catch {
     return
   }
 }
 function remoteInfo() {
-  return { on: !!remote?.server, token: remoteSaved()?.token || '', addresses: addresses(), port }
+  return {
+    on: !!remote?.server,
+    token: remoteSaved()?.token || '',
+    addresses: addresses(),
+    port,
+  }
 }
 async function setRemote(on: boolean, reset = false) {
   let token = remoteSaved()?.token
@@ -102,13 +115,22 @@ async function setRemote(on: boolean, reset = false) {
   remote = undefined
   if (on) {
     // Pairing results go to the settings panel, which ignores events for a code it no longer shows.
-    const next = new Remote(() => engine.state, phone, token, (e) => {
-      if (!main.isDestroyed()) main.webContents.send('remote-pair', e)
-    })
+    const next = new Remote(
+      () => engine.state,
+      phone,
+      token,
+      (e) => {
+        if (!main.isDestroyed()) main.webContents.send('remote-pair', e)
+      },
+      () => workspace.snapshot(engine.state.root),
+    )
     try {
       await next.start()
     } catch (e: any) {
-      engine.store.put('projects', 'remote', { on: false, token: safeStorage.encryptString(token).toString('base64') })
+      engine.store.put('projects', 'remote', {
+        on: false,
+        token: safeStorage.encryptString(token).toString('base64'),
+      })
       throw Error(e?.code === 'EADDRINUSE' ? 'Port ' + port + ' is in use by another program' : e?.message)
     }
     remote = next
@@ -118,6 +140,15 @@ async function setRemote(on: boolean, reset = false) {
 // Phone actions, limited to the selected repository. The phone's own confirm step replaces the desktop dialogs.
 async function phone(op: string, data: any) {
   const s = engine.state
+  if (['poolPause', 'poolAccept', 'poolApprove'].includes(op)) {
+    if (!s.root || s.root !== data.root || workspace.snapshot(s.root)?.revision !== data.revision)
+      throw Error('Workspace changed')
+    const phoneOp = op === 'poolPause' ? op : op === 'poolAccept' ? 'accept' : 'approve'
+    await workspace.act(s.root, phoneOp, { id: data.id })
+    remote?.push()
+    main.webContents.send('pool-change')
+    return
+  }
   if (op === 'refresh') return engine.refresh()
   if (op === 'start') {
     if (typeof data.goal !== 'string' || !data.goal.trim() || data.goal.length > 8000)
@@ -143,7 +174,10 @@ function openIDE(dir: string, provider?: Provider) {
     }).split(/\r?\n/)[0]
     const exe = join(dirname(shim), '..', name + '.exe')
     if (existsSync(exe)) {
-      spawn(exe, ['--new-window', dir], { detached: true, stdio: 'ignore' }).unref()
+      spawn(exe, ['--new-window', dir], {
+        detached: true,
+        stdio: 'ignore',
+      }).unref()
       return
     }
   } catch {}
@@ -163,8 +197,7 @@ async function action(op: string, data: any) {
   switch (op) {
     case 'team': {
       const root = s.root
-      if (!root || workspace.busy)
-        throw Error('Select a repository and wait for active operations to finish')
+      if (!root || workspace.busy) throw Error('Select a repository and wait for active operations to finish')
       const vault = 'org:' + root
       const credentials = engine.store.get<Record<string, string>>('projects', vault) || {}
       if (data.op === 'credentials') {
@@ -185,7 +218,10 @@ async function action(op: string, data: any) {
         credentials[vendor]
           ? safeStorage.decryptString(Buffer.from(credentials[vendor], 'base64'))
           : organization[vendor]
-      workspace.keys = { openai: secret('openai'), anthropic: secret('anthropic') }
+      workspace.keys = {
+        openai: secret('openai'),
+        anthropic: secret('anthropic'),
+      }
       if (['create', 'join'].includes(data.op)) {
         const result = await dialog.showOpenDialog(main, {
           title: 'Choose a private synced folder outside your repository',
@@ -195,13 +231,68 @@ async function action(op: string, data: any) {
         data.dir = result.filePaths[0]
         if (overlaps(data.dir, root)) throw Error('Choose a separate folder for team data')
       }
-      if (['premium', 'assess'].includes(data.op)) {
+      if (data.op === 'review') {
+        const local = await workspace.act(root, 'get')
+        const team = local.team
+        const job = team?.jobs.find((j) => j.id === data.id)
+        if (
+          !team?.members.some((m) => m.key === local.key && m.cap) ||
+          job?.stage !== 'Complete' ||
+          !job.patch ||
+          !job.base
+        )
+          throw Error('No patch to review')
+        const test = s.settings.test
+        const choice = await dialog.showMessageBox(main, {
+          message: 'Import this patch into a separate review worktree?',
+          detail:
+            'Review the diff first. ' +
+            (test === 'Manual review'
+              ? 'No tests will run.'
+              : 'Only run ' + test + ' if you trust this code. Tests can access this PC.') +
+            ' Merging requires separate approval.',
+          buttons: [
+            'Cancel',
+            'Import for review',
+            ...(test === 'Manual review' ? [] : ['Import and run ' + test]),
+          ],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        if (choice.response === 0) return local
+        if (root !== s.root) throw Error('Repository changed')
+        const path = await engine.importPatch(
+          job.goal,
+          job.base,
+          job.patch,
+          job.chosen || 'Volunteer',
+          choice.response === 2 ? test : 'Manual review',
+        )
+        return { ...local, message: 'Open Outputs to inspect and merge. Worktree: ' + path }
+      }
+      if (data.op === 'patch') {
+        const { base, patch } = await exportPatch(root)
+        const choice = await dialog.showMessageBox(main, {
+          message: 'Share all tracked changes with everyone in the workspace?',
+          detail:
+            'Inspect the changes for secrets first. ' +
+            Buffer.byteLength(patch) +
+            ' bytes will be shared.\n' +
+            patch.slice(0, 1200),
+          buttons: ['Cancel', 'Share patch'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        if (choice.response !== 1) return workspace.act(root, 'get')
+        data = { op: 'patch', id: data.id, base, patch }
+      }
+      if (['premium', 'assess', 'approve'].includes(data.op)) {
         const choice = await dialog.showMessageBox(main, {
           buttons: ['Cancel', 'Authorize one call'],
           defaultId: 0,
           cancelId: 0,
           message:
-            data.op === 'assess'
+            data.op !== 'premium'
               ? 'Send the task and context to Astra Low?'
               : 'Authorize premium comparison?',
           detail:
@@ -209,7 +300,10 @@ async function action(op: string, data: any) {
         })
         if (choice.response !== 1) return workspace.act(root, 'get')
       }
-      return workspace.act(root, data.op, data)
+      if (root !== s.root) throw Error('Repository changed')
+      const result = await workspace.act(root, data.op, data)
+      if (data.op !== 'get') remote?.push()
+      return result
     }
     case 'state':
       return s
@@ -227,7 +321,8 @@ async function action(op: string, data: any) {
       if (data === 'check') await updater.check(true)
       if (data === 'download') await updater.download()
       if (data === 'restart') {
-        if (engine.controller || workspace.busy) throw Error('Pause or finish the active run before updating')
+        if (engine.controller || engine.merging || workspace.busy)
+          throw Error('Pause or finish the active run before updating')
         updater.restart()
       }
       return updater.state
@@ -320,7 +415,9 @@ function windowFor(small: boolean) {
       w.hide()
     }
   })
-  w.loadFile(join(__dirname, 'index.html'), { hash: small ? 'tray' : '' })
+  w.loadFile(join(__dirname, 'index.html'), {
+    hash: small ? 'tray' : process.argv.includes('--team-pool') ? 'team-pool' : '',
+  })
   return w
 }
 app.on('second-instance', () => {
@@ -359,10 +456,7 @@ app.whenReady().then(() => {
     organization,
   )
   ipcMain.handle('medusa', async (e, op, data) => {
-    if (
-      ![main.webContents, popup.webContents].includes(e.sender) ||
-      e.senderFrame !== e.sender.mainFrame
-    )
+    if (![main.webContents, popup.webContents].includes(e.sender) || e.senderFrame !== e.sender.mainFrame)
       throw Error('Invalid sender')
     try {
       return { value: await action(op, data) }
@@ -397,9 +491,30 @@ app.whenReady().then(() => {
     popup.focus()
     if (!smoke) void engine.refresh()
   })
-  if (remoteSaved()?.on)
-    setRemote(true).catch((e) => console.error('Phone remote:', e.message))
+  if (remoteSaved()?.on) setRemote(true).catch((e) => console.error('Phone remote:', e.message))
   if (!smoke) {
+    setInterval(async () => {
+      const root = engine.state.root
+      if (!root || workspace.busy || !workspace.syncing(root)) return
+      const previous = workspace.snapshot(root)
+      try {
+        const result = await action('team', { op: 'sync' })
+        if (!result || typeof result !== 'object' || !('team' in result)) return
+        if (result.team?.revision !== previous?.revision || result.message) {
+          main.webContents.send('pool-change')
+          if (
+            !main.isFocused() &&
+            Notification.isSupported() &&
+            result.team?.jobs.some((j) => j.stage === 'Offered' && j.worker === result.key)
+          )
+            new Notification({ title: 'Team Pool', body: 'A team task is available for review.', icon })
+              .on('click', () => show('Team workspace'))
+              .show()
+        }
+      } catch (e) {
+        main.webContents.send('pool-change', String(e).slice(0, 180))
+      }
+    }, 30000)
     void engine.refresh()
     setInterval(() => {
       if (engine.controller || popup.isVisible() || main.isVisible()) void engine.refresh()

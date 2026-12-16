@@ -6,7 +6,7 @@ contextBridge.exposeInMainWorld('medusa', {
     return res.value
   },
   listen: (key: string, fn: (value: unknown) => void) => {
-    if (!['state', 'page', 'remote-pair', 'update'].includes(key)) return () => {}
+    if (!['state', 'page', 'remote-pair', 'update', 'pool-change'].includes(key)) return () => {}
     const handler = (_: unknown, v: unknown) => fn(v)
     ipcRenderer.on(key, handler)
     return () => ipcRenderer.removeListener(key, handler)

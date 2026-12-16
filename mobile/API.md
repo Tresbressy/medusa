@@ -127,8 +127,18 @@ Body `{ "op": "...", "run": "<run id>", "goal": "<text>" }`.
 | `pause` / `resume` / `cancel` | `run` | same as the desktop buttons |
 | `merge` | `run` (status `ready`) | fast-forward merges the run |
 | `refresh` | - | refreshes agent quotas |
+| `poolPause` | `root`, `revision` | pauses this member's contributions |
+| `poolAccept` | `root`, `revision`, `id` | volunteers for a task without starting a native run |
+| `poolApprove` | `root`, `revision`, `id` | authorizes one paid organization assessment at owner sync |
 
 Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`.
+
+The authenticated snapshot can include `pool` for the selected project. It contains numeric
+`revision`, `remaining` (daily calls), `volunteers` and `compute`, booleans `sharing` and `canApprove`,
+and `jobs` with `id`, `goal`, `stage`, `canAccept` and `canApprove`. The phone shows these under Desktop.
+Confirm each action before sending. Use the snapshot's `root` and `pool.revision`, distinct from the
+stream's `rev`. Stale projects, revisions and unavailable actions are rejected. Success acknowledges
+the request. Changes may still need workspace sync.
 
 ## Pairing
 

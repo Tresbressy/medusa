@@ -99,7 +99,7 @@ function Opening() {
 function App() {
   const [s, set] = useState<State>(),
     [update, setUpdate] = useState<Update>({ version: '', status: 'idle' }),
-    [page, go] = useState<Page>('Chat'),
+    [page, go] = useState<Page>(location.hash === '#team-pool' && currentPlan().team ? 'Team workspace' : 'Chat'),
     [goal, write] = useState(''),
     [settings, configure] = useState<Settings>(),
     [modal, setModal] = useState<ModalName>(''),
