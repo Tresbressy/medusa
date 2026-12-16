@@ -1,0 +1,917 @@
+#remote-demo {
+  padding-top: clamp(48px, 7vw, 104px);
+  --mr-panel: #121713;
+  --mr-surface: #18201a;
+  --mr-elevated: #1f2a22;
+  --mr-ink: var(--site-text, #eef3eb);
+  --mr-muted: var(--site-muted, #a2b1a7);
+  --mr-mint: var(--site-mint, #b2f0cb);
+  --mr-accent: #c7e3a3;
+  --mr-amber: #d9bd84;
+  --mr-line: var(--site-line, #ffffff1c);
+  --mr-border: #334036;
+  --mr-mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Menlo, Consolas, monospace;
+  color: var(--mr-ink);
+  font-family: Inter, system-ui, sans-serif;
+  text-align: left;
+}
+
+#remote-demo *,
+#remote-demo *::before,
+#remote-demo *::after {
+  box-sizing: border-box;
+}
+
+#remote-demo button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+#remote-demo :focus-visible {
+  outline: 2px solid var(--mr-mint);
+  outline-offset: 3px;
+}
+
+#remote-demo h2,
+#remote-demo h3,
+#remote-demo p {
+  margin: 0;
+}
+
+#remote-demo .mr-head {
+  max-width: 620px;
+  margin-bottom: clamp(24px, 3.6vw, 40px);
+}
+
+#remote-demo .mr-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--mr-mint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+}
+
+#remote-demo .mr-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 12px currentColor;
+  flex-shrink: 0;
+}
+
+#remote-demo[data-state="running"] .mr-head .mr-dot {
+  animation: mr-pulse 1.6s ease-in-out infinite;
+}
+
+#remote-demo[data-state="paused"] .mr-eyebrow {
+  color: var(--mr-amber);
+}
+
+#remote-demo .mr-heading {
+  margin-top: 12px;
+  font-family: "Inter Display", Inter, system-ui, sans-serif;
+  font-size: clamp(32px, 4.4vw, 56px);
+  font-weight: 600;
+  line-height: 1.02;
+  letter-spacing: -0.05em;
+  color: var(--mr-ink);
+}
+
+#remote-demo .mr-lead {
+  margin-top: 14px;
+  color: var(--mr-muted);
+  font-size: clamp(15px, 1.3vw, 17px);
+  line-height: 1.55;
+  max-width: 520px;
+}
+
+#remote-demo .mr-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(96px, 148px) minmax(272px, 312px);
+  align-items: center;
+  gap: 0;
+}
+
+/* Desktop terminal-ish task panel */
+#remote-demo .mr-desktop {
+  min-width: 0;
+  border: 1px solid var(--mr-border);
+  border-radius: 18px;
+  background: var(--mr-panel);
+  box-shadow: 0 26px 70px #00000075;
+  overflow: hidden;
+}
+
+#remote-demo .mr-win-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  padding: 0 16px;
+  background: #171e19;
+  border-bottom: 1px solid var(--mr-border);
+  font-size: 12px;
+}
+
+#remote-demo .mr-win-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+#remote-demo .mr-win-dots {
+  display: inline-flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+#remote-demo .mr-win-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #303d33;
+}
+
+#remote-demo .mr-win-title {
+  color: var(--mr-ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#remote-demo .mr-win-repo {
+  color: var(--mr-muted);
+  font-family: var(--mr-mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#remote-demo .mr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--mr-border);
+  background: #202a22;
+  color: var(--mr-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+#remote-demo .mr-badge i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+#remote-demo[data-state="running"] .mr-badge {
+  color: var(--mr-accent);
+  background: #243426;
+  border-color: #425a43;
+}
+
+#remote-demo[data-state="paused"] .mr-badge {
+  color: var(--mr-amber);
+  background: #2e291d;
+  border-color: #5a4c2f;
+}
+
+#remote-demo[data-state="finished"] .mr-badge {
+  color: var(--mr-mint);
+  background: #1d3528;
+  border-color: #3f6a52;
+}
+
+#remote-demo .mr-desktop-body {
+  padding: 18px 18px 16px;
+}
+
+#remote-demo .mr-run-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#remote-demo .mr-run-label {
+  color: var(--mr-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+#remote-demo .mr-run-name {
+  margin-top: 3px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--mr-ink);
+}
+
+#remote-demo .mr-run-stats {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+#remote-demo .mr-pct {
+  display: block;
+  font-family: var(--mr-mono);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--mr-mint);
+  font-variant-numeric: tabular-nums;
+}
+
+#remote-demo .mr-step-count {
+  display: block;
+  margin-top: 4px;
+  color: var(--mr-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+#remote-demo .mr-progress-track {
+  margin: 14px 0 16px;
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  background: #242f26;
+  overflow: hidden;
+}
+
+#remote-demo .mr-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #86d9a5, var(--mr-mint));
+  transition: width 80ms linear;
+}
+
+#remote-demo[data-state="paused"] .mr-progress-fill {
+  background: var(--mr-amber);
+}
+
+#remote-demo .mr-tasks {
+  display: grid;
+  border: 1px solid var(--mr-border);
+  border-radius: 10px;
+  background: var(--mr-surface);
+  overflow: hidden;
+}
+
+#remote-demo .mr-task {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  transition: background 180ms ease;
+}
+
+#remote-demo .mr-task + .mr-task {
+  border-top: 1px solid var(--mr-border);
+}
+
+#remote-demo .mr-task[data-status="active"] {
+  background: #202d24;
+}
+
+#remote-demo .mr-task-glyph {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--mr-muted);
+  flex-shrink: 0;
+}
+
+#remote-demo .mr-task[data-status="done"] .mr-task-glyph {
+  color: var(--mr-mint);
+}
+
+#remote-demo .mr-task[data-status="active"] .mr-task-glyph {
+  color: var(--mr-accent);
+}
+
+#remote-demo .mr-task[data-status="paused"] .mr-task-glyph {
+  color: var(--mr-amber);
+}
+
+#remote-demo .mr-task-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#remote-demo .mr-task-title {
+  color: var(--mr-ink);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#remote-demo .mr-task[data-status="queued"] .mr-task-title {
+  color: var(--mr-muted);
+}
+
+#remote-demo .mr-task-agent {
+  color: var(--mr-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+#remote-demo .mr-task-state {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--mr-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+#remote-demo .mr-task[data-status="done"] .mr-task-state {
+  color: var(--mr-mint);
+}
+
+#remote-demo .mr-task[data-status="active"] .mr-task-state {
+  color: var(--mr-accent);
+}
+
+#remote-demo .mr-task[data-status="paused"] .mr-task-state {
+  color: var(--mr-amber);
+}
+
+/* Terminal log strip */
+#remote-demo .mr-term {
+  padding: 12px 16px 14px;
+  background: #0a0f0c;
+  border-top: 1px solid var(--mr-border);
+  font-family: var(--mr-mono);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+#remote-demo .mr-term-cmd {
+  color: var(--mr-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 6px;
+}
+
+#remote-demo .mr-term-cmd span {
+  color: var(--mr-mint);
+}
+
+#remote-demo .mr-term-lines {
+  display: grid;
+  gap: 2px;
+  min-height: 70px;
+  align-content: start;
+}
+
+#remote-demo .mr-term-line {
+  color: #b8c6bc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#remote-demo .mr-term-line b {
+  font-weight: 600;
+  color: var(--mr-accent);
+}
+
+#remote-demo .mr-term-line[data-tone="ok"] b {
+  color: var(--mr-mint);
+}
+
+#remote-demo .mr-term-line[data-tone="warn"] b {
+  color: var(--mr-amber);
+}
+
+#remote-demo .mr-cursor {
+  display: inline-block;
+  width: 6px;
+  height: 11px;
+  margin-left: 4px;
+  vertical-align: -1px;
+  background: var(--mr-mint);
+  opacity: 0;
+}
+
+#remote-demo[data-state="running"] .mr-cursor {
+  opacity: 0.9;
+  animation: mr-blink 1s steps(1) infinite;
+}
+
+/* Dotted Connection Bridge */
+#remote-demo .mr-bridge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  gap: 4px;
+  padding: 8px 0;
+  color: var(--mr-mint);
+}
+
+#remote-demo .mr-link-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+#remote-demo .mr-link-svg--v {
+  display: none;
+  width: 64px;
+  height: 64px;
+}
+
+#remote-demo .mr-link-base {
+  stroke: #ffffff20;
+  stroke-width: 2;
+  stroke-dasharray: 2 8;
+  stroke-linecap: round;
+  fill: none;
+}
+
+#remote-demo .mr-link-flow {
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-dasharray: 2 12;
+  stroke-linecap: round;
+  fill: none;
+  opacity: 0.55;
+  animation: mr-dash-h 2.8s linear infinite;
+}
+
+#remote-demo .mr-link-svg--v .mr-link-flow {
+  animation-name: mr-dash-v;
+}
+
+#remote-demo[data-state="running"] .mr-link-flow {
+  opacity: 0.95;
+  animation-duration: 0.95s;
+}
+
+#remote-demo[data-state="paused"] .mr-bridge {
+  color: var(--mr-amber);
+}
+
+#remote-demo[data-state="paused"] .mr-link-flow {
+  opacity: 0.7;
+  animation-play-state: paused;
+}
+
+#remote-demo[data-state="finished"] .mr-link-flow {
+  opacity: 0.95;
+  stroke-dasharray: 2 7;
+  animation: none;
+}
+
+#remote-demo .mr-link-node {
+  fill: var(--mr-panel);
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+#remote-demo .mr-link-packet {
+  fill: currentColor;
+  opacity: 0;
+  filter: drop-shadow(0 0 6px currentColor);
+}
+
+#remote-demo[data-state="running"] .mr-link-svg--h .mr-link-packet {
+  opacity: 1;
+  animation: mr-travel-h 1.4s ease-in-out infinite;
+}
+
+#remote-demo[data-state="running"] .mr-link-svg--v .mr-link-packet {
+  opacity: 1;
+  animation: mr-travel-v 1.4s ease-in-out infinite;
+}
+
+#remote-demo .mr-bridge-pill {
+  position: relative;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--mr-border);
+  background: #101813;
+  color: var(--mr-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+#remote-demo[data-state="running"] .mr-bridge-pill {
+  color: var(--mr-mint);
+  border-color: #3a5d48;
+}
+
+#remote-demo[data-state="paused"] .mr-bridge-pill {
+  color: var(--mr-amber);
+  border-color: #5a4c2f;
+}
+
+#remote-demo[data-state="finished"] .mr-bridge-pill {
+  color: var(--mr-mint);
+  border-color: #3f6a52;
+}
+
+/* Phone Remote Shell */
+#remote-demo .mr-phone {
+  width: 100%;
+  max-width: 312px;
+  justify-self: end;
+  padding: 7px;
+  border: 1px solid #6b766e;
+  border-right-color: #313b35;
+  border-bottom-color: #3a443e;
+  border-radius: 40px;
+  background: linear-gradient(130deg, #5e6660 0%, #1a201c 18%, #0e1310 60%, #3a433d 100%);
+  box-shadow: inset 0 0 0 2px #26312a, inset 0 0 0 4px #0b0f0d, 0 24px 60px #00000080;
+}
+
+#remote-demo .mr-phone-screen {
+  display: flex;
+  flex-direction: column;
+  border-radius: 33px;
+  padding: 10px 14px 9px;
+  background: radial-gradient(ellipse at 50% 18%, #213128 0%, #141c17 44%, #101613 100%);
+  color: #edf6e6;
+}
+
+#remote-demo .mr-phone-sys {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 8px 10px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+#remote-demo .mr-phone-island {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 68px;
+  height: 17px;
+  border-radius: 20px;
+  background: #060907;
+  box-shadow: 0 0 0 1px #1d241f;
+}
+
+#remote-demo .mr-phone-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#remote-demo .mr-phone-icons svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
+#remote-demo .mr-phone-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+#remote-demo .mr-phone-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#remote-demo .mr-phone-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: #0b0f0c;
+  border: 1px solid #ffffff1a;
+}
+
+#remote-demo .mr-phone-mark svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+#remote-demo .mr-phone-conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #1f2a23;
+  border: 1px solid #ffffff16;
+  color: #a5b9ab;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+#remote-demo .mr-phone-conn i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #80ce9e;
+}
+
+#remote-demo[data-state="paused"] .mr-phone-conn i {
+  background: var(--mr-amber);
+}
+
+#remote-demo .mr-remote-card {
+  padding: 14px;
+  border-radius: 18px;
+  background: #1a241f;
+  border: 1px solid #ffffff14;
+}
+
+#remote-demo .mr-remote-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+#remote-demo .mr-remote-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #a5b9ab;
+}
+
+#remote-demo[data-state="running"] .mr-remote-status {
+  color: var(--mr-accent);
+}
+
+#remote-demo[data-state="paused"] .mr-remote-status {
+  color: var(--mr-amber);
+}
+
+#remote-demo[data-state="finished"] .mr-remote-status {
+  color: var(--mr-mint);
+}
+
+#remote-demo .mr-remote-pct {
+  font-family: var(--mr-mono);
+  color: #edf6e6;
+  font-variant-numeric: tabular-nums;
+}
+
+#remote-demo .mr-remote-title {
+  margin-top: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  color: #edf6e6;
+}
+
+#remote-demo .mr-remote-sub {
+  margin-top: 4px;
+  color: #a5b9ab;
+  font-size: 11.5px;
+  line-height: 1.4;
+  min-height: 32px;
+}
+
+#remote-demo .mr-segments {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  margin-top: 12px;
+}
+
+#remote-demo .mr-seg {
+  height: 5px;
+  border-radius: 999px;
+  background: #2b3830;
+  overflow: hidden;
+}
+
+#remote-demo .mr-seg-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--mr-mint);
+  transition: width 80ms linear;
+}
+
+#remote-demo[data-state="paused"] .mr-seg-fill {
+  background: var(--mr-amber);
+}
+
+#remote-demo .mr-controls {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+#remote-demo .mr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background 160ms ease, border-color 160ms ease, transform 140ms ease, opacity 160ms ease;
+}
+
+#remote-demo .mr-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+#remote-demo .mr-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+#remote-demo .mr-btn-primary {
+  background: var(--mr-mint);
+  color: #102017;
+}
+
+#remote-demo .mr-btn-primary:hover {
+  background: #d3ffe5;
+}
+
+#remote-demo[data-state="running"] .mr-btn-primary {
+  background: #2b3a30;
+  border-color: #465e4e;
+  color: #edf6e6;
+}
+
+#remote-demo[data-state="running"] .mr-btn-primary:hover {
+  background: #35473b;
+}
+
+#remote-demo .mr-btn-reset {
+  background: #1f2a23;
+  border-color: #ffffff1a;
+  color: #dbe6dc;
+}
+
+#remote-demo .mr-btn-reset:hover:not(:disabled) {
+  background: #2a3830;
+  border-color: #ffffff30;
+}
+
+#remote-demo .mr-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+#remote-demo .mr-phone-echo {
+  margin: 10px 2px 8px;
+  min-height: 16px;
+  color: #a5b9ab;
+  font-size: 10.5px;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#remote-demo .mr-home-bar {
+  width: 78px;
+  height: 4px;
+  margin: 2px auto 0;
+  border-radius: 4px;
+  background: #d5e0d4;
+  opacity: 0.72;
+}
+
+@keyframes mr-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+@keyframes mr-blink {
+  0%, 49% { opacity: 0.9; }
+  50%, 100% { opacity: 0; }
+}
+
+@keyframes mr-dash-h {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -28; }
+}
+
+@keyframes mr-dash-v {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -28; }
+}
+
+@keyframes mr-travel-h {
+  0% { transform: translateX(0); opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateX(124px); opacity: 0; }
+}
+
+@keyframes mr-travel-v {
+  0% { transform: translateY(0); opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateY(48px); opacity: 0; }
+}
+
+@media (max-width: 900px) {
+  #remote-demo .mr-stage {
+    grid-template-columns: 1fr;
+    justify-items: stretch;
+  }
+
+  #remote-demo .mr-bridge {
+    padding: 4px 0;
+  }
+
+  #remote-demo .mr-link-svg--h {
+    display: none;
+  }
+
+  #remote-demo .mr-link-svg--v {
+    display: block;
+    height: 56px;
+  }
+
+  #remote-demo .mr-phone {
+    justify-self: center;
+  }
+}
+
+@media (max-width: 520px) {
+  #remote-demo .mr-win-repo {
+    display: none;
+  }
+
+  #remote-demo .mr-desktop-body {
+    padding: 14px;
+  }
+
+  #remote-demo .mr-task-agent {
+    display: none;
+  }
+
+  #remote-demo .mr-term {
+    padding: 10px 14px 12px;
+    font-size: 10.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #remote-demo *,
+  #remote-demo *::before,
+  #remote-demo *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  #remote-demo .mr-btn:active:not(:disabled) {
+    transform: none;
+  }
+
+  #remote-demo[data-state="running"] .mr-link-packet {
+    opacity: 0;
+  }
+}
