@@ -64,6 +64,7 @@ export class Store {
         for (const t of r.tasks)
           if (['running', 'reviewing'].includes(t.status)) {
             t.status = 'blocked'
+            t.lastReason = 'Stopped'
             t.step = undefined
           }
         this.put('runs', r.id, r)

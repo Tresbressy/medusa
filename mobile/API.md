@@ -50,22 +50,31 @@ Returns a `Snapshot`:
 ```
 
 - `agents[].left` is percent quota left, or `null` when unknown. `status` is the reason it is unavailable, or `Ready`.
-- `agents[].limits` lists the agent's usage windows, at most four: `5h` first, then `week`, then any others.
+- `agents[].limits` lists the agent's usage windows, at most four: `5h` first, then `week`, then any others
+  (when there are more than four, the tightest window takes the last place, so it is never left out).
   Each is `{ window, label, left, reset }`: `window` is `"5h"`, `"week"` or a short lowercase name of another
   limit (e.g. `"opus weekly"`), `label` is what to call it (`"5-hour"`, `"Weekly"`, `"Opus weekly"`), `left` is
   percent left 0–100 or `null` when unknown, and `reset` is when it resets in epoch milliseconds or `null`.
   The desktop maps its provider limits onto windows: Codex `… 5h` / `… 7d` (300 / 10080 minute windows) and
   Claude's `five_hour` / `seven_day`, `weekly`. Several limits for one window (per model group) count as the
-  tightest one, as `left` does, so `left` is the smallest `limits[].left`. The list is empty when nothing is
+  tightest one. `left` is always the smallest `limits[].left` (`null` when none is known). The list is empty when nothing is
   known. Desktops before this field send none: phones read a missing, `null` or malformed `limits` as empty,
   and skip any entry they cannot read.
 - `runs[].note` is the desktop's line about the run: what it is doing, or for a `blocked` run why it stopped
   (for example `No eligible lead. Check account links, usage and run settings.`). Fix the cause and `resume`.
+- `runs[].warning` is a string or `null`: set after planning when the plan takes paths that the repository's
+  TASKS.md assigns to someone else (`TASKS.md assigns planned paths to someone else: t2 src/a.ts (Ana)`). It never
+  stops the run. Desktops before this field send none: read a missing `warning` as `null`.
+- `events` are the run's milestones (planned, a step started, review requested, accepted, blocked …), never the
+  agents' individual tool calls: those only move a step's live `step` line. Obvious credentials are redacted from
+  events, `step`, `result` and `reason`.
 - `runs` newest first, at most 20. `events` newest last, at most 40.
 - Run `status`: `planning | active | paused | blocked | testing | ready | cancelled | merged`.
 - Task `status`: `queued | running | reviewing | accepted | blocked`.
-- `rev` is a whole number that goes up each time the snapshot's content changes (it starts again from 1 when the
-  remote is switched on). A snapshot with the same `rev` as the last one adds nothing. See the long-poll below.
+- `rev` is a whole number that goes up by one each time the snapshot's content changes. It starts from the desktop's
+  clock (epoch milliseconds) each time the remote is switched on, a per-boot epoch, so a `rev` from before a restart
+  never matches the new one; compare `rev`s for equality only. A snapshot with the same `rev` as the last one adds
+  nothing. See the long-poll below.
 
 ### Run checklist
 
@@ -78,7 +87,7 @@ ticks a step off when a worker finishes and the lead accepts the work. Every fie
 | `agent` | string or `null` | who has the step, as people say it: the provider, plus the profile name when it has one (`"Codex"`, `"Codex · Work"`). Set while `running` / `reviewing` (the worker that did it), once `accepted` and when `blocked` (who had it last); `null` while `queued`. |
 | `step` | string or `null` | the step's live progress line, at most 80 characters (`"Running npm test"`, `"Editing theme.ts"`, `"Claude Code is reviewing the change"`). Only while `running` or `reviewing`. Agent noise such as usage updates is left out. |
 | `result` | string or `null` | what the step delivered: one plain sentence of at most 140 characters, from the worker's summary or the lead's review, never a diff or code. Only once `accepted`. |
-| `reason` | string or `null` | why the step stopped, in plain words, at most 140 characters (`"The lead turned it down: …"`, `"The agent ran out of time."`). Set when `blocked`, and while `queued` for a retry after a failed attempt. |
+| `reason` | string or `null` | why the step's latest attempt stopped, in plain words, at most 140 characters (`"The lead turned it down: …"`, `"The agent ran out of time."`, `"Stopped before it finished."` after a stop or a crash). Set when `blocked`, and while `queued` to be tried again after a failed attempt or to be reviewed again after the lead could not review it (`"The lead answered without a verdict; it will review again."`). |
 | `finished` | epoch ms or `null` | when the lead accepted it. Only once `accepted`. |
 
 `attempts` counts tries, retries included (a step blocks after its second failed try; Resume sets it back to 0).
@@ -100,7 +109,7 @@ that cannot keep the stream open can long-poll `GET /api/state?since=<rev>` inst
 
 With `since` equal to the desktop's current `rev`, the request is held until the snapshot changes and then answers
 with the new snapshot (within about 250 ms of the change), or after 25 s with the unchanged one. Any other `since`
-(older, newer after a desktop restart, or malformed) answers at once, like a plain `GET /api/state`. Turning the
+(older, from before a desktop restart, or malformed) answers at once, like a plain `GET /api/state`. Turning the
 remote off answers held requests with `503`. Responses use `Cache-Control: no-store`.
 
 ## GET /api/events

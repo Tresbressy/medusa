@@ -33,26 +33,65 @@ const bare: Record<string, string> = {
   'mcp tool call': 'Using a tool',
   'todo list': 'Planning the steps',
 }
+// Obvious credentials an agent may echo (a command line, an error, a summary). Every line the checklist sends to the
+// desktop, the event log and the phone goes through this, since the phone reads it over plain HTTP.
+const secrets: [RegExp, string][] = [
+  // NAME=value where the name says what it is (API_KEY, GITHUB_TOKEN, db_password …); with a colon only when the
+  // value has a digit, so "the token: refreshHandler" stays readable.
+  [/\b([\w.-]*(?:key|token|secret|passw(?:or)?d|pwd|credential)s?)(\s*=\s*)(["']?)[^\s"',;]{8,}\3/gi, '$1$2[redacted]'],
+  [/\b([\w.-]*(?:key|token|secret|passw(?:or)?d|pwd|credential)s?)(\s*:\s*)(["']?)(?=[^\s"',;]*\d)[^\s"',;]{8,}\3/gi, '$1$2[redacted]'],
+  // An Authorization header's value: long and with a digit or symbol, unlike "Bearer authentication".
+  [/\b(Bearer|Basic)\s+(?=[\w.~+/-]*[\d.~+/_-])[\w.~+/-]{16,}=*/g, '$1 [redacted]'],
+  [/\bsk-[\w-]{16,}/g, '[redacted]'],
+  [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})/g, '[redacted]'],
+  [/\bxox[abprs]-[\w-]{10,}/g, '[redacted]'],
+  [/\bAKIA[0-9A-Z]{16}\b/g, '[redacted]'],
+  [/\bAIza[\w-]{35}/g, '[redacted]'],
+  [/\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g, '[redacted]'],
+  // user:password@ in a URL.
+  [/(\/\/)[^\s/:@]+:[^\s/@]+@/g, '$1[redacted]@'],
+]
+export function redact(text: string) {
+  let s = String(text ?? '')
+  for (const [match, put] of secrets) s = s.replace(match, put)
+  return s
+}
+
 // The line a running step shows for one progress event, or undefined when the event is noise.
 export function stepLine(raw: string): string | undefined {
-  const s = oneLine(String(raw ?? ''))
+  const s = oneLine(redact(String(raw ?? '')))
   if (!s || noise.test(s)) return
   return clip(capital(bare[s.toLowerCase()] ?? s), STEP_MAX)
 }
 
-// A diff, or a line of one: worker summaries often paste their patch, which never belongs in a result.
-const diffLine = /^(?:diff --git |index [0-9a-f]+\.\.[0-9a-f]+|@@ .*@@|--- (?:a\/|\/dev\/null)|\+\+\+ (?:b\/|\/dev\/null)|[+-](?:\S|\s{2,}|\t|$))/
+// A diff, or a line of one: worker summaries often paste their patch, which never belongs in a result. Headers and
+// hunk markers are always diff; a line starting with + or - only inside a hunk (after @@) or when what follows the
+// sign could not start a sentence ("-  x", "+\tx", a bare sign). "-1 test still fails" is prose, "- Added x" a bullet.
+const diffHeader = /^(?:diff --git |index [0-9a-f]+\.\.[0-9a-f]+|@@ .*@@|--- (?:a\/|\/dev\/null)|\+\+\+ (?:b\/|\/dev\/null)|[+-](?:\s{2,}|\t|$))/
+const hunkLine = /^(?:[+ -]|\\ No newline)/
 const looksLikeDiff = /diff --git|@@ -\d+(?:,\d+)? \+\d+|^[+-]{3} [ab]\//m
+function withoutDiff(lines: string[]) {
+  let hunk = false
+  return lines.filter((line) => {
+    if (/^@@ .*@@/.test(line)) hunk = true
+    else if (/^diff --git /.test(line)) hunk = false
+    else if (hunk && (hunkLine.test(line) || !line.trim())) return false
+    else hunk = false
+    return !diffHeader.test(line)
+  })
+}
 // Openers that carry no information on their own.
 const empty = /^(?:done|ok|okay|finished|complete|completed|all set|all done|summary|changes|results?|here(?:'s| is) (?:a |the )?summary)\W*$/i
 
 // The sentences worth reading in an agent's free text: no code blocks, no diff lines, no markdown furniture.
 function sentences(text: string) {
-  const prose = String(text ?? '')
-    .replace(/```[\s\S]*?(?:```|$)/g, '\n')
-    .split(/\r?\n/)
-    // Diff lines, and markdown headings, which label the text rather than say what was done.
-    .filter((line) => !diffLine.test(line) && !/^\s*#{1,6}\s/.test(line))
+  const prose = withoutDiff(
+    redact(String(text ?? ''))
+      .replace(/```[\s\S]*?(?:```|$)/g, '\n')
+      .split(/\r?\n/),
+  )
+    // Markdown headings label the text rather than say what was done.
+    .filter((line) => !/^\s*#{1,6}\s/.test(line))
     .map((line) =>
       line
         .replace(/^\s*(?:#{1,6}\s+|>\s*|(?:[-*•]|\d+[.)])\s+)+/, '')
@@ -102,7 +141,7 @@ export function plainReason(feedback: string | undefined) {
     .map((s) => s.trim())
     .find(Boolean)
   if (!line) return 'Stopped before it finished.'
-  const s = oneLine(line).replace(/^(?:\w*Error|Error):\s*/, '')
+  const s = oneLine(redact(line)).replace(/^(?:\w*Error|Error):\s*/, '')
   for (const [match, say] of reasons) {
     const m = s.match(match)
     if (m) return clip(say(m), RESULT_MAX)
@@ -128,7 +167,11 @@ const live = (t: Task) => t.status === 'running' || t.status === 'reviewing'
 // stale progress line under a finished step or an old reason under a retried one.
 export function step(run: Pick<Run, 'profiles'>, t: Task): Step {
   const agent = t.agent ?? agentName(run.profiles.find((p) => p.id === t.worker)) ?? null
-  const retried = t.status === 'queued' && t.attempts > 0 && !!t.feedback
+  // Why the latest attempt ended: `lastReason`, which the engine sets each time it starts ('') or stops a step (older
+  // runs saved only `feedback`, which also carries the review notes for the next try). A step waiting for the lead to review it
+  // again is a retry too, though its attempt was given back.
+  const why = t.lastReason ?? t.feedback
+  const retried = t.status === 'queued' && (t.attempts > 0 || t.reviewPending !== undefined) && !!why
   return {
     id: t.id,
     title: t.title,
@@ -136,7 +179,7 @@ export function step(run: Pick<Run, 'profiles'>, t: Task): Step {
     agent: t.status === 'queued' ? null : agent,
     step: live(t) ? t.step || (t.status === 'reviewing' ? 'The lead is reviewing the change' : 'Starting work') : null,
     result: t.status === 'accepted' ? t.result || resultLine() : null,
-    reason: t.status === 'blocked' || retried ? plainReason(t.feedback) : null,
+    reason: t.status === 'blocked' || retried ? plainReason(why) : null,
     finished: t.status === 'accepted' ? (t.finished ?? null) : null,
     attempts: t.attempts,
     started: t.started ?? null,
