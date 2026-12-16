@@ -5,7 +5,7 @@ import { Store } from './store'
 import { currentPlan } from './plan'
 import { invoke, probe, promptLimit } from './providers'
 import { agentName, redact, resultLine, stepLine } from './checklist'
-import { claimed, clean, commit, git, head, inspect, integrate, parse, plan, ranked, recover, rules, RULES_BUDGET, trim, verify } from './work'
+import { claimed, clean, commit, dirty, git, head, inspect, integrate, parse, plan, ranked, recover, rules, RULES_BUDGET, trim, verify } from './work'
 import {
   providers,
   skills,
@@ -53,7 +53,9 @@ export class Engine {
   }
   save(run: Run, message?: string) {
     this.store.put('runs', run.id, run)
-    if (message) {
+    // The same line twice in a row for one run (a quick resume, a double start) is one event.
+    const last = message && this.state.events.find((e) => e.run === run.id)
+    if (message && !(last && last.message === redact(message) && Date.now() - last.at < 60000)) {
       // Events are kept, listed on the desktop and sent to the phone over plain HTTP: never with a credential in them.
       const event = { at: Date.now(), run: run.id, message: redact(message) }
       this.state.events.unshift(event)
@@ -253,13 +255,18 @@ export class Engine {
     // Held across the awaits below so no second merge, start, resume or cancel interleaves.
     this.merging = true
     try {
-      await clean(r.root)
       await clean(r.path)
       if ((await head(r.root)) !== r.base || (await head(r.path)) !== r.head)
         throw Error('Repository changed since review')
       const branch = (await git(r.root, 'symbolic-ref', '--short', 'HEAD')).trim()
       if (branch !== r.branchBase) throw Error('Switch back to ' + r.branchBase)
-      await git(r.root, 'merge', '--ff-only', r.head)
+      // Uncommitted changes in the project stay put: git refuses, changing nothing, only when the merge would
+      // overwrite one of them.
+      await git(r.root, 'merge', '--ff-only', r.head).catch((e) => {
+        if (/would be overwritten|untracked working tree files/.test(msg(e)))
+          throw Error('Your uncommitted changes touch files this run changed. Commit or move them, then merge again.')
+        throw e
+      })
       r.status = 'merged'
       r.note = 'Merged into ' + branch
       this.save(r, r.note)
@@ -343,7 +350,9 @@ export class Engine {
         throw Error('No eligible lead. Check account links, usage and run settings.')
       if (lead) r.lead = lead.id
       if (!r.base) {
-        await clean(r.root)
+        // The run works in its own worktree from the last commit, so uncommitted changes in the project never block
+        // it and are never touched: no commit, stash or checkout of them.
+        if (await dirty(r.root)) this.save(r, 'Started from the last commit; your uncommitted changes stay as they are')
         r.branchBase = (await git(r.root, 'symbolic-ref', '--short', 'HEAD')).trim()
         const base = await head(r.root)
         mkdirSync(join(this.home, 'work', r.id), { recursive: true })

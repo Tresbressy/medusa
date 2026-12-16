@@ -22,9 +22,9 @@ export const git = (cwd: string, ...args: string[]) =>
     120000,
   )
 export const head = async (path: string) => (await git(path, 'rev-parse', 'HEAD')).trim()
+export const dirty = async (path: string) => !!(await git(path, 'status', '--porcelain', '--untracked-files=normal'))
 export async function clean(path: string) {
-  if (await git(path, 'status', '--porcelain', '--untracked-files=normal'))
-    throw Error('Commit or stash pending changes in ' + path)
+  if (await dirty(path)) throw Error('Commit or stash pending changes in ' + path)
 }
 // What the planner reads of AGENTS.md (rules) and TASKS.md (shared work). Long files are normal, so they are never
 // refused: past the budget each keeps its start and end around a "[trimmed N characters]" marker, AGENTS.md first.
