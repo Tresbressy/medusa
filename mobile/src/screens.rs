@@ -341,6 +341,7 @@ impl App {
                         // the run grows out of its card
                         self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, time);
                         if tapped(&resp) {
+                            self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, time); // it grows out of this one, not another for the same run
                             self.open_run(&run.id);
                         }
                         if working(&run.status) && self.live() {
@@ -633,6 +634,7 @@ impl App {
                     self.anchor(Anchor::Run(run.id.clone()), resp.rect, 14.0, SURFACE, time);
                     self.live_fx |= live && working(&run.status) && !motion::reduced();
                     if tapped(&resp) {
+                        self.hint(Anchor::Run(run.id.clone()), resp.rect, 14.0, SURFACE, time); // it grows out of this one, not another for the same run
                         self.open_run_from(&run.id);
                     }
                 }
@@ -661,6 +663,7 @@ impl App {
                             let resp = output_card(ui, run, &snap, now, MADE_W, MADE_PREVIEW, !self.growing(&run.id));
                             self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time);
                             if tapped(&resp) {
+                                self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time); // it grows out of this one, not another for the same run
                                 self.open_run_from(&run.id);
                             }
                         }
@@ -716,6 +719,7 @@ impl App {
                 self.live_fx |= live && working(&run.status) && !motion::reduced();
                 if tapped(&resp) {
                     ui.ctx().memory_mut(|m| m.surrender_focus(Id::unique("search")));
+                    self.hint(Anchor::Run(run.id.clone()), resp.rect, 14.0, SURFACE, time); // it grows out of this one, not another for the same run
                     self.open_run_from(&run.id);
                 }
             }
@@ -753,6 +757,7 @@ impl App {
                 let resp = rise(ui, motion::stagger(time, at, i, 0.35), |ui| output_card(ui, run, &snap, now, w, h, goal));
                 self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time);
                 if tapped(&resp) {
+                    self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time); // it grows out of this one, not another for the same run
                     self.open_run_from(&run.id);
                 }
                 ui.add_space(14.0);
@@ -875,6 +880,7 @@ impl App {
                         // a working run's status dot pulses (the only loop on the page), at the slow live rate
                         self.ambient |= live && working(&run.status);
                         if tapped(&resp) {
+                            self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, time); // it grows out of this one, not another for the same run
                             self.open_run_from(&run.id);
                         }
                         ui.add_space(2.0);

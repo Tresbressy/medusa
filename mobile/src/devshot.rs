@@ -20,6 +20,40 @@ static ACTED: AtomicUsize = AtomicUsize::new(0);
 static START: OnceLock<f64> = OnceLock::new();
 static FRAMES: AtomicUsize = AtomicUsize::new(0);
 
+static TOUCHED: AtomicUsize = AtomicUsize::new(0);
+
+/// `MEDUSA_TOUCH=x,y@s` (or several, `;`-separated): a real finger tap at x,y (screenshot pixels) s seconds after
+/// the first frame: down on that frame, up on the next, so any control can be pressed for a shot.
+pub fn touch(ctx: &Context, raw: &mut eframe::egui::RawInput) {
+    use eframe::egui::{Event, Modifiers, PointerButton};
+    let Ok(spec) = std::env::var("MEDUSA_TOUCH") else { return };
+    let taps: Vec<(Pos2, f64)> = spec
+        .split(';')
+        .filter_map(|t| {
+            let (xy, at) = t.split_once('@')?;
+            let (x, y) = xy.split_once(',')?;
+            Some((pos2(x.trim().parse().ok()?, y.trim().parse().ok()?), at.trim().parse().ok()?))
+        })
+        .collect();
+    let n = TOUCHED.load(Ordering::SeqCst);
+    let Some(&(px, at)) = taps.get(n / 2) else { return };
+    let Some(now) = raw.time else { return };
+    let start = *START.get_or_init(|| now);
+    if now - start < at {
+        return;
+    }
+    let pos = (px.to_vec2() / ctx.pixels_per_point()).to_pos2();
+    let down = n % 2 == 0;
+    if down {
+        raw.events.push(Event::PointerMoved(pos));
+    }
+    raw.events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE });
+    if !down {
+        raw.events.push(Event::PointerGone);
+    }
+    TOUCHED.store(n + 1, Ordering::SeqCst);
+}
+
 /// With `MEDUSA_DT` set, the clock advances that much per frame (see the module's notes).
 pub fn fixed_clock(raw: &mut eframe::egui::RawInput) {
     let Some(dt) = std::env::var("MEDUSA_DT").ok().and_then(|v| v.parse::<f64>().ok()).filter(|d| *d > 0.0) else { return };

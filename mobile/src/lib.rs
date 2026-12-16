@@ -193,6 +193,8 @@ struct App {
     search: Option<String>,
     /// The search field takes the focus on its next frame (it just opened).
     focus_search: bool,
+    /// The last words searched, which the results keep as they shrink back into the search button.
+    search_last: String,
     /// The Tasks tab's "Important" section is open.
     important_open: bool,
     /// A task link tapped in a run's chat: the run, the task, and when (its checklist row lights up briefly).
@@ -323,6 +325,8 @@ enum Screen {
     Home,
     Run(String),
     Tasks,
+    /// Tasks while searching: the results grow out of the search button and shrink back into it.
+    Search,
     Outputs,
     Desktop,
     /// A page, one level into a tab (All runs and Settings from Tasks; Settings, Activity, History and About from
@@ -336,7 +340,7 @@ impl Screen {
     fn depth(&self) -> u8 {
         match self {
             Screen::Run(_) => 2,
-            Screen::Page(..) => 1,
+            Screen::Page(..) | Screen::Search => 1,
             _ => 0,
         }
     }
@@ -347,14 +351,14 @@ impl Screen {
 
     /// Screens with the composer at the bottom: the chat (Home and a run) and the Tasks overview.
     fn has_composer(&self) -> bool {
-        matches!(self, Screen::Home | Screen::Run(_) | Screen::Tasks)
+        matches!(self, Screen::Home | Screen::Run(_) | Screen::Tasks | Screen::Search)
     }
 
     /// The tab this screen belongs to: moving between tabs sweeps, moving within one grows.
     fn tab(&self) -> Tab {
         match self {
             Screen::Home | Screen::Run(_) => Tab::Chat,
-            Screen::Tasks => Tab::Tasks,
+            Screen::Tasks | Screen::Search => Tab::Tasks,
             Screen::Outputs => Tab::Outputs,
             Screen::Desktop => Tab::Desktop,
             Screen::Page(t, _) => *t,
@@ -366,6 +370,7 @@ impl Screen {
         match self {
             Screen::Run(id) => Anchor::Run(id.clone()),
             Screen::Page(_, p) => Anchor::Page(*p),
+            Screen::Search => Anchor::Search,
             s => Anchor::Tab(s.tab()),
         }
     }
@@ -375,7 +380,7 @@ impl Screen {
         match self {
             Screen::Home => B::HOME,
             Screen::Run(_) => B::RUN,
-            Screen::Tasks => B::LIST,
+            Screen::Tasks | Screen::Search => B::LIST,
             Screen::Outputs => B::HISTORY,
             Screen::Desktop => B::AGENTS,
             Screen::Page(_, Page::Settings) => B::SETTINGS,
@@ -385,6 +390,9 @@ impl Screen {
         }
     }
 }
+
+/// What [`App::show_as`] puts aside: the state that decides what a screen shows.
+type Shown = (Tab, Option<Page>, Option<String>, f32, Pull, bool, Option<String>);
 
 /// The top level: pairing, or the paired app.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -408,6 +416,8 @@ enum Anchor {
     Mark,
     /// The button that opened the sheet.
     Sheet,
+    /// Tasks' search button.
+    Search,
 }
 
 /// Where an anchor was last drawn: its shape, its fill colour, and when.
@@ -496,13 +506,16 @@ struct TabArea {
     screen: Screen,
     open: motion::Drive,
     nav: Option<Nav<Screen>>,
+    /// What the page grows out of when it was opened by something other than its tab button (the header's
+    /// avatar, the project capsule): it shrinks back into that too. None: its tab button.
+    from: Option<Spot>,
 }
 
 impl TabArea {
     fn new(screen: Screen, from: f32, to: f32, nav: Option<Nav<Screen>>) -> Self {
         let mut open = motion::Drive::morph(from);
         open.set(to);
-        TabArea { screen, open, nav }
+        TabArea { screen, open, nav, from: None }
     }
 
     /// Where the page is heading.
@@ -612,6 +625,7 @@ impl App {
             pending: None,
             search: None,
             focus_search: false,
+            search_last: String::new(),
             important_open: true,
             task_focus: None,
             run_from: None,
@@ -820,6 +834,7 @@ impl App {
             (Tab::Chat, _, Some(id)) => Screen::Run(id.clone()),
             (Tab::Chat, _, None) => Screen::Home,
             (t, Some(p), _) => Screen::Page(t, p),
+            (Tab::Tasks, None, _) if self.search.is_some() => Screen::Search,
             (Tab::Tasks, None, _) => Screen::Tasks,
             (Tab::Outputs, None, _) => Screen::Outputs,
             (Tab::Desktop, None, _) => Screen::Desktop,
@@ -827,8 +842,13 @@ impl App {
     }
 
     /// Puts the state that decides what a screen shows to `s`, and returns what was there.
-    fn show_as(&mut self, s: &Screen) -> (Tab, Option<Page>, Option<String>, f32, Pull, bool) {
-        let saved = (self.tab, self.page, self.run.clone(), self.scroll, self.pull, self.still);
+    fn show_as(&mut self, s: &Screen) -> Shown {
+        let saved = (self.tab, self.page, self.run.clone(), self.scroll, self.pull, self.still, self.search.clone());
+        // the overview under the results shows as it is; the results shrinking back keep the last words searched
+        self.search = match s {
+            Screen::Search => Some(self.search.clone().unwrap_or_else(|| self.search_last.clone())),
+            _ => None,
+        };
         match s {
             Screen::Home => (self.tab, self.run) = (Tab::Chat, None),
             Screen::Run(id) => (self.tab, self.run) = (Tab::Chat, Some(id.clone())),
@@ -839,14 +859,16 @@ impl App {
         saved
     }
 
-    fn restore(&mut self, saved: (Tab, Option<Page>, Option<String>, f32, Pull, bool)) {
-        (self.tab, self.page, self.run, self.scroll, self.pull, self.still) = saved;
+    fn restore(&mut self, saved: Shown) {
+        (self.tab, self.page, self.run, self.scroll, self.pull, self.still, self.search) = saved;
     }
 
     /// Remembers where `anchor` is drawn this frame (only for the screen as it really sits, not one being
     /// scaled inside a transition).
     fn anchor(&mut self, anchor: Anchor, rect: Rect, radius: f32, fill: Color32, time: f64) {
-        if !self.still && !self.scaled {
+        // what was just pressed keeps its place: another drawing of the same thing (the run's card under the row
+        // tapped, the tab button the header's avatar stands for) does not take it over
+        if !self.still && !self.scaled && self.nav_hint.as_ref() != Some(&anchor) {
             self.anchors.insert(anchor, Spot { shape: morph::Shape::new(rect, radius), fill, at: time });
         }
     }
@@ -874,6 +896,12 @@ impl App {
 
     /// Follows the state with the main area's screen: a change starts a transition (out of the anchor that
     /// opened it, or back into it), a change back mid-way turns the transition around from where it is.
+    /// The header control a tab was opened from (its avatar, its project capsule), if not its tab button: the
+    /// tab bar's own buttons give no hint.
+    fn pressed(&self, hint: Option<&Anchor>, time: f64) -> Option<Spot> {
+        hint.filter(|h| matches!(h, Anchor::Tab(_))).and_then(|h| self.spot(h, time))
+    }
+
     fn follow_nav(&mut self, time: f64) {
         let cur = self.screen();
         let hint = self.nav_hint.take();
@@ -883,7 +911,9 @@ impl App {
             if !turning && cur != old && tab_switch(&old, &cur, hint.as_ref()) {
                 // the page left shrinks into its button (a grow in flight in it carries on), the tapped tab's
                 // page grows out of its own
-                self.tabs = vec![TabArea::new(old, 1.0, 0.0, self.nav.take()), TabArea::new(cur.clone(), 0.0, 1.0, None)];
+                let mut new = TabArea::new(cur.clone(), 0.0, 1.0, None);
+                new.from = self.pressed(hint.as_ref(), time);
+                self.tabs = vec![TabArea::new(old, 1.0, 0.0, self.nav.take()), new];
                 self.shown = cur;
                 // its entrances do not replay inside a shape that is still growing (they would show it half there)
                 self.screen_changed(time, true);
@@ -900,7 +930,9 @@ impl App {
                 let k = match self.tabs.iter().position(|a| a.tab() == cur.tab()) {
                     Some(k) => k,
                     None => {
-                        self.tabs.push(TabArea::new(cur.clone(), 0.0, 1.0, None));
+                        let mut new = TabArea::new(cur.clone(), 0.0, 1.0, None);
+                        new.from = self.pressed(hint.as_ref(), time);
+                        self.tabs.push(new);
                         self.tabs.len() - 1
                     }
                 };
@@ -1428,8 +1460,9 @@ impl eframe::App for App {
     }
 
     #[cfg(debug_assertions)]
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         devshot::fixed_clock(raw);
+        devshot::touch(ctx, raw);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1574,10 +1607,11 @@ impl App {
                 // the spring's long, slow end is never shown as a sliver lingering over the bar
                 let t = ((a.open.value() - TAB_TUCK) / (1.0 - TAB_TUCK)).clamp(0.0, 1.0);
                 let at = cells[a.tab() as usize].1;
-                let m = morph::TabMorph { tab: morph::Shape::new(at, at.height() / 2.0), page: full, lead: self.layout(a.heading(), full, top, bottom, banner).pad.top };
+                let (button, fill) = a.from.map_or((morph::Shape::new(at, at.height() / 2.0), RAISED), |s| (s.shape, s.fill));
+                let m = morph::TabMorph { tab: button, page: full, lead: self.layout(a.heading(), full, top, bottom, banner).pad.top };
                 self.last_tabs.push((a.heading().clone(), m, t));
                 open.push((a.open.value(), a.heading().clone()));
-                m.paint(ui.painter(), t, RAISED, |q| ground.at(full, q));
+                m.paint(ui.painter(), t, fill, |q| ground.at(full, q));
                 let (dt, _) = self.draw_area(ui, ctx, &a.screen, a.nav.as_ref(), &cur, top, bottom, now, time, banner, shared, ground, Some((m, t, k)));
                 timer |= dt;
             }
@@ -1659,7 +1693,11 @@ impl App {
         };
         let mut out = (false, (shown.clone(), 1.0, None));
         let grow = |this: &mut Self, ui: &mut Ui, key: usize| {
-            let t = n.drive.value();
+            let from = this.origin(n.hint.as_ref(), n.top.anchor(), full, time);
+            // out of (or back into) a button, the screen is wholly in it for the first (last) few percent of its
+            // way: the spring's slow end is not shown as a blob lingering beside the button
+            let button = from.shape.rect.width().max(from.shape.rect.height()) <= TAP + 8.0;
+            let t = if button { ((n.drive.value() - TAB_TUCK) / (1.0 - TAB_TUCK)).clamp(0.0, 1.0) } else { n.drive.value() };
             let mut timer = this.draw_screen(ui, ctx, &n.base, n.base == *cur, top, bottom, now, time, banner, None, !shared, ground);
             if n.base != *cur {
                 block(ui, full, &format!("nav-base-block-{key}"));
@@ -1667,7 +1705,6 @@ impl App {
             // the screen being left blends into the background as the new one grows over it, so none of it
             // (a large title, the card above) stays beside the container once that owns the screen
             sink(ui.painter(), ground, full, n.leave.base);
-            let from = this.origin(n.hint.as_ref(), n.top.anchor(), full, time);
             // the page or run grows with its first rows (just under the bar) held at the container's top
             let lead = this.layout(&n.top, full, top, bottom, banner).pad.top;
             let g = morph::Grow::new(from.shape, morph::Shape::new(full, 0.0)).pinned(lead);
@@ -1774,11 +1811,10 @@ impl App {
         // half way); `k`: how much of a piece only `shown` has is grown in (0 at the hand-over)
         let (p, other) = hand;
         let k = smooth(0.0, 0.4, 2.0 * p - 1.0);
-        let searching = *shown == Screen::Tasks && self.search.is_some();
         let right_kind = |s: &Screen| match s {
             Screen::Home => Right::Avatar,
             Screen::Run(_) => Right::ComposeAvatar,
-            Screen::Tasks if searching => Right::CloseSearch,
+            Screen::Search => Right::CloseSearch,
             Screen::Tasks => Right::Search,
             _ => Right::None,
         };
@@ -1833,6 +1869,8 @@ impl App {
                         scaled(ui, b, inner, &mut |ui, b| {
                             let resp = widgets::icon_button(ui, b, "search", if close { Icon::Close } else { Icon::Search }, TEXT);
                             screens::spot("search", b);
+                            // the results grow out of it and shrink back into it
+                            self.anchor(Anchor::Search, b, CAPSULE_H / 2.0, RAISED, time);
                             if tapped(&resp) {
                                 if close {
                                     self.search = None;
@@ -1882,7 +1920,7 @@ impl App {
         };
         let project = |s: &Screen, rk: Right| match centre_kind(s) {
             Centre::Chat => Some((band_for(rk), 1.0)),
-            Centre::Project if !(searching && s == shown) => Some((hug(ui, &title), 0.0)),
+            Centre::Project => Some((hug(ui, &title), 0.0)),
             _ => None,
         };
         let this = project(shown, rk_kind);
@@ -1909,14 +1947,24 @@ impl App {
                     }
                 });
             }
-            (Centre::Project, None) => {
-                // Tasks' search field, in the stretched capsule
-                scaled(ui, band, if that.is_some() { k } else { 1.0 }, &mut |ui, band| {
-                    capsule(ui.painter(), band);
-                    icon(ui.painter(), Icon::Search, pos2(band.left() + 24.0, band.center().y), 18.0, MUTED);
-                    let field = Rect::from_min_max(pos2(band.left() + 40.0, band.top()), pos2(band.right() - 10.0, band.bottom()));
+            (Centre::Search, _) => {
+                // Tasks' search field, in the stretched capsule: opening (or closing), it slides out of the search
+                // button's side (or back in), its words showing as it opens; from another tab it grows from its
+                // middle
+                let (cap, whole) = if other == Some(&Screen::Tasks) {
+                    let shut = Rect::from_min_max(pos2(band.right() - CAPSULE_H, band.top()), band.max);
+                    (morph::lerp_rect(shut, band, smooth(0.0, 1.0, 2.0 * p - 1.0)), 1.0)
+                } else {
+                    (band, if other.is_some_and(|o| *o != Screen::Search) { k } else { 1.0 })
+                };
+                scaled(ui, cap, whole, &mut |ui, cap| {
+                    capsule(ui.painter(), cap);
+                    ui.set_clip_rect(cap.shrink(1.0).intersect(ui.clip_rect()));
+                    // the magnifier rides the capsule's left end: shut, the capsule is a round button holding it
+                    icon(ui.painter(), Icon::Search, pos2(cap.left() + 24.0, band.center().y), 18.0, MUTED);
+                    let field = Rect::from_min_max(pos2(cap.left() + 40.0, band.top()), pos2(band.right() - 10.0, band.bottom()));
                     screens::spot("search-field", band);
-                    let mut q = self.search.clone().unwrap_or_default();
+                    let mut q = self.search.clone().unwrap_or_else(|| self.search_last.clone());
                     ui.scope_builder(UiBuilder::new().max_rect(field).layout(Layout::left_to_right(Align::Center)).id_salt("search-field"), |ui| {
                         let out = egui::TextEdit::singleline(&mut q)
                             .id(Id::unique("search"))
@@ -1933,6 +1981,7 @@ impl App {
                         }
                     });
                     if self.search.is_some() {
+                        self.search_last.clone_from(&q);
                         self.search = Some(q);
                     }
                 });
@@ -1965,7 +2014,7 @@ impl App {
         let repo = repo_name(self.snap.as_ref());
         match s {
             Screen::Home | Screen::Run(_) => (repo, self.header_status(s).0, true),
-            Screen::Tasks => (repo, String::new(), true),
+            Screen::Tasks | Screen::Search => (repo, String::new(), true),
             Screen::Outputs => ("Outputs".into(), String::new(), false),
             Screen::Desktop => ("Desktop".into(), String::new(), false),
             Screen::Page(_, p) => (page_title(*p).into(), String::new(), false),
@@ -2115,7 +2164,8 @@ impl App {
         let cells = tab_cells(strip);
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
             let (cell, at) = cells[i];
-            // each tab's page grows out of its cell, shaped like the pill
+            // each tab's page grows out of its cell, shaped like the pill (unless the header's control for it
+            // was just pressed: then it grows out of that, see `anchor`)
             self.anchor(Anchor::Tab(tab), at, at.height() / 2.0, RAISED, time);
             let resp = ui.interact(cell, Id::unique(("tab", i)), Sense::click());
             screens::spot(tab.spot(), cell);
@@ -2423,6 +2473,7 @@ impl App {
                         self.anchor(Anchor::Run(run.id.clone()), resp.rect, 14.0, RAISED, time);
                         if resp.clicked() {
                             android::haptic(android::Haptic::Tap);
+                            self.hint(Anchor::Run(run.id.clone()), resp.rect, 14.0, RAISED, time); // it grows out of this one, not another for the same run
                             self.open_run(&run.id);
                         }
                         if working(&run.status) && self.live() {
@@ -2782,6 +2833,8 @@ enum Centre {
     Chat,
     /// Tasks: the project's mark and name.
     Project,
+    /// Tasks' search field, stretched between the buttons.
+    Search,
     /// A list page: its title, once its large title has scrolled away.
     Title,
 }
@@ -2790,6 +2843,7 @@ fn centre_kind(s: &Screen) -> Centre {
     match s {
         Screen::Home | Screen::Run(_) => Centre::Chat,
         Screen::Tasks => Centre::Project,
+        Screen::Search => Centre::Search,
         _ => Centre::Title,
     }
 }
