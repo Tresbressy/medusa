@@ -43,7 +43,7 @@ pub fn touch(ctx: &Context, raw: &mut eframe::egui::RawInput) {
         return;
     }
     let pos = (px.to_vec2() / ctx.pixels_per_point()).to_pos2();
-    let down = n % 2 == 0;
+    let down = n.is_multiple_of(2);
     if down {
         raw.events.push(Event::PointerMoved(pos));
     }
@@ -160,7 +160,10 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
         "outputs" => tab(app, Tab::Outputs),
         "agents" | "more" | "desktop" => tab(app, Tab::Desktop),
         "search" => {
-            tab(app, Tab::Tasks);
+            // from Tasks the results grow out of the search button, as a tap on it does
+            if app.tab != Tab::Tasks || app.page.is_some() {
+                tab(app, Tab::Tasks);
+            }
             app.search = Some("dark".into());
         }
         "tick" => {

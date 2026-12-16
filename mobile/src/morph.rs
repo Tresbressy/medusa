@@ -871,4 +871,47 @@ mod tests {
         assert!(g.mark_lines(0.0, look).iter().all(|l| l.glow));
         assert!(g.mark_lines(0.5, look).iter().all(|l| !l.glow), "half way it reads as the finder squares");
     }
+
+    fn tab_morph() -> TabMorph {
+        let button = Rect::from_center_size(pos2(140.0, 860.0), vec2(80.0, 46.0));
+        TabMorph { tab: Shape::new(button, 23.0), page: Rect::from_min_size(Pos2::ZERO, vec2(412.0, 915.0)), lead: 70.0 }
+    }
+
+    #[test]
+    fn a_tab_page_is_its_button_at_rest_and_the_whole_page_once_open() {
+        let m = tab_morph();
+        assert_eq!(m.at(0.0), m.tab, "shut, the page is its button: the pill, round ends and all");
+        let open = m.at(1.0);
+        assert_eq!((open.rect, open.radius), (m.page, 0.0), "open, it is the page, square onto the screen's edges");
+        assert_eq!(m.content(1.0), TSTransform::IDENTITY, "and the content sits where it is laid out");
+        assert_eq!(m.first_row(1.0), m.page.top());
+        assert_eq!(m.first_row(0.0), m.page.top() + m.lead, "small, its first rows ride at the top, not the header's band");
+        assert_eq!(m.fill(1.0, Color32::WHITE, Color32::BLACK), Color32::BLACK, "it lands as the background");
+        assert_eq!(m.fill(0.0, Color32::WHITE, Color32::BLACK), Color32::WHITE, "it starts as the button");
+    }
+
+    #[test]
+    fn a_tab_page_grows_steadily_with_its_content_filling_it_and_never_outside_it() {
+        let m = tab_morph();
+        let mut last = m.at(0.0);
+        for i in 1..=60 {
+            let t = i as f32 / 60.0;
+            let s = m.at(t);
+            assert!(s.rect.width() >= last.rect.width() && s.rect.height() >= last.rect.height(), "it only grows on the way out: {t}");
+            assert!(s.rect.top() <= last.rect.top() + 1e-3, "its top edge only rises: {t}");
+            assert!(s.radius <= s.rect.width().min(s.rect.height()) / 2.0 + 1e-3, "its corners fit it: {t}");
+            // the content fills the shape side to side, its first row at the shape's top
+            let c = m.content(t);
+            let left = c * pos2(m.page.left(), m.first_row(t));
+            let right = c * pos2(m.page.right(), m.first_row(t));
+            assert!((left.x - s.rect.left()).abs() < 0.5 && (right.x - s.rect.right()).abs() < 0.5, "content as wide as the shape: {t}");
+            assert!((left.y - s.rect.top()).abs() < 0.5, "first row held at the shape's top: {t}");
+            // what shows of it stays inside the rounded outline
+            let w = m.window(t);
+            assert!(s.rect.contains_rect(w));
+            let centre = s.rect.min + vec2(s.radius, s.radius);
+            assert!((w.min - centre).length() <= s.radius + 1e-3, "the window's corner stays inside the round corner: {t}");
+            last = s;
+        }
+    }
 }

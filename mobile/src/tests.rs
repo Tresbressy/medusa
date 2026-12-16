@@ -2655,3 +2655,76 @@ fn the_mic_brings_the_keyboard_up_for_the_composer() {
     phone.tap(Phone::spot("mic").center());
     assert!(phone.ime().iter().any(|c| matches!(c, ime::Cmd::Show { .. })), "tapped again (the keyboard put away), the keyboard comes back");
 }
+
+#[test]
+fn the_search_results_grow_out_of_the_search_button_and_shrink_back_into_it() {
+    // they used to cut in on the frame after the tap, the header's field and all
+    let mut phone = with_project();
+    phone.app.go_tab(Tab::Tasks);
+    phone.idle(1.0);
+    let button = Phone::spot("search");
+    phone.tap(button.center());
+    assert_eq!(phone.app.screen(), Screen::Search);
+    phone.frame(vec![]);
+    let n = phone.app.nav.as_ref().expect("the results grow in");
+    assert_eq!((&n.base, &n.top), (&Screen::Tasks, &Screen::Search));
+    let g = phone.app.last_grow.expect("as a container");
+    assert!(rect_gap(g.at(0.0).rect, button) < 4.0, "out of the search button: {:?} vs {button:?}", g.at(0.0).rect);
+    phone.idle(1.0);
+    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Search);
+    let field = Phone::spot("search-field");
+    assert!(field.width() > button.width() * 3.0, "the field has slid out of the button's side");
+
+    phone.app.search = Some("login".into());
+    phone.idle(0.2);
+    phone.back();
+    assert_eq!(phone.app.screen(), Screen::Tasks);
+    phone.frame(vec![]);
+    let n = phone.app.nav.as_ref().expect("the results shrink back");
+    assert_eq!((&n.top, n.drive.target()), (&Screen::Search, 0.0));
+    let g = phone.app.last_grow.expect("as a container");
+    assert!(rect_gap(g.at(0.0).rect, Phone::spot("search")) < 4.0, "back into the button");
+    // shrinking, the results keep the words searched (not every run, as an empty query would show)
+    let text = phone.shown();
+    assert!(text.contains("1 of 5 runs"), "{text}");
+    phone.idle(1.0);
+    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Tasks && phone.app.search.is_none());
+}
+
+#[test]
+fn the_header_avatar_opens_the_desktop_out_of_itself() {
+    let mut phone = with_project();
+    let avatar = Phone::spot("avatar");
+    phone.tap(avatar.center());
+    assert_eq!(phone.app.tab, Tab::Desktop);
+    phone.frame(vec![]);
+    let area = phone.app.tabs.iter().find(|a| a.tab() == Tab::Desktop).expect("a tab switch");
+    let from = area.from.expect("out of what was pressed, not the tab bar's button");
+    assert!(rect_gap(from.shape.rect, avatar) < 4.0, "{:?} vs {avatar:?}", from.shape.rect);
+    let desk = phone.morphs().into_iter().find(|m| m.0 == Screen::Desktop).expect("drawn").1;
+    assert!(desk.rect.center().y < phone.size.y / 2.0, "it starts up at the avatar, not down at the tab bar: {:?}", desk.rect);
+    // the tab bar's own button still opens its page out of itself
+    phone.idle(1.5);
+    phone.tap(Phone::spot("tab-chat").center());
+    phone.frame(vec![]);
+    let home = phone.app.tabs.iter().find(|a| a.tab() == Tab::Chat).expect("a tab switch");
+    assert!(home.from.is_none());
+}
+
+#[test]
+fn a_run_grows_out_of_the_row_tapped_even_where_another_card_stands_for_it() {
+    // on Tasks the ready run is both a row under Important and a card under Made here, drawn after it
+    let mut phone = with_project();
+    phone.app.go_tab(Tab::Tasks);
+    phone.idle(1.5);
+    let mut rows: Vec<Rect> = phone.painted().into_iter().filter_map(|p| if let Painted::Text(s, r, _) = p && s == "Fix the flaky login test" { Some(r) } else { None }).collect();
+    rows.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    assert!(rows.len() >= 2, "a row and a card: {rows:?}");
+    let row = rows[0];
+    phone.tap(row.center());
+    assert_eq!(phone.app.run.as_deref(), Some("r2"));
+    phone.frame(vec![]);
+    let g = phone.app.last_grow.expect("the run grows");
+    let from = g.at(0.0).rect;
+    assert!(from.contains(row.center()) && !from.contains(rows[rows.len() - 1].center()), "out of the row, not the card: {from:?}");
+}
