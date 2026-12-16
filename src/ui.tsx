@@ -41,9 +41,9 @@ import {
 } from './navigation'
 import { tapped, transit } from './morph'
 import { currentPlan } from './plan'
-import type { State, Settings, Profile, Update } from './types'
+import { accessLevels, type State, type Settings, type Profile, type Update } from './types'
 import { TeamPage } from './team-ui'
-import { refreshLabel } from './labels'
+import { accessLabels, accessTitle, refreshLabel } from './labels'
 import { Menu, type MenuItem } from './menu'
 declare global {
   interface Window {
@@ -124,6 +124,7 @@ function App() {
     [pending, setPending] = useState('')
   const moreButton = useRef<HTMLButtonElement>(null)
   const toolsButton = useRef<HTMLButtonElement>(null)
+  const accessButton = useRef<HTMLButtonElement>(null)
   const slow = useAfter(!s)
   // Dialogs, menus and the palette turn out of the button that opened them, and back into it.
   const shownLayer = useRef({ modal: '' as ModalName, menu: '' as MenuName, palette: false })
@@ -356,7 +357,8 @@ function App() {
     setPending('start')
     warn('')
     try {
-      const id: string = await api.send('start', { goal, settings })
+      // The composer's approval pill is what counts, even if Run settings were opened before it changed.
+      const id: string = await api.send('start', { goal, settings: { ...settings, access: s.settings.access } })
       write((now) => (now === goal ? '' : now))
       configure(undefined)
       // The confirm dialog turns into the run it started.
@@ -524,6 +526,14 @@ function App() {
       },
       { id: 'config', label: 'Run settings', icon: SlidersHorizontal, run: () => open('config') },
     ],
+    // Saved with the project's settings, so each repository keeps its own level.
+    access: accessLevels.map((level) => ({
+      id: level,
+      ...accessLabels[level],
+      checked: (s.settings.access ?? 'auto') === level,
+      warn: level === 'full',
+      run: () => void send('settings', { ...s.settings, access: level }),
+    })),
   }
   const pickReview = (id: string) => {
     if (id !== reviewed?.id)
@@ -661,6 +671,10 @@ function App() {
             toolsRef={toolsButton}
             toolsOpen={menu === 'tools'}
             toggleTools={() => openMenu(shownLayer.current.menu === 'tools' ? '' : 'tools')}
+            access={s.settings.access ?? 'auto'}
+            accessRef={accessButton}
+            accessOpen={menu === 'access'}
+            toggleAccess={() => openMenu(shownLayer.current.menu === 'access' ? '' : 'access')}
             configure={() => open('config')}
             agents={() => navigate('Agents')}
             requestRun={requestRun}
@@ -698,8 +712,9 @@ function App() {
       {menu && (
         <Menu
           key={menu}
-          anchor={menu === 'more' ? moreButton.current : toolsButton.current}
-          label={menu === 'more' ? 'More options' : 'Task tools'}
+          anchor={{ more: moreButton, tools: toolsButton, access: accessButton }[menu].current}
+          label={{ more: 'More options', tools: 'Task tools', access: 'Approvals' }[menu]}
+          title={menu === 'access' ? accessTitle : undefined}
           items={menus[menu]}
           close={() => openMenu('')}
         />

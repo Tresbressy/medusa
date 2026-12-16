@@ -134,6 +134,14 @@ test('actions answer ok or a 400 with an error message', async () => {
   assert.equal(r.status, 400, 'only a ready run merges')
 })
 
+test('access sets the approval level the snapshot reports', async () => {
+  assert.equal((await (await fetch(base + '/api/state', { headers: auth })).json()).access, 'auto')
+  assert.equal((await fetch(base + '/api/action', json({ op: 'access', level: 'sudo' }))).status, 400)
+  assert.deepEqual(await (await fetch(base + '/api/action', json({ op: 'access', level: 'full' }))).json(), { ok: true })
+  assert.equal((await (await fetch(base + '/api/state', { headers: auth })).json()).access, 'full')
+  await fetch(base + '/api/action', json({ op: 'access', level: 'auto' }))
+})
+
 test('the pairing landing page is public, validated and never cached', async () => {
   assert.equal((await fetch(base + '/pair?code=bad')).status, 400)
   const r = await fetch(base + '/pair?code=K7MW3P')

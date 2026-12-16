@@ -1,6 +1,6 @@
 // Button labels and progress lines, kept in one place so each says exactly what pressing it does and what is
 // happening while it runs. Pure, so tests can check the wording without rendering the app.
-import type { Run } from './types'
+import type { Access, Run } from './types'
 
 export type RunOp = 'open' | 'pause' | 'resume' | 'cancel' | 'merge'
 export type RunAction = { op: RunOp; label: string; busy: string; tone: 'border' | 'danger' | 'primary' }
@@ -47,3 +47,11 @@ export const taskMeta = (provider: string | undefined, minutes: number) =>
 
 // The sidebar's Review count, read aloud as words rather than a bare number.
 export const reviewCount = (n: number) => (n === 1 ? '1 run ready to review' : n + ' runs ready to review')
+
+// The composer's approval pill (the phone's copy is in mobile/src/lib.rs).
+export const accessTitle = 'How should agents be approved?'
+export const accessLabels: Record<Access, { label: string; detail: string }> = {
+  ask: { label: 'Ask for approval', detail: 'Offline in their folder; risky work stops' },
+  auto: { label: 'Approve for me', detail: 'Only stop what looks unsafe' },
+  full: { label: 'Full access', detail: 'Internet and any file on your computer' },
+}

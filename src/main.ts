@@ -127,6 +127,10 @@ async function phone(op: string, data: any) {
     if (!s.root) throw Error('Select a repository on the PC first')
     return engine.start((text || 'Look at the attached files.') + saveAttachments(join(app.getPath('userData'), 'attachments'), files), s.settings)
   }
+  if (op === 'access') {
+    if (!s.root) throw Error('Select a repository on the PC first')
+    return void engine.settings({ ...s.settings, access: data.level }, true)
+  }
   const r = s.runs.find((x) => x.id === data.run && x.root === s.root)
   if (!r) throw Error('Run not found')
   if (op === 'merge') {
@@ -268,6 +272,8 @@ async function action(op: string, data: any) {
       return engine.pause(r)
     case 'resume':
       return engine.resume(r)
+    case 'approve':
+      return engine.approve(r, data.task)
     case 'cancel':
       return engine.cancel(r)
     case 'pin':

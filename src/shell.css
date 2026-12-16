@@ -411,12 +411,37 @@ footer small {
   line-height: 24px;
   scrollbar-width: thin;
 }
+/* On a narrow window the hint is cut, not wrapped to a second line. */
+.composer textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .composer .round {
   border-radius: var(--pill);
   color: var(--muted);
 }
 .composer .submit {
   color: var(--on-accent);
+}
+/* The approval pill beside +: what agents may do without asking. Full access is drawn in the caution colour. */
+.composer .access {
+  flex: none;
+  height: 36px;
+  gap: 6px;
+  padding: 0 12px 0 10px;
+  border-radius: var(--pill);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.composer .access svg {
+  width: 16px;
+  height: 16px;
+}
+.composer .access.warn {
+  color: var(--caution);
 }
 .composer .submit svg {
   stroke-width: 2.25;
@@ -523,7 +548,8 @@ footer small {
   .body {
     scrollbar-gutter: auto;
   }
-  .availability .label {
+  .availability .label,
+  .composer .access .label {
     display: none;
   }
   /* The live line needs the room more than the arrow does. */
@@ -548,6 +574,13 @@ footer small {
   .composer .round:enabled:hover {
     color: var(--text);
     background: var(--press);
+  }
+  .composer .access:hover {
+    color: var(--text);
+    background: var(--high);
+  }
+  .composer .access.warn:hover {
+    color: var(--caution);
   }
   .composer .submit:enabled:hover {
     background: color-mix(in srgb, var(--accent) 88%, var(--text));

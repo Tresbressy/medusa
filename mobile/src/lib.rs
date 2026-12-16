@@ -111,7 +111,17 @@ enum Sheet {
     Cancel(String),
     Merge(String),
     Prompts,
+    /// The composer's approvals: how far agents go without asking.
+    Access,
 }
+
+/// The approval levels, as the desktop's composer pill names them (src/labels.ts): what is sent, the name, what
+/// it means.
+const ACCESS: [(&str, &str, &str); 3] = [
+    ("ask", "Ask for approval", "Offline in their folder; risky work stops"),
+    ("auto", "Approve for me", "Only stop what looks unsafe"),
+    ("full", "Full access", "Internet and any file on your computer"),
+];
 
 /// The composer's + sheet: the start of a goal for each common kind of run. A pick puts it in the composer to be
 /// finished (the ones ending in a space want the rest typed).
@@ -1105,6 +1115,14 @@ impl App {
         self.say("Connecting to the new address", WARN, time, 2.5);
     }
 
+    /// The selected repo's approval level (`ask`, `auto` or `full`); an older desktop sends none, which is `auto`.
+    fn access(&self) -> &str {
+        match self.snap.as_ref().map(|s| s.access.as_str()) {
+            Some(a @ ("ask" | "full")) => a,
+            _ => "auto",
+        }
+    }
+
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
         if self.link.is_some() {
             self.busy = true;
@@ -1201,7 +1219,7 @@ impl App {
         let (op, id) = match &sheet {
             Sheet::Cancel(id) => ("cancel", id),
             Sheet::Merge(id) => ("merge", id),
-            Sheet::Prompts => return,
+            Sheet::Prompts | Sheet::Access => return,
         };
         self.act(ctx, serde_json::json!({ "op": op, "run": id }));
     }
@@ -2272,6 +2290,16 @@ impl App {
             self.hint(Anchor::Sheet, plus, TAP / 2.0, RAISED, time);
             self.open_sheet(Sheet::Prompts);
         }
+        // the approvals, beside +: a lock while agents ask or the lead checks for risk, the alert in the caution
+        // colour once they have full access
+        let full = self.access() == "full";
+        let shield = Rect::from_min_size(pos2(plus.right(), base_y - TAP / 2.0), vec2(TAP, TAP));
+        let shield_resp = widgets::icon_button(ui, shield, "access", if full { Icon::Alert } else { Icon::Lock }, if full { CAUTION } else { MUTED });
+        screens::spot("access", shield);
+        if tapped(&shield_resp) {
+            self.hint(Anchor::Sheet, shield, TAP / 2.0, RAISED, time);
+            self.open_sheet(Sheet::Access);
+        }
 
         let can = (!self.goal.trim().is_empty() || !self.files.is_empty()) && !self.busy && self.live();
         let send = Rect::from_center_size(pos2(rect.right() - 27.0, base_y), vec2(TAP, TAP));
@@ -2294,7 +2322,7 @@ impl App {
 
         // the text: grows to five lines, then scrolls
         // starts where the + ends, so the whole + takes its taps
-        let text_rect = Rect::from_min_max(pos2(plus.right(), rect.top()), pos2(mic.left() - 2.0, rect.bottom()));
+        let text_rect = Rect::from_min_max(pos2(shield.right(), rect.top()), pos2(mic.left() - 2.0, rect.bottom()));
         let enter = focused && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
         if enter {
             ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
@@ -2608,8 +2636,14 @@ impl App {
     /// its content revealed through it) over a dimming scrim, and shrinks back into the button when it closes.
     /// It follows a finger pulling it down; let go past a third of its height or with a flick, it goes.
     fn sheet_ui(&mut self, ctx: &egui::Context, bottom: f32, time: f64) {
-        let prompts = matches!(self.sheet.as_ref().or(self.sheet_last.as_ref()), Some(Sheet::Prompts));
-        let h = if prompts { 76.0 + STARTER_H * (STARTERS.len() + 1) as f32 + 12.0 } else { CONFIRM_H };
+        // a list sheet (+ or the approvals) is as tall as its rows; a question is CONFIRM_H
+        let rows = match self.sheet.as_ref().or(self.sheet_last.as_ref()) {
+            Some(Sheet::Prompts) => STARTERS.len() + 1,
+            Some(Sheet::Access) => ACCESS.len(),
+            _ => 0,
+        };
+        let prompts = rows > 0;
+        let h = if prompts { 76.0 + STARTER_H * rows as f32 + 12.0 } else { CONFIRM_H };
         self.sheet_m.set(self.sheet.is_some() as u8 as f32);
         let m = self.sheet_m.step(time);
         // the finger's pull: followed exactly while dragging, easing back once let go
@@ -2643,6 +2677,7 @@ impl App {
         let branch = run.as_ref().map(|r| r.branch.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| "its branch".into());
         let (title, text, yes, no, yes_kind) = match sheet {
             Sheet::Prompts => ("Add", String::new(), "", "", Kind::Primary),
+            Sheet::Access => ("Approvals", String::new(), "", "", Kind::Primary),
             Sheet::Cancel(_) => (
                 "Cancel this run?",
                 format!("{goal} stops now. Finished work stays on {branch}; nothing is merged."),
@@ -2706,6 +2741,27 @@ impl App {
                     let list = Rect::from_min_max(pos2(rest.left() + 12.0, rest.top() + 76.0), rest.max - vec2(12.0, 12.0));
                     ui.scope_builder(UiBuilder::new().max_rect(list).id_salt("sheet-starters"), |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
+                        if sheet == Sheet::Access {
+                            let now = self.access().to_string();
+                            for (i, (level, name, what)) in ACCESS.into_iter().enumerate() {
+                                let full = level == "full";
+                                let kind = [Icon::Lock, Icon::Sparkle, Icon::Alert][i];
+                                let row = choice_row(ui, kind, name, what, if full { CAUTION } else { TEXT }, level == now.as_str());
+                                screens::spot(["access-ask", "access-auto", "access-full"][i], row.rect);
+                                if tapped(&row) && self.sheet.is_some() {
+                                    android::haptic(android::Haptic::Select);
+                                    self.sheet = None;
+                                    if level != now.as_str() {
+                                        // the tick and the button move at once; the desktop keeps it for this repo
+                                        if let Some(s) = self.snap.as_mut() {
+                                            s.access = level.into();
+                                        }
+                                        self.act(ctx, serde_json::json!({ "op": "access", "level": level }));
+                                    }
+                                }
+                            }
+                            return;
+                        }
                         let attach = starter_row(ui, Icon::Folder, "Attach a file", "A photo, PDF, text or any file, up to 10 MB");
                         screens::spot("attach", attach.rect);
                         if tapped(&attach) && self.sheet.is_some() {
@@ -2995,7 +3051,7 @@ const PROJECT_GROUND: Color32 = HIGH;
 fn sheet_run(s: &Sheet) -> Option<&String> {
     match s {
         Sheet::Cancel(id) | Sheet::Merge(id) => Some(id),
-        Sheet::Prompts => None,
+        Sheet::Prompts | Sheet::Access => None,
     }
 }
 
@@ -3006,6 +3062,12 @@ const STARTER_R: f32 = 16.0;
 
 /// One row of the + sheet: icon, name and the words it starts the goal with.
 fn starter_row(ui: &mut Ui, kind: Icon, title: &str, start: &str) -> egui::Response {
+    choice_row(ui, kind, title, start, TEXT, false)
+}
+
+/// A row of a list sheet: icon, name over a line of what it does, in `tone` (the caution colour for Full access),
+/// and a tick at the end on the one in force.
+fn choice_row(ui: &mut Ui, kind: Icon, title: &str, start: &str, tone: Color32, ticked: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), STARTER_H), Sense::click());
     let r = widgets::press(&resp, rect);
     let p = ui.painter();
@@ -3013,14 +3075,18 @@ fn starter_row(ui: &mut Ui, kind: Icon, title: &str, start: &str) -> egui::Respo
         p.rect_filled(r, STARTER_R, RAISED);
     }
     let ic = pos2(r.left() + 22.0, r.center().y);
-    icon(p, kind, ic, 20.0, MUTED);
-    let w = r.width() - 60.0;
-    let t = elided(ui, title, semibold(15.0), TEXT, w);
-    let g = elided(ui, start.trim_end(), caption(), MUTED, w);
+    let quiet = if tone == TEXT { MUTED } else { tone };
+    icon(p, kind, ic, 20.0, quiet);
+    let w = r.width() - if ticked { 92.0 } else { 60.0 };
+    let t = elided(ui, title, semibold(15.0), tone, w);
+    let g = elided(ui, start.trim_end(), caption(), quiet, w);
     let top = r.center().y - (t.size().y + 2.0 + g.size().y) / 2.0;
     let gy = top + t.size().y + 2.0;
-    p.galley(pos2(r.left() + 50.0, top), t, TEXT);
-    p.galley(pos2(r.left() + 50.0, gy), g, MUTED);
+    p.galley(pos2(r.left() + 50.0, top), t, tone);
+    p.galley(pos2(r.left() + 50.0, gy), g, quiet);
+    if ticked {
+        icon(p, Icon::Check, pos2(r.right() - 24.0, r.center().y), 20.0, TEXT);
+    }
     resp
 }
 

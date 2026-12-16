@@ -53,6 +53,9 @@
   --warn-ink: #ffffff;
   --err: #ffffff;
   --err-ink: #ffffff;
+  /* The one exception to black, white and mint: Full access, a choice that lifts the agents' safety limits. It
+     always comes with its words and a shield icon, never colour alone. */
+  --caution: #ffa463;
   --scrim: rgb(0 0 0 / 0.56);
   --shadow: none;
   --shadow-raised: 0 2px 8px rgb(0 0 0 / 0.24);
@@ -88,6 +91,7 @@
   --err-ink: #080e0b;
   --warn: #080e0b;
   --err: #080e0b;
+  --caution: #a84300;
   --scrim: rgb(8 14 11 / 0.3);
   --shadow: 0 2px 12px rgb(8 14 11 / 0.06);
   --shadow-raised: 0 2px 8px rgb(8 14 11 / 0.08);
@@ -761,6 +765,33 @@ dialog::backdrop {
 .menu small {
   margin-inline-start: auto;
   padding-left: var(--s3);
+}
+/* A pick-one menu (the composer's approvals): a heading, two-line choices and a tick on the one in force. */
+.menu-title {
+  margin: 0;
+  padding: var(--s2) 10px var(--s1);
+  color: var(--muted);
+  font-size: 13px;
+}
+.menu .stack {
+  display: flex;
+  flex-direction: column;
+  padding-block: 6px;
+  line-height: 1.3;
+}
+.menu .stack small {
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.menu .tick {
+  margin-inline-start: auto;
+  flex: none;
+}
+.menu .warn,
+.menu .warn small {
+  color: var(--caution);
 }
 .menu button:focus-visible {
   outline-offset: -2px;

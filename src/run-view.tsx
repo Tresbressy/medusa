@@ -11,6 +11,7 @@ import {
   Pause,
   Square,
   Play,
+  RotateCw,
 } from 'lucide-react'
 import { Feed, elapsed } from './feed'
 import { Checklist } from './checklist-view'
@@ -93,6 +94,16 @@ const taskDetail = (run: Run, send: Send) => (t: Task) => (
       {t.path && (
         <button className="border" onClick={() => send('open', { run: run.id, task: t.id })}>
           Open task in editor <ArrowUpRight />
+        </button>
+      )}
+      {t.status === 'blocked' && t.rejected !== undefined && ['blocked', 'paused'].includes(run.status) && (
+        <button className="primary" title="Accept this patch as it is, without the lead" onClick={() => send('approve', { run: run.id, task: t.id })}>
+          <Check /> Approve once
+        </button>
+      )}
+      {t.status === 'blocked' && ['blocked', 'paused'].includes(run.status) && (
+        <button className="border" onClick={() => send('resume', { run: run.id })}>
+          <RotateCw /> Retry
         </button>
       )}
       {['queued', 'blocked'].includes(t.status) && (

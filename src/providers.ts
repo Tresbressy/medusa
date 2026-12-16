@@ -273,6 +273,7 @@ export async function invoke(
   readonly: boolean,
   signal: AbortSignal,
   progress: (s: string, limit?: Limit) => void,
+  full = false, // Full access: the worker may use the internet and any file, with no prompts
 ) {
   const bin = cli(p.provider)
   if (!bin) throw Error('CLI unavailable')
@@ -307,7 +308,7 @@ export async function invoke(
     command(bin.file, [...bin.args, ...args], cwd, signal, input, 1800000, onLine)
   const adapter = adapters[p.provider]
   if (!adapter) throw Error('Manual handoff only')
-  const { args, input } = adapter.args(p, readonly, prompt)
+  const { args, input } = adapter.args(p, readonly, prompt, full && !readonly)
   const out = await call(args, input)
   if (adapter.read) ({ result, failure } = adapter.read(out))
   if (failure || !result) throw Error(failure || 'Agent returned no final response')
@@ -321,7 +322,7 @@ type Bin = NonNullable<ReturnType<typeof locate>>
 type Adapter = {
   bin: string // command name looked up on PATH
   // Arguments for one call, and the prompt on stdin when the CLI reads it there.
-  args: (p: Profile, readonly: boolean, prompt: string) => { args: string[]; input?: string }
+  args: (p: Profile, readonly: boolean, prompt: string, full: boolean) => { args: string[]; input?: string }
   // For CLIs that print one JSON result instead of streaming events.
   read?: (out: string) => { result: string; failure: string }
   // Fills in sign-in status, identity and usage limits.
@@ -366,13 +367,13 @@ const oneShot: Pick<Adapter, 'args' | 'read' | 'maxPrompt'> = {
 const adapters: Partial<Record<Provider, Adapter>> = {
   Codex: {
     bin: 'codex',
-    args: (p, readonly, prompt) => ({
+    args: (p, readonly, prompt, full) => ({
       args: [
         'exec',
         '--json',
         '--ephemeral',
         '-s',
-        readonly ? 'read-only' : 'workspace-write',
+        readonly ? 'read-only' : full ? 'danger-full-access' : 'workspace-write',
         ...model(p),
         ...(p.effort ? ['-c', 'model_reasoning_effort="' + p.effort + '"'] : []),
         '-',
@@ -383,14 +384,14 @@ const adapters: Partial<Record<Provider, Adapter>> = {
   },
   'Claude Code': {
     bin: 'claude',
-    args: (p, readonly, prompt) => ({
+    args: (p, readonly, prompt, full) => ({
       args: [
         '-p',
         '--verbose',
         '--output-format',
         'stream-json',
         '--permission-mode',
-        readonly ? 'plan' : 'acceptEdits',
+        readonly ? 'plan' : full ? 'bypassPermissions' : 'acceptEdits',
         ...model(p),
         ...(p.effort ? ['--effort', p.effort] : []),
       ],

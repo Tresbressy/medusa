@@ -19,7 +19,7 @@ export type DesktopPage = 'Agents' | 'Accounts' | 'History' | 'Intelligence' | '
 export type Page = Place | DesktopPage
 
 export type ModalName = '' | 'profile' | 'config' | 'start' | 'phone'
-export type MenuName = '' | 'more' | 'tools'
+export type MenuName = '' | 'more' | 'tools' | 'access'
 export type PanelMode = '' | 'nav' | 'settings'
 
 export type Send = (op: string, data?: unknown) => Promise<boolean>

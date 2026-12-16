@@ -20,7 +20,11 @@ export type Profile = {
   confirmed?: boolean
   effort?: string
 }
+// How far agents may go without asking (the composer's approval pill), kept per project. Unset reads as 'auto'.
+export const accessLevels = ['ask', 'auto', 'full'] as const
+export type Access = (typeof accessLevels)[number]
 export type Settings = {
+  access?: Access
   enabled: string[]
   lead: string
   test: string
@@ -60,6 +64,8 @@ export type Task = {
   started?: number
   commit?: string
   reviewPending?: string // worker summary of a patch the lead failed to review
+  rejected?: string // worker summary of the patch the lead last turned down, which you may approve once
+  approved?: boolean // you approved the patch in its worktree: it is accepted without the lead
   // Checklist (checklist.ts): who has the step, what it is doing now, and what it delivered.
   agent?: string // human label of the assigned agent, e.g. "Codex" or "Codex · Work"
   step?: string // latest meaningful progress line while running or reviewing
@@ -99,6 +105,7 @@ export type State = {
   refreshing: boolean
 }
 export const defaults = (profiles: Profile[]): Settings => ({
+  access: 'auto',
   enabled: profiles.filter((p) => !p.monitor).map((p) => p.id),
   lead: '',
   test: 'Manual review',

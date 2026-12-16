@@ -22,6 +22,9 @@ pub const FAINT: Color32 = Color32::from_rgb(0xae, 0xb0, 0xaf);
 pub const OK: Color32 = ACCENT;
 pub const WARN: Color32 = MUTED;
 pub const ERR: Color32 = Color32::WHITE;
+/// The one exception to black, white and mint: Full access, which lifts the agents' safety limits. Always shown
+/// with its words and the alert icon, never colour alone.
+pub const CAUTION: Color32 = Color32::from_rgb(0xff, 0xa4, 0x63);
 /// The connection-lost banner fill.
 pub const ERR_SURFACE: Color32 = SURFACE;
 

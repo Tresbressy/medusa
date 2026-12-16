@@ -15,6 +15,7 @@ Returns a `Snapshot`:
   "app": "Medusa",
   "version": 1,
   "root": "C:/code/repo",
+  "access": "auto",
   "refreshing": false,
   "agents": [
     { "id": "codex-default", "provider": "Codex", "label": "Codex", "model": "gpt-6.3-astra",
@@ -127,6 +128,7 @@ Body `{ "op": "...", "run": "<run id>", "goal": "<text>", "files": [{ "name": "a
 | `pause` / `resume` / `cancel` | `run` | same as the desktop buttons |
 | `merge` | `run` (status `ready`) | fast-forward merges the run |
 | `refresh` | - | refreshes agent quotas |
+| `access` | `level`: `ask`, `auto` or `full` | sets how far the selected repo's agents go without asking, remembered for that repo: `ask` keeps them in their worktree, offline, and the lead fails anything risky; `auto` (the default) has the lead fail only real bugs and real risk; `full` lets them use the internet and any file, and the lead checks only that the task is done |
 
 Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`.
 

@@ -2486,7 +2486,7 @@ fn the_tab_bar_holds_chat_tasks_outputs_and_the_desktop() {
         phone.idle(1.0);
         assert_eq!(phone.app.shown, screen);
         let text = phone.shown();
-        let composer = text.contains("Ask Medusa to build something") || text.contains("What should Medusa build?");
+        let composer = ["Ask Medusa to build something", "What should Medusa build?", "Build something"].iter().any(|h| text.contains(h));
         assert_eq!(composer, screen.has_composer(), "{spot}: the composer shows on the chat and the overview only");
     }
     assert!(Phone::spot("tab-desktop").left() > Phone::spot("tab-outputs").right() + 4.0, "the desktop's button stands apart, at the end");
@@ -2676,6 +2676,27 @@ fn plus_attaches_files_and_the_mic_types_what_it_hears() {
     android::heard(Err(()));
     phone.idle(0.3);
     assert!(phone.shown().contains("This phone has no voice input"));
+}
+
+#[test]
+fn the_approvals_beside_plus_pick_a_level_the_desktop_keeps() {
+    let mut phone = Phone::paired();
+    phone.idle(0.5);
+    assert_eq!(phone.app.access(), "auto", "an older desktop sends no level: Approve for me");
+    phone.tap(Phone::spot("access").center());
+    phone.idle(1.0);
+    assert_eq!(phone.app.sheet, Some(Sheet::Access));
+    let text = phone.shown();
+    for name in ["Approvals", "Ask for approval", "Approve for me", "Full access", "Internet and any file"] {
+        assert!(text.contains(name), "{name}:\n{text}");
+    }
+    phone.tap(Phone::spot("access-full").center());
+    assert!(phone.app.sheet.is_none(), "a pick closes the sheet");
+    assert_eq!(phone.app.access(), "full", "the button changes at once");
+    phone.idle(0.5);
+    // the composer still takes taps right of the button: it is not over the text
+    phone.tap(Phone::spot("access").right_center() + vec2(12.0, 0.0));
+    assert!(phone.app.sheet.is_none());
 }
 
 #[test]

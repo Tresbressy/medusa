@@ -250,6 +250,32 @@ try {
     await main.getByRole('menuitem', { name: 'Account usage' }).click()
     await fits()
   })
+  await step('approvals pill: three levels, Full access in the caution colour, kept for the project', async () => {
+    await button('More options').click()
+    await main.getByRole('menuitem', { name: 'Chat' }).click()
+    const pill = main.getByRole('button', { name: /^Approvals: / })
+    assert.equal(await pill.getAttribute('aria-label'), 'Approvals: Approve for me')
+    await pill.click()
+    const menu = main.getByRole('menu', { name: 'Approvals' })
+    await menu.getByText('How should agents be approved?').waitFor()
+    assert.equal(await menu.getByRole('menuitemradio', { checked: true }).getAttribute('aria-checked'), 'true')
+    assert.match(await menu.getByRole('menuitemradio', { checked: true }).innerText(), /^Approve for me/)
+    await main.screenshot({ path: 'dist/approvals-menu.png' })
+    await menu.getByRole('menuitemradio', { name: /^Full access/ }).click()
+    await main.waitForFunction(() => document.querySelector('.composer .access')?.getAttribute('aria-label') === 'Approvals: Full access')
+    assert.notEqual(
+      await main.evaluate(() => getComputedStyle(document.querySelector('.composer .access')).color),
+      await main.evaluate(() => getComputedStyle(document.querySelector('.composer .round')).color),
+    )
+    await main.reload()
+    await main.locator('h1').waitFor()
+    assert.equal(await pill.getAttribute('aria-label'), 'Approvals: Full access', 'kept after a reload')
+    await pill.click()
+    await main.getByRole('menuitemradio', { name: /^Approve for me/ }).click()
+    await main.waitForFunction(() => document.querySelector('.composer .access')?.getAttribute('aria-label') === 'Approvals: Approve for me')
+    await button('More options').click()
+    await main.getByRole('menuitem', { name: 'Account usage' }).click()
+  })
   await step('five accounts in Accounts and in the tray popup', async () => {
     assert.equal(await main.locator('.accounts .account').count(), 5)
     await tray.locator('.tray h2 img[src="medusa.svg"]').evaluate((img) => img.decode())

@@ -25,6 +25,8 @@ import {
   Check,
   Download,
   RefreshCw,
+  ShieldCheck,
+  ShieldAlert,
 } from 'lucide-react'
 import './shell.css' // before run-view, which brings its own sheet: shell, then run
 import { useMotion, moving, stagger, ease, ms } from './motion'
@@ -40,9 +42,9 @@ import {
   type PanelMode,
 } from './navigation'
 import { currentPlan } from './plan'
-import { reviewCount } from './labels'
+import { accessLabels, reviewCount } from './labels'
 import { RunMark } from './run-view'
-import type { Run, Update } from './types'
+import type { Access, Run, Update } from './types'
 export const suggestions = [
   { label: 'Build a feature', icon: CodeXml, prompt: 'Build a feature that ' },
   { label: 'Fix a bug', icon: Bug, prompt: 'Fix this bug: ' },
@@ -418,6 +420,10 @@ export function Composer({
   toolsRef,
   toolsOpen,
   toggleTools,
+  access,
+  accessRef,
+  accessOpen,
+  toggleAccess,
   configure,
   agents,
   requestRun,
@@ -433,6 +439,10 @@ export function Composer({
   toolsRef: React.RefObject<HTMLButtonElement | null>
   toolsOpen: boolean
   toggleTools: () => void
+  access: Access
+  accessRef: React.RefObject<HTMLButtonElement | null>
+  accessOpen: boolean
+  toggleAccess: () => void
   configure: () => void
   agents: () => void
   requestRun: () => Promise<void>
@@ -455,6 +465,18 @@ export function Composer({
           onClick={toggleTools}
         >
           <Plus />
+        </button>
+        <button
+          ref={accessRef}
+          className={'access' + (access === 'full' ? ' warn' : '')}
+          aria-label={'Approvals: ' + accessLabels[access].label}
+          title={accessLabels[access].detail}
+          aria-haspopup="menu"
+          aria-expanded={accessOpen}
+          onClick={toggleAccess}
+        >
+          {access === 'full' ? <ShieldAlert /> : <ShieldCheck />}
+          <span className="label">{accessLabels[access].label}</span>
         </button>
         <textarea
           ref={input}

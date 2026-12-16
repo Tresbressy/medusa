@@ -38,6 +38,8 @@ tokens from `src/ui.css` to keep it so.
   boundary (ticks, selected tabs, pills, switches), and progress fills are dark in light mode.
 - No coral, red, amber or blue, and no signature gradient. The only gradients left are the select chevron and the
   neutral hatch that marks unknown usage.
+- One exception: Full access in the composer's approvals (`--caution`, orange `#FFA463` on dark, `#A84300` on
+  white), because it lifts the agents' safety limits. It always comes with its words and an alert or shield icon.
 - State is never carried by colour alone. Done is a filled mint tick. Paused is a pause icon and the word. Blocked and
   failed are an alert icon and the word in full-strength text. Low quota keeps the normal progress fill and says
   "Low" in words once 20 % or less is left.

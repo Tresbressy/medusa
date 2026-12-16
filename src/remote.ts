@@ -6,7 +6,7 @@ import { progress, step } from './checklist'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
-export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh']
+export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'access']
 
 // Only the selected repository is visible to the phone.
 export const projectRuns = (s: State) => s.runs.filter((r) => r.root === s.root)
@@ -67,6 +67,8 @@ export function snapshot(s: State) {
     app: 'Medusa',
     version: 1,
     root: s.root,
+    // The project's approval level: what the phone's pill shows and the next run uses.
+    access: s.settings.access ?? 'auto',
     refreshing: s.refreshing,
     agents: s.profiles
       .filter((p) => s.settings.enabled.includes(p.id))

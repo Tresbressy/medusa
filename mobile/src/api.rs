@@ -19,6 +19,9 @@ pub struct Snapshot {
     pub version: u32,
     #[serde(deserialize_with = "nullable")]
     pub root: String,
+    /// The repo's approval level, `ask`, `auto` or `full`; empty from an older desktop, read as `auto`.
+    #[serde(deserialize_with = "nullable")]
+    pub access: String,
     #[serde(deserialize_with = "nullable")]
     pub refreshing: bool,
     #[serde(deserialize_with = "nullable")]
