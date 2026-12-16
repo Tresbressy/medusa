@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
 import { Remote, addresses, port } from './remote'
 import { Updater } from './update'
+import { attachmentCount, type RunAttachment } from './attachments'
 const organization = {
   openai: process.env.MEDUSA_ORG_OPENAI_KEY ?? process.env.NEXUS_ORG_OPENAI_KEY,
   anthropic: process.env.MEDUSA_ORG_ANTHROPIC_KEY ?? process.env.NEXUS_ORG_ANTHROPIC_KEY,
@@ -31,6 +32,7 @@ delete process.env.MEDUSA_ORG_ANTHROPIC_KEY
 let workspace: Workspace
 let remote: Remote | undefined
 let updater: Updater
+let pickingAttachments: AbortController | undefined
 const seen = new Map<string, string>()
 const alerts: Record<string, string> = {
   ready: 'Ready to review and merge',
@@ -244,10 +246,34 @@ async function action(op: string, data: any) {
       return engine.account(data.profile, data.link)
     case 'settings':
       return engine.settings(data, true)
+    case 'pickAttachments': {
+      if (pickingAttachments) throw Error('Already adding files')
+      const remaining = attachmentCount - engine.attachments.manifest(data).length
+      if (!remaining) throw Error('Add up to 5 files to a task')
+      pickingAttachments = new AbortController()
+      try {
+        const picked = await dialog.showOpenDialog(main, {
+          title: 'Add files',
+          defaultPath: s.root || undefined,
+          properties: ['openFile', 'multiSelections', 'dontAddToRecent'],
+        })
+        if (picked.canceled) return []
+        return await engine.attachments.pick(picked.filePaths, remaining, pickingAttachments.signal)
+      } finally {
+        pickingAttachments = undefined
+      }
+    }
+    case 'cancelAttachmentPick':
+      return pickingAttachments?.abort()
+    case 'discardAttachments':
+      return engine.attachments.discard(data)
     case 'start':
-      return engine.start(data.goal, data.settings)
+      return engine.start(data.goal, data.settings, data.attachments)
     case 'dashboard':
       if (Object.hasOwn(links, data)) await shell.openExternal(links[data as Provider])
+      return
+    case 'upgradePlan':
+      await shell.openExternal('https://usemedusa.pages.dev/')
       return
     case 'handoff':
       if (typeof data === 'string' && data.trim()) {
@@ -342,6 +368,11 @@ app.whenReady().then(() => {
   const home = app.getPath('userData')
   const database = existsSync(join(home, 'nexus.sqlite')) ? 'nexus.sqlite' : 'medusa.sqlite'
   engine = new Engine(new Store(join(home, database)), home, broadcast)
+  try {
+    engine.attachments.cleanUnreferenced(engine.store.list<RunAttachment[]>('run_attachments'))
+  } catch (error) {
+    console.error('Attachment cleanup:', error)
+  }
   workspace = new Workspace(
     engine.store,
     app.isPackaged

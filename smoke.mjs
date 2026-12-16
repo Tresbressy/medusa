@@ -1,5 +1,5 @@
 import { _electron as electron } from 'playwright'
-import { mkdtempSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -182,6 +182,58 @@ try {
     await button('New run').click()
     assert.equal(await task.inputValue(), '')
   })
+  await step('composer picks, reviews and removes text and binary files', async () => {
+    const note = join(temp, 'requirements.md')
+    const log = join(temp, 'sample.log')
+    const binary = join(temp, 'reference.png')
+    const missing = join(temp, 'missing.pdf')
+    writeFileSync(note, 'Reference details\n')
+    writeFileSync(log, 'A log line\n'.repeat(70000))
+    writeFileSync(binary, Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGWQAAAAASUVORK5CYII=',
+      'base64',
+    ))
+    await app.evaluate(({ dialog }, selections) => {
+      const original = dialog.showOpenDialog
+      dialog.showOpenDialog = async (...args) => {
+        if (args[1]?.title !== 'Add files') return original.apply(dialog, args)
+        const filePaths = selections.shift() ?? []
+        if (!selections.length) dialog.showOpenDialog = original
+        return { canceled: !filePaths.length, filePaths }
+      }
+    }, [[note, log, binary], [], [missing]])
+    const pick = async () => {
+      await button('Task tools').click()
+      const addFile = main.getByRole('menuitem', { name: 'Add file', exact: true })
+      assert.equal(await addFile.locator('svg.lucide-paperclip').count(), 1)
+      await addFile.click()
+    }
+    const files = main.locator('.composer').getByRole('list', { name: 'Attached files' })
+    await task.fill('Review the reference')
+    await pick()
+    await files.getByText('requirements.md').waitFor()
+    await files.getByText('sample.log').waitFor()
+    await files.getByText('reference.png').waitFor()
+    assert.match(await files.locator('.attachment-preview').nth(1).textContent(), /A log line/)
+    assert.equal(await files.locator('.attachment-preview').last().locator('svg.lucide-file').count(), 1)
+    await snap('composer-attachments')
+    await pick()
+    assert.equal(await files.getByRole('listitem').count(), 3)
+    await pick()
+    await main.getByRole('button', { name: 'Could not add missing.pdf' }).click()
+    assert.equal(await files.getByRole('listitem').count(), 3)
+    await button('Remove sample.log').click()
+    assert.equal(await files.getByRole('listitem').count(), 2)
+    assert.equal(await task.inputValue(), 'Review the reference')
+    await button('Review and start run').click()
+    const confirm = main.getByRole('dialog', { name: 'Confirm run' })
+    await confirm.getByText('requirements.md').waitFor()
+    assert.equal(await confirm.getByText('reference.png').count(), 1)
+    assert.equal(await confirm.getByText('sample.log').count(), 0)
+    await main.keyboard.press('Escape')
+    await button('New run').click()
+    await files.waitFor({ state: 'detached' })
+  })
   await step('light then dark mode, main and tray agree', async () => {
     await more('Switch to light mode')
     assert.equal(await theme(main), 'light')
@@ -255,6 +307,83 @@ try {
     await tray.locator('.tray h2 img[src="medusa.svg"]').evaluate((img) => img.decode())
     assert.equal(await tray.locator('.account').count(), 5)
     await tray.screenshot({ path: 'dist/tray-preview.png', animations: 'disabled' }).catch(() => {})
+  })
+  await step('sidebar shows the current plan above Settings and previews all four offers', async () => {
+    await app.evaluate(({ shell }) => {
+      globalThis.planUpgradeSmoke = { openExternal: shell.openExternal, urls: [] }
+      shell.openExternal = async (url) => {
+        globalThis.planUpgradeSmoke.urls.push(url)
+      }
+    })
+    const originalTheme = await theme(main)
+    const originalSize = main.viewportSize()
+    const plan = main.getByRole('complementary', { name: 'Navigation' }).getByRole('button', {
+      name: 'Your plan Free beta',
+      exact: true,
+    })
+    const menu = main.getByRole('menu', { name: 'Medusa plans' })
+    const offers = [
+      ['Free', '$0', '10 new runs a month', 'No card required'],
+      ['Pro', '$9', 'Up to four workers at once', 'Save $10'],
+      ['Max', '$19', 'Reuse run templates', 'Proposed features'],
+      ['Team', '$49', 'Up to 5 seats · $9.80 each at five', 'Save $5'],
+    ]
+    await main.setViewportSize({ width: 860, height: 690 })
+    if (await theme(main) !== 'dark') await more('Switch to dark mode')
+    assert.equal(await plan.evaluate((el) => el.nextElementSibling.textContent.trim()), 'Settings')
+    await plan.focus()
+    await main.keyboard.press('Enter')
+    assert.equal(await plan.getAttribute('aria-expanded'), 'true')
+    assert.equal(await menu.getByRole('menuitem').count(), 4)
+    for (const [i, [name, price]] of offers.entries()) {
+      assert.equal((await menu.getByRole('menuitem').nth(i).innerText()).replace(/\s+/g, ' '), `${name} ${price} / month`)
+    }
+    await snap('sidebar-plans')
+    await main.keyboard.press('Escape')
+    assert.equal(await plan.evaluate((el) => el === document.activeElement), true)
+
+    const url = main.url()
+    for (const [i, [name, price, feature, note]] of offers.entries()) {
+      await plan.focus()
+      await main.keyboard.press('Space')
+      for (let j = 0; j < i; j++) await main.keyboard.press('ArrowDown')
+      await main.keyboard.press('Enter')
+      const details = main.getByRole('dialog', { name: name + ' plan', exact: true })
+      await details.getByText(feature, { exact: true }).waitFor()
+      await details.getByText(price, { exact: true }).waitFor()
+      await details.getByText(note, { exact: true }).waitFor()
+      assert.equal(await details.getByRole('listitem').count(), 4)
+      const upgrade = details.getByRole('button', { name: 'Upgrade plan', exact: true })
+      if (name === 'Free') assert.equal(await upgrade.count(), 0)
+      else await upgrade.click()
+      assert.equal(main.url(), url)
+      if (name === 'Max') await snap('sidebar-plan-max')
+      await main.keyboard.press('Escape')
+      await details.waitFor({ state: 'detached' })
+      assert.equal(await plan.evaluate((el) => el === document.activeElement), true)
+    }
+
+    await main.setViewportSize({ width: 320, height: 540 })
+    await more('Switch to light mode')
+    await button('Show sidebar').click()
+    await plan.click()
+    await menu.getByRole('menuitem', { name: /Team/ }).click()
+    const team = main.getByRole('dialog', { name: 'Team plan', exact: true })
+    await team.getByText('Owner approvals and per-member usage controls', { exact: true }).waitFor()
+    await fits()
+    await snap('sidebar-plan-team-light')
+    await team.getByRole('button', { name: 'Close' }).click()
+    assert.equal(await plan.evaluate((el) => el === document.activeElement), true)
+    await main.getByRole('complementary', { name: 'Navigation' }).getByRole('button', { name: 'Hide sidebar' }).click()
+    if (await theme(main) !== originalTheme) await more('Switch to ' + originalTheme + ' mode')
+    await main.setViewportSize(originalSize)
+    const upgradeUrls = await app.evaluate(({ shell }) => {
+      const { openExternal, urls } = globalThis.planUpgradeSmoke
+      shell.openExternal = openExternal
+      delete globalThis.planUpgradeSmoke
+      return urls
+    })
+    assert.deepEqual(upgradeUrls, Array(3).fill('https://usemedusa.pages.dev/'))
   })
   await step('1280: Desktop opens Agents by its grouped row', async () => {
     await app.evaluate(

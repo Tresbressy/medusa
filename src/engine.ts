@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { mkdirSync, existsSync } from 'node:fs'
 import { Store } from './store'
+import { AttachmentFiles } from './attachment-files'
+import type { RunAttachment } from './attachments'
 import { currentPlan } from './plan'
 import { invoke, probe, promptLimit } from './providers'
 import { agentName, redact, resultLine, stepLine } from './checklist'
@@ -39,6 +41,7 @@ const limited = (s: string) =>
   /rate.limit|quota exceeded|usage limit|too many requests|\b(?:status|code|error|http)\W{0,3}429\b/i.test(s)
 export class Engine {
   state: State
+  readonly attachments: AttachmentFiles
   controller?: AbortController
   refreshing?: Promise<void>
   waiting = false
@@ -50,6 +53,7 @@ export class Engine {
     public check = probe,
   ) {
     this.state = store.load()
+    this.attachments = new AttachmentFiles(home)
   }
   save(run: Run, message?: string) {
     this.store.put('runs', run.id, run)
@@ -188,11 +192,12 @@ export class Engine {
     }
     return value
   }
-  start(goal: string, settings: Settings) {
+  start(goal: string, settings: Settings, files: unknown = []) {
     const s = this.state
     if (this.controller || this.merging || !s.root || !goal.trim() || goal.length > 8000)
       throw Error('Select a repository and enter an objective while idle')
     const value = this.settings(settings, false)
+    const attachments = this.attachments.manifest(files)
     const id = randomUUID().slice(0, 12),
       dir = join(this.home, 'work', id)
     const run: Run = {
@@ -210,6 +215,10 @@ export class Engine {
       status: 'planning',
       tasks: [],
       note: 'Checking the repository and accounts',
+    }
+    if (attachments.length) {
+      this.store.saveAttachedRun(run, attachments)
+      this.attachments.keep(attachments.map(({ id }) => id))
     }
     s.runs.unshift(run)
     this.execute(run)
@@ -319,6 +328,7 @@ export class Engine {
     this.waiting = false
     const { signal } = this.controller
     try {
+      const references = this.attachments.prompt(this.store.get<RunAttachment[]>('run_attachments', r.id) ?? [])
       this.save(r, 'Preparing run')
       await this.refresh()
       signal.throwIfAborted()
@@ -373,21 +383,21 @@ export class Engine {
         // Whatever the lead's CLI can take: an objective too long for it is trimmed around a marker (keeping room
         // for the file headings AGENTS.md and TASKS.md leave even at a budget of 0), never refused.
         let ask = prompt(r.goal)
-        const over = ask.length + files.length + 100 + RULES_FLOOR - limit
+        const over = ask.length + files.length + references.length + 100 + RULES_FLOOR - limit
         if (over > 0) {
           const goal = trim(r.goal, Math.max(0, r.goal.length - over))
           ask = prompt(goal)
           this.save(r, 'Objective trimmed to ' + goal.length + ' of ' + r.goal.length + ' characters for planning')
         }
         // Then long AGENTS.md or TASKS.md files are trimmed to what is left, never refused.
-        const room = limit - ask.length - files.length - 100
+        const room = limit - ask.length - files.length - references.length - 100
         const doc = rules(r.path, Math.max(0, Math.min(RULES_BUDGET, room)))
         if (doc.notes.length) this.save(r, doc.notes.join(' · '))
         const raw = await this.ask(
           r,
           lead!,
           r.path,
-          ask + doc.text + files,
+          ask + doc.text + files + references,
           true,
           signal,
         )
@@ -477,7 +487,8 @@ export class Engine {
               r,
               p,
               dir,
-              `Implement only your task. Follow AGENTS.md. Stay inside this worktree. Do not commit, push, change Git state, install dependencies or edit other paths. Test your change where possible and summarize results.\nOverall goal: ${r.goal}\nTask: ${t.title}\nAllowed paths: ${JSON.stringify(t.files)}\nAcceptance: ${t.check}\nPrevious feedback: ${t.feedback || ''}`,
+              `Implement only your task. Follow AGENTS.md. Keep repository changes inside this worktree. Do not commit, push, change Git state, install dependencies or edit other paths. Test your change where possible and summarize results.\nOverall goal: ${r.goal}\nTask: ${t.title}\nAllowed paths: ${JSON.stringify(t.files)}\nAcceptance: ${t.check}\nPrevious feedback: ${t.feedback || ''}` +
+                references,
               false,
               signal,
               t,

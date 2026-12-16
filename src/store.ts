@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import type { RunAttachment } from './attachments'
 import {
   defaults,
   providers,
@@ -17,6 +18,7 @@ export class Store {
  CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT);
  CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,data TEXT);
  CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,data TEXT);
+ CREATE TABLE IF NOT EXISTS run_attachments(id TEXT PRIMARY KEY,data TEXT);
  CREATE TABLE IF NOT EXISTS model_scores(id TEXT PRIMARY KEY,data TEXT);
  CREATE TABLE IF NOT EXISTS events(at INTEGER,run TEXT,message TEXT);
  CREATE TABLE IF NOT EXISTS usage_snapshots(at INTEGER,provider TEXT,identity TEXT,limits TEXT);
@@ -28,6 +30,17 @@ export class Store {
   get<T>(table: string, id: string): T | undefined {
     const r = this.db.prepare('SELECT data FROM ' + table + ' WHERE id=?').get(id)
     if (r) return JSON.parse(String(r.data))
+  }
+  saveAttachedRun(run: Run, attachments: RunAttachment[]) {
+    this.db.exec('BEGIN')
+    try {
+      this.put('runs', run.id, run)
+      this.put('run_attachments', run.id, attachments)
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
   }
   list<T>(table: string): T[] {
     return this.db
