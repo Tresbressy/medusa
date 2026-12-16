@@ -1442,7 +1442,7 @@ fn info_row(ui: &mut Ui, kind: Icon, title: &str, sub: &str, dot: Color32) {
     p.circle_filled(pos2(x + 3.0, y), 3.0, dot);
     let g = elided(ui, sub, caption(), MUTED, w - 12.0);
     p.galley(pos2(x + 11.0, y - g.size().y / 2.0), g, MUTED);
-    p.hline(x..=rect.right(), rect.bottom(), Stroke::new(1.0, LINE));
+    // the only row of its card: no separator under it (one would cut across the card's round corner)
 }
 
 /// What a button says while its action is on its way to the desktop.

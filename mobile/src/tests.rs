@@ -2920,3 +2920,42 @@ fn a_disabled_main_button_reads_as_disabled_not_as_murky_mint() {
     // light words, faded: never the dark ink of a mint button
     assert!(word.r() as f32 / word.a().max(1) as f32 > 0.6, "its words are light: {word:?}");
 }
+
+#[test]
+fn no_hairline_runs_over_a_cards_rounded_corner() {
+    // a row's separator drawn under the last row of a card cut straight across the card's round bottom corner
+    fn walk(s: &egui::Shape, cards: &mut Vec<(Rect, f32)>, lines: &mut Vec<(f32, f32, f32)>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, cards, lines)),
+            egui::Shape::Rect(r) if r.corner_radius.se >= 8 && r.rect.width() > 120.0 && r.rect.height() > 40.0 => cards.push((r.rect, r.corner_radius.se as f32)),
+            egui::Shape::LineSegment { points: [a, b], .. } if (a.y - b.y).abs() < 0.01 => lines.push((a.x.min(b.x), a.x.max(b.x), a.y)),
+            _ => {}
+        }
+    }
+    let mut screens = resting_screens();
+    for (name, set) in [("long desktop", Tab::Desktop), ("long tasks", Tab::Tasks), ("long outputs", Tab::Outputs)] {
+        let mut phone = Phone::paired();
+        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.tab = set;
+        phone.idle(1.5);
+        screens.push((name, phone));
+    }
+    for (name, mut phone) in screens {
+        phone.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut phone.app;
+        let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let (mut cards, mut lines) = (vec![], vec![]);
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut cards, &mut lines));
+        out.drop_without_applying_deltas();
+        for (card, r) in &cards {
+            for &(x0, x1, y) in &lines {
+                let on_edge = (y - card.bottom()).abs() < 1.5 || (y - card.top()).abs() < 1.5;
+                let into_corner = x1 > card.right() - r + 0.5 || x0 < card.left() + r - 0.5;
+                let along = x1 > card.left() && x0 < card.right();
+                assert!(!(on_edge && into_corner && along), "{name}: a hairline at y {y} from {x0} to {x1} crosses the round corner of the card {card:?}");
+            }
+        }
+    }
+}
