@@ -1,4 +1,4 @@
-//! Small motion kit: easing, time-based tweens and stagger, a damped spring, and the ambient art
+//! Small motion kit: the one easing curve, time-based tweens and stagger, eased followers, and the ambient art
 //! (soft orbs, thin arcs, the Medusa mark drawn in). Everything reads egui's clock, so it runs at any frame rate.
 use eframe::egui::{Color32, Context, Id, Mesh, Painter, Pos2, Rect, Shape, Vec2, pos2};
 use std::cell::Cell;
@@ -35,13 +35,9 @@ pub fn take_busy() -> bool {
     BUSY.replace(false)
 }
 
-/// Strong ease-out (quart): fast start, soft landing. For things entering or responding.
-pub fn ease_out(t: f32) -> f32 {
-    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(4)
-}
-
-/// Ease-in-out (cubic): for things moving or morphing on screen.
-pub fn ease_in_out(t: f32) -> f32 {
+/// The one easing curve for every animation in the app (the owner's ask): ease-in-out cubic, the same curve as
+/// the PC's `cubic-bezier(0.65, 0, 0.35, 1)`. Slow start, slow landing, never past the end.
+pub fn ease(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
 }
@@ -58,9 +54,9 @@ pub fn linear(now: f64, start: f64, dur: f32) -> f32 {
     t
 }
 
-/// Eased-out progress of a one-shot animation.
+/// Eased progress of a one-shot animation.
 pub fn tween(now: f64, start: f64, dur: f32) -> f32 {
-    ease_out(linear(now, start, dur))
+    ease(linear(now, start, dur))
 }
 
 /// Item `i` of a list entering together: same tween, 35 ms later per item, capped at 8 items.
@@ -68,91 +64,70 @@ pub fn stagger(now: f64, start: f64, i: usize, dur: f32) -> f32 {
     tween(now, start + i.min(8) as f64 * 0.035, dur)
 }
 
-/// Damped spring kept in egui memory under `id`, following `target`. Slight overshoot (damping ratio ~0.75),
-/// interruptible: a new target keeps the current velocity.
-pub fn spring(ctx: &Context, id: Id, target: f32, now: f64) -> f32 {
-    let (mut x, mut v, last) = ctx.data(|d| d.get_temp::<(f32, f32, f64)>(id)).unwrap_or((target, 0.0, now));
-    if reduced() {
-        (x, v) = (target, 0.0);
-    }
-    // clamp the step so a resume after minutes in the background does not explode the integration
-    let mut dt = ((now - last) as f32).clamp(0.0, 1.0 / 30.0);
-    while dt > 0.0 {
-        let h = dt.min(1.0 / 240.0);
-        v += (300.0 * (target - x) - 26.0 * v) * h;
-        x += v * h;
-        dt -= h;
-    }
-    if (target - x).abs() < 0.001 && v.abs() < 0.01 {
-        (x, v) = (target, 0.0);
-    } else {
+/// A value kept in egui memory under `id` that eases to `target` over 0.3 s on the one curve. A new target
+/// mid-way starts a new ease from where it is, so nothing jumps.
+pub fn follow(ctx: &Context, id: Id, target: f32, now: f64) -> f32 {
+    let (from, to, start) = ctx.data(|d| d.get_temp::<(f32, f32, f64)>(id)).unwrap_or((target, target, now));
+    let x = if reduced() { to } else { from + (to - from) * ease(((now - start) as f32 / 0.3).clamp(0.0, 1.0)) };
+    // (a value that has landed keeps its end as its start, so memory's first field always reads where it is at rest)
+    let (from, to, start) = if to != target { (x, target, now) } else if x == to { (to, to, start) } else { (from, to, start) };
+    if x != to {
         busy();
     }
-    ctx.data_mut(|d| d.insert_temp(id, (x, v, now)));
+    ctx.data_mut(|d| d.insert_temp(id, (from, to, start)));
     x
 }
 
-/// A transition's progress, 0 (from) to 1 (to), pulled toward its target by a critically damped spring: it eases
-/// in and out on its own, never overshoots from rest, and a new target mid-way turns it around from where it is,
-/// with the speed it has, instead of jumping. Every screen change, the scanner morph and the sheets run on one.
-/// Under reduced motion it snaps to the target and asks for no frames.
+/// A transition's progress, 0 (from) to 1 (to), eased on the one curve over a fixed time. A new target mid-way
+/// starts a new ease from where it is, so it turns round without jumping. Every screen change, the scanner morph
+/// and the sheets run on one. Under reduced motion it snaps to the target and asks for no frames.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drive {
     x: f32,
-    v: f32,
+    from: f32,
     target: f32,
-    /// Angular frequency (1/s): about 5 / `omega` seconds to settle.
-    omega: f32,
-    /// Damping ratio: 1 is critically damped (never passes the target); a little under 1 arrives sooner and
-    /// passes it by a hair, which the clamped value hides, instead of creeping the last few points.
-    zeta: f32,
-    last: Option<f64>,
+    /// Seconds from one end to the other.
+    dur: f32,
+    start: Option<f64>,
 }
 
 impl Drive {
-    /// Resting at `x`, settling in about 0.45 s once moved.
+    const fn with(x: f32, dur: f32) -> Self {
+        Drive { x, from: x, target: x, dur, start: None }
+    }
+
+    /// Resting at `x`, 0.45 s to move.
     pub const fn at(x: f32) -> Self {
-        Drive { x, v: 0.0, target: x, omega: 12.0, zeta: 1.0, last: None }
+        Drive::with(x, 0.45)
     }
 
-    /// A brisk one for screen changes: 98 % of the way in about 0.27 s and there at 0.33 s, with no long tail
-    /// (a critically damped spring creeps over its last few points for a quarter of a second, which reads as the
-    /// old screen lingering). It passes the target by under half a percent, which the clamped value never shows.
+    /// For screen changes: 0.3 s.
     pub const fn brisk(x: f32) -> Self {
-        Drive { x, v: 0.0, target: x, omega: 16.0, zeta: 0.85, last: None }
+        Drive::with(x, 0.3)
     }
 
-    /// A tab switch's pages morphing between their buttons and the page: 98 % of the way in about a third of a
-    /// second, landing softly (it passes the target by about a tenth of a percent, which the clamped value hides).
+    /// A tab switch's pages morphing between their buttons and the page: 0.34 s.
     pub const fn morph(x: f32) -> Self {
-        Drive { x, v: 0.0, target: x, omega: 14.0, zeta: 0.88, last: None }
+        Drive::with(x, 0.34)
     }
 
     /// Heads for `target`, from wherever it is now.
     pub fn set(&mut self, target: f32) {
-        self.target = target;
+        if target != self.target {
+            (self.from, self.target, self.start) = (self.x, target, None);
+        }
     }
 
-    /// Advances to `now` and returns the value, clamped to 0..1. Marks the frame busy while it moves.
+    /// Advances to `now` and returns the value, 0..1. Marks the frame busy while it moves.
     pub fn step(&mut self, now: f64) -> f32 {
         if reduced() {
-            (self.x, self.v, self.last) = (self.target, 0.0, Some(now));
+            self.x = self.target;
             return self.value();
         }
-        let last = self.last.replace(now).unwrap_or(now);
-        // a slow phone still lands on time: frames up to 10 fps count in full (the small steps keep the
-        // spring stable), only a longer stall is cut short
-        let mut dt = ((now - last) as f32).clamp(0.0, 0.1);
-        while dt > 0.0 {
-            let h = dt.min(1.0 / 240.0);
-            let w = self.omega;
-            self.v += (w * w * (self.target - self.x) - 2.0 * self.zeta * w * self.v) * h;
-            self.x += self.v * h;
-            dt -= h;
-        }
-        if (self.target - self.x).abs() < 0.002 && self.v.abs() < 0.02 {
-            (self.x, self.v) = (self.target, 0.0);
-        } else {
+        let start = *self.start.get_or_insert(now);
+        let t = ((now - start) as f32 / self.dur).clamp(0.0, 1.0);
+        self.x = if t >= 1.0 { self.target } else { self.from + (self.target - self.from) * ease(t) };
+        if self.moving() {
             busy();
         }
         self.value()
@@ -169,7 +144,7 @@ impl Drive {
 
     /// Still on its way to the target.
     pub fn moving(&self) -> bool {
-        self.x != self.target || self.v != 0.0
+        self.x != self.target
     }
 
     /// Resting at the target (and nowhere else).
@@ -306,14 +281,9 @@ pub fn press_scale(k: f32) -> f32 {
     1.0 - 0.03 * k.clamp(0.0, 1.0)
 }
 
-/// Puts a spring at `x` with no velocity, for gestures that drag the value by hand.
-pub fn spring_set(ctx: &Context, id: Id, x: f32, now: f64) {
-    ctx.data_mut(|d| d.insert_temp(id, (x, 0.0f32, now)));
-}
-
-/// Hands a dragged spring back with the finger's velocity, so the release carries on smoothly.
-pub fn spring_fling(ctx: &Context, id: Id, x: f32, v: f32, now: f64) {
-    ctx.data_mut(|d| d.insert_temp(id, (x, v, now)));
+/// Puts a [`follow`] value at `x` at once, for gestures that drag it by hand.
+pub fn follow_set(ctx: &Context, id: Id, x: f32, now: f64) {
+    ctx.data_mut(|d| d.insert_temp(id, (x, x, now)));
 }
 
 #[cfg(test)]
@@ -322,33 +292,26 @@ mod tests {
 
     #[test]
     fn easing_endpoints() {
-        for f in [ease_out, ease_in_out] {
-            assert_eq!(f(0.0), 0.0);
-            assert_eq!(f(1.0), 1.0);
-            assert_eq!(f(-1.0), 0.0);
-            assert_eq!(f(2.0), 1.0);
-        }
-        assert!(ease_out(0.5) > 0.5, "ease-out runs ahead early");
+        assert_eq!((ease(0.0), ease(1.0), ease(-1.0), ease(2.0), ease(0.5)), (0.0, 1.0, 0.0, 1.0, 0.5));
+        assert!(ease(0.1) < 0.1 && ease(0.9) > 0.9, "slow start and slow landing");
         assert_eq!(linear(10.0, 9.0, 0.5), 1.0);
         assert_eq!(linear(9.0, 9.0, 0.5), 0.0);
         assert!(stagger(1.0, 1.0, 20, 0.3) == stagger(1.0, 1.0, 8, 0.3), "stagger caps at 8 items");
     }
 
     #[test]
-    fn spring_settles_with_small_overshoot() {
+    fn follow_eases_on_the_one_curve_and_never_overshoots() {
         let ctx = Context::default();
         let id = Id::unique("s");
-        spring(&ctx, id, 0.0, 0.0);
-        let (mut x, mut peak) = (0.0, 0.0f32);
-        for i in 1..=120 {
-            x = spring(&ctx, id, 1.0, i as f64 / 60.0);
-            peak = peak.max(x);
-        }
-        assert_eq!(x, 1.0, "settled within 2 s");
-        assert!(peak > 1.0 && peak < 1.08, "small overshoot, got {peak}");
-        // a resume after a long pause takes one clamped step, not a jump
-        let y = spring(&ctx, id, 0.0, 600.0);
-        assert!(y > 0.5 && y <= 1.0);
+        follow(&ctx, id, 0.0, 0.0);
+        follow(&ctx, id, 1.0, 0.0);
+        let x = follow(&ctx, id, 1.0, 0.1);
+        assert!((x - ease(0.1 / 0.3)).abs() < 1e-5, "{x}");
+        assert_eq!(follow(&ctx, id, 1.0, 0.31), 1.0, "there in 0.3 s, no overshoot");
+        // turned round mid-way: starts again from where it is, no jump
+        follow(&ctx, id, 0.0, 1.0);
+        let y = follow(&ctx, id, 1.0, 1.1);
+        assert_eq!(follow(&ctx, id, 0.0, 1.1), y);
     }
 
     #[test]

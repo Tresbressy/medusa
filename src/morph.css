@@ -18,14 +18,14 @@
 ::view-transition-old(*),
 ::view-transition-new(*) {
   animation-duration: var(--move);
-  animation-timing-function: cubic-bezier(0.3, 0, 0.1, 1);
+  animation-timing-function: var(--ease);
 }
 /* The old window stays whole under the new one fading in; the default blend adds the two up and brightens them. */
 ::view-transition-old(root) {
   animation: none;
 }
 ::view-transition-new(root) {
-  animation: fade-in 180ms linear both;
+  animation: fade-in 180ms var(--ease) both;
 }
 /* Stacking: the page, the shape over it, and the parts that stay on top, so a shape comes out from behind the sidebar. */
 ::view-transition-group(morph) {
@@ -57,68 +57,68 @@
 /* ...unless they arrive or leave. */
 [data-look]::view-transition-old(side):only-child {
   display: block;
-  animation: to-left var(--move) cubic-bezier(0.3, 0, 0.1, 1) both;
+  animation: to-left var(--move) var(--ease) both;
 }
 [data-look]::view-transition-new(side):only-child {
-  animation: from-left var(--move) cubic-bezier(0.3, 0, 0.1, 1) both;
+  animation: from-left var(--move) var(--ease) both;
 }
 ::view-transition-old(dock):only-child {
   display: block;
-  animation: to-below 260ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation: to-below 260ms var(--ease) both;
 }
 ::view-transition-new(dock):only-child {
-  animation: from-below var(--move) cubic-bezier(0.1, 0.6, 0.2, 1) both;
+  animation: from-below var(--move) var(--ease) both;
 }
 
 /* Page to page: the old one leaves first, the new one follows from the side of the sidebar it was picked on. */
 [data-look='page']::view-transition-old(page) {
-  animation: fade-out 110ms linear both;
+  animation: fade-out 110ms var(--ease) both;
 }
 [data-look='page']::view-transition-new(page) {
-  animation: fade-in 240ms 90ms linear both;
+  animation: fade-in 240ms 90ms var(--ease) both;
 }
 [data-look='page'][data-way='down']::view-transition-old(page) {
   animation:
-    fade-out 110ms linear both,
-    to-above 200ms cubic-bezier(0.4, 0, 1, 1) both;
+    fade-out 110ms var(--ease) both,
+    to-above 200ms var(--ease) both;
 }
 [data-look='page'][data-way='down']::view-transition-new(page) {
   animation:
-    fade-in 240ms 90ms linear both,
-    from-below var(--move) cubic-bezier(0.1, 0.6, 0.2, 1) both;
+    fade-in 240ms 90ms var(--ease) both,
+    from-below var(--move) var(--ease) both;
 }
 [data-look='page'][data-way='up']::view-transition-old(page) {
   animation:
-    fade-out 110ms linear both,
-    to-below 200ms cubic-bezier(0.4, 0, 1, 1) both;
+    fade-out 110ms var(--ease) both,
+    to-below 200ms var(--ease) both;
 }
 [data-look='page'][data-way='up']::view-transition-new(page) {
   animation:
-    fade-in 240ms 90ms linear both,
-    from-above var(--move) cubic-bezier(0.1, 0.6, 0.2, 1) both;
+    fade-in 240ms 90ms var(--ease) both,
+    from-above var(--move) var(--ease) both;
 }
 /* Under a growing or shrinking shape the page steps back, or comes forward again. */
 [data-look='page'][data-grow]::view-transition-old(page):only-child {
-  animation: step-back 260ms ease-out both;
+  animation: step-back 260ms var(--ease) both;
 }
 [data-look='page'][data-grow]::view-transition-new(page):only-child {
-  animation: step-up var(--move) ease-out both;
+  animation: step-up var(--move) var(--ease) both;
 }
 /* Sidebar contents (menu to settings and back) and the page beside it. */
 [data-look='panel']::view-transition-old(side) {
-  animation: fade-out 120ms linear both;
+  animation: fade-out 120ms var(--ease) both;
 }
 [data-look='panel']::view-transition-new(side) {
   animation:
-    fade-in 220ms 80ms linear both,
-    from-right var(--move) cubic-bezier(0.1, 0.6, 0.2, 1) both;
+    fade-in 220ms 80ms var(--ease) both,
+    from-right var(--move) var(--ease) both;
 }
 /* Settings turning out of its row: the menu under it lets go in place instead of sliding off. */
 [data-look='panel'][data-grow]::view-transition-old(side):only-child {
-  animation: fade-out 160ms linear both;
+  animation: fade-out 160ms var(--ease) both;
 }
 [data-look='panel'][data-grow]::view-transition-new(side):only-child {
-  animation: fade-in 180ms 40ms linear both;
+  animation: fade-in 180ms 40ms var(--ease) both;
 }
 ::view-transition-group(side) {
   overflow: clip;
@@ -142,10 +142,10 @@
   outline-offset: -1px;
 }
 ::view-transition-old(morph) {
-  animation: fade-out 150ms linear both;
+  animation: fade-out 150ms var(--ease) both;
 }
 ::view-transition-new(morph) {
-  animation: fade-in 240ms 110ms linear both;
+  animation: fade-in 240ms 110ms var(--ease) both;
 }
 /* The small face keeps its size; the big one is scaled to the shape's width, so it zooms with it. */
 [data-grow='out']::view-transition-old(morph),
@@ -155,10 +155,10 @@
 }
 /* Nothing to turn from or into (a shortcut, a row that went away): it swells or sinks in place. */
 ::view-transition-new(morph):only-child {
-  animation: swell 320ms cubic-bezier(0.1, 0.8, 0.2, 1) both;
+  animation: swell 320ms var(--ease) both;
 }
 ::view-transition-old(morph):only-child {
-  animation: sink 200ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation: sink 200ms var(--ease) both;
 }
 
 @keyframes fade-in {
@@ -240,8 +240,8 @@
   overflow: clip;
 }
 ::view-transition-old(leave) {
-  animation: fade-out 180ms linear both;
+  animation: fade-out 180ms var(--ease) both;
 }
 [data-leave='sink']::view-transition-old(leave) {
-  animation: sink 220ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation: sink 220ms var(--ease) both;
 }

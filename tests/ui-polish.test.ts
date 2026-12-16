@@ -244,3 +244,13 @@ describe('screens', () => {
     expect(planning).toMatch(/Planning the tasks/)
   })
 })
+
+it('every animation uses the one ease-in-out curve', () => {
+  const css = readdirSync('src').filter((f) => f.endsWith('.css')).map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
+  expect(css).toContain('--ease: cubic-bezier(0.65, 0, 0.35, 1);')
+  expect(css.match(/cubic-bezier\(/g)).toHaveLength(1)
+  expect(css).not.toMatch(/\d+m?s(?: \d+m?s)? (linear|ease|ease-in|ease-out|ease-in-out)\b/)
+  const ts = ['motion.ts', 'morph.ts', 'shell.tsx', 'pages.tsx', 'checklist-view.tsx'].map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
+  expect(ts).not.toMatch(/ease: '(?!power2\.inOut)/)
+  expect(ts).not.toMatch(/easing: '/)
+})

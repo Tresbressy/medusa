@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type DependencyList, type
 import { gsap } from 'gsap'
 
 const calm = '(prefers-reduced-motion: no-preference)'
-// DESIGN.md motion: ease out cubic-bezier(.22,1,.36,1), which is GSAP's power4.out (quint out);
-// 160 ms for presses, 240 ms for enters, 320 ms for sheets.
-export const ease = 'power4.out'
+// One curve for every animation (the owner's ask): ease-in-out cubic. GSAP's power2.inOut, the same curve as
+// --ease in ui.css and `curve` for the Web Animations in morph.ts. 160 ms for presses, 240 ms for enters, 320 ms for sheets.
+export const ease = 'power2.inOut'
+export const curve = 'cubic-bezier(0.65, 0, 0.35, 1)'
 export const ms = { press: 0.16, enter: 0.24, sheet: 0.32 }
 gsap.defaults({ ease, duration: ms.press })
 export const moving = () => matchMedia(calm).matches
@@ -33,13 +34,13 @@ export const shake = (el: Element) =>
   gsap.fromTo(
     el,
     { x: 0 },
-    { keyframes: { x: [-4, 4, -2, 0] }, duration: 0.24, ease: 'none', clearProps: 'transform' },
+    { keyframes: { x: [-4, 4, -2, 0] }, duration: 0.24, ease, clearProps: 'transform' },
   )
 
 // Plays a short exit before `done`, or calls it at once when motion is reduced.
 export function leave(el: Element | null, done: () => void) {
   if (!el || !matchMedia(calm).matches) return done()
-  gsap.to(el, { opacity: 0, y: 6, duration: ms.press, ease: 'power2.in', onComplete: done })
+  gsap.to(el, { opacity: 0, y: 6, duration: ms.press, ease, onComplete: done })
 }
 
 // Fires `effect` when `value` changes after the first render, so values already on screen don't animate on load.

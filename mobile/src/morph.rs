@@ -150,7 +150,7 @@ impl Grow {
         if !self.opens(&s) {
             return s;
         }
-        let k = motion::ease_out(t / IRIS);
+        let k = motion::ease(t / IRIS);
         let dot = Shape::new(Rect::from_center_size(self.from.rect.center(), Vec2::ZERO), 0.0);
         dot.lerp(&s, k)
     }
@@ -159,7 +159,7 @@ impl Grow {
     /// middle, from 12 % of the way to 62 %.
     pub fn reveal(&self, t: f32) -> Rect {
         let s = self.at(t);
-        let k = motion::ease_in_out((t - 0.12) / 0.5);
+        let k = motion::ease((t - 0.12) / 0.5);
         Rect::from_center_size(s.rect.center(), s.rect.size() * k)
     }
 
@@ -182,12 +182,12 @@ impl Grow {
     /// already gone) lets the card come through it as it lands, instead of the card's lines appearing at once.
     pub fn fill_open(&self, p: &Painter, t: f32, from_color: Color32, ground: impl Fn(Pos2) -> Color32, hole: f32) {
         let s = self.at(t);
-        let k = motion::ease_in_out(t);
+        let k = motion::ease(t);
         let col = |q: Pos2| blend(from_color, ground(q), k);
         let hole = hole.clamp(0.0, 1.0);
         if hole > 0.0 && !self.opens(&s) && s.rect.expand(0.5).contains_rect(self.from.rect) {
             let dot = Shape::new(Rect::from_center_size(self.from.rect.center(), Vec2::ZERO), 0.0);
-            let open = dot.lerp(&self.from, motion::ease_out(hole));
+            let open = dot.lerp(&self.from, motion::ease(hole));
             band(p, &open.ring(), &s.ring(), 6, None, &col);
             return;
         }
@@ -232,8 +232,8 @@ impl TabMorph {
         let lead = 1.0 - (1.0 - t) * (1.0 - t);
         let mix = |p: f32, q: f32, k: f32| p + (q - p) * k;
         let rect = Rect::from_min_max(pos2(mix(a.left(), b.left(), t), mix(a.top(), b.top(), lead)), pos2(mix(a.right(), b.right(), t), mix(a.bottom(), b.bottom(), t)));
-        let square = 1.0 - motion::ease_in_out((t - 0.7) / 0.3);
-        let r = mix(self.tab.radius, TAB_MORPH_R, motion::ease_out(t / 0.6)) * square;
+        let square = 1.0 - motion::ease((t - 0.7) / 0.3);
+        let r = mix(self.tab.radius, TAB_MORPH_R, motion::ease(t / 0.6)) * square;
         Shape::new(rect, r.clamp(0.0, rect.width().min(rect.height()) / 2.0))
     }
 
@@ -457,7 +457,7 @@ pub struct ScanMorph {
 /// The two halves of the mark's morph: `a` the mark becoming the finder squares, `b` the squares being absorbed
 /// into the brackets. They overlap a little so the motion never stops.
 pub fn phases(t: f32) -> (f32, f32) {
-    (motion::ease_in_out(t / 0.55), motion::ease_in_out((t - 0.45) / 0.55))
+    (motion::ease(t / 0.55), motion::ease((t - 0.45) / 0.55))
 }
 
 impl ScanMorph {
@@ -470,7 +470,7 @@ impl ScanMorph {
     /// by 70 % of the way.
     pub fn iris(&self, t: f32) -> Shape {
         let f = self.frame(t);
-        let k = motion::ease_out(t / 0.7);
+        let k = motion::ease(t / 0.7);
         Shape::new(Rect::from_center_size(f.rect.center(), f.rect.size() * k), f.radius * k)
     }
 
@@ -487,7 +487,7 @@ impl ScanMorph {
             .fold(0.0, f32::max)
             + FRONT_TRAIL
             + 8.0;
-        (c, r0 + (far - r0).max(0.0) * motion::ease_in_out(t / 0.85))
+        (c, r0 + (far - r0).max(0.0) * motion::ease(t / 0.85))
     }
 
     /// The brackets' legs: the whole half-side (one joined outline) until a quarter of the way, then the
@@ -496,7 +496,7 @@ impl ScanMorph {
         let f = self.frame(t);
         let full = (f.rect.width() / 2.0 - f.radius).max(0.0);
         let short = (self.vf.width() * 0.14).clamp(18.0, 40.0);
-        full + (short - full) * motion::ease_in_out((t - 0.2) / 0.8)
+        full + (short - full) * motion::ease((t - 0.2) / 0.8)
     }
 
     /// The tile (or the viewfinder, or anything between) at `t`: its body, the opening drawn by `iris`, the
@@ -514,7 +514,7 @@ impl ScanMorph {
             iris(p, open);
         }
         // the outline, splitting into the brackets
-        let width = 1.3 + (4.0 - 1.3) * motion::ease_in_out(t);
+        let width = 1.3 + (4.0 - 1.3) * motion::ease(t);
         let strength = 0.6 + 0.4 * t;
         // one flat accent, at rest and in motion (the tile, the brackets): no gradient on the outline
         let color = ACCENT.lerp_to_gamma(OK, look.ok).gamma_multiply(strength);
@@ -535,7 +535,7 @@ impl ScanMorph {
         // the mark and the QR it becomes are monochrome, like the launcher icon: no hue, no glow
         let colour = |_: Pos2| MARK;
         // the mark goes in the first part, the squares come in over the second (they overlap a little)
-        let draw = motion::ease_in_out((a - 0.35) / 0.65);
+        let draw = motion::ease((a - 0.35) / 0.65);
         // the QR's data modules pop up in place once the squares are coming, and shrink away into the brackets
         let grow = (draw * (1.0 - b) * 1.4).min(1.0);
         if grow > 0.01 {
@@ -563,8 +563,8 @@ impl ScanMorph {
         let qr = lerp_rect(f.rect.shrink(side * 0.19), f.rect, b);
         let module = qr.width() / 21.0;
         let mark_w = (self.tile.width() / 60.0).max(1.1);
-        let keep = 1.0 - motion::ease_in_out(a / 0.6);
-        let draw = motion::ease_in_out((a - 0.35) / 0.65);
+        let keep = 1.0 - motion::ease(a / 0.6);
+        let draw = motion::ease((a - 0.35) / 0.65);
         let traced = if look.mark >= 1.0 { 1.0 } else { look.mark.max(0.0) };
         let take = |n: f32| if n >= 1.0 { N } else { (N as f32 * n).round() as usize };
         let mut out = Vec::new();
@@ -788,7 +788,7 @@ mod tests {
         let card = Shape::new(Rect::from_min_size(pos2(20.0, 400.0), vec2(360.0, 80.0)), 16.0);
         let g = Grow::new(card, Shape::new(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0)), 0.0));
         assert_eq!(g.iris(0.0).rect.width(), 0.0, "at rest the card itself shows");
-        assert!(g.iris(0.25).rect.contains_rect(card.rect), "covered a quarter of the way in");
+        assert!(g.iris(IRIS).rect.contains_rect(card.rect), "covered by the time the iris has opened");
         assert_eq!(g.iris(IRIS), g.at(IRIS), "and the opening is the whole container from then on");
         assert!(g.reveal(0.05).width() <= 0.0, "the content is masked, not faded, at the start");
         assert_eq!(g.reveal(1.0), g.at(1.0).rect);

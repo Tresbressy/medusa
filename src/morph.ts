@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom'
-import { moving as motion } from './motion'
+import { curve, moving as motion } from './motion'
 import './morph.css'
 
 // Shape-shifting: what was pressed turns into what it opens, and back. The browser's view transitions draw it: they
@@ -20,7 +20,6 @@ type Move = {
 const rank: Look[] = ['sheet', 'page', 'panel', 'theme']
 const root = () => document.documentElement
 export const duration = { page: 420, panel: 360, sheet: 400, theme: 520 }
-const curve = 'cubic-bezier(0.3, 0, 0.1, 1)'
 
 // The control behind the change: the button just pressed, or the menu or palette it was picked from.
 let tap: { el: Element; at: number } | undefined
@@ -189,7 +188,7 @@ export function transit(change: () => void, move: Move) {
       const frames = [ends[0], { ...card, offset: out ? 0.15 : 0.1 }, { ...card, offset: out ? 0.8 : 0.6 }, ends[1]]
       if (out) frames[1] = { ...frames[1], borderRadius: Math.max(small.radius, 14) + 'px' }
       playing.push(
-        root().animate(frames, { duration: ms.duration, fill: 'both', pseudoElement: '::view-transition-group(morph)' }),
+        root().animate(frames, { duration: ms.duration, easing: curve, fill: 'both', pseudoElement: '::view-transition-group(morph)' }),
       )
     }
     if (left && home) {
@@ -210,7 +209,7 @@ export function transit(change: () => void, move: Move) {
         // A solid card most of the way; it only thins out as it reaches its place, which is drawn there anyway.
         root().animate(
           { opacity: [1, 1, 0], offset: [0, 0.55, 1] },
-          { duration: ms.duration * 0.8, fill: 'both', pseudoElement: '::view-transition-group(leave)' },
+          { duration: ms.duration * 0.8, easing: curve, fill: 'both', pseudoElement: '::view-transition-group(leave)' },
         ),
       )
     }

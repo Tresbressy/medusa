@@ -20,7 +20,7 @@ pub fn tapped(resp: &Response) -> bool {
 
 /// Pressed things ease down to 97 % and spring back on release: the app heard the tap.
 pub fn press(resp: &Response, rect: Rect) -> Rect {
-    let k = resp.ctx.animate_bool_with_time_and_easing(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.16, motion::ease_out);
+    let k = resp.ctx.animate_bool_with_time_and_easing(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.16, motion::ease);
     if k > 0.0 && k < 1.0 {
         motion::busy();
     }
@@ -134,7 +134,7 @@ pub fn tap_card<R>(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, add:
     let id = Id::unique(("tap-card", id));
     let prev = ui.ctx().read_response(id);
     let down = prev.as_ref().is_some_and(|r| r.is_pointer_button_down_on());
-    let k = ui.ctx().animate_bool_with_time_and_easing(id.with("press"), down, 0.16, motion::ease_out);
+    let k = ui.ctx().animate_bool_with_time_and_easing(id.with("press"), down, 0.16, motion::ease);
     if k > 0.0 && k < 1.0 {
         motion::busy();
     }
@@ -252,7 +252,7 @@ pub fn segmented(ui: &mut Ui, id: Id, options: &[&str], selected: usize, time: f
     let (rect, _) = ui.allocate_exact_size(vec2(w, TAP), Sense::hover());
     let n = options.len().max(1) as f32;
     let seg = rect.width() / n;
-    let x = motion::spring(ui.ctx(), id.with("thumb"), selected as f32, time);
+    let x = motion::follow(ui.ctx(), id.with("thumb"), selected as f32, time);
     let p = ui.painter().clone();
     p.rect(rect, rect.height() / 2.0, RAISED, Stroke::new(1.0, LINE), StrokeKind::Inside);
     let thumb = Rect::from_min_size(pos2(rect.left() + seg * x, rect.top()), vec2(seg, rect.height())).shrink(4.0);
@@ -407,7 +407,7 @@ pub fn pulse(p: &Painter, c: Pos2, r: f32, color: Color32, time: f64) {
         return;
     }
     let f = (time * 0.8).fract() as f32;
-    p.circle_filled(c, r + 8.0 * motion::ease_out(f), color.gamma_multiply(0.3 * (1.0 - f)));
+    p.circle_filled(c, r + 8.0 * motion::ease(f), color.gamma_multiply(0.3 * (1.0 - f)));
 }
 
 /// A small status dot, pulsing while `live`.

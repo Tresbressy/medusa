@@ -464,7 +464,7 @@ struct Leave {
 
 /// 0 below `a`, 1 above `b`, eased between.
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    motion::ease_in_out((x - a) / (b - a))
+    motion::ease((x - a) / (b - a))
 }
 
 impl Leave {
@@ -1548,7 +1548,7 @@ impl App {
             let shape = grow.at(t);
             let c = shape.rect.center();
             let r = from.shape.rect.width() * 0.56 * (1.0 - t) + 26.0 * t;
-            let left = 1.0 - motion::ease_in_out(t / 0.8);
+            let left = 1.0 - motion::ease(t / 0.8);
             let p = ui.painter();
             let pts = paint::arc_points(c, r, -std::f32::consts::FRAC_PI_2, left * std::f32::consts::TAU);
             paint::round_line(p, &pts, Stroke::new(3.0, OK.lerp_to_gamma(ACCENT, t)));
@@ -2152,8 +2152,8 @@ impl App {
     fn banner(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, k: f32) {
         let why = self.banner_why.clone();
         let ic = pos2(rect.left() + 26.0, rect.center().y);
-        let a = motion::ease_out(k / 0.35);
-        let b = motion::ease_in_out((k - 0.25) / 0.75);
+        let a = motion::ease(k / 0.35);
+        let b = motion::ease((k - 0.25) / 0.75);
         let dot = Rect::from_center_size(ic, Vec2::splat(rect.height() * 0.8 * a));
         let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(rect, 16.0), b);
         let r = shape.rect;
@@ -2271,7 +2271,7 @@ impl App {
         screens::spot("mic", mic);
         screens::spot("composer", rect);
         let send_resp = ui.interact(send, Id::unique("send"), if can { Sense::click() } else { Sense::hover() });
-        let ke = ctx.animate_bool_with_time_and_easing(id.with("can"), can, 0.2, motion::ease_out);
+        let ke = ctx.animate_bool_with_time_and_easing(id.with("can"), can, 0.2, motion::ease);
         let down = send_resp.is_pointer_button_down_on();
         let r = 18.0 * if down { 0.92 } else { 1.0 };
         p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { MUTED } else { TEXT }, ke));
@@ -2404,7 +2404,7 @@ impl App {
         if cancelled {
             if let Some(s) = self.swipe.take() {
                 self.drawer = s.from > 0.5;
-                motion::spring_fling(ctx, id, (s.from + (s.last.x - s.origin.x) / w).clamp(0.0, 1.0), 0.0, time);
+                motion::follow_set(ctx, id, (s.from + (s.last.x - s.origin.x) / w).clamp(0.0, 1.0), time);
             }
             (self.edge_drag, self.dead_press) = (false, origin);
             return;
@@ -2429,14 +2429,14 @@ impl App {
             }
             let progress = (s.from + (s.last.x - s.origin.x) / w).clamp(0.0, 1.0);
             if down {
-                motion::spring_set(ctx, id, progress, time);
+                motion::follow_set(ctx, id, progress, time);
                 motion::busy();
             } else {
                 self.drawer = settle(progress, vel.x / w);
                 if self.drawer {
                     android::haptic(android::Haptic::Tap);
                 }
-                motion::spring_fling(ctx, id, progress, (vel.x / w).clamp(-6.0, 6.0), time);
+                motion::follow_set(ctx, id, progress, time);
                 self.swipe = None;
             }
             return;
@@ -2455,7 +2455,7 @@ impl App {
 
     fn drawer_ui(&mut self, ctx: &egui::Context, top: f32, bottom: f32, time: f64) {
         // a spring, so a tap mid-way reverses smoothly; the scrim follows the same value
-        let t = motion::spring(ctx, Id::unique("drawer"), if self.drawer { 1.0 } else { 0.0 }, time);
+        let t = motion::follow(ctx, Id::unique("drawer"), if self.drawer { 1.0 } else { 0.0 }, time);
         if self.swipe.is_none() && t <= 0.001 {
             self.drawer_at = time; // rows stagger in from the next opening
             return;
@@ -2562,15 +2562,13 @@ impl App {
         let h = if prompts { 76.0 + STARTER_H * STARTERS.len() as f32 + 12.0 } else { CONFIRM_H };
         self.sheet_m.set(self.sheet.is_some() as u8 as f32);
         let m = self.sheet_m.step(time);
-        // the finger's pull: followed exactly while dragging, springing back once let go, held while it goes away
+        // the finger's pull: followed exactly while dragging, easing back once let go
         let off_id = Id::unique("sheet-off");
         let off = if self.sheet_drag > 0.0 {
-            motion::spring_set(ctx, off_id, self.sheet_drag, time);
+            motion::follow_set(ctx, off_id, self.sheet_drag, time);
             self.sheet_drag
-        } else if self.sheet.is_some() {
-            motion::spring(ctx, off_id, 0.0, time)
         } else {
-            ctx.data(|d| d.get_temp::<(f32, f32, f64)>(off_id)).map_or(0.0, |s| s.0)
+            motion::follow(ctx, off_id, 0.0, time)
         };
         if self.sheet.is_some() {
             self.sheet_last = self.sheet.clone();
@@ -2578,7 +2576,7 @@ impl App {
             self.sheet_drag = 0.0;
         }
         if m <= 0.0 && !self.sheet_m.moving() {
-            motion::spring_set(ctx, off_id, 0.0, time);
+            motion::follow_set(ctx, off_id, 0.0, time);
             return;
         }
         let Some(sheet) = self.sheet_last.clone() else { return };
@@ -2688,7 +2686,7 @@ impl App {
                     });
                 });
                 if hide > 0.001 {
-                    let k = motion::ease_in_out(m);
+                    let k = motion::ease(m);
                     let fill = morph::blend(RAISED, SURFACE, k).gamma_multiply(hide.min(1.0));
                     paint::fill_outline(ui.painter(), &paint::rounded_outline(rest, [28.0; 4]), |_| fill);
                 }
@@ -2709,8 +2707,8 @@ impl App {
         let screen = ctx.content_rect();
         let time = ctx.input(|i| i.time);
         motion::busy();
-        let draw = motion::ease_in_out(((s - 0.02) / 0.5) as f32);
-        let out = motion::ease_in_out(((s - 0.55) / (SPLASH - 0.55)) as f32);
+        let draw = motion::ease(((s - 0.02) / 0.5) as f32);
+        let out = motion::ease(((s - 0.55) / (SPLASH - 0.55)) as f32);
         let c = screen.center() - vec2(0.0, 36.0);
         let big = Rect::from_center_size(c, Vec2::splat(132.0));
         // where it lands: the tile's mark, else Home's mark, else a small mark in the middle
@@ -2743,7 +2741,7 @@ impl App {
         let m = morph::lerp_rect(big, mark, out);
         paint::mark(&p, m, draw, 1.8 - 0.6 * out, 1.0);
         // the wordmark rises through a mask the size of its final line, and is covered up by the closing iris
-        let rise = motion::ease_out(((s - 0.2) / 0.35) as f32);
+        let rise = motion::ease(((s - 0.2) / 0.35) as f32);
         let g = p.layout_job(theme::job("Medusa", display_bold(32.0), TEXT, -0.02, f32::INFINITY));
         let pos = pos2(c.x - g.size().x / 2.0, big.bottom() + 18.0);
         let line = Rect::from_min_size(pos, g.size()).intersect(clip);
@@ -2772,8 +2770,8 @@ impl App {
             let size = vec2(g.size().x + 56.0, (g.size().y + 22.0).max(44.0));
             let (r, _) = ui.allocate_exact_size(size, Sense::hover());
             screens::spot("toast", r);
-            let a = motion::ease_out(k / 0.4);
-            let b = motion::ease_in_out((k - 0.3) / 0.7);
+            let a = motion::ease(k / 0.4);
+            let b = motion::ease((k - 0.3) / 0.7);
             let dot = Rect::from_center_size(r.center(), Vec2::splat(r.height() * a));
             let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(r, 22.0), b);
             let p = ui.painter();
@@ -3083,7 +3081,7 @@ fn layer(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, full: Rect, 
                     // moves it onto the container), cut to the opening the content shows through
                     let inv = tf.inverse();
                     let shape: Vec<Pos2> = g.iris(t).outline().into_iter().map(|q| inv * q).collect();
-                    let k = motion::ease_in_out(t);
+                    let k = motion::ease(t);
                     paint::fill_outline(ui.painter(), &shape, |q| morph::blend(v.from, v.ground.at(v.full, tf * q), k).gamma_multiply(v.k));
                 }
             });

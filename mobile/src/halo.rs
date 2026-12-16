@@ -188,7 +188,7 @@ impl Halo {
                 (u < 1.0).then(|| {
                     // fade in over the first 12 %, out over the last 15 %
                     let env = (u / 0.12).min(1.0) * ((1.0 - u) / 0.15).min(1.0);
-                    Live { at: r.at, u, shrink: 1.0 - motion::ease_out(u), reach: r.reach, env }
+                    Live { at: r.at, u, shrink: 1.0 - motion::ease(u), reach: r.reach, env }
                 })
             })
             .collect()
