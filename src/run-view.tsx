@@ -220,7 +220,10 @@ function Reply({ run, show }: { run: Run; show: (task: string) => void }) {
             )}
           </div>
         </div>
-        {[...new Set([reason, note])].map((line) => line && <p key={line}>{line}</p>)}
+        {/* A note that already says why it stopped (often the step's reason and more) is shown once. */}
+        {(reason && note && note.includes(reason) ? [note] : [...new Set([reason, note])]).map(
+          (line) => line && <p key={line}>{line}</p>,
+        )}
       </div>
       <dl className="run-facts">
         {facts.map(([label, value]) => (

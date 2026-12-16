@@ -315,6 +315,10 @@
 .none {
   padding: var(--s2) var(--s1) 0;
 }
+/* While Important folds, its box clips the card: rounded like the card, so the card keeps its corners. */
+#important {
+  border-radius: var(--r2);
+}
 
 /* Outputs: the results beside their review where there is room, above it where there is not. The container
    is the wrapper, so the sidebar's width counts, not the window's. */

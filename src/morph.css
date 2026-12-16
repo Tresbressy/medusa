@@ -36,6 +36,9 @@
 [data-look='page']::view-transition-group(dock) {
   z-index: 2;
 }
+[data-from='side']::view-transition-group(morph) {
+  z-index: 3;
+}
 [data-look='theme']::view-transition-new(root) {
   animation: none;
 }
@@ -109,6 +112,13 @@
   animation:
     fade-in 220ms 80ms linear both,
     from-right var(--move) cubic-bezier(0.1, 0.6, 0.2, 1) both;
+}
+/* Settings turning out of its row: the menu under it lets go in place instead of sliding off. */
+[data-look='panel'][data-grow]::view-transition-old(side):only-child {
+  animation: fade-out 160ms linear both;
+}
+[data-look='panel'][data-grow]::view-transition-new(side):only-child {
+  animation: fade-in 180ms 40ms linear both;
 }
 ::view-transition-group(side) {
   overflow: clip;
@@ -221,4 +231,17 @@
     opacity: 0;
     transform: scale(0.94);
   }
+}
+
+/* The page you leave: its picture fades as it turns back into a card, which slides into its place in the sidebar,
+   behind the sidebar (morph.ts moves it). With no place on screen it sinks where it is. */
+::view-transition-group(leave) {
+  z-index: 0;
+  overflow: clip;
+}
+::view-transition-old(leave) {
+  animation: fade-out 180ms linear both;
+}
+[data-leave='sink']::view-transition-old(leave) {
+  animation: sink 220ms cubic-bezier(0.4, 0, 1, 1) both;
 }
