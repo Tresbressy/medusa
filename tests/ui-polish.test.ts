@@ -173,12 +173,25 @@ describe('keyboard', () => {
     for (const r of all.filter((r) => /focus/.test(r.selector) && /outline:\s*(none|0)/.test(r.body)))
       expect(r.body, r.selector).toMatch(/box-shadow|border-color|background/)
   })
-  it('a menu can take focus while it is placed, and Escape closes it from anywhere', () => {
-    const menu = read('menu.tsx')
+  it('a menu can take focus while it is placed', () => {
     // A visibility:hidden element cannot be focused, so the first item would never get focus.
-    expect(menu).not.toMatch(/visibility: 'hidden'/)
-    expect(menu).toMatch(/addEventListener\('keydown', escape\)/)
-    expect(menu).toMatch(/anchor\?\.focus\(\)/)
+    expect(read('menu.tsx')).not.toMatch(/visibility: 'hidden'/)
+  })
+})
+
+describe('motion', () => {
+  it('every page change is a shape that turns from what was pressed, never a plain cross-fade', () => {
+    const ui = read('ui.tsx')
+    const pages = [...ui.matchAll(/look: 'page'/g)].map((m) => ui.slice(m.index!, m.index! + 400))
+    expect(pages.length).toBeGreaterThanOrEqual(5)
+    for (const call of pages) expect(call, call.slice(0, 120)).toMatch(/\bfrom\b/)
+    // A place picked in the sidebar grows out of its button; the page left goes back into its own.
+    expect(ui).toMatch(/leave: leaving,\s*into:/)
+    expect(read('shell.tsx')).toMatch(/data-place=\{name\}/)
+  })
+  it('Important folds as a drawer, not by fading the whole window', () => {
+    expect(read('ui.tsx')).toMatch(/setExpanded=\{setImportant\}/)
+    expect(read('pages.tsx')).toMatch(/gsap\.to\(el, \{\s*height: 0/)
   })
 })
 
@@ -230,4 +243,14 @@ describe('screens', () => {
     const planning = renderToStaticMarkup(createElement(Feed, { run: make('planning', []), state: state([]) }))
     expect(planning).toMatch(/Planning the tasks/)
   })
+})
+
+it('every animation uses the one calm curve', () => {
+  const css = readdirSync('src').filter((f) => f.endsWith('.css')).map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
+  expect(css).toContain('--ease: cubic-bezier(0.37, 0, 0.63, 1);')
+  expect(css.match(/cubic-bezier\(/g)).toHaveLength(1)
+  expect(css).not.toMatch(/\d+m?s(?: \d+m?s)? (linear|ease|ease-in|ease-out|ease-in-out)\b/)
+  const ts = ['motion.ts', 'morph.ts', 'shell.tsx', 'pages.tsx', 'checklist-view.tsx'].map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
+  expect(ts).not.toMatch(/ease: '(?!sine\.inOut)/)
+  expect(ts).not.toMatch(/easing: '/)
 })

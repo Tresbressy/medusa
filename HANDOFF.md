@@ -4,7 +4,7 @@ Written 2026-12-16 by the Claude Code session on the owner's PC. It describes br
 
 ## Start here
 
-1. Your branch `claude/morph-glitch-round` (checked at 304bb62) starts from 8ae98e0, before everything in "New in 1.1". Run `git fetch` and merge `origin/pc-phone-ui` into it. A trial merge had one conflict, in `src/ui.tsx`; the other shared files merge by themselves. Keep both sides: your page morphs, and the `update` state, its listener and the `update`/`act` props on `Sidebar` and `Preferences`.
+1. `claude/morph-glitch-round` up to 254802f is merged into `pc-phone-ui`. Run `git fetch` and bring `origin/pc-phone-ui` into your branch before you go on; it will fast-forward if you have nothing newer.
 2. Work on your own branch and open a pull request into `pc-phone-ui`. Do not push to `pc-phone-ui` directly and do not force-push it.
 3. Do not change `version` in `package.json` and do not publish a release. The PC session does both, because a release reaches every installed app.
 4. Keep the repository private. Never commit keys, tokens or keystore passwords.
@@ -27,7 +27,7 @@ Written 2026-12-16 by the Claude Code session on the owner's PC. It describes br
 
 ## Files to leave alone or agree on first
 
-Both sides have changed these: `src/morph.ts`, `src/menu.tsx`, `src/shell.tsx`, `src/shell.css`, `src/pages.tsx`, `src/pages.css`, `src/types.ts`, `src/ui.tsx`, `src/ui.css`, `smoke.mjs`. After merging, check that More options still closes when clicked twice quickly; the smoke test has a step for it. The PC session will not touch `mobile/`, `src/morph.ts` or `src/morph.css` while your branch is open.
+Both sides work in these, so pull often: `src/morph.ts`, `src/menu.tsx`, `src/shell.tsx`, `src/shell.css`, `src/pages.tsx`, `src/pages.css`, `src/types.ts`, `src/ui.tsx`, `src/ui.css`, `smoke.mjs`. After merging, check that More options still closes when clicked twice quickly; the smoke test has a step for it. The PC session will not touch `mobile/`, `src/morph.ts` or `src/morph.css` while your branch is open.
 
 ## Checks before you open a pull request
 
@@ -37,6 +37,8 @@ Both sides have changed these: `src/morph.ts`, `src/menu.tsx`, `src/shell.tsx`, 
 
 ## Not done yet
 
+- The merge of both sides passes `verify.mjs`, but nobody has used it by hand yet. The bug test is still to come.
+- The merge is not in a release. Installed apps are on 1.1.1, without the work from `claude/morph-glitch-round`.
 - `pc-phone-ui` has not been merged into `main`.
 - The phone remote has not been tried on a real phone with this version.
 - The GitHub sign-in window that opens when a PC has no saved sign-in has not been tested.

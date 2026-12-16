@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Run, State } from './types'
 import { percentLeft, remaining } from './types'
 import { moving, stagger } from './motion'
+import { moving as morphing } from './morph'
 import './modules.css'
 
 export const elapsed = (ms: number) => {
@@ -37,10 +38,12 @@ export function Feed({ run, state }: { run: Run; state: State }) {
   const shown = useRef({ run: '', ids: new Set<string>() })
   const ids = active.map((t) => t.id).join()
   useLayoutEffect(() => {
-    if (shown.current.run !== run.id) shown.current = { run: run.id, ids: new Set() }
+    // A run that just opened arrives whole, inside the shape it grows from; only later arrivals fade in.
+    const opened = shown.current.run !== run.id
+    if (opened) shown.current = { run: run.id, ids: new Set() }
     const fresh = [...(cards.current?.children || [])].filter((li) => !shown.current.ids.has((li as HTMLElement).dataset.id!))
     for (const li of fresh) shown.current.ids.add((li as HTMLElement).dataset.id!)
-    if (fresh.length && moving()) stagger(fresh)
+    if (fresh.length && !opened && moving() && !morphing()) stagger(fresh)
   }, [run.id, ids])
 
   return (

@@ -154,7 +154,14 @@ function App() {
     shownLayer.current.palette = show
     layer('.palette', show, !show, () => setCommanding(show))
   }
-  const setPanel = (next: PanelMode) => transit(() => putPanel(next), { look: 'panel' })
+  // Settings grows out of what opened it (its row, the gear, a menu) into the panel, and shrinks back into its row.
+  const setPanel = (next: PanelMode) => {
+    const panel = sidebar.current
+    const row = () => sidebar.current?.querySelector<HTMLElement>('footer button')
+    const opening = next === 'settings'
+    const from = opening ? (tapped() ?? document.querySelector('.palette, .menu')) : panel?.ariaLabel === 'Settings' ? panel : undefined
+    transit(() => putPanel(next), { look: 'panel', from, to: () => (opening ? sidebar.current : row()) })
+  }
   const setTheme = (next: string) => transit(() => setMode(next), { look: 'theme' })
   usePaletteHotkey(() => command(!shownLayer.current.palette && !document.querySelector('dialog[open]')))
   const dark = mode !== 'light'
@@ -203,27 +210,34 @@ function App() {
     if (page === 'Outputs' && reviewed) review(reviewed.id)
   }, [page, reviewed?.id, reviewId])
   const navigate = (to: Page) => {
-    // A Desktop row turns into its page; the four places slide the way they sit in the sidebar.
-    const row = tapped()?.closest('[data-go]')
-    const at = (p: Page) => places.findIndex((x) => x.name === placeFor(p))
-    transit(
-      () => {
-        open('')
-        if (!wide.matches) putPanel('')
-        // Chat again, on an open run, goes Home as on the phone.
-        if (to === 'Chat' && page === 'Chat') select('')
-        // Each visit starts at the first ready run, unless the one picked earlier is still waiting.
-        if (to === 'Outputs' && reviewed?.status !== 'ready') review('')
-        go(to)
-      },
-      {
-        look: 'page',
-        from: row,
-        to: row ? () => under.current : undefined,
-        way: at(to) > at(page) ? 'down' : at(to) < at(page) || shown ? 'up' : undefined,
-      },
-    )
+    const change = () => {
+      open('')
+      if (!wide.matches) putPanel('')
+      // Chat again, on an open run, goes Home as on the phone.
+      if (to === 'Chat' && page === 'Chat') select('')
+      // Each visit starts at the first ready run, unless the one picked earlier is still waiting.
+      if (to === 'Outputs' && reviewed?.status !== 'ready') review('')
+      go(to)
+    }
+    // Already there: nothing moves.
+    if (to === page && !shown) return change()
+    // What was pressed turns into the page: a sidebar place, a Desktop row, a menu or the palette it was picked in,
+    // else the page's own place in the sidebar. The page you leave shrinks back into its own place there.
+    const place = (p: Page) => sidebar.current?.querySelector(`.pages button[data-place="${placeFor(p)}"]`)
+    const from = tapped() ?? document.querySelector('.palette, .menu') ?? place(to)
+    const leaving = (shown ? surface : under).current
+    const left = placeFor(page)
+    transit(change, {
+      look: 'page',
+      from,
+      to: () => under.current,
+      leave: leaving,
+      into: () => (left !== placeFor(to) ? place(page) : undefined),
+    })
   }
+  // The main process asks for pages too (the tray); it must reach this render's navigate, not the first one's.
+  const latestNavigate = useRef(navigate)
+  latestNavigate.current = navigate
   // The row a run was opened from. One gone from its group (a merged run leaves Important) has no stand-in: its twin
   // further down is another place.
   const originRow = () => {
@@ -246,7 +260,11 @@ function App() {
       (shown ? surface : under).current?.focus({ preventScroll: true })
   }, [page, shown?.id])
   useEffect(() => {
-    const stop = [api.listen('state', set), api.listen('page', navigate), api.listen('update', setUpdate)]
+    const stop = [
+      api.listen('state', set),
+      api.listen('page', (to: Page) => latestNavigate.current(to)),
+      api.listen('update', setUpdate),
+    ]
     api.send('state').then(set)
     api.send('update').then(setUpdate)
     const key = (e: KeyboardEvent) => {
@@ -311,6 +329,7 @@ function App() {
   async function choose() {
     try {
       if (!(await api.send('select'))) return false
+      // Another repository: the project capsule opens into its page, and this one's page sinks away.
       transit(
         () => {
           configure(undefined)
@@ -319,7 +338,12 @@ function App() {
           review('')
           setQuery('')
         },
-        { look: 'page' },
+        {
+          look: 'page',
+          from: document.querySelector('header .project'),
+          to: () => under.current,
+          leave: (shown ? surface : under).current,
+        },
       )
       return true
     } catch (e) {
@@ -405,14 +429,24 @@ function App() {
     open('start')
   }
   function draft(text = '') {
-    transit(
-      () => {
-        navigate('Chat')
-        select('')
-        write(text)
-      },
-      { look: 'page', way: page === 'Chat' && !shown ? undefined : 'up', then: () => input.current?.focus() },
-    )
+    const change = () => {
+      navigate('Chat')
+      select('')
+      write(text)
+    }
+    const focus = () => input.current?.focus()
+    // Already home: only the words change.
+    if (page === 'Chat' && !shown) return void (change(), requestAnimationFrame(focus))
+    // New run turns into Home, and the page you leave goes back into its place in the sidebar.
+    const place = (p: Page) => sidebar.current?.querySelector(`.pages button[data-place="${placeFor(p)}"]`)
+    transit(change, {
+      look: 'page',
+      from: tapped() ?? document.querySelector('.palette, .menu') ?? place('Chat'),
+      to: () => under.current,
+      leave: (shown ? surface : under).current,
+      into: () => (placeFor(page) !== 'Chat' ? place(page) : undefined),
+      then: focus,
+    })
   }
   function append(prompt: string) {
     const next = goal ? goal + '\n' + prompt : prompt
@@ -493,7 +527,12 @@ function App() {
   }
   const pickReview = (id: string) => {
     if (id !== reviewed?.id)
-      transit(() => review(id), { look: 'sheet', from: tapped(), to: () => document.querySelector('.review') })
+      transit(() => review(id), {
+        look: 'sheet',
+        from: tapped(),
+        to: () => document.querySelector('.review'),
+        leave: document.querySelector('.review'),
+      })
   }
   const pageBody = (
     <>
@@ -506,7 +545,7 @@ function App() {
           query={query}
           setQuery={setQuery}
           expanded={important}
-          setExpanded={(show) => transit(() => setImportant(show), { look: 'sheet' })}
+          setExpanded={setImportant}
           openRun={openRun}
         />
       )}

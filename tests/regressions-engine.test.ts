@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Store } from '../src/store'
@@ -319,3 +319,23 @@ it('B10: settings keep only known profiles and drop a lead that is not allowed',
   expect(e.state.settings).toBe(value)
   expect(() => e.settings({ ...e.state.settings, enabled: ['ghost'] }, false)).toThrow()
 })
+
+it('a run starts and merges beside uncommitted changes, which it never touches, and logs each line once', async () => {
+  const { e, run } = await setup(
+    () => async (p, path, prompt, read) => {
+      if (read) return prompt.startsWith('Plan') ? JSON.stringify({ tasks: [task(0)] }) : '{"pass":true,"reason":"ok"}'
+      write(path, prompt)
+      return 'ok'
+    },
+    { enabled: ['Codex'], lead: 'Codex', parallel: 1 },
+    (e) => writeFileSync(join(e.state.root!, 'notes.txt'), 'mine\n'), // lands before the run checks the project
+  )
+  expect(run.status, run.note).toBe('ready')
+  const lines = e.state.events.filter((x) => x.run === run.id).map((x) => x.message)
+  expect(lines).toContain('Started from the last commit; your uncommitted changes stay as they are')
+  expect(lines.filter((l, i) => l === lines[i + 1])).toEqual([])
+  await e.merge(run)
+  expect(run.status).toBe('merged')
+  expect(readFileSync(join(e.state.root!, 'notes.txt'), 'utf8')).toBe('mine\n')
+  expect(await git(e.state.root!, 'status', '--porcelain')).toBe('?? notes.txt\n')
+}, 30000)

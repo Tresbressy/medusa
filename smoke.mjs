@@ -199,6 +199,13 @@ try {
     await main.keyboard.press('Escape')
     assert.equal(await main.getByRole('menu').count(), 0)
     assert.equal(await focusIs(), 'More options')
+    // From anywhere: focus moved off the list (a click on empty page) still closes it on Escape, back to its button.
+    await button('More options').click()
+    await main.getByRole('menu', { name: 'More options' }).waitFor()
+    await main.evaluate(() => (document.activeElement)?.blur())
+    await main.keyboard.press('Escape')
+    assert.equal(await main.getByRole('menu').count(), 0)
+    assert.equal(await focusIs(), 'More options')
     await more('Switch to light mode')
   })
   await step('320 px: every destination fits, four worker cards', async () => {
@@ -530,7 +537,7 @@ try {
   })
   await step('shapes turn into each other: row and run, button and sheet, both ways', async () => {
     // The moving shape needs a face at both ends and has to change size; a plain fade has neither.
-    const turns = async (name, act) => {
+    const turns = async (name, act, leaves = false) => {
       await main.evaluate(() => {
         const start = document.startViewTransition
         document.startViewTransition = function (f) {
@@ -544,7 +551,8 @@ try {
               const s = getComputedStyle(document.documentElement, '::view-transition-group(morph)')
               return [s.width, s.height].map(parseFloat)
             }
-            const r = { old: size('old'), new: size('new'), from: box(0), mid: box(150), to: box(1e4) }
+            const parts = document.getAnimations().map((a) => a.effect.pseudoElement).filter(Boolean)
+            const r = { old: size('old'), new: size('new'), from: box(0), mid: box(150), to: box(1e4), parts }
             at.forEach((a) => a.play())
             return r
           })
@@ -555,6 +563,11 @@ try {
       const r = await main.evaluate(() => window.turned)
       const [from, mid, to] = [r.from, r.mid, r.to].map(([w, h]) => w * h)
       assert.ok(mid > Math.min(from, to) * 1.05 && mid < Math.max(from, to) * 0.98, name + ' ' + JSON.stringify(r))
+      // Never the old page fading out under the new one fading in.
+      const fade = ['::view-transition-old(page)', '::view-transition-new(page)'].every((p) => r.parts.includes(p))
+      assert.ok(!fade, name + ': a plain cross-fade ' + r.parts.join())
+      // The page you leave turns back into a card that goes into its own place in the sidebar.
+      if (leaves) assert.ok(r.parts.includes('::view-transition-old(leave)'), name + ': the page left ' + r.parts.join())
       await rest()
     }
     await turns('open a run', () => main.locator('.body [data-run-id="r3"]').first().click())
@@ -563,6 +576,19 @@ try {
     await turns('close a sheet', () => main.keyboard.press('Escape'))
     await turns('open More', () => button('More options').click())
     await turns('close More', () => main.keyboard.press('Escape'))
+    // Places, Desktop rows, menus, the palette and Settings: what is pressed turns into what it opens.
+    if (!(await main.locator('aside').count())) await button('Show sidebar').click()
+    await turns('a place grows out of the sidebar', () => side('Outputs').click(), true)
+    await turns('and the next one', () => side('Desktop').click(), true)
+    await turns('a Desktop row into its page', () => main.locator('[data-go="Agents"]').click())
+    await turns('the page back into its row', () => button('Back').click())
+    await button('More options').click()
+    await turns('a menu into the page picked', () => main.getByRole('menuitem', { name: 'Tasks', exact: true }).click(), true)
+    await main.keyboard.press('Control+k')
+    await main.locator('.palette-input').fill('Go to Chat')
+    await turns('the palette into the page picked', () => main.keyboard.press('Enter'), true)
+    await turns('Settings out of its row', () => main.locator('aside footer button', { hasText: 'Settings' }).click())
+    await turns('and back into it', () => button('Back to menu').click())
   })
   await step('a real mouse click during a movement still reaches its button', async () => {
     const centre = async (l) => { const b = await l.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
@@ -809,9 +835,33 @@ try {
     await button('More options').click()
     await main.mouse.click(700, 30)
     assert.equal(await main.getByRole('menu').count(), 0)
-    await button('More options').click()
+    // Tab and Shift+Tab close the menu and go on from its button, never from the top of the window.
+    await button('More options').focus()
+    await main.keyboard.press('Enter')
     await main.keyboard.press('Tab')
     assert.equal(await main.getByRole('menu').count(), 0)
+    assert.ok(
+      await main.evaluate(() => {
+        const at = document.activeElement
+        const more = document.querySelector('[aria-label="More options"]')
+        return !!at && at !== document.body && !!more && !!(more.compareDocumentPosition(at) & Node.DOCUMENT_POSITION_FOLLOWING) && !at.closest('header, aside')
+      }),
+      'Tab from the menu lands after More options: ' + (await focusIs()),
+    )
+    await button('More options').focus()
+    await main.keyboard.press('Enter')
+    await main.keyboard.press('Shift+Tab')
+    assert.equal(await main.getByRole('menu').count(), 0)
+    assert.ok(await main.evaluate(() => !!document.activeElement?.closest('header')), 'Shift+Tab stays in the header: ' + (await focusIs()))
+    // A pick hands focus back to the button, unless the pick moved it on.
+    await button('More options').focus()
+    await main.keyboard.press('Enter')
+    await main.getByRole('menuitem', { name: 'Tasks', exact: true }).press('Enter')
+    await rest()
+    assert.equal(await main.locator('h1').first().innerText(), 'Tasks')
+    assert.equal(await focusIs(), 'More options')
+    await place('Chat')
+    await rest()
     await button('More options').focus()
     await main.keyboard.press('Enter')
     for (let i = 0; i < 11; i++) await main.keyboard.press('ArrowDown')

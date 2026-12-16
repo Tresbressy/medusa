@@ -17,15 +17,16 @@ pub fn resets(reset: f64, now: f64) -> String {
     if left <= 30_000.0 {
         return "resets now".into();
     }
+    // the unit follows the rounded minutes, so 59m 30s reads "in 1h", never "in 60m", and a day never "in 24h"
     let mins = (left / 60_000.0).ceil() as u64;
-    match left {
-        l if l < 3_600_000.0 => format!("resets in {mins}m"),
-        l if l < DAY => match mins % 60 {
-            0 => format!("resets in {}h", mins / 60),
-            m => format!("resets in {}h {m}m", mins / 60),
+    match mins {
+        m if m < 60 => format!("resets in {m}m"),
+        m if m < 24 * 60 => match m % 60 {
+            0 => format!("resets in {}h", m / 60),
+            r => format!("resets in {}h {r}m", m / 60),
         },
-        l if l < 6.0 * DAY => format!("resets {}", WEEKDAYS[weekday(reset)]),
-        l => format!("resets in {}d", (l / DAY).round() as u64),
+        m if m < 6 * 24 * 60 => format!("resets {}", WEEKDAYS[weekday(reset)]),
+        _ => format!("resets in {}d", (left / DAY).round() as u64),
     }
 }
 

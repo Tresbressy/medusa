@@ -18,7 +18,9 @@ import {
   Smartphone,
   Settings as Gear,
 } from 'lucide-react'
-import { useMotion, stagger } from './motion'
+import { gsap } from 'gsap'
+import { useMotion, useChange, stagger, moving, ease, ms } from './motion'
+import { moving as morphing } from './morph'
 import { leftLabel } from './history'
 import { suggestions } from './shell'
 import { RunMark } from './run-view'
@@ -286,6 +288,34 @@ export function Tasks({ runs, query, setQuery, expanded, setExpanded, openRun }:
   const important = importantRuns(runs)
   const everything = [...runs].sort(newest)
   const hits = query.trim() ? everything.filter((r) => matchesRun(r, query)) : []
+  // Important folds like a drawer: its card shrinks up into the heading and grows back out of it, and the runs under
+  // it move with it. No cross-fade, so nothing shows twice. A second press while it moves turns it back.
+  const fold = useRef<HTMLDivElement>(null)
+  const folding = useRef<gsap.core.Tween>(undefined)
+  const toggle = () => {
+    const el = fold.current
+    if (folding.current?.isActive()) {
+      folding.current.kill()
+      folding.current = undefined
+      if (el) gsap.to(el, { height: el.scrollHeight, duration: ms.press, ease, clearProps: 'height,overflow' })
+      return
+    }
+    if (!expanded || !el || !moving()) return setExpanded(!expanded)
+    folding.current = gsap.to(el, {
+      height: 0,
+      overflow: 'hidden',
+      duration: ms.enter,
+      ease,
+      onComplete: () => {
+        folding.current = undefined
+        setExpanded(false)
+      },
+    })
+  }
+  useChange(expanded, () => {
+    const el = fold.current
+    if (expanded && el) gsap.fromTo(el, { height: 0, overflow: 'hidden' }, { height: el.scrollHeight, duration: ms.enter, ease, clearProps: 'height,overflow' })
+  })
   const list = (rs: Run[]) => (
     <div className="group card">
       {rs.map((r) => (
@@ -335,20 +365,17 @@ export function Tasks({ runs, query, setQuery, expanded, setExpanded, openRun }:
                 className="fold"
                 aria-expanded={expanded}
                 aria-controls="important"
-                onClick={() => setExpanded(!expanded)}
+                onClick={toggle}
               >
                 Important · {important.length}
                 <ChevronDown aria-hidden />
               </button>
             </h2>
-            {expanded &&
-              (important.length ? (
-                <div id="important">{list(important)}</div>
-              ) : (
-                <p id="important" className="none">
-                  Nothing needs you right now.
-                </p>
-              ))}
+            {expanded && (
+              <div id="important" ref={fold}>
+                {important.length ? list(important) : <p className="none">Nothing needs you right now.</p>}
+              </div>
+            )}
           </section>
           <section>
             <h2 className="head">All runs · {runs.length}</h2>
@@ -476,7 +503,8 @@ export function Agents({
   panel: React.ReactNode
 }) {
   const workerGrid = useRef<HTMLDivElement>(null)
-  useMotion(workerGrid, (el) => void stagger(el.children), [])
+  // Inside a page that is still growing out of its row, the cards are part of the shape: no second entrance.
+  useMotion(workerGrid, (el) => void (morphing() || stagger(el.children)), [])
   const active = readyProfiles(state, cfg)
   const working = (t: { status: string }) => ['running', 'reviewing'].includes(t.status)
   // Show the profile the current run actually assigned before falling back to the first eligible one.

@@ -24,6 +24,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.Size;
@@ -357,10 +358,11 @@ public class MedusaActivity extends NativeActivity {
 
     /**
      * Called from Rust when a field takes the focus: Android's input type and IME options for it, its text (UTF-8),
-     * selection (UTF-16) and place (window pixels). The keyboard comes up for it.
+     * selection (UTF-16), place (window pixels) and the most characters it takes (0: no limit; a code field, whose
+     * spaces and dashes are dropped first, so a pasted "K7M-W3P" still fits). The keyboard comes up for it.
      */
     public void imeOpen(final int gen, final int type, final int options, final byte[] text, final int selStart, final int selEnd,
-            final int x, final int y, final int w, final int h) {
+            final int x, final int y, final int w, final int h, final int maxLen) {
         final String t = utf8(text);
         runOnUiThread(() -> {
             imeGen = gen;
@@ -372,6 +374,7 @@ public class MedusaActivity extends NativeActivity {
                 ime.setFocusableInTouchMode(true);
                 if (ime.getInputType() != type) ime.setInputType(type);
                 ime.setImeOptions(options);
+                ime.setFilters(maxLen > 0 ? new InputFilter[] {codeFilter(maxLen)} : new InputFilter[0]);
             } finally {
                 imeQuiet = false;
             }
@@ -384,6 +387,23 @@ public class MedusaActivity extends NativeActivity {
                 if (imeGen == gen && ime.isFocused()) imm().showSoftInput(ime, 0);
             });
         });
+    }
+
+    /**
+     * Keeps a code field to letters and digits, at most {@code max} of them, as the keyboard types or pastes, so
+     * nothing past the limit ever shows. Input that already fits passes untouched (its composing span kept).
+     */
+    private static InputFilter codeFilter(final int max) {
+        return (source, start, end, dest, dstart, dend) -> {
+            StringBuilder keep = new StringBuilder();
+            for (int i = start; i < end; i++) {
+                char c = source.charAt(i);
+                if (Character.isLetterOrDigit(c)) keep.append(c);
+            }
+            int room = Math.max(0, max - (dest.length() - (dend - dstart)));
+            if (keep.length() == end - start && keep.length() <= room) return null;
+            return keep.length() > room ? keep.substring(0, room) : keep.toString();
+        };
     }
 
     /** Called from Rust after it changed the field (a tap moved the cursor, the composer was cleared), based on change `base`. */

@@ -146,7 +146,7 @@
 .qr-frame canvas {
   display: block;
   border-radius: calc(var(--r3) - 4px);
-  transition: opacity 200ms ease;
+  transition: opacity 200ms var(--ease);
 }
 .qr[data-dim] canvas {
   opacity: 0.15;

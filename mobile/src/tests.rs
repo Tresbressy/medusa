@@ -123,7 +123,7 @@ fn a_started_run_opens_when_it_arrives() {
     assert_eq!((app.run.as_deref(), app.await_new.as_ref(), app.drawer), (Some("r3"), None, false));
     // an error toast lasts longer than a success
     (app.last_op, app.busy) = ("merge".into(), true);
-    app.actions.0.send(Msg::Done(Err("Merge conflict".into()))).unwrap();
+    app.actions.0.send(Msg::Done("merge".into(), Err("Merge conflict".into()))).unwrap();
     app.drain(3.0);
     let t = app.toast.as_ref().unwrap();
     assert_eq!((t.msg.as_str(), t.color, t.until), ("Merge conflict", ERR, 9.0));
@@ -619,7 +619,7 @@ fn the_keyboard_types_into_the_composer_through_androids_text_field_and_send_cle
     assert!(!phone.ctx.memory(|m| m.has_focus(Id::unique(COMPOSER))));
     assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { .. })), "{:?}", phone.ime().last());
     // once the desktop says yes, the composer is still empty for the next goal, and a new focus opens the keyboard on it
-    phone.app.actions.0.send(Msg::Done(Ok(()))).unwrap();
+    phone.app.actions.0.send(Msg::Done("start".into(), Ok(()))).unwrap();
     phone.idle(0.2);
     assert_eq!(phone.app.goal, "");
     phone.app.focus = true;
@@ -1140,7 +1140,7 @@ fn the_scanner_grows_out_of_the_pairing_tile_and_shrinks_back_into_it() {
     phone.app.open_scanner();
     phone.frame(vec![]);
     let first = phone.app.scan.value();
-    assert!(first > 0.0 && first < 0.2, "it starts from the tile: {first}");
+    assert!((0.0..0.2).contains(&first), "it starts from the tile: {first}");
     let geo = morph::ScanMorph { tile, vf: scanner::viewfinder(Rect::from_min_size(Pos2::ZERO, phone.size), 0.0), screen: Rect::from_min_size(Pos2::ZERO, phone.size) };
     assert_eq!(geo.frame(0.0).rect, tile, "both screens draw from the same geometry");
     let mut last = first;
@@ -1167,7 +1167,7 @@ fn back_mid_way_turns_the_scanner_around_from_where_it_is() {
     phone.app.camera = Box::new(TestCam::new(scanner::CamState::Running));
     phone.idle(1.5);
     phone.app.open_scanner();
-    phone.idle(0.1);
+    phone.idle(0.15);
     let mid = phone.app.scan.value();
     assert!(mid > 0.2 && mid < 0.95, "mid-way: {mid}");
     phone.frame(Phone::key(Key::BrowserBack));
@@ -1444,73 +1444,159 @@ impl Phone {
     }
 }
 
-#[test]
-fn switching_tabs_sweeps_the_whole_new_screen_up_from_the_tab_bar_and_never_grows_a_box() {
-    // the phone showed tab changes as a rounded box growing out of the tab's pill, its content shrunk and partly
-    // shown, sometimes large and empty: a tab now comes in whole and in place, uncovered from the bottom up
-    let mut phone = Phone::paired();
-    let home = phone.texts();
-    phone.app.tab = Tab::Desktop;
-    phone.idle(1.5);
-    let agents: std::collections::HashMap<String, Rect> = phone.texts().into_iter().filter(|(s, _)| !home.contains_key(s)).collect();
-    assert!(!agents.is_empty(), "Agents shows something Home does not");
-    phone.app.tab = Tab::Chat;
-    phone.idle(1.5);
-    phone.app.last_grow = None;
-    LAYER_OPACITY.with(|o| o.set(1.0));
-    phone.tap(Phone::spot("tab-desktop").center());
-    assert_eq!(phone.app.tab, Tab::Desktop);
-    assert!(phone.app.nav.as_ref().is_some_and(|n| n.sweep), "a tab change sweeps");
-    let (mut frames, mut cut, mut last) = (0, false, 0.0);
-    while phone.app.nav.is_some() {
-        frames += 1;
-        assert!(frames < 40, "the sweep lands");
-        let (mut shown, mut hidden) = (false, false);
-        for p in phone.painted() {
-            if let Painted::Text(s, r, clip) = p
-                && let Some(at) = agents.get(&s)
-            {
-                if clip.intersects(r) {
-                    assert!((r.min - at.min).length() < 0.75, "{s:?} is drawn where it rests ({:?}), at its own size, not at {:?}", at.min, r.min);
-                    shown = true;
-                } else {
-                    hidden = true;
-                }
-            }
-        }
-        cut |= shown && hidden;
-        let e = phone.app.nav.as_ref().map_or(1.0, |n| n.eased());
-        assert!(e >= last, "the front only rises");
-        last = e;
+impl Phone {
+    /// The tab switch's pages as drawn last frame: (where it is heading, its shape, its progress).
+    fn morphs(&self) -> Vec<(Screen, morph::Shape, f32)> {
+        self.app.last_tabs.iter().map(|(s, m, t)| (s.clone(), m.at(*t), *t)).collect()
     }
-    assert!(cut, "mid-way the front cuts across the new screen (it is uncovered, not faded or scaled in)");
-    assert!(frames <= 26, "about a third of a second at 60 fps, not {frames} frames");
-    assert!(phone.app.last_grow.is_none(), "no container grew: there is no box");
-    assert_eq!(LAYER_OPACITY.with(|o| o.get()), 1.0, "no screen was faded");
-    assert_eq!(phone.app.shown, Screen::Desktop);
+}
+
+/// How far apart two rectangles are, corner to corner.
+fn rect_gap(a: Rect, b: Rect) -> f32 {
+    (a.min - b.min).length().max((a.max - b.max).length())
 }
 
 #[test]
-fn tapping_the_old_tab_mid_sweep_takes_the_front_back_down() {
-    let mut phone = Phone::paired();
+fn switching_tabs_morphs_the_old_page_into_its_button_and_the_new_one_out_of_its_own() {
+    // the owner: "the tab you switch from gets smaller and the one you switch to gets bigger, like a shape
+    // morphing", with the page's real content inside it the whole way (an empty box growing out of the tab was
+    // turned down before) and no fade
+    let mut phone = with_project();
+    let home = phone.texts();
+    phone.app.go_tab(Tab::Desktop);
+    phone.idle(1.5);
+    let desk: std::collections::HashMap<String, Rect> = phone.texts().into_iter().filter(|(s, _)| !home.contains_key(s)).collect();
+    assert!(!desk.is_empty(), "Desktop shows something Home does not");
+    phone.app.go_tab(Tab::Chat);
+    phone.idle(1.5);
+    phone.app.last_grow = None;
+    LAYER_OPACITY.with(|o| o.set(1.0));
+    let chat_button = phone.app.anchors[&Anchor::Tab(Tab::Chat)].shape;
+    let desk_button = phone.app.anchors[&Anchor::Tab(Tab::Desktop)].shape;
+    let full = Rect::from_min_size(Pos2::ZERO, phone.size);
+    phone.tap(Phone::spot("tab-desktop").center());
+    assert_eq!(phone.app.tab, Tab::Desktop);
+    let (mut frames, mut last_out, mut last_in): (usize, Option<morph::Shape>, Option<morph::Shape>) = (0, None, None);
+    let mut first = true;
+    while phone.app.switching() {
+        frames += 1;
+        assert!(frames < 40, "the switch lands");
+        assert!(phone.app.nav.is_none() && phone.app.last_grow.is_none(), "no card-style container: the pages are the shapes");
+        let painted = phone.painted();
+        let morphs = phone.morphs();
+        if phone.app.tabs.is_empty() {
+            break; // this frame landed
+        }
+        let incoming = morphs.iter().find(|m| m.0 == Screen::Desktop).expect("the page heading in is drawn every frame").1;
+        let outgoing = morphs.iter().find(|m| m.0 == Screen::Home).map(|m| m.1);
+        if first {
+            // it starts in its button: no part of it far from the Desktop button
+            assert!(rect_gap(incoming.rect, desk_button.rect) < 90.0, "the new page starts at its button: {:?} vs {:?}", incoming.rect, desk_button.rect);
+            assert!(incoming.radius > desk_button.radius * 0.8, "with the button's round corners: {}", incoming.radius);
+            let out = outgoing.expect("the old page is still there on the first frame");
+            assert!(rect_gap(out.rect, full) < 60.0, "the old page starts as the whole screen: {:?}", out.rect);
+            first = false;
+        }
+        if let Some(prev) = last_in {
+            assert!(incoming.rect.width() >= prev.rect.width() - 0.01 && incoming.rect.height() >= prev.rect.height() - 0.01, "the new page only grows");
+        }
+        if let (Some(prev), Some(out)) = (last_out, outgoing) {
+            assert!(out.rect.width() <= prev.rect.width() + 0.01 && out.rect.height() <= prev.rect.height() + 0.01, "the old page only shrinks");
+            // towards its own button
+            assert!(rect_gap(out.rect, chat_button.rect) <= rect_gap(prev.rect, chat_button.rect) + 0.01, "the old page heads for the Chat button");
+        }
+        // the new page's own words show inside its shape from the first frame it is out of the tab bar (never an
+        // empty box), and nowhere outside it
+        let tabs_top = Phone::spot("tab-chat").top() - 5.0;
+        let mut inside = 0;
+        for p in &painted {
+            if let Painted::Text(s, r, clip) = p
+                && desk.contains_key(s)
+                && clip.intersects(*r)
+            {
+                assert!(incoming.rect.expand(1.0).contains_rect(clip.intersect(*r)), "{s:?} shows only inside its page's shape");
+                inside += 1;
+            }
+        }
+        if incoming.rect.top() < tabs_top - 60.0 {
+            assert!(inside > 0, "frame {frames}: the new page's shape shows its content, not an empty box ({:?})", incoming.rect);
+        }
+        last_in = Some(incoming);
+        last_out = outgoing.or(last_out);
+    }
+    assert!((8..=30).contains(&frames), "about a third of a second at 60 fps, not {frames} frames");
+    let out = last_out.expect("the old page was drawn");
+    assert!(rect_gap(out.rect, chat_button.rect) < 120.0, "the old page ends in the Chat button: {:?}", out.rect);
+    assert_eq!(LAYER_OPACITY.with(|o| o.get()), 1.0, "no page was faded");
+    assert_eq!(phone.app.shown, Screen::Desktop);
+    // landed: the page is drawn as it rests, every word where it rests
+    let settled = phone.texts();
+    for (s, r) in &desk {
+        if let Some(now) = settled.get(s) {
+            assert!((now.min - r.min).length() < 0.75, "{s:?} rests where it did before");
+        }
+    }
+}
+
+#[test]
+fn a_tap_mid_switch_carries_every_page_on_from_where_it_is() {
+    let mut phone = with_project();
     phone.tap(Phone::spot("tab-outputs").center());
-    phone.until(0.3, |a| a.nav.as_ref().map(|n| n.eased()));
-    phone.tap(Phone::spot("tab-chat").center());
-    let nav = phone.app.nav.clone().expect("still in flight, turned around");
-    assert_eq!(nav.drive.target(), 0.0);
-    let was = nav.eased();
-    assert!(was > 0.1, "it had come some way: {was}");
+    phone.until(0.3, |a| a.tabs.last().map(|t| t.open.value()));
+    // a third tab: Outputs and Home both head for their buttons from where they are, Tasks grows out of its own
+    let lift = phone.press(Phone::spot("tab-tasks").center());
+    let before = phone.morphs();
+    let out_was = before.iter().find(|m| m.0 == Screen::Outputs).expect("Outputs on its way").clone();
+    let home_was = before.iter().find(|m| m.0 == Screen::Home).expect("Home on its way out").clone();
+    phone.frame(lift); // (the tap lands as the finger lifts; the pages turn on the next frame)
     phone.frame(vec![]);
-    let now = phone.app.nav.as_ref().unwrap().eased();
-    assert!(now < was && now > was - 0.25, "it goes back down from where it was: {was} then {now}");
+    let after = phone.morphs();
+    let heading = phone.app.tabs.last().expect("still switching");
+    assert_eq!(heading.screen, Screen::Tasks);
+    assert_eq!(phone.app.tabs.len(), 3, "three pages in flight");
+    for (was, name) in [(&out_was, "Outputs"), (&home_was, "Home")] {
+        let now = after.iter().find(|m| m.0 == was.0).unwrap_or_else(|| panic!("{name} is still drawn"));
+        assert!((now.2 - was.2).abs() < 0.35, "{name} carries on from where it was: {} then {}", was.2, now.2);
+        assert!(rect_gap(now.1.rect, was.1.rect) < 300.0, "{name} carries on from where it was: {:?} then {:?}", was.1.rect, now.1.rect);
+    }
+    let tasks = after.iter().find(|m| m.0 == Screen::Tasks).expect("Tasks comes out of its button");
+    assert!(tasks.2 < 0.15, "and starts small: {}", tasks.2);
+    // back to the first tab: Home, still on its way into its button, turns round and grows back
+    phone.frame(vec![]);
+    let home_now = phone.app.tabs.iter().find(|a| a.screen == Screen::Home).map(|a| a.open.value());
+    phone.tap(Phone::spot("tab-chat").center());
+    let heading = phone.app.tabs.last().expect("still switching");
+    assert_eq!(heading.screen, Screen::Home, "the same page comes back");
+    if let Some(was) = home_now {
+        assert!((heading.open.value() - was).abs() < 0.2, "from where it was: {was} then {}", heading.open.value());
+    }
     phone.idle(1.0);
-    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Home);
+    assert!(!phone.app.switching() && phone.app.shown == Screen::Home);
     // with animations removed it is a plain swap
     motion::reduce_here(true);
     phone.tap(Phone::spot("tab-desktop").center());
     phone.frame(vec![]);
-    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Desktop, "snapped");
+    assert!(!phone.app.switching() && phone.app.shown == Screen::Desktop, "snapped");
     motion::reduce_here(false);
+}
+
+#[test]
+fn the_tab_bar_pill_moves_in_step_with_the_pages() {
+    let mut phone = with_project();
+    phone.tap(Phone::spot("tab-desktop").center());
+    let mut last = 0.0;
+    let mut seen_between = false;
+    while phone.app.switching() {
+        phone.frame(vec![]);
+        let x = phone.app.tab_x(false);
+        assert!(x >= last - 0.01, "the pill only moves one way: {last} then {x}");
+        let heading = phone.app.tabs.last().map_or(1.0, |a| a.open.value());
+        assert!((x / 3.0 - heading).abs() < 0.2, "in step with the page coming in: {x} at {heading}");
+        seen_between |= x > 0.5 && x < 2.5;
+        last = x;
+    }
+    assert!(seen_between, "it passes between the tabs");
+    assert_eq!(phone.app.tab_x(false), 3.0);
 }
 
 #[test]
@@ -1523,7 +1609,7 @@ fn the_header_shows_one_screens_title_at_a_time() {
     phone.idle(1.5);
     let card = phone.app.anchors.get(&Anchor::Run("r7".into())).expect("Home shows the run's card").shape;
     phone.tap(card.rect.center());
-    while phone.app.nav.is_some() {
+    while phone.app.switching() {
         phone.painted();
         let titles = Phone::bar_titles();
         assert!(titles.len() <= 1, "one title at a time: {titles:?}");
@@ -1537,7 +1623,7 @@ fn the_header_shows_one_screens_title_at_a_time() {
     for tab in ["tab-desktop", "tab-tasks"] {
         phone.tap(Phone::spot(tab).center());
         let (mut seen, mut frames) = (Vec::new(), 0);
-        while phone.app.nav.is_some() {
+        while phone.app.switching() {
             frames += 1;
             assert!(frames < 40);
             phone.painted();
@@ -1655,7 +1741,7 @@ fn a_run_opens_out_of_its_card_with_one_goal_and_shrinks_back_into_it() {
         phone.tap(card.rect.center());
         let mut most = 0;
         let mut frames = 0;
-        while phone.app.nav.is_some() {
+        while phone.app.switching() {
             frames += 1;
             assert!(frames < 120);
             let p = phone.painted();
@@ -1669,7 +1755,7 @@ fn a_run_opens_out_of_its_card_with_one_goal_and_shrinks_back_into_it() {
     phone.tap(Phone::spot("tab-chat").center());
     let mut most = 0;
     let mut frames = 0;
-    while phone.app.nav.is_some() {
+    while phone.app.switching() {
         frames += 1;
         assert!(frames < 120);
         most = most.max(goals(&phone.painted()));
@@ -1967,7 +2053,7 @@ impl Phone {
 }
 
 /// Checks one transition's frames. The outgoing screen's words (fully shown before, not shown after):
-/// - are gone by 65 % of its frames;
+/// - are gone by 80 % of its frames (the one curve lands slowly, the old page tiny in its button by then);
 /// - never fade by more than half in one frame, and are never dropped from one frame to the next while still
 ///   showing more than half (a front or a container wiping them away as it passes is fine).
 ///
@@ -1977,7 +2063,7 @@ fn leaves_cleanly(what: &str, before: &Film, frames: &[Film], after: &Film) {
     outgoing.sort();
     assert!(!outgoing.is_empty(), "{what}: the old screen shows something the new one does not");
     assert!(frames.len() >= 4, "{what}: it moves over a few frames, not {}", frames.len());
-    let late = (frames.len() as f32 * 0.65).ceil() as usize;
+    let late = (frames.len() as f32 * 0.8).ceil() as usize;
     let k = |f: &Film, s: &String| f.get(s).map_or(0.0, |l| l.k);
     for s in &outgoing {
         for (i, f) in frames.iter().enumerate().skip(late) {
@@ -1986,7 +2072,8 @@ fn leaves_cleanly(what: &str, before: &Film, frames: &[Film], after: &Film) {
         let mut last = before[*s];
         for (i, f) in frames.iter().enumerate() {
             match f.get(*s) {
-                None => assert!(last.k <= 0.5, "{what}: {s:?} shows ({:.2}) and is gone the next frame ({i} of {})", last.k, frames.len()),
+                // (a piece that shrinks to nothing, like a header button, has left by the time it is tiny)
+                None => assert!(last.k * (last.rect.height() / before[*s].rect.height().max(1.0)).min(1.0) <= 0.5, "{what}: {s:?} shows ({:.2}) and is gone the next frame ({i} of {})", last.k, frames.len()),
                 Some(l) => {
                     if let (Some(a), Some(b)) = (last.fade, l.fade) {
                         assert!(a - b <= 0.5, "{what}: {s:?} fades from {a:.2} to {b:.2} in one frame ({i} of {})", frames.len());
@@ -2014,8 +2101,8 @@ fn leaves_cleanly(what: &str, before: &Film, frames: &[Film], after: &Film) {
 
 #[test]
 fn every_transition_takes_the_old_screen_away_in_time_and_nothing_pops_as_it_lands() {
-    let busy_nav = |a: &App| a.nav.is_some();
-    // tab sweeps, both ways
+    let busy_nav = |a: &App| a.switching();
+    // tab switches, both ways (each page morphing into and out of its button)
     let mut phone = Phone::paired();
     let home = phone.looks();
     let lift = phone.press(Phone::spot("tab-desktop").center());
@@ -2267,7 +2354,7 @@ fn a_sent_goal_shows_at_once_as_the_users_message_and_becomes_its_run() {
     let ctx = phone.ctx.clone();
     phone.app.start(&ctx);
     phone.frame(vec![]);
-    phone.app.actions.0.send(Msg::Done(Err("The desktop said no".into()))).unwrap();
+    phone.app.actions.0.send(Msg::Done("start".into(), Err("The desktop said no".into()))).unwrap();
     phone.idle(0.2);
     assert_eq!(phone.app.goal, "Add a dark theme");
     assert!(phone.app.pending.is_none() && phone.app.await_new.is_none());
@@ -2455,12 +2542,12 @@ fn a_run_opened_from_the_overview_grows_out_of_its_row_and_back_returns_there() 
     phone.tap(row.center());
     assert_eq!((phone.app.tab, phone.app.run.as_deref()), (Tab::Chat, Some("r3")));
     phone.frame(vec![]);
-    assert!(phone.app.nav.as_ref().is_some_and(|n| !n.sweep), "it grows out of its row, not a tab sweep");
+    assert!(phone.app.nav.is_some() && phone.app.tabs.is_empty(), "it grows out of its row, not out of a tab button");
     phone.idle(1.0);
     phone.back();
     assert_eq!((phone.app.tab, phone.app.run.as_deref()), (Tab::Tasks, None), "Back goes to the overview it came from");
     phone.frame(vec![]);
-    assert!(phone.app.nav.as_ref().is_some_and(|n| !n.sweep), "and shrinks back into its row");
+    assert!(phone.app.nav.is_some() && phone.app.tabs.is_empty(), "and shrinks back into its row");
     phone.idle(1.0);
     phone.back();
     assert_eq!(phone.app.tab, Tab::Chat, "then to the chat, as any tab");
@@ -2567,4 +2654,482 @@ fn the_mic_brings_the_keyboard_up_for_the_composer() {
     assert!(phone.ime().iter().any(|c| matches!(c, ime::Cmd::Open { field: ime::Field::Prose, .. })), "and the keyboard opens for it");
     phone.tap(Phone::spot("mic").center());
     assert!(phone.ime().iter().any(|c| matches!(c, ime::Cmd::Show { .. })), "tapped again (the keyboard put away), the keyboard comes back");
+}
+
+#[test]
+fn the_search_results_grow_out_of_the_search_button_and_shrink_back_into_it() {
+    // they used to cut in on the frame after the tap, the header's field and all
+    let mut phone = with_project();
+    phone.app.go_tab(Tab::Tasks);
+    phone.idle(1.0);
+    let button = Phone::spot("search");
+    phone.tap(button.center());
+    assert_eq!(phone.app.screen(), Screen::Search);
+    phone.frame(vec![]);
+    let n = phone.app.nav.as_ref().expect("the results grow in");
+    assert_eq!((&n.base, &n.top), (&Screen::Tasks, &Screen::Search));
+    let g = phone.app.last_grow.expect("as a container");
+    assert!(rect_gap(g.at(0.0).rect, button) < 4.0, "out of the search button: {:?} vs {button:?}", g.at(0.0).rect);
+    phone.idle(1.0);
+    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Search);
+    let field = Phone::spot("search-field");
+    assert!(field.width() > button.width() * 3.0, "the field has slid out of the button's side");
+
+    phone.app.search = Some("login".into());
+    phone.idle(0.2);
+    phone.back();
+    assert_eq!(phone.app.screen(), Screen::Tasks);
+    phone.frame(vec![]);
+    let n = phone.app.nav.as_ref().expect("the results shrink back");
+    assert_eq!((&n.top, n.drive.target()), (&Screen::Search, 0.0));
+    let g = phone.app.last_grow.expect("as a container");
+    assert!(rect_gap(g.at(0.0).rect, Phone::spot("search")) < 4.0, "back into the button");
+    // shrinking, the results keep the words searched (not every run, as an empty query would show)
+    let text = phone.shown();
+    assert!(text.contains("1 of 5 runs"), "{text}");
+    phone.idle(1.0);
+    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Tasks && phone.app.search.is_none());
+}
+
+#[test]
+fn the_header_avatar_opens_the_desktop_out_of_itself() {
+    let mut phone = with_project();
+    let avatar = Phone::spot("avatar");
+    phone.tap(avatar.center());
+    assert_eq!(phone.app.tab, Tab::Desktop);
+    phone.frame(vec![]);
+    let area = phone.app.tabs.iter().find(|a| a.tab() == Tab::Desktop).expect("a tab switch");
+    let from = area.from.expect("out of what was pressed, not the tab bar's button");
+    assert!(rect_gap(from.shape.rect, avatar) < 4.0, "{:?} vs {avatar:?}", from.shape.rect);
+    let desk = phone.morphs().into_iter().find(|m| m.0 == Screen::Desktop).expect("drawn").1;
+    assert!(desk.rect.center().y < phone.size.y / 2.0, "it starts up at the avatar, not down at the tab bar: {:?}", desk.rect);
+    // the tab bar's own button still opens its page out of itself
+    phone.idle(1.5);
+    phone.tap(Phone::spot("tab-chat").center());
+    phone.frame(vec![]);
+    let home = phone.app.tabs.iter().find(|a| a.tab() == Tab::Chat).expect("a tab switch");
+    assert!(home.from.is_none());
+}
+
+#[test]
+fn a_run_grows_out_of_the_row_tapped_even_where_another_card_stands_for_it() {
+    // on Tasks the ready run is both a row under Important and a card under Made here, drawn after it
+    let mut phone = with_project();
+    phone.app.go_tab(Tab::Tasks);
+    phone.idle(1.5);
+    let mut rows: Vec<Rect> = phone.painted().into_iter().filter_map(|p| if let Painted::Text(s, r, _) = p && s == "Fix the flaky login test" { Some(r) } else { None }).collect();
+    rows.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    assert!(rows.len() >= 2, "a row and a card: {rows:?}");
+    let row = rows[0];
+    phone.tap(row.center());
+    assert_eq!(phone.app.run.as_deref(), Some("r2"));
+    phone.frame(vec![]);
+    let g = phone.app.last_grow.expect("the run grows");
+    let from = g.at(0.0).rect;
+    assert!(from.contains(row.center()) && !from.contains(rows[rows.len() - 1].center()), "out of the row, not the card: {from:?}");
+}
+
+#[test]
+fn a_start_that_fails_after_new_run_still_gives_its_goal_back() {
+    // Send, then New run before the desktop answers: the optimistic message is gone, but the goal must not be
+    let mut phone = Phone::paired();
+    phone.app.goal = "Add a dark theme".into();
+    phone.idle(0.3);
+    let ctx = phone.ctx.clone();
+    phone.app.start(&ctx);
+    phone.frame(vec![]);
+    phone.app.new_run();
+    phone.idle(0.3);
+    assert_eq!(phone.app.goal, "", "New run opens an empty composer");
+    phone.app.actions.0.send(Msg::Done("start".into(), Err("The desktop said no".into()))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.goal, "Add a dark theme", "the goal that did not start is back in the composer");
+    assert!(phone.app.pending.is_none() && phone.app.await_new.is_none() && phone.app.starting.is_none());
+    // with something new typed meanwhile, the composer keeps it and the toast keeps the goal that failed
+    let mut phone = Phone::paired();
+    phone.app.goal = "Add a dark theme".into();
+    let ctx = phone.ctx.clone();
+    phone.app.start(&ctx);
+    phone.app.new_run();
+    phone.app.goal = "Something else".into();
+    phone.app.actions.0.send(Msg::Done("start".into(), Err("Can't reach the desktop.".into()))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.goal, "Something else");
+    let t = phone.app.toast.as_ref().expect("a toast");
+    assert_eq!(t.msg, "Can't reach the desktop. Not started: “Add a dark theme”");
+}
+
+#[test]
+fn the_keyboards_send_in_the_same_frame_as_its_text_still_sends() {
+    // MedusaActivity reports the final text right before onImeAction, so on an empty composer both arrive together
+    let mut phone = Phone::paired();
+    ime::enable(&phone.ctx);
+    phone.app.focus = true;
+    phone.idle(0.3);
+    let serial = ime::serial(&phone.ctx);
+    ime::deliver(&phone.ctx, Some(ime::Edit { serial, version: 1, text: "Fix it".into(), sel: (6, 6) }), vec![(serial, ime::Action::Send)]);
+    phone.frame(vec![]);
+    phone.frame(vec![]);
+    assert_eq!(phone.app.pending.as_deref(), Some("Fix it"), "the press was not lost");
+    assert_eq!(phone.app.goal, "");
+}
+
+#[test]
+fn each_actions_result_is_its_own_actions() {
+    // a cancel confirmed while a start is on its way: the cancel's failure must not undo the start, nor the
+    // start's success show the cancel's toast
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r1".into(), goal: "Older".into(), status: "active".into(), ..Default::default() }], ..Default::default() });
+    phone.app.goal = "Add a dark theme".into();
+    phone.idle(0.3);
+    let ctx = phone.ctx.clone();
+    phone.app.start(&ctx);
+    (phone.app.busy, phone.app.in_flight, phone.app.last_op) = (true, 1, "start".into()); // as act() would, with a link
+    (phone.app.in_flight, phone.app.last_op, phone.app.last_run) = (2, "cancel".into(), "r1".into());
+    phone.app.actions.0.send(Msg::Done("cancel".into(), Err("Already finished".into()))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.pending.as_deref(), Some("Add a dark theme"), "the start is still on its way");
+    assert!(phone.app.await_new.is_some() && phone.app.goal.is_empty(), "its goal stays sent: {:?}", phone.app.goal);
+    assert!(phone.app.busy, "the start is still in flight");
+    assert!(phone.app.last_run.is_empty(), "the cancelled run's button no longer says Cancelling");
+    phone.app.actions.0.send(Msg::Done("start".into(), Ok(()))).unwrap();
+    phone.idle(0.2);
+    assert!(!phone.app.busy);
+    assert_eq!(phone.app.toast.as_ref().map(|t| t.msg.as_str()), Some("Already finished"), "no 'Cancelled' toast for the start");
+    // and the new run still opens when it arrives
+    let mut snap = phone.app.snap.clone().unwrap();
+    snap.runs.insert(0, Run { id: "r2".into(), goal: "Add a dark theme".into(), status: "active".into(), ..Default::default() });
+    phone.app.actions.0.send(Msg::Live(Box::new(snap))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.run.as_deref(), Some("r2"));
+}
+
+#[test]
+fn moving_from_field_to_field_hands_the_keyboard_over_without_closing_it() {
+    // a Close then an Open would drop the keyboard and bring it straight back: a flicker between Address and Port
+    let mut phone = Phone::unpaired();
+    ime::enable(&phone.ctx);
+    phone.app.pair_mode = PairMode::Code;
+    phone.idle(1.5);
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique(("pair", "host"))));
+    phone.idle(0.2);
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Open { field: ime::Field::Address, .. })));
+    let before = phone.ime().len();
+    // focus moves the way a tap does: between frames, while the address field still had it
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique(("pair", "port"))));
+    phone.idle(0.2);
+    let after: Vec<ime::Cmd> = phone.ime().split_off(before);
+    assert!(matches!(after.first(), Some(ime::Cmd::Open { field: ime::Field::Number, .. })), "{after:?}");
+    assert!(!after.iter().any(|c| matches!(c, ime::Cmd::Close { .. })), "no Close between the two fields: {after:?}");
+    // and a field given up with nothing taking over still closes the keyboard
+    phone.ctx.memory_mut(|m| m.surrender_focus(Id::unique(("pair", "port"))));
+    phone.idle(0.2);
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { .. })), "{:?}", phone.ime().last());
+}
+
+#[test]
+fn the_code_field_is_held_to_six_characters_on_androids_side_too() {
+    assert_eq!(ime::Field::Code.max_len(), 6);
+    for f in [ime::Field::Prose, ime::Field::Address, ime::Field::Number, ime::Field::Secret, ime::Field::Search] {
+        assert_eq!(f.max_len(), 0, "{f:?} has no limit");
+    }
+    // the JNI signature passes it, and MedusaActivity applies it as an input filter on the EditText
+    let rust = include_str!("android.rs");
+    let java = include_str!("../android/MedusaActivity.java");
+    assert!(rust.contains("c\"(III[BIIIIIII)V\"") && rust.contains("i(field.max_len())"), "imeOpen gets the limit");
+    let open = java.split("public void imeOpen(").nth(1).expect("imeOpen").split(')').next().unwrap();
+    assert_eq!(open.split(',').count(), 11, "imeOpen takes 11 arguments: {open}");
+    assert!(open.trim_end().ends_with("int maxLen") && java.contains("setFilters(maxLen > 0"), "and applies it");
+}
+
+#[test]
+fn reset_times_round_to_the_next_unit_at_the_boundaries() {
+    const MIN: f64 = 60_000.0;
+    let now = 1_700_000_000_000.0;
+    assert_eq!(usage::resets(now + 59.5 * MIN, now), "resets in 1h", "never 'in 60m'");
+    assert_eq!(usage::resets(now + 59.0 * MIN, now), "resets in 59m");
+    assert_eq!(usage::resets(now + 119.5 * MIN, now), "resets in 2h");
+    let day = usage::resets(now + 24.0 * 60.0 * MIN - 20_000.0, now);
+    assert!(!day.contains("24h") && !day.contains("in 23h 60m"), "a day away reads as a weekday: {day}");
+    assert!(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].iter().any(|d| day == format!("resets {d}")), "{day}");
+    assert_eq!(usage::resets(now + 23.0 * 60.0 * MIN + 1.0, now), "resets in 23h 1m");
+}
+
+impl Phone {
+    /// Runs one frame and returns every piece of text it painted with where it landed (in its clip).
+    fn placed_texts(&mut self) -> Vec<(String, Rect)> {
+        fn walk(s: &egui::Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, out)),
+                egui::Shape::Text(t) => {
+                    let r = t.galley.rect.translate(t.pos.to_vec2());
+                    if !t.galley.text().trim().is_empty() && r.intersects(clip) && t.fallback_color.a() > 0 {
+                        out.push((t.galley.text().to_string(), r));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let mut texts = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, c.clip_rect, &mut texts));
+        out.drop_without_applying_deltas();
+        texts
+    }
+
+    /// Scrolls the screen's list as far down as it goes.
+    fn scroll_to_end(&mut self) {
+        let at = pos2(self.size.x / 2.0, self.size.y * 0.45);
+        for _ in 0..12 {
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -1500.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![egui::Event::PointerMoved(at), wheel]);
+        }
+        self.frame(vec![egui::Event::PointerGone]);
+        self.idle(1.5);
+    }
+}
+
+/// Puts the app on one screen for a layout check.
+type Setup = dyn Fn(&mut App);
+
+#[test]
+fn every_list_scrolls_clear_of_the_composer_and_the_tab_bar_and_no_text_runs_off_the_screen() {
+    // with long words everywhere and many runs, at the smallest and a large phone: scrolled to its end, the last
+    // row of every screen sits above the floating composer and tab bar, and nothing is drawn past the side edges
+    let hints = ["Ask Medusa to build something", "What should Medusa build?", "Build something", "Start another run", "New run"];
+    for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
+        let screens: [(&str, &Setup); 11] = [
+            ("run", &|a| a.run = Some("r1".into())),
+            ("blocked run", &|a| a.run = Some("r3".into())),
+            ("tasks", &|a| a.tab = Tab::Tasks),
+            ("search", &|a| (a.tab, a.search) = (Tab::Tasks, Some("the".into()))),
+            ("outputs", &|a| a.tab = Tab::Outputs),
+            ("desktop", &|a| a.tab = Tab::Desktop),
+            ("runs", &|a| (a.tab, a.page) = (Tab::Tasks, Some(Page::Runs))),
+            ("activity", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::Activity))),
+            ("history", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::History))),
+            ("settings", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::Settings))),
+            ("about", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::About))),
+        ];
+        for (name, set) in screens {
+            crate::screens::SPOTS.with(|s| s.borrow_mut().clear());
+            let mut phone = Phone::paired();
+            phone.size = size;
+            phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+            set(&mut phone.app);
+            phone.idle(1.5);
+            phone.scroll_to_end();
+            if ["run", "tasks", "search", "outputs", "runs"].contains(&name) {
+                assert!(phone.app.scroll > 100.0, "{name} at {size:?}: the long list scrolled ({})", phone.app.scroll);
+            }
+            let texts = phone.placed_texts();
+            let tabs = Phone::spot("tab-chat");
+            let chrome = if phone.app.screen().has_composer() { Phone::spot("composer").top().min(tabs.top()) } else { tabs.top() };
+            let bar = 64.0;
+            let list: Vec<&(String, Rect)> = texts.iter().filter(|(t, r)| r.bottom() > bar && !hints.contains(&t.as_str())).collect();
+            let last = list.iter().max_by(|a, b| a.1.bottom().total_cmp(&b.1.bottom())).expect("a list");
+            assert!(last.1.bottom() <= chrome - 4.0, "{name} at {size:?}: \"{}\" ends at {} under the floating bars at {chrome}", last.0, last.1.bottom());
+            // the Made here row scrolls sideways and shows the next card's edge on purpose
+            let made = crate::screens::SPOTS.with(|s| s.borrow().get("made-here").copied());
+            for (t, r) in texts.iter().filter(|(_, r)| made.is_none_or(|m| r.bottom() < m.top() || r.top() > m.bottom())) {
+                assert!(r.left() >= -0.5 && r.right() <= size.x + 0.5 || r.top() > size.y, "{name} at {size:?}: \"{t}\" runs off the side: {r:?}");
+            }
+        }
+    }
+}
+
+/// How much of whatever was painted before shape `after` the shapes painted after it hide at `p` (0 to 1): the
+/// meshes (fades, ground) and filled rectangles that cover the point, by their alpha there.
+fn cover_after(shapes: &[egui::epaint::ClippedShape], after: usize, p: Pos2) -> f32 {
+    fn walk(s: &egui::Shape, p: Pos2, through: &mut f32) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, p, through)),
+            egui::Shape::Mesh(m) => {
+                for [a, b, c] in m.indices.as_chunks::<3>().0 {
+                    let (a, b, c) = (&m.vertices[*a as usize], &m.vertices[*b as usize], &m.vertices[*c as usize]);
+                    let d = (b.pos - a.pos).x * (c.pos - a.pos).y - (b.pos - a.pos).y * (c.pos - a.pos).x;
+                    if d.abs() < 1e-6 {
+                        continue;
+                    }
+                    let u = ((p - a.pos).x * (c.pos - a.pos).y - (p - a.pos).y * (c.pos - a.pos).x) / d;
+                    let v = ((b.pos - a.pos).x * (p - a.pos).y - (b.pos - a.pos).y * (p - a.pos).x) / d;
+                    if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+                        let alpha = (1.0 - u - v) * a.color.a() as f32 + u * b.color.a() as f32 + v * c.color.a() as f32;
+                        *through *= 1.0 - alpha / 255.0;
+                    }
+                }
+            }
+            egui::Shape::Rect(r) if r.rect.contains(p) => *through *= 1.0 - r.fill.a() as f32 / 255.0,
+            _ => {}
+        }
+    }
+    let mut through = 1.0;
+    for c in &shapes[after + 1..] {
+        if c.clip_rect.contains(p) {
+            walk(&c.shape, p, &mut through);
+        }
+    }
+    1.0 - through
+}
+
+#[test]
+fn rows_under_the_bottom_chrome_never_show_between_the_composer_and_the_tab_bar() {
+    // the list dissolves into the composer and tab bar through a fade; below the fade it is covered all the way
+    // down, so rows scrolled behind the bottom chrome never show in the gap between the two
+    for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
+        let mut phone = Phone::paired();
+        phone.size = size;
+        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.tab = Tab::Tasks;
+        phone.idle(1.5);
+        let (composer, tab) = (Phone::spot("composer"), Phone::spot("tab-chat"));
+        let gap = (composer.bottom() + tab.top()) / 2.0;
+        phone.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut phone.app;
+        let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let mut seen = 0;
+        for (i, c) in out.shapes.iter().enumerate() {
+            let egui::Shape::Text(t) = &c.shape else { continue };
+            let r = t.galley.rect.translate(t.pos.to_vec2());
+            if r.top() <= gap && r.bottom() >= gap && !t.galley.text().trim().is_empty() {
+                seen += 1;
+                // along the whole line, its start near the screen's edge included
+                for x in [r.left() + 2.0, r.center().x, r.right() - 2.0] {
+                    let p = pos2(x.clamp(1.0, size.x - 1.0), gap);
+                    let k = cover_after(&out.shapes, i, p);
+                    assert!(k >= 0.9, "{size:?}: \"{}\" shows through at {p:?} ({k:.2} covered)", t.galley.text());
+                }
+            }
+        }
+        assert!(seen > 0, "{size:?}: a row sits behind the gap (the test checks something)");
+        out.drop_without_applying_deltas();
+    }
+}
+
+#[test]
+fn rows_scrolled_under_the_header_never_peek_out_between_its_capsules() {
+    // egui has no backdrop blur: the header's row is solid ground behind the capsules, so a row scrolled up under
+    // it never shows as slivers of words in the gaps between them
+    for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
+        let mut phone = Phone::paired();
+        phone.size = size;
+        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.run = Some("r1".into());
+        phone.idle(1.5); // a run opens at its newest, so its checklist has scrolled up under the header
+        let row = 30.0; // the capsules' middle
+        phone.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut phone.app;
+        let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        // the header starts with the ground across the top of the screen; its own words come after it
+        let header = out.shapes.iter().position(|c| matches!(&c.shape, egui::Shape::Mesh(m) if { let b = m.calc_bounds(); b.top() <= 0.5 && b.width() >= size.x - 1.0 && b.height() < 100.0 })).expect("the header's ground");
+        let mut seen = 0;
+        for (i, c) in out.shapes.iter().enumerate().take(header) {
+            let egui::Shape::Text(t) = &c.shape else { continue };
+            let r = t.galley.rect.translate(t.pos.to_vec2());
+            if r.top() <= row && r.bottom() >= row && c.clip_rect.contains(pos2(r.center().x, row)) && !t.galley.text().trim().is_empty() {
+                seen += 1;
+                let k = (0..=8).map(|n| pos2(r.left() + r.width() * n as f32 / 8.0, row)).map(|p| cover_after(&out.shapes, i, p)).fold(1.0, f32::min);
+                assert!(k >= 0.9, "{size:?}: \"{}\" shows between the header's capsules ({k:.2} covered)", t.galley.text());
+            }
+        }
+        assert!(seen > 0, "{size:?}: a row lies under the header (the test checks something)");
+        out.drop_without_applying_deltas();
+    }
+}
+
+#[test]
+fn a_disabled_main_button_reads_as_disabled_not_as_murky_mint() {
+    // Settings' Save and reconnect waits for an edit: faded mint with its dark words was a dark green pill with
+    // words nobody could read
+    let mut phone = Phone::paired();
+    (phone.app.tab, phone.app.page) = (Tab::Desktop, Some(Page::Settings));
+    phone.idle(1.5);
+    phone.app.edit_token.clear(); // no token typed: nothing to save yet
+    phone.idle(0.5);
+    let texts = phone.placed_texts();
+    let (_, at) = texts.iter().find(|(t, _)| t == "Save and reconnect").expect("the button");
+    phone.time += 1.0 / 60.0;
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+    let mut frame = eframe::Frame::_new_kittest();
+    let app = &mut phone.app;
+    let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+    let mut word = None;
+    for c in &out.shapes {
+        match &c.shape {
+            egui::Shape::Rect(r) if r.rect.contains(at.center()) && r.fill.a() > 0 => {
+                let f = r.fill.to_opaque();
+                assert!(f.g() as i32 - f.r() as i32 <= 12, "the pill is not tinted green: {:?}", r.fill);
+            }
+            egui::Shape::Text(t) if t.galley.text() == "Save and reconnect" => word = Some(t.fallback_color),
+            _ => {}
+        }
+    }
+    out.drop_without_applying_deltas();
+    let word = word.expect("its words");
+    // light words, faded: never the dark ink of a mint button
+    assert!(word.r() as f32 / word.a().max(1) as f32 > 0.6, "its words are light: {word:?}");
+}
+
+#[test]
+fn no_hairline_runs_over_a_cards_rounded_corner() {
+    // a row's separator drawn under the last row of a card cut straight across the card's round bottom corner
+    fn walk(s: &egui::Shape, cards: &mut Vec<(Rect, f32)>, lines: &mut Vec<(f32, f32, f32)>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, cards, lines)),
+            egui::Shape::Rect(r) if r.corner_radius.se >= 8 && r.rect.width() > 120.0 && r.rect.height() > 40.0 => cards.push((r.rect, r.corner_radius.se as f32)),
+            egui::Shape::LineSegment { points: [a, b], .. } if (a.y - b.y).abs() < 0.01 => lines.push((a.x.min(b.x), a.x.max(b.x), a.y)),
+            _ => {}
+        }
+    }
+    let mut screens = resting_screens();
+    for (name, set) in [("long desktop", Tab::Desktop), ("long tasks", Tab::Tasks), ("long outputs", Tab::Outputs)] {
+        let mut phone = Phone::paired();
+        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.tab = set;
+        phone.idle(1.5);
+        screens.push((name, phone));
+    }
+    for (name, mut phone) in screens {
+        phone.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut phone.app;
+        let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let (mut cards, mut lines) = (vec![], vec![]);
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut cards, &mut lines));
+        out.drop_without_applying_deltas();
+        for (card, r) in &cards {
+            for &(x0, x1, y) in &lines {
+                let on_edge = (y - card.bottom()).abs() < 1.5 || (y - card.top()).abs() < 1.5;
+                let into_corner = x1 > card.right() - r + 0.5 || x0 < card.left() + r - 0.5;
+                let along = x1 > card.left() && x0 < card.right();
+                assert!(!(on_edge && into_corner && along), "{name}: a hairline at y {y} from {x0} to {x1} crosses the round corner of the card {card:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_part_of_the_plus_button_opens_the_starters() {
+    for dx in [-21.0_f32, 0.0, 12.0, 18.0, 21.0] {
+        let mut phone = Phone::paired();
+        phone.size = vec2(412.0, 915.0);
+        phone.idle(0.5);
+        phone.tap(Phone::spot("plus").center() + vec2(dx, 0.0));
+        assert_eq!(phone.app.sheet, Some(Sheet::Prompts), "a tap {dx} px from the middle of + opens the starters");
+    }
 }

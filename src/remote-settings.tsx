@@ -65,7 +65,7 @@ export function RemoteSettings() {
   }, [url, pair?.status])
   // Each new code, and the paired tick, fades in once; nothing loops.
   useMotion(frame, (el) => void enter(el, { y: 0, scale: 0.98 }), [pair?.id])
-  useMotion(done, (el) => void enter(el, { y: 0, scale: 0.9 }), [pair?.status])
+  useMotion(done, (el) => void enter(el, { y: 0, scale: 0.96 }), [pair?.status])
   const change = async (on: boolean, reset = false) => {
     setBusy(true)
     setError('')

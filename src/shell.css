@@ -200,6 +200,23 @@ aside .chosen .count {
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
+/* The words follow the sliding pill: the place left lets go at once, the place picked takes its dark ink once the pill
+   is under it, so no label is ever dark on the dark panel or light on mint. */
+@media (prefers-reduced-motion: no-preference) {
+  .pages button,
+  .pages button > svg,
+  .pages .count {
+    transition:
+      color 80ms var(--ease),
+      background-color 80ms var(--ease),
+      scale 160ms var(--ease);
+  }
+  .pages .chosen,
+  .pages .chosen > svg,
+  .pages .chosen .count {
+    transition-delay: 70ms;
+  }
+}
 .nav-pill {
   position: absolute;
   inset: 0 0 auto;

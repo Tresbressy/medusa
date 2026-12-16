@@ -147,6 +147,7 @@ export function Sidebar({
         {places.map(({ name, icon: Icon }) => (
           <button
             key={name}
+            data-place={name}
             className={name === place ? 'chosen' : ''}
             aria-current={name === place ? 'page' : undefined}
             onClick={() => navigate(name)}

@@ -40,7 +40,7 @@ impl App {
             motion::busy();
         }
         let code = self.pair_mode == PairMode::Code;
-        let code_k = if motion::reduced() { code as u8 as f32 } else { ctx.animate_bool_with_time_and_easing(Id::unique("pair-mode-k"), code, 0.35, motion::ease_in_out) };
+        let code_k = if motion::reduced() { code as u8 as f32 } else { ctx.animate_bool_with_time_and_easing(Id::unique("pair-mode-k"), code, 0.35, motion::ease) };
         // the halo takes the top half; typing the code needs the room, so it folds down to a band
         let view_h = screen.height() - top;
         let scan_h = (view_h * 0.4).clamp(210.0, 430.0);
@@ -65,7 +65,7 @@ impl App {
                 let (fc, fr) = morph::ScanMorph { tile: tile_rect, vf, screen: ctx.content_rect() }.front(t);
                 // the sweep eases off as the scanner closes back onto the tile, so the dashes are all home before
                 // it lands (they would snap back in one frame)
-                (fc, fr, motion::ease_in_out(t / 0.3))
+                (fc, fr, motion::ease(t / 0.3))
             });
             let p = ui.painter();
             self.halo.paint(p, halo::Field { rect: field, centre: c, hole: tile * 0.74 + 8.0 }, time, 1.0, ok, front);
@@ -76,8 +76,8 @@ impl App {
                 // the mark traces itself as the screen opens, unless the splash has just drawn it into the tile;
                 // a finished pairing turns the tile green and undraws the mark as the check draws in
                 let fresh = self.splash.is_some_and(|sp| at <= sp + 0.56);
-                let trace = if fresh { 1.0 } else { motion::ease_in_out(motion::linear(time, at + 0.1, 0.9)) };
-                let mark = trace * (1.0 - success.map_or(0.0, |t| motion::ease_in_out(motion::linear(time, t, 0.35))));
+                let trace = if fresh { 1.0 } else { motion::ease(motion::linear(time, at + 0.1, 0.9)) };
+                let mark = trace * (1.0 - success.map_or(0.0, |t| motion::ease(motion::linear(time, t, 0.35))));
                 let geo = morph::ScanMorph { tile: tile_rect, vf: tile_rect, screen: ctx.content_rect() };
                 geo.paint_tile(p, 0.0, morph::Look { ok, mark }, |_, _| {});
             }
@@ -86,7 +86,7 @@ impl App {
                 let r = tile * 0.56;
                 let pts = paint::arc_points(c, r, -std::f32::consts::FRAC_PI_2, ring * std::f32::consts::TAU);
                 paint::round_line(p, &pts, Stroke::new(3.0, OK));
-                check(p, c, r, motion::ease_out(motion::linear(time, t + 0.2, 0.3)), OK);
+                check(p, c, r, motion::ease(motion::linear(time, t + 0.2, 0.3)), OK);
             }
             Frame::new().inner_margin(Margin::symmetric(GUTTER as i8, 0)).show(ui, |ui| {
                 let w = ui.available_width().min(400.0);
@@ -309,7 +309,7 @@ impl App {
                 let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
                 self.anchor(Anchor::Mark, r.shrink(4.0), r.width() / 2.0, Color32::TRANSPARENT, time); // the launch iris closes on it as a circle of background
                 let fresh = self.splash.is_some_and(|sp| self.enter_at() <= sp + 0.56);
-                let trace = if fresh { 1.0 } else { motion::ease_in_out(motion::linear(time, self.enter_at(), 0.8)) };
+                let trace = if fresh { 1.0 } else { motion::ease(motion::linear(time, self.enter_at(), 0.8)) };
                 paint::mark(ui.painter(), r.shrink(4.0), trace, 1.4, 1.0);
                 ui.add_space(10.0);
                 heading(ui, hello, display(30.0), TEXT);
@@ -341,6 +341,7 @@ impl App {
                         // the run grows out of its card
                         self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, time);
                         if tapped(&resp) {
+                            self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, time); // it grows out of this one, not another for the same run
                             self.open_run(&run.id);
                         }
                         if working(&run.status) && self.live() {
@@ -611,7 +612,7 @@ impl App {
             let k = if motion::reduced() {
                 f32::from(u8::from(self.important_open))
             } else {
-                ui.ctx().animate_bool_with_time_and_easing(Id::unique("important-open"), self.important_open, 0.24, motion::ease_out)
+                ui.ctx().animate_bool_with_time_and_easing(Id::unique("important-open"), self.important_open, 0.24, motion::ease)
             };
             let mid = Id::unique("important-h");
             let full_h = ui.ctx().data(|d| d.get_temp::<f32>(mid)).unwrap_or(important.len().max(1) as f32 * IMPORTANT_ROW);
@@ -633,6 +634,7 @@ impl App {
                     self.anchor(Anchor::Run(run.id.clone()), resp.rect, 14.0, SURFACE, time);
                     self.live_fx |= live && working(&run.status) && !motion::reduced();
                     if tapped(&resp) {
+                        self.hint(Anchor::Run(run.id.clone()), resp.rect, 14.0, SURFACE, time); // it grows out of this one, not another for the same run
                         self.open_run_from(&run.id);
                     }
                 }
@@ -661,12 +663,13 @@ impl App {
                             let resp = output_card(ui, run, &snap, now, MADE_W, MADE_PREVIEW, !self.growing(&run.id));
                             self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time);
                             if tapped(&resp) {
+                                self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time); // it grows out of this one, not another for the same run
                                 self.open_run_from(&run.id);
                             }
                         }
                     });
                 });
-                spot("made-here", out.inner_rect);
+                spot("made-here", Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), out.content_size.y)));
             }
             // the rest, as one grouped list
             ui.add_space(16.0);
@@ -716,6 +719,7 @@ impl App {
                 self.live_fx |= live && working(&run.status) && !motion::reduced();
                 if tapped(&resp) {
                     ui.ctx().memory_mut(|m| m.surrender_focus(Id::unique("search")));
+                    self.hint(Anchor::Run(run.id.clone()), resp.rect, 14.0, SURFACE, time); // it grows out of this one, not another for the same run
                     self.open_run_from(&run.id);
                 }
             }
@@ -753,6 +757,7 @@ impl App {
                 let resp = rise(ui, motion::stagger(time, at, i, 0.35), |ui| output_card(ui, run, &snap, now, w, h, goal));
                 self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time);
                 if tapped(&resp) {
+                    self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time); // it grows out of this one, not another for the same run
                     self.open_run_from(&run.id);
                 }
                 ui.add_space(14.0);
@@ -875,6 +880,7 @@ impl App {
                         // a working run's status dot pulses (the only loop on the page), at the slow live rate
                         self.ambient |= live && working(&run.status);
                         if tapped(&resp) {
+                            self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, time); // it grows out of this one, not another for the same run
                             self.open_run_from(&run.id);
                         }
                         ui.add_space(2.0);
@@ -931,7 +937,7 @@ impl App {
                     ui.add_space(8.0);
                     ui.vertical_centered(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(112.0, 112.0), Sense::hover());
-                        paint::mark(ui.painter(), r.shrink(8.0), motion::ease_in_out(motion::linear(time, at, 0.9)), 1.6, 1.0);
+                        paint::mark(ui.painter(), r.shrink(8.0), motion::ease(motion::linear(time, at, 0.9)), 1.6, 1.0);
                         ui.add_space(8.0);
                         widgets::text_at(ui.painter(), pos2(r.center().x, ui.cursor().top()), Align2::CENTER_TOP, "Medusa", display(26.0), TEXT, -0.02);
                         ui.add_space(34.0);
@@ -1313,7 +1319,7 @@ fn code_boxes(ui: &mut Ui, code: &mut String, error: bool, time: f64) {
 fn pair_button(ui: &mut Ui, state: &PairState, time: f64, label: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     let busy = *state == PairState::Pairing;
-    let k = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("morph"), busy, 0.25, motion::ease_in_out);
+    let k = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("morph"), busy, 0.25, motion::ease);
     let w = rect.width() + (176.0f32.min(rect.width()) - rect.width()) * k;
     let r = widgets::press(&resp, Rect::from_center_size(rect.center(), vec2(w, rect.height())));
     let p = ui.painter();
@@ -1442,7 +1448,7 @@ fn info_row(ui: &mut Ui, kind: Icon, title: &str, sub: &str, dot: Color32) {
     p.circle_filled(pos2(x + 3.0, y), 3.0, dot);
     let g = elided(ui, sub, caption(), MUTED, w - 12.0);
     p.galley(pos2(x + 11.0, y - g.size().y / 2.0), g, MUTED);
-    p.hline(x..=rect.right(), rect.bottom(), Stroke::new(1.0, LINE));
+    // the only row of its card: no separator under it (one would cut across the card's round corner)
 }
 
 /// What a button says while its action is on its way to the desktop.
@@ -1605,7 +1611,7 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
             }
             let pop = 1.0 + 0.16 * (k * std::f32::consts::PI).sin();
             p.circle_filled(c, 10.0 * pop, OK);
-            check_w(p, c, 13.0, motion::ease_out(k), ON_ACCENT, 2.2);
+            check_w(p, c, 13.0, motion::ease(k), ON_ACCENT, 2.2);
         }
         "blocked" => {
             p.circle_filled(c, 10.0, ERR);
@@ -1741,7 +1747,7 @@ fn overview_line(run: &Run) -> (&'static str, String) {
 
 /// A section caption that folds its section: the caption, and a chevron that turns as it opens.
 fn fold_head(ui: &mut Ui, text: &str, open: bool) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::click());
     let p = ui.painter();
     let tr = widgets::text_at(p, pos2(r.left() + 4.0, r.center().y), Align2::LEFT_CENTER, text, semibold(17.0), MUTED, 0.0);
     let k = ui.ctx().animate_bool_with_time(resp.id.with("turn"), open, if motion::reduced() { 0.0 } else { 0.2 });
@@ -1863,7 +1869,7 @@ fn output_card(ui: &mut Ui, run: &Run, snap: &Snapshot, now: f64, w: f32, previe
     let meta = elided(ui, &made_meta(run, snap, now), caption(), MUTED, tw - 4.0);
     let h = preview_h + 10.0 + title.size().y + 2.0 + meta.size().y;
     let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
-    let k = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.16, motion::ease_out);
+    let k = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.16, motion::ease);
     let preview = Rect::from_min_size(r.min, vec2(w, preview_h)).shrink(k * 3.0);
     let p = ui.painter();
     p.rect_filled(preview, R_CARD, PAPER);

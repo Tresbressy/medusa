@@ -29,7 +29,7 @@
 /* Each line traces itself once as Home opens. */
 .drawn-mark path {
   stroke-dasharray: 1;
-  animation: draw 1.1s cubic-bezier(0.65, 0, 0.35, 1) backwards;
+  animation: draw 1.1s var(--ease) backwards;
 }
 @keyframes draw {
   from {
@@ -329,6 +329,10 @@
 }
 .none {
   padding: var(--s2) var(--s1) 0;
+}
+/* While Important folds, its box clips the card: rounded like the card, so the card keeps its corners. */
+#important {
+  border-radius: var(--r2);
 }
 
 /* Outputs: the results beside their review where there is room, above it where there is not. The container

@@ -21,8 +21,28 @@ export function moveIndex(items: Pick<MenuItem, 'disabled'>[], from: number, key
   return from
 }
 
-// A dropdown anchored to the button that opened it: arrow keys move, Enter or Space picks, Escape or Tab closes
-// and focus returns to the button. It opens upwards when there is no room below (the composer sits low).
+// What Tab or Shift+Tab reaches from `from`, skipping `skip` (the open menu): the next control in page order that
+// can take focus, or undefined at either end.
+const tabbable =
+  'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])'
+export function nextTabbable(from: Element, back: boolean, skip?: Element | null) {
+  const all = Array.from(document.querySelectorAll<HTMLElement>(tabbable)).filter(
+    (el) =>
+      el === from ||
+      (!(el as HTMLButtonElement).disabled &&
+        el.tabIndex >= 0 &&
+        !el.closest('[inert], [hidden]') &&
+        !skip?.contains(el) &&
+        el.getClientRects().length > 0),
+  )
+  const at = all.indexOf(from as HTMLElement)
+  return at < 0 ? undefined : all[at + (back ? -1 : 1)]
+}
+
+// A dropdown anchored to the button that opened it: arrow keys move, Enter or Space picks, Escape closes and focus
+// returns to the button; Tab closes and goes on from the button, as if the menu had not been there. After a pick
+// focus is back on the button, unless what was picked takes it somewhere (a dialog, the composer). It opens upwards
+// when there is no room below (the composer sits low).
 export function Menu({
   anchor,
   label,
@@ -88,7 +108,13 @@ export function Menu({
       e.preventDefault()
       e.stopPropagation()
       done()
-    } else if (e.key === 'Tab') done(false)
+    } else if (e.key === 'Tab') {
+      // The browser would move from the menu's last item, which is about to go: focus would fall to the page start.
+      e.preventDefault()
+      const next = anchor && nextTabbable(anchor, e.shiftKey, ref.current)
+      done(!next)
+      next?.focus()
+    }
   }
   return (
     <div ref={ref} className="menu" role="menu" aria-label={label} style={{ position: 'fixed', ...at }} onKeyDown={key}>
@@ -100,7 +126,8 @@ export function Menu({
           tabIndex={-1}
           disabled={item.disabled}
           onClick={() => {
-            done(false)
+            // Back to the button first; an action that moves focus on (opens a dialog, writes in the composer) wins.
+            done()
             item.run()
           }}
         >

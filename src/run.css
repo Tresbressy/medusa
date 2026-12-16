@@ -399,6 +399,6 @@
     transition: background-color 320ms var(--ease);
   }
   .check-mark[data-status='running'] i {
-    animation: pulse 1.8s ease-in-out infinite;
+    animation: pulse 1.8s var(--ease) infinite;
   }
 }

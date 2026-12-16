@@ -22,9 +22,9 @@ export const git = (cwd: string, ...args: string[]) =>
     120000,
   )
 export const head = async (path: string) => (await git(path, 'rev-parse', 'HEAD')).trim()
+export const dirty = async (path: string) => !!(await git(path, 'status', '--porcelain', '--untracked-files=normal'))
 export async function clean(path: string) {
-  if (await git(path, 'status', '--porcelain', '--untracked-files=normal'))
-    throw Error('Commit or stash pending changes in ' + path)
+  if (await dirty(path)) throw Error('Commit or stash pending changes in ' + path)
 }
 // What the planner reads of AGENTS.md (rules) and TASKS.md (shared work). Long files are normal, so they are never
 // refused: past the budget each keeps its start and end around a "[trimmed N characters]" marker, AGENTS.md first.
@@ -68,6 +68,83 @@ export function rules(root: string, budget = RULES_BUDGET): Rules {
     .filter(Boolean)
     .join('\n')
   return { text, notes }
+}
+// Paths TASKS.md gives to an owner. Two shapes are read, nothing else, so a free-form TASKS.md yields nothing:
+// a Markdown table with an Owner (or Assignee) column and a Files (or Paths) column, and a line that names an owner
+// ("Owner: Ana", "owned by Ana", "assigned to Ana") next to `backticked/paths`. Work marked done is left out.
+export type Assignment = { owner: string; paths: string[] }
+const finished = /\b(?:done|merged|complete|completed|finished|closed)\b|\[x\]|\u2705/iu
+const nobody = /^(?:medusa|me|you|anyone|any|unassigned|none|nobody|tbd|n\/a|-+|—)$/i
+const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
+const plain = (s: string) => s.replace(/[*_`]/g, '').trim()
+function pathsIn(text: string, loose: boolean) {
+  // `src/a.ts`, `lib`… no: a path has a slash or an extension, and is not a CSS class (`.card`) or a command.
+  const looks = (p: string) =>
+    /^[\w@.\-/*]+$/.test(p) && !p.startsWith('/') && (p.includes('/') || (/\.\w{1,8}$/.test(p) && !p.startsWith('.')))
+  const ticked = [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1].trim())
+  const found = ticked.length || !loose ? ticked : text.split(/[,\s]+/).map(plain)
+  return found
+    .map((p) => p.replace(/^\.\//, ''))
+    .filter(looks)
+    .map((p) => p.replace(/\/+$/, ''))
+    .filter(Boolean)
+}
+export function assignments(text: string): Assignment[] {
+  const out: Assignment[] = []
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    // A table: header, separator, rows.
+    if (/^\s*\|/.test(line) && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] || '')) {
+      const head = cells(line).map((c) => plain(c).toLowerCase())
+      const owner = head.findIndex((c) => /^(?:owners?|assignees?|assigned to)$/.test(c))
+      const files = head.findIndex((c) => /^(?:files?|paths?|file paths?|owns)$/.test(c))
+      const status = head.findIndex((c) => c === 'status')
+      i += 2
+      for (; i < lines.length && /^\s*\|/.test(lines[i]); i++) {
+        if (owner < 0 || files < 0) continue
+        const row = cells(lines[i])
+        const who = plain(row[owner] || '')
+        if (!who || nobody.test(who) || (status >= 0 && finished.test(row[status] || ''))) continue
+        const paths = pathsIn(row[files] || '', true)
+        if (paths.length) out.push({ owner: who, paths })
+      }
+      i--
+      continue
+    }
+    const who = line.match(/\b(?:owner|assignee)\s*[:=]\s*\**(@?[A-Za-z][\w.-]*)|\b(?:owned by|assigned to)\s+\**(@?[A-Za-z][\w.-]*)/i)
+    const name = who && (who[1] || who[2])
+    if (!name || nobody.test(name) || finished.test(line)) continue
+    const paths = pathsIn(line, false)
+    if (paths.length) out.push({ owner: name, paths })
+  }
+  return out
+}
+// Planned paths that TASKS.md assigns to someone else, as "t2 src/a.ts (Ana)": a warning, never a block. A path the
+// objective names is the objective asking for it.
+export function claimed(root: string, tasks: Pick<Task, 'id' | 'files'>[], goal = '') {
+  const path = join(root, 'TASKS.md')
+  if (!existsSync(path)) return []
+  const lower = goal.toLowerCase()
+  const glob = (g: string) =>
+    new RegExp('^' + g.toLowerCase().replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\0').replace(/\*/g, '[^/]*').replace(/\0/g, '.*') + '$')
+  const clash = (a: string, f: string) => {
+    if (!a.includes('*')) return owns(a, f) || owns(f, a)
+    const fixed = a.slice(0, a.indexOf('*')).replace(/\/[^/]*$/, '')
+    return glob(a).test(f.toLowerCase()) || (!!fixed && owns(f, fixed))
+  }
+  const found: string[] = []
+  for (const { owner, paths } of assignments(readFileSync(path, 'utf8')))
+    for (const a of paths) {
+      if (lower.includes(a.toLowerCase())) continue
+      for (const t of tasks)
+        for (const f of t.files)
+          if (clash(a, f)) {
+            const say = t.id + ' ' + f + ' (' + owner + ')'
+            if (!found.includes(say)) found.push(say)
+          }
+    }
+  return found.length > 5 ? [...found.slice(0, 5), 'and ' + (found.length - 5) + ' more'] : found
 }
 export const parse = (s: string) =>
   JSON.parse(

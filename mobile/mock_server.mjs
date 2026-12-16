@@ -117,8 +117,9 @@ setInterval(() => {
   changed();
 }, 2000);
 
-// The snapshot as sent: each run with its checklist progress, and `rev`, which moves on every change.
-let rev = 1;
+// The snapshot as sent: each run with its checklist progress, and `rev`, which moves on every change. Like the
+// desktop, it starts from the clock (a per-boot epoch), so a `since` from before a restart is answered at once.
+let rev = Date.now();
 const snap = () => ({
   ...state,
   runs: state.runs.map((r) => ({ ...r, progress: { done: r.tasks.filter((t) => t.status === 'accepted').length, total: r.tasks.length } })),
