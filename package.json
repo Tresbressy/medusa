@@ -2,7 +2,7 @@
   "name": "medusa-desktop",
   "productName": "Medusa",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Local multi-agent workspace manager",
   "main": "dist/main.cjs",
   "scripts": {

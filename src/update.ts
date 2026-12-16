@@ -39,6 +39,9 @@ export class Updater {
     this.state = { version, status: 'idle' }
     if (!packaged) return
     autoUpdater.autoDownload = false
+    // Fetching only the changed parts does not work on a private repository: it downloads the whole installer twice
+    // to look for its block map, then starts over.
+    autoUpdater.disableDifferentialDownload = true
     autoUpdater.on('error', () => {}) // every call below reports its own failure
     autoUpdater.on('download-progress', (p) => {
       const percent = Math.floor(p.percent)

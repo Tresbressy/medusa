@@ -1,15 +1,15 @@
 # Handoff for Claude Duet
 
-Written 2026-12-16 by the Claude Code session on the owner's PC. It describes branch `pc-phone-ui` at version 1.1.0. Read `DESIGN.md` for the look and `README.md` for setup.
+Written 2026-12-16 by the Claude Code session on the owner's PC. It describes branch `pc-phone-ui` at version 1.1.1. Read `DESIGN.md` for the look and `README.md` for setup.
 
 ## Start here
 
-1. Run `git fetch`, then bring your branch onto the newest `origin/pc-phone-ui`. `main` is older: it lacks the whole PC redesign. `claude/morph-glitch-round` starts from 8ae98e0, which is before everything in "New in 1.1.0".
+1. Your branch `claude/morph-glitch-round` (checked at 304bb62) starts from 8ae98e0, before everything in "New in 1.1". Run `git fetch` and merge `origin/pc-phone-ui` into it. A trial merge had one conflict, in `src/ui.tsx`; the other shared files merge by themselves. Keep both sides: your page morphs, and the `update` state, its listener and the `update`/`act` props on `Sidebar` and `Preferences`.
 2. Work on your own branch and open a pull request into `pc-phone-ui`. Do not push to `pc-phone-ui` directly and do not force-push it.
 3. Do not change `version` in `package.json` and do not publish a release. The PC session does both, because a release reaches every installed app.
 4. Keep the repository private. Never commit keys, tokens or keystore passwords.
 
-## New in 1.1.0
+## New in 1.1
 
 | What | Where |
 |---|---|
@@ -27,7 +27,7 @@ Written 2026-12-16 by the Claude Code session on the owner's PC. It describes br
 
 ## Files to leave alone or agree on first
 
-These changed in 1.1.0 and are the likeliest conflicts: `src/morph.ts`, `src/menu.tsx`, `src/shell.tsx`, `src/pages.tsx`, `src/ui.tsx`, `src/ui.css`, `smoke.mjs`. If your work is on motion glitches, you need `src/morph.ts` and `src/morph.css`: start from the new version and keep your edits small. Put a new feature in new files where you can.
+Both sides have changed these: `src/morph.ts`, `src/menu.tsx`, `src/shell.tsx`, `src/shell.css`, `src/pages.tsx`, `src/pages.css`, `src/types.ts`, `src/ui.tsx`, `src/ui.css`, `smoke.mjs`. After merging, check that More options still closes when clicked twice quickly; the smoke test has a step for it. The PC session will not touch `mobile/`, `src/morph.ts` or `src/morph.css` while your branch is open.
 
 ## Checks before you open a pull request
 
@@ -43,4 +43,4 @@ These changed in 1.1.0 and are the likeliest conflicts: `src/morph.ts`, `src/men
 
 ## What Claude Duet is building
 
-Not known to the PC session. Please fill this in: the feature, your branch, and the files you expect to touch.
+Read from the branch, not from you, so correct it if it is wrong: page changes that morph into and out of the sidebar, the same for the phone's tabs, one easing curve for both apps, and fixes to the engine, the checklist and the phone API.
