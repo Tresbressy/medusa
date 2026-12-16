@@ -313,16 +313,6 @@ pub fn end_frame(ctx: &Context) -> Vec<Cmd> {
     })
 }
 
-/// Brings the keyboard back up for the field that has it (the user put it away and asks again, say with the
-/// composer's mic). Nothing when no field has it.
-pub fn show(ctx: &Context) {
-    with(ctx, |b| {
-        if b.on && b.active.is_some() {
-            b.out.push(Cmd::Show { serial: b.serial });
-        }
-    });
-}
-
 fn close(ctx: &Context) {
     with(ctx, |b| {
         b.closing = Some(Closing { serial: b.serial, wait: 1 });

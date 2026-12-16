@@ -6,6 +6,7 @@ import android.app.NativeActivity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Insets;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraAccessException;
@@ -22,7 +23,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.speech.RecognizerIntent;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -40,7 +43,10 @@ import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -76,7 +82,14 @@ public class MedusaActivity extends NativeActivity {
     /** The system gesture insets in pixels; the left one is the back gesture's strip. */
     private static native void onGestureInsets(int left, int right);
 
+    /** A file picked with + : its name and bytes, or `error` (then `data` is null) saying why it can't be sent. */
+    private static native void onPicked(String name, byte[] data, String error);
+
+    /** What the user said to the voice input, or `failed` when this phone has no speech recognizer. */
+    private static native void onHeard(String text, boolean failed);
+
     private static final int IME_SEND = 1, IME_DONE = 2;
+    private static final int PICK = 41, LISTEN = 42, MAX_FILE = 10 * 1024 * 1024;
 
     private static final int CAM_OFF = 0, CAM_STARTING = 1, CAM_RUNNING = 2, CAM_DENIED = 3, CAM_DENIED_FOREVER = 4,
             CAM_NONE = 5, CAM_FAILED = 6;
@@ -706,5 +719,77 @@ public class MedusaActivity extends NativeActivity {
         if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return; // reopened from recents
         String uri = intent.getDataString();
         if (uri != null) onLink(uri);
+    }
+
+    /** Android's own file picker (photos, PDFs, text, any file). The pick comes back in onActivityResult. */
+    public void pickFile() {
+        runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            try {
+                startActivityForResult(i, PICK);
+            } catch (Exception e) {
+                onPicked("", null, "This phone has no file picker");
+            }
+        });
+    }
+
+    /** The system's voice input (Google's speech recognizer); it asks for the microphone itself. */
+    public void listen() {
+        runOnUiThread(() -> {
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_PROMPT, "What should Medusa build?");
+            try {
+                startActivityForResult(i, LISTEN);
+            } catch (Exception e) {
+                onHeard("", true);
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || data == null) return; // cancelled: nothing to do
+        if (request == LISTEN) {
+            ArrayList<String> said = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (said != null && !said.isEmpty()) onHeard(said.get(0), false);
+        } else if (request == PICK && data.getData() != null) {
+            final Uri uri = data.getData();
+            new Thread(() -> read(uri)).start(); // off the UI thread: a file can be large or on the network
+        }
+    }
+
+    private void read(Uri uri) {
+        String name = "file";
+        try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                if (!c.isNull(0)) name = c.getString(0);
+                if (!c.isNull(1) && c.getLong(1) > MAX_FILE) {
+                    onPicked(name, null, "is over 10 MB");
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            // no name or size: read it anyway
+        }
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new java.io.IOException();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > MAX_FILE) {
+                    onPicked(name, null, "is over 10 MB");
+                    return;
+                }
+            }
+            onPicked(name, out.toByteArray(), null);
+        } catch (Exception e) {
+            onPicked(name, null, "could not be read");
+        }
     }
 }

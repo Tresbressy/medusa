@@ -119,11 +119,11 @@ Server-Sent Events. Sends `data: <Snapshot JSON>` right away and after every cha
 
 ## POST /api/action
 
-Body `{ "op": "...", "run": "<run id>", "goal": "<text>" }`.
+Body `{ "op": "...", "run": "<run id>", "goal": "<text>", "files": [{ "name": "a.pdf", "data": "<base64>" }] }`.
 
 | op | needs | does |
 |---|---|---|
-| `start` | `goal` | starts a run in the selected repo with the saved settings |
+| `start` | `goal` and/or `files` | starts a run in the selected repo with the saved settings; up to 3 `files` of 10 MB each are saved on the desktop, outside the repo, and named in the goal |
 | `pause` / `resume` / `cancel` | `run` | same as the desktop buttons |
 | `merge` | `run` (status `ready`) | fast-forward merges the run |
 | `refresh` | - | refreshes agent quotas |

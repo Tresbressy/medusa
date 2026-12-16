@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
 import { Remote, addresses, port } from './remote'
 import { Updater } from './update'
+import { saveAttachments } from './attach'
 const organization = {
   openai: process.env.MEDUSA_ORG_OPENAI_KEY ?? process.env.NEXUS_ORG_OPENAI_KEY,
   anthropic: process.env.MEDUSA_ORG_ANTHROPIC_KEY ?? process.env.NEXUS_ORG_ANTHROPIC_KEY,
@@ -120,10 +121,11 @@ async function phone(op: string, data: any) {
   const s = engine.state
   if (op === 'refresh') return engine.refresh()
   if (op === 'start') {
-    if (typeof data.goal !== 'string' || !data.goal.trim() || data.goal.length > 8000)
-      throw Error('Describe the task in under 8,000 characters')
+    const files: { name: unknown; data: unknown }[] = Array.isArray(data.files) ? data.files : []
+    const text = typeof data.goal === 'string' ? data.goal.trim() : ''
+    if ((!text && !files.length) || text.length > 7000) throw Error('Describe the task in under 7,000 characters')
     if (!s.root) throw Error('Select a repository on the PC first')
-    return engine.start(data.goal.trim(), s.settings)
+    return engine.start((text || 'Look at the attached files.') + saveAttachments(join(app.getPath('userData'), 'attachments'), files), s.settings)
   }
   const r = s.runs.find((x) => x.id === data.run && x.root === s.root)
   if (!r) throw Error('Run not found')

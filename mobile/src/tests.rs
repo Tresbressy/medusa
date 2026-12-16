@@ -2643,17 +2643,44 @@ fn searching_the_runs_filters_them_as_you_type() {
 }
 
 #[test]
-fn the_mic_brings_the_keyboard_up_for_the_composer() {
-    // no speech recogniser of our own: the mic focuses the composer, so the keyboard's own voice key is one tap away
+fn plus_attaches_files_and_the_mic_types_what_it_hears() {
+    // (one test: both inboxes are process-wide, as Android's callbacks are)
     let mut phone = Phone::paired();
-    ime::enable(&phone.ctx);
+    phone.idle(0.5);
+    phone.tap(Phone::spot("plus").center());
+    phone.idle(1.0);
+    phone.tap(Phone::spot("attach").center());
+    assert!(phone.app.sheet.is_none(), "Attach a file closes the sheet for Android's picker");
+    android::picked(android::Picked { name: "spec.pdf".into(), data: Ok(b"%PDF".to_vec()) });
+    android::picked(android::Picked { name: "huge.mov".into(), data: Err("is over 10 MB".into()) });
     phone.idle(0.3);
-    phone.tap(Phone::spot("mic").center());
+    assert_eq!(phone.app.files.len(), 1);
+    assert!(phone.shown().contains("spec.pdf") && phone.shown().contains("huge.mov is over 10 MB"), "the file shows, the refusal says why");
+    phone.tap(Phone::spot("file-0").center());
+    assert!(phone.app.files.is_empty(), "× takes it off");
+    // a file alone can be sent, and goes with the goal, which says to look at it
+    android::picked(android::Picked { name: "notes.txt".into(), data: Ok(b"hi".to_vec()) });
     phone.idle(0.3);
-    assert!(phone.ctx.memory(|m| m.has_focus(Id::unique(COMPOSER))), "the composer takes the focus");
-    assert!(phone.ime().iter().any(|c| matches!(c, ime::Cmd::Open { field: ime::Field::Prose, .. })), "and the keyboard opens for it");
+    phone.tap(Phone::spot("send").center());
+    assert_eq!(phone.app.pending.as_deref(), Some("Look at the attached files."));
+    assert!(phone.app.files.is_empty(), "the files went with it");
+    phone.app.actions.0.send(Msg::Done("start".into(), Ok(()))).unwrap();
+    phone.idle(0.5);
+    // the mic: what the voice input hears is typed after what is there
+    phone.app.goal = "Fix".into();
     phone.tap(Phone::spot("mic").center());
-    assert!(phone.ime().iter().any(|c| matches!(c, ime::Cmd::Show { .. })), "tapped again (the keyboard put away), the keyboard comes back");
+    android::heard(Ok("the login bug".into()));
+    phone.idle(0.3);
+    assert_eq!(phone.app.goal, "Fix the login bug");
+    assert!(phone.ctx.memory(|m| m.has_focus(Id::unique(COMPOSER))), "and the composer takes the focus to finish it");
+    android::heard(Err(()));
+    phone.idle(0.3);
+    assert!(phone.shown().contains("This phone has no voice input"));
+}
+
+#[test]
+fn base64_matches_the_standard() {
+    assert_eq!([crate::base64(b""), crate::base64(b"M"), crate::base64(b"Ma"), crate::base64(b"Man"), crate::base64(&[255, 0, 254, 1])], ["", "TQ==", "TWE=", "TWFu", "/wD+AQ=="]);
 }
 
 #[test]

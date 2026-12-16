@@ -190,6 +190,8 @@ struct App {
     actions: (Sender<Msg>, Receiver<Msg>),
     snap: Option<Snapshot>,
     goal: String,
+    /// Files to send with the goal (name and bytes), picked with +; at most 3.
+    files: Vec<(String, Vec<u8>)>,
     focus: bool,
     /// A goal just sent: it shows at once as the user's message (Home turns into its run) until the run arrives.
     pending: Option<String>,
@@ -630,6 +632,7 @@ impl App {
             actions: channel(),
             snap: None,
             goal: String::new(),
+            files: Vec::new(),
             focus: false,
             pending: None,
             starting: None,
@@ -1123,7 +1126,11 @@ impl App {
 
     fn start(&mut self, ctx: &egui::Context) {
         self.await_new = Some(self.snap.as_ref().and_then(|s| s.runs.first()).map(|r| r.id.clone()).unwrap_or_default());
-        let goal = self.goal.trim().to_string();
+        let goal = match self.goal.trim() {
+            "" => "Look at the attached files.".to_string(),
+            g => g.to_string(),
+        };
+        let files: Vec<_> = self.files.drain(..).map(|(name, data)| serde_json::json!({ "name": name, "data": base64(&data) })).collect();
         // optimistic: the goal is the user's message at once, and the composer is free again; sent from the Tasks
         // tab, the chat comes forward to show it
         self.pending = Some(goal.clone());
@@ -1135,7 +1142,7 @@ impl App {
         }
         self.run_from = None;
         android::haptic(android::Haptic::Select);
-        self.act(ctx, serde_json::json!({ "op": "start", "goal": goal }));
+        self.act(ctx, serde_json::json!({ "op": "start", "goal": goal, "files": files }));
         ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER))); // closes the soft keyboard
     }
 
@@ -2242,6 +2249,8 @@ impl App {
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
         let id = Id::unique(COMPOSER);
         self.anchor(Anchor::Composer, rect, COMPOSER_R, SURFACE, time); // a run it starts grows out of it
+        self.inbox(time);
+        self.attachments(ui, rect);
         let focused = ctx.memory(|m| m.has_focus(id));
         let p = ui.painter().clone();
         let fk = ctx.animate_bool_with_time(id.with("focus"), focused, 0.2);
@@ -2264,7 +2273,7 @@ impl App {
             self.open_sheet(Sheet::Prompts);
         }
 
-        let can = !self.goal.trim().is_empty() && !self.busy && self.live();
+        let can = (!self.goal.trim().is_empty() || !self.files.is_empty()) && !self.busy && self.live();
         let send = Rect::from_center_size(pos2(rect.right() - 27.0, base_y), vec2(TAP, TAP));
         let mic = Rect::from_center_size(pos2(send.left() - TAP / 2.0 + 2.0, base_y), vec2(TAP, TAP));
         screens::spot("send", send);
@@ -2278,12 +2287,9 @@ impl App {
         icon(&p, Icon::Send, send.center(), 18.0, FAINT.lerp_to_gamma(ON_ACCENT, ke));
         let mic_resp = widgets::icon_button(ui, mic, "mic", Icon::Mic, MUTED);
         if tapped(&mic_resp) {
-            // the keyboard comes up for the composer (or back up, if it was put away): its own mic is one tap away
-            if focused {
-                ime::show(ctx);
-            } else {
-                self.focus = true;
-            }
+            // the system's voice input; what it hears is typed into the composer
+            android::haptic(android::Haptic::Tap);
+            android::listen();
         }
 
         // the text: grows to five lines, then scrolls
@@ -2328,11 +2334,54 @@ impl App {
         let ime_send = ime_action == Some(ime::Action::Send);
         // asked again after the keyboard's text came in: Android reports the final text right before its Send
         // key, so both land in the same frame, and `can` (from before) would still see the old, empty goal
-        let can = !self.goal.trim().is_empty() && !self.busy && self.live();
+        let can = (!self.goal.trim().is_empty() || !self.files.is_empty()) && !self.busy && self.live();
         if can && (tapped(&send_resp) || enter || ime_send) {
             self.start(ctx);
         } else if ime_action.is_some() && self.goal.trim().is_empty() {
             ctx.memory_mut(|m| m.surrender_focus(id)); // Send on an empty goal puts the keyboard away
+        }
+    }
+
+    /// Picks and voice input that came back from Android since the last frame.
+    fn inbox(&mut self, time: f64) {
+        for p in android::take_picked() {
+            match p.data {
+                Ok(_) if self.files.len() >= 3 => self.say("Attach up to 3 files", ERR, time, 2.5),
+                Ok(data) => self.files.push((p.name, data)),
+                Err(why) => self.say(format!("{} {why}", p.name).trim(), ERR, time, 3.0),
+            }
+        }
+        match android::take_heard() {
+            Some(Ok(words)) if !words.trim().is_empty() => {
+                let sep = if self.goal.is_empty() || self.goal.ends_with(char::is_whitespace) { "" } else { " " };
+                self.goal = format!("{}{sep}{}", self.goal, words.trim());
+                self.focus = true;
+            }
+            Some(Err(())) => self.say("This phone has no voice input", ERR, time, 2.5),
+            _ => {}
+        }
+    }
+
+    /// The files going with the next goal, as small capsules just above the composer; × takes one off.
+    fn attachments(&mut self, ui: &mut Ui, composer: Rect) {
+        let mut x = composer.left();
+        let mut gone = None;
+        for (i, (name, _)) in self.files.iter().enumerate() {
+            let g = elided(ui, name, medium(13.5), TEXT, 150.0);
+            let r = Rect::from_min_size(pos2(x, composer.top() - 44.0), vec2(g.size().x + 74.0, 36.0));
+            x = r.right() + 8.0;
+            capsule(ui.painter(), r);
+            icon(ui.painter(), Icon::Folder, pos2(r.left() + 20.0, r.center().y), 16.0, MUTED);
+            ui.painter().galley(pos2(r.left() + 36.0, r.center().y - g.size().y / 2.0), g, TEXT);
+            let close = Rect::from_center_size(pos2(r.right() - 18.0, r.center().y), Vec2::splat(TAP));
+            screens::spot(["file-0", "file-1", "file-2"][i.min(2)], close);
+            if tapped(&ui.interact(close, Id::unique(("file-x", i)), Sense::click())) {
+                gone = Some(i);
+            }
+            icon(ui.painter(), Icon::Close, close.center(), 14.0, MUTED);
+        }
+        if let Some(i) = gone {
+            self.files.remove(i);
         }
     }
 
@@ -2560,7 +2609,7 @@ impl App {
     /// It follows a finger pulling it down; let go past a third of its height or with a flick, it goes.
     fn sheet_ui(&mut self, ctx: &egui::Context, bottom: f32, time: f64) {
         let prompts = matches!(self.sheet.as_ref().or(self.sheet_last.as_ref()), Some(Sheet::Prompts));
-        let h = if prompts { 76.0 + STARTER_H * STARTERS.len() as f32 + 12.0 } else { CONFIRM_H };
+        let h = if prompts { 76.0 + STARTER_H * (STARTERS.len() + 1) as f32 + 12.0 } else { CONFIRM_H };
         self.sheet_m.set(self.sheet.is_some() as u8 as f32);
         let m = self.sheet_m.step(time);
         // the finger's pull: followed exactly while dragging, easing back once let go
@@ -2593,7 +2642,7 @@ impl App {
         let goal = run.as_ref().map_or("This run".to_string(), |r| format!("“{}”", r.goal));
         let branch = run.as_ref().map(|r| r.branch.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| "its branch".into());
         let (title, text, yes, no, yes_kind) = match sheet {
-            Sheet::Prompts => ("Start from", String::new(), "", "", Kind::Primary),
+            Sheet::Prompts => ("Add", String::new(), "", "", Kind::Primary),
             Sheet::Cancel(_) => (
                 "Cancel this run?",
                 format!("{goal} stops now. Finished work stays on {branch}; nothing is merged."),
@@ -2657,6 +2706,12 @@ impl App {
                     let list = Rect::from_min_max(pos2(rest.left() + 12.0, rest.top() + 76.0), rest.max - vec2(12.0, 12.0));
                     ui.scope_builder(UiBuilder::new().max_rect(list).id_salt("sheet-starters"), |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
+                        let attach = starter_row(ui, Icon::Folder, "Attach a file", "A photo, PDF, text or any file, up to 10 MB");
+                        screens::spot("attach", attach.rect);
+                        if tapped(&attach) && self.sheet.is_some() {
+                            self.sheet = None;
+                            android::pick_file();
+                        }
                         for (i, (kind, name, start)) in STARTERS.into_iter().enumerate() {
                             let row = starter_row(ui, kind, name, start);
                             screens::spot(["starter-0", "starter-1", "starter-2", "starter-3", "starter-4"][i], row.rect);
@@ -3434,3 +3489,16 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
 
 #[cfg(test)]
 mod tests;
+
+/// Standard base64 with padding, for files sent with a goal.
+fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            s.push(if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    s
+}

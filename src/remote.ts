@@ -324,7 +324,7 @@ export class Remote {
         req.setEncoding('utf8')
         req.on('data', (d) => {
           body += d
-          if (body.length > 65536) req.destroy()
+          if (body.length > 40e6) req.destroy() // room for 3 files of 10 MB as base64
         })
         req.on('end', async () => {
           try {
