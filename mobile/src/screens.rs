@@ -666,7 +666,7 @@ impl App {
                         }
                     });
                 });
-                spot("made-here", out.inner_rect);
+                spot("made-here", Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), out.content_size.y)));
             }
             // the rest, as one grouped list
             ui.add_space(16.0);
@@ -1741,7 +1741,7 @@ fn overview_line(run: &Run) -> (&'static str, String) {
 
 /// A section caption that folds its section: the caption, and a chevron that turns as it opens.
 fn fold_head(ui: &mut Ui, text: &str, open: bool) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::click());
     let p = ui.painter();
     let tr = widgets::text_at(p, pos2(r.left() + 4.0, r.center().y), Align2::LEFT_CENTER, text, semibold(17.0), MUTED, 0.0);
     let k = ui.ctx().animate_bool_with_time(resp.id.with("turn"), open, if motion::reduced() { 0.0 } else { 0.2 });

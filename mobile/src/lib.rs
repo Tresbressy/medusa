@@ -40,6 +40,10 @@ const TAB_H: f32 = 60.0;
 const BAR_H: f32 = 64.0;
 /// Height of the header's capsules and round buttons.
 const CAPSULE_H: f32 = 52.0;
+/// How far the list takes to dissolve into the bottom chrome.
+const BOTTOM_FADE: f32 = 36.0;
+/// The fade under the top bar's solid ground, ending at the bar's bottom edge.
+const BAR_FADE: f32 = 14.0;
 /// Pull distance that triggers a refresh.
 const PULL: f32 = 64.0;
 
@@ -1572,11 +1576,18 @@ impl App {
             });
             // the list dissolves into the bottom chrome through a fade painted over it, under this screen's own
             // suggestions and composer (painted after, they always sit on top of it)
-            let fade = Rect::from_min_max(pos2(full.left(), lay.fade_top), full.max);
-            paint::fill_outline(ui.painter(), &paint::rounded_outline(fade, [0.0; 4]), |q| {
-                let t = ((q.y - fade.top()) / 36.0).clamp(0.0, 1.0);
+            // (the ramp and the cover below it are two shapes: a mesh's colours only blend between its corners, so
+            // one shape to the screen's bottom would ramp over all of that height and let rows show through
+            // between the composer and the tab bar)
+            let ramp = Rect::from_min_max(pos2(full.left(), lay.fade_top), pos2(full.right(), (lay.fade_top + BOTTOM_FADE).min(full.bottom())));
+            paint::fill_outline(ui.painter(), &paint::rounded_outline(ramp, [0.0; 4]), |q| {
+                let t = ((q.y - ramp.top()) / BOTTOM_FADE).clamp(0.0, 1.0);
                 ground.at(full, q).gamma_multiply(0.97 * t)
             });
+            let cover = Rect::from_min_max(ramp.left_bottom(), full.max);
+            if cover.height() > 0.0 {
+                paint::fill_outline(ui.painter(), &paint::rounded_outline(cover, [0.0; 4]), |q| ground.at(full, q).gamma_multiply(0.97));
+            }
             if let Some(r) = lay.suggest {
                 self.suggestions(ui, r, time);
             }
@@ -1603,15 +1614,16 @@ impl App {
     fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, shown: &Screen, hand: (f32, Option<&Screen>), time: f64, ground: &backdrop::Backdrop) {
         let p = ui.painter().clone();
         let full = ui.max_rect();
-        // the status bar's strip, then a short fade: the list never runs into the clock, and shows between the
-        // capsules (egui has no backdrop blur, and see-through text under a capsule would read as a glitch, so the
-        // capsules themselves are opaque)
-        let solid = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + top));
+        // the status bar's strip and the capsules' row are solid ground, then a short fade down to the bar's edge:
+        // the list never runs into the clock, and a scrolled row never peeks out as slivers of words between the
+        // capsules (egui has no backdrop blur). The fade ends where the list starts at rest, so it dims nothing
+        // there; the capsules themselves are opaque.
+        let solid = Rect::from_min_max(rect.min, pos2(rect.right(), (rect.top() + top + BAR_H - BAR_FADE).max(rect.top())));
         if solid.height() > 0.0 {
             paint::fill_outline(&p, &paint::rounded_outline(solid, [0.0; 4]), |q| ground.at(full, q));
         }
-        let fade = Rect::from_min_size(solid.left_bottom(), vec2(rect.width(), 22.0));
-        paint::fill_outline(&p, &paint::rounded_outline(fade, [0.0; 4]), |q| ground.at(full, q).gamma_multiply((1.0 - (q.y - fade.top()) / 22.0).clamp(0.0, 1.0)));
+        let fade = Rect::from_min_size(solid.left_bottom(), vec2(rect.width(), BAR_FADE));
+        paint::fill_outline(&p, &paint::rounded_outline(fade, [0.0; 4]), |q| ground.at(full, q).gamma_multiply((1.0 - (q.y - fade.top()) / BAR_FADE).clamp(0.0, 1.0)));
         let _ = ui.interact(rect, Id::unique("top-bar-blocker"), Sense::click()); // taps never fall through to the list
         let row = Rect::from_min_size(pos2(rect.left() + 12.0, rect.top() + top + (BAR_H - CAPSULE_H) / 2.0), vec2(rect.width() - 24.0, CAPSULE_H));
         let left = Rect::from_min_size(row.min, Vec2::splat(CAPSULE_H));
@@ -1878,7 +1890,8 @@ impl App {
         if k < 0.9 {
             return; // Reconnect takes taps once the banner is out
         }
-        let resp = ui.interact(btn, Id::unique("banner-retry"), Sense::click());
+        // the button is drawn 36 tall inside the banner; the whole banner's height takes its taps (44 and more)
+        let resp = ui.interact(Rect::from_x_y_ranges(btn.x_range(), rect.y_range()), Id::unique("banner-retry"), Sense::click());
         let bt = widgets::press(&resp, btn);
         // the banner's corners (16) less the button's inset (8)
         p.rect_filled(bt, 8.0, if resp.is_pointer_button_down_on() { HIGH } else { RAISED });

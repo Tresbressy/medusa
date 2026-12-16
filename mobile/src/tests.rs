@@ -2694,3 +2694,229 @@ fn reset_times_round_to_the_next_unit_at_the_boundaries() {
     assert!(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].iter().any(|d| day == format!("resets {d}")), "{day}");
     assert_eq!(usage::resets(now + 23.0 * 60.0 * MIN + 1.0, now), "resets in 23h 1m");
 }
+
+impl Phone {
+    /// Runs one frame and returns every piece of text it painted with where it landed (in its clip).
+    fn placed_texts(&mut self) -> Vec<(String, Rect)> {
+        fn walk(s: &egui::Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, out)),
+                egui::Shape::Text(t) => {
+                    let r = t.galley.rect.translate(t.pos.to_vec2());
+                    if !t.galley.text().trim().is_empty() && r.intersects(clip) && t.fallback_color.a() > 0 {
+                        out.push((t.galley.text().to_string(), r));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let mut texts = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, c.clip_rect, &mut texts));
+        out.drop_without_applying_deltas();
+        texts
+    }
+
+    /// Scrolls the screen's list as far down as it goes.
+    fn scroll_to_end(&mut self) {
+        let at = pos2(self.size.x / 2.0, self.size.y * 0.45);
+        for _ in 0..12 {
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -1500.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![egui::Event::PointerMoved(at), wheel]);
+        }
+        self.frame(vec![egui::Event::PointerGone]);
+        self.idle(1.5);
+    }
+}
+
+#[test]
+fn every_list_scrolls_clear_of_the_composer_and_the_tab_bar_and_no_text_runs_off_the_screen() {
+    // with long words everywhere and many runs, at the smallest and a large phone: scrolled to its end, the last
+    // row of every screen sits above the floating composer and tab bar, and nothing is drawn past the side edges
+    let hints = ["Ask Medusa to build something", "What should Medusa build?", "Build something", "Start another run", "New run"];
+    for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
+        let screens: [(&str, &dyn Fn(&mut App)); 11] = [
+            ("run", &|a| a.run = Some("r1".into())),
+            ("blocked run", &|a| a.run = Some("r3".into())),
+            ("tasks", &|a| a.tab = Tab::Tasks),
+            ("search", &|a| (a.tab, a.search) = (Tab::Tasks, Some("the".into()))),
+            ("outputs", &|a| a.tab = Tab::Outputs),
+            ("desktop", &|a| a.tab = Tab::Desktop),
+            ("runs", &|a| (a.tab, a.page) = (Tab::Tasks, Some(Page::Runs))),
+            ("activity", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::Activity))),
+            ("history", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::History))),
+            ("settings", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::Settings))),
+            ("about", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::About))),
+        ];
+        for (name, set) in screens {
+            crate::screens::SPOTS.with(|s| s.borrow_mut().clear());
+            let mut phone = Phone::paired();
+            phone.size = size;
+            phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+            set(&mut phone.app);
+            phone.idle(1.5);
+            phone.scroll_to_end();
+            if ["run", "tasks", "search", "outputs", "runs"].contains(&name) {
+                assert!(phone.app.scroll > 100.0, "{name} at {size:?}: the long list scrolled ({})", phone.app.scroll);
+            }
+            let texts = phone.placed_texts();
+            let tabs = Phone::spot("tab-chat");
+            let chrome = if phone.app.screen().has_composer() { Phone::spot("composer").top().min(tabs.top()) } else { tabs.top() };
+            let bar = 64.0;
+            let list: Vec<&(String, Rect)> = texts.iter().filter(|(t, r)| r.bottom() > bar && !hints.contains(&t.as_str())).collect();
+            let last = list.iter().max_by(|a, b| a.1.bottom().total_cmp(&b.1.bottom())).expect("a list");
+            assert!(last.1.bottom() <= chrome - 4.0, "{name} at {size:?}: \"{}\" ends at {} under the floating bars at {chrome}", last.0, last.1.bottom());
+            // the Made here row scrolls sideways and shows the next card's edge on purpose
+            let made = crate::screens::SPOTS.with(|s| s.borrow().get("made-here").copied());
+            for (t, r) in texts.iter().filter(|(_, r)| made.is_none_or(|m| r.bottom() < m.top() || r.top() > m.bottom())) {
+                assert!(r.left() >= -0.5 && r.right() <= size.x + 0.5 || r.top() > size.y, "{name} at {size:?}: \"{t}\" runs off the side: {r:?}");
+            }
+        }
+    }
+}
+
+/// How much of whatever was painted before shape `after` the shapes painted after it hide at `p` (0 to 1): the
+/// meshes (fades, ground) and filled rectangles that cover the point, by their alpha there.
+fn cover_after(shapes: &[egui::epaint::ClippedShape], after: usize, p: Pos2) -> f32 {
+    fn walk(s: &egui::Shape, p: Pos2, through: &mut f32) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, p, through)),
+            egui::Shape::Mesh(m) => {
+                for [a, b, c] in m.indices.as_chunks::<3>().0 {
+                    let (a, b, c) = (&m.vertices[*a as usize], &m.vertices[*b as usize], &m.vertices[*c as usize]);
+                    let d = (b.pos - a.pos).x * (c.pos - a.pos).y - (b.pos - a.pos).y * (c.pos - a.pos).x;
+                    if d.abs() < 1e-6 {
+                        continue;
+                    }
+                    let u = ((p - a.pos).x * (c.pos - a.pos).y - (p - a.pos).y * (c.pos - a.pos).x) / d;
+                    let v = ((b.pos - a.pos).x * (p - a.pos).y - (b.pos - a.pos).y * (p - a.pos).x) / d;
+                    if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+                        let alpha = (1.0 - u - v) * a.color.a() as f32 + u * b.color.a() as f32 + v * c.color.a() as f32;
+                        *through *= 1.0 - alpha / 255.0;
+                    }
+                }
+            }
+            egui::Shape::Rect(r) if r.rect.contains(p) => *through *= 1.0 - r.fill.a() as f32 / 255.0,
+            _ => {}
+        }
+    }
+    let mut through = 1.0;
+    for c in &shapes[after + 1..] {
+        if c.clip_rect.contains(p) {
+            walk(&c.shape, p, &mut through);
+        }
+    }
+    1.0 - through
+}
+
+#[test]
+fn rows_under_the_bottom_chrome_never_show_between_the_composer_and_the_tab_bar() {
+    // the list dissolves into the composer and tab bar through a fade; below the fade it is covered all the way
+    // down, so rows scrolled behind the bottom chrome never show in the gap between the two
+    for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
+        let mut phone = Phone::paired();
+        phone.size = size;
+        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.tab = Tab::Tasks;
+        phone.idle(1.5);
+        let (composer, tab) = (Phone::spot("composer"), Phone::spot("tab-chat"));
+        let gap = (composer.bottom() + tab.top()) / 2.0;
+        phone.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut phone.app;
+        let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let mut seen = 0;
+        for (i, c) in out.shapes.iter().enumerate() {
+            let egui::Shape::Text(t) = &c.shape else { continue };
+            let r = t.galley.rect.translate(t.pos.to_vec2());
+            if r.top() <= gap && r.bottom() >= gap && !t.galley.text().trim().is_empty() {
+                seen += 1;
+                // along the whole line, its start near the screen's edge included
+                for x in [r.left() + 2.0, r.center().x, r.right() - 2.0] {
+                    let p = pos2(x.clamp(1.0, size.x - 1.0), gap);
+                    let k = cover_after(&out.shapes, i, p);
+                    assert!(k >= 0.9, "{size:?}: \"{}\" shows through at {p:?} ({k:.2} covered)", t.galley.text());
+                }
+            }
+        }
+        assert!(seen > 0, "{size:?}: a row sits behind the gap (the test checks something)");
+        out.drop_without_applying_deltas();
+    }
+}
+
+#[test]
+fn rows_scrolled_under_the_header_never_peek_out_between_its_capsules() {
+    // egui has no backdrop blur: the header's row is solid ground behind the capsules, so a row scrolled up under
+    // it never shows as slivers of words in the gaps between them
+    for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
+        let mut phone = Phone::paired();
+        phone.size = size;
+        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.run = Some("r1".into());
+        phone.idle(1.5); // a run opens at its newest, so its checklist has scrolled up under the header
+        let row = 30.0; // the capsules' middle
+        phone.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut phone.app;
+        let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        // the header starts with the ground across the top of the screen; its own words come after it
+        let header = out.shapes.iter().position(|c| matches!(&c.shape, egui::Shape::Mesh(m) if { let b = m.calc_bounds(); b.top() <= 0.5 && b.width() >= size.x - 1.0 && b.height() < 100.0 })).expect("the header's ground");
+        let mut seen = 0;
+        for (i, c) in out.shapes.iter().enumerate().take(header) {
+            let egui::Shape::Text(t) = &c.shape else { continue };
+            let r = t.galley.rect.translate(t.pos.to_vec2());
+            if r.top() <= row && r.bottom() >= row && c.clip_rect.contains(pos2(r.center().x, row)) && !t.galley.text().trim().is_empty() {
+                seen += 1;
+                let k = (0..=8).map(|n| pos2(r.left() + r.width() * n as f32 / 8.0, row)).map(|p| cover_after(&out.shapes, i, p)).fold(1.0, f32::min);
+                assert!(k >= 0.9, "{size:?}: \"{}\" shows between the header's capsules ({k:.2} covered)", t.galley.text());
+            }
+        }
+        assert!(seen > 0, "{size:?}: a row lies under the header (the test checks something)");
+        out.drop_without_applying_deltas();
+    }
+}
+
+#[test]
+fn a_disabled_main_button_reads_as_disabled_not_as_murky_mint() {
+    // Settings' Save and reconnect waits for an edit: faded mint with its dark words was a dark green pill with
+    // words nobody could read
+    let mut phone = Phone::paired();
+    (phone.app.tab, phone.app.page) = (Tab::Desktop, Some(Page::Settings));
+    phone.idle(1.5);
+    phone.app.edit_token.clear(); // no token typed: nothing to save yet
+    phone.idle(0.5);
+    let texts = phone.placed_texts();
+    let (_, at) = texts.iter().find(|(t, _)| t == "Save and reconnect").expect("the button");
+    phone.time += 1.0 / 60.0;
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+    let mut frame = eframe::Frame::_new_kittest();
+    let app = &mut phone.app;
+    let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+    let mut word = None;
+    for c in &out.shapes {
+        match &c.shape {
+            egui::Shape::Rect(r) if r.rect.contains(at.center()) && r.fill.a() > 0 => {
+                let f = r.fill.to_opaque();
+                assert!(f.g() as i32 - f.r() as i32 <= 12, "the pill is not tinted green: {:?}", r.fill);
+            }
+            egui::Shape::Text(t) if t.galley.text() == "Save and reconnect" => word = Some(t.fallback_color),
+            _ => {}
+        }
+    }
+    out.drop_without_applying_deltas();
+    let word = word.expect("its words");
+    // light words, faded: never the dark ink of a mint button
+    assert!(word.r() as f32 / word.a().max(1) as f32 > 0.6, "its words are light: {word:?}");
+}
