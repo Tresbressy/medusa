@@ -97,6 +97,15 @@ describe('run view', () => {
     expect(html).not.toContain('Pause run')
   })
 
+  it('says a blocked reason once when the engine note already carries it', () => {
+    const why = 'Cursor CLI is not installed on this machine.'
+    const said = reply(
+      render(make('blocked', [task('a', 'blocked', { feedback: why })], { note: why + ' Install it or remove Cursor.' })),
+    )
+    expect(said.split('Cursor CLI is not installed').length - 1).toBe(1)
+    expect(said).toContain('Install it or remove Cursor.')
+  })
+
   it('shows the test log, the diff and Merge on a ready run, in the chat and in the review panel', () => {
     const run = make('ready', [task('a', 'accepted', { diff: '+dark' })], { testLog: '12 passed' })
     for (const view of [RunView, RunPanel]) {
