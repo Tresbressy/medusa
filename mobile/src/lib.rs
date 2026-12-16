@@ -189,6 +189,9 @@ struct App {
     focus: bool,
     /// A goal just sent: it shows at once as the user's message (Home turns into its run) until the run arrives.
     pending: Option<String>,
+    /// The goal of the start in flight, until the desktop answers. Unlike `pending` (the message on Home, which
+    /// New run clears), it outlives any screen change, so a start that fails still gives its goal back.
+    starting: Option<String>,
     /// The Tasks tab's search, while open: what is typed (runs filter as it changes).
     search: Option<String>,
     /// The search field takes the focus on its next frame (it just opened).
@@ -207,6 +210,8 @@ struct App {
     /// How far a finger has pulled the sheet down, in points.
     sheet_drag: f32,
     busy: bool,
+    /// Actions sent and not yet answered; `busy` while any is.
+    in_flight: u32,
     last_op: String,
     /// The run the last action was for (its button says what is happening while it runs).
     last_run: String,
@@ -521,6 +526,7 @@ impl App {
             goal: String::new(),
             focus: false,
             pending: None,
+            starting: None,
             search: None,
             focus_search: false,
             important_open: true,
@@ -531,6 +537,7 @@ impl App {
             sheet_last: None,
             sheet_drag: 0.0,
             busy: false,
+            in_flight: 0,
             last_op: String::new(),
             last_run: String::new(),
             conn_at: 0.0,
@@ -700,7 +707,7 @@ impl App {
     fn unpair(&mut self) {
         (self.link, self.paired, self.page, self.run, self.tab, self.search) = (None, false, None, None, Tab::Chat, None);
         (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
-        (self.await_new, self.pending) = (None, None); // a run started before unpairing must not open later
+        (self.await_new, self.pending, self.starting, self.in_flight) = (None, None, None, 0); // a run started before unpairing must not open later
         self.host.clear();
         self.token.clear();
         self.pair_token.clear();
@@ -921,6 +928,7 @@ impl App {
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
         if self.link.is_some() {
             self.busy = true;
+            self.in_flight += 1;
             self.last_op = body["op"].as_str().unwrap_or_default().into();
             self.last_run = body["run"].as_str().unwrap_or_default().into();
             api::spawn_action(self.base(), self.token.trim().into(), body, self.actions.0.clone(), ctx.clone());
@@ -942,6 +950,7 @@ impl App {
         // optimistic: the goal is the user's message at once, and the composer is free again; sent from the Tasks
         // tab, the chat comes forward to show it
         self.pending = Some(goal.clone());
+        self.starting = Some(goal.clone());
         self.goal.clear();
         if self.tab != Tab::Chat {
             self.nav_hint = Some(Anchor::Composer);
@@ -987,7 +996,7 @@ impl App {
     /// A fresh Home with the composer focused.
     fn new_run(&mut self) {
         (self.tab, self.run, self.page, self.sheet, self.drawer, self.focus, self.run_from) = (Tab::Chat, None, None, None, false, true, None);
-        self.pending = None; // a goal on its way still opens its run once it arrives
+        self.pending = None; // a goal on its way still opens its run once it arrives (and comes back if it fails)
     }
 
     fn open_sheet(&mut self, sheet: Sheet) {
@@ -1081,24 +1090,41 @@ impl App {
                 }
                 Msg::Down(why) => self.conn = Conn::Down(why),
                 Msg::Ping => {}
-                Msg::Done(r) => {
-                    self.busy = false;
+                Msg::Done(op, r) => {
+                    // each result is its own action's: a cancel confirmed while a start is on its way neither
+                    // speaks for the start nor sends its goal back
+                    self.in_flight = self.in_flight.saturating_sub(1);
+                    self.busy = self.in_flight > 0;
+                    if op == self.last_op {
+                        self.last_run.clear(); // its run's button stops saying what is happening
+                    }
+                    let start = op == "start";
                     match r {
                         Ok(()) => {
                             android::haptic(android::Haptic::Confirm);
                             // a started run says so by opening; the others say what was done
-                            if self.last_op != "start" {
-                                toast = Some((done_message(&self.last_op).to_string(), OK, 2.5));
+                            if start {
+                                self.starting = None;
+                            } else {
+                                toast = Some((done_message(&op).to_string(), OK, 2.5));
                             }
                         }
+                        Err(e) if start => {
+                            // the goal that did not start comes back into the composer; with something new typed
+                            // there, the toast keeps it instead, so it is never lost
+                            (self.pending, self.await_new) = (None, None);
+                            android::haptic(android::Haptic::Reject);
+                            let msg = match self.starting.take() {
+                                Some(goal) if self.goal.trim().is_empty() => {
+                                    self.goal = goal;
+                                    e
+                                }
+                                Some(goal) => format!("{}. Not started: “{}”", e.trim_end_matches('.'), clip(&goal, 60)),
+                                None => e,
+                            };
+                            toast = Some((msg, ERR, 6.0));
+                        }
                         Err(e) => {
-                            // a goal that did not start comes back into the composer, unless something new is there
-                            if let Some(goal) = self.pending.take()
-                                && self.goal.trim().is_empty()
-                            {
-                                self.goal = goal;
-                            }
-                            self.await_new = None;
                             android::haptic(android::Haptic::Reject);
                             toast = Some((e, ERR, 6.0));
                         }
@@ -1121,6 +1147,16 @@ impl App {
             self.say(&msg, color, now, secs);
         }
     }
+}
+
+/// `text` cut to `max` characters with an ellipsis, on one line.
+fn clip(text: &str, max: usize) -> String {
+    let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= max {
+        return one;
+    }
+    let cut: String = one.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
 }
 
 /// What a finished action says in its toast.
@@ -1997,6 +2033,9 @@ impl App {
             ctx.request_repaint();
         }
         let ime_send = ime_action == Some(ime::Action::Send);
+        // asked again after the keyboard's text came in: Android reports the final text right before its Send
+        // key, so both land in the same frame, and `can` (from before) would still see the old, empty goal
+        let can = !self.goal.trim().is_empty() && !self.busy && self.live();
         if can && (tapped(&send_resp) || enter || ime_send) {
             self.start(ctx);
         } else if ime_action.is_some() && self.goal.trim().is_empty() {

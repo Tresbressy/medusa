@@ -123,7 +123,7 @@ fn a_started_run_opens_when_it_arrives() {
     assert_eq!((app.run.as_deref(), app.await_new.as_ref(), app.drawer), (Some("r3"), None, false));
     // an error toast lasts longer than a success
     (app.last_op, app.busy) = ("merge".into(), true);
-    app.actions.0.send(Msg::Done(Err("Merge conflict".into()))).unwrap();
+    app.actions.0.send(Msg::Done("merge".into(), Err("Merge conflict".into()))).unwrap();
     app.drain(3.0);
     let t = app.toast.as_ref().unwrap();
     assert_eq!((t.msg.as_str(), t.color, t.until), ("Merge conflict", ERR, 9.0));
@@ -619,7 +619,7 @@ fn the_keyboard_types_into_the_composer_through_androids_text_field_and_send_cle
     assert!(!phone.ctx.memory(|m| m.has_focus(Id::unique(COMPOSER))));
     assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { .. })), "{:?}", phone.ime().last());
     // once the desktop says yes, the composer is still empty for the next goal, and a new focus opens the keyboard on it
-    phone.app.actions.0.send(Msg::Done(Ok(()))).unwrap();
+    phone.app.actions.0.send(Msg::Done("start".into(), Ok(()))).unwrap();
     phone.idle(0.2);
     assert_eq!(phone.app.goal, "");
     phone.app.focus = true;
@@ -2267,7 +2267,7 @@ fn a_sent_goal_shows_at_once_as_the_users_message_and_becomes_its_run() {
     let ctx = phone.ctx.clone();
     phone.app.start(&ctx);
     phone.frame(vec![]);
-    phone.app.actions.0.send(Msg::Done(Err("The desktop said no".into()))).unwrap();
+    phone.app.actions.0.send(Msg::Done("start".into(), Err("The desktop said no".into()))).unwrap();
     phone.idle(0.2);
     assert_eq!(phone.app.goal, "Add a dark theme");
     assert!(phone.app.pending.is_none() && phone.app.await_new.is_none());
@@ -2567,4 +2567,130 @@ fn the_mic_brings_the_keyboard_up_for_the_composer() {
     assert!(phone.ime().iter().any(|c| matches!(c, ime::Cmd::Open { field: ime::Field::Prose, .. })), "and the keyboard opens for it");
     phone.tap(Phone::spot("mic").center());
     assert!(phone.ime().iter().any(|c| matches!(c, ime::Cmd::Show { .. })), "tapped again (the keyboard put away), the keyboard comes back");
+}
+
+#[test]
+fn a_start_that_fails_after_new_run_still_gives_its_goal_back() {
+    // Send, then New run before the desktop answers: the optimistic message is gone, but the goal must not be
+    let mut phone = Phone::paired();
+    phone.app.goal = "Add a dark theme".into();
+    phone.idle(0.3);
+    let ctx = phone.ctx.clone();
+    phone.app.start(&ctx);
+    phone.frame(vec![]);
+    phone.app.new_run();
+    phone.idle(0.3);
+    assert_eq!(phone.app.goal, "", "New run opens an empty composer");
+    phone.app.actions.0.send(Msg::Done("start".into(), Err("The desktop said no".into()))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.goal, "Add a dark theme", "the goal that did not start is back in the composer");
+    assert!(phone.app.pending.is_none() && phone.app.await_new.is_none() && phone.app.starting.is_none());
+    // with something new typed meanwhile, the composer keeps it and the toast keeps the goal that failed
+    let mut phone = Phone::paired();
+    phone.app.goal = "Add a dark theme".into();
+    let ctx = phone.ctx.clone();
+    phone.app.start(&ctx);
+    phone.app.new_run();
+    phone.app.goal = "Something else".into();
+    phone.app.actions.0.send(Msg::Done("start".into(), Err("Can't reach the desktop.".into()))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.goal, "Something else");
+    let t = phone.app.toast.as_ref().expect("a toast");
+    assert_eq!(t.msg, "Can't reach the desktop. Not started: “Add a dark theme”");
+}
+
+#[test]
+fn the_keyboards_send_in_the_same_frame_as_its_text_still_sends() {
+    // MedusaActivity reports the final text right before onImeAction, so on an empty composer both arrive together
+    let mut phone = Phone::paired();
+    ime::enable(&phone.ctx);
+    phone.app.focus = true;
+    phone.idle(0.3);
+    let serial = ime::serial(&phone.ctx);
+    ime::deliver(&phone.ctx, Some(ime::Edit { serial, version: 1, text: "Fix it".into(), sel: (6, 6) }), vec![(serial, ime::Action::Send)]);
+    phone.frame(vec![]);
+    phone.frame(vec![]);
+    assert_eq!(phone.app.pending.as_deref(), Some("Fix it"), "the press was not lost");
+    assert_eq!(phone.app.goal, "");
+}
+
+#[test]
+fn each_actions_result_is_its_own_actions() {
+    // a cancel confirmed while a start is on its way: the cancel's failure must not undo the start, nor the
+    // start's success show the cancel's toast
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r1".into(), goal: "Older".into(), status: "active".into(), ..Default::default() }], ..Default::default() });
+    phone.app.goal = "Add a dark theme".into();
+    phone.idle(0.3);
+    let ctx = phone.ctx.clone();
+    phone.app.start(&ctx);
+    (phone.app.busy, phone.app.in_flight, phone.app.last_op) = (true, 1, "start".into()); // as act() would, with a link
+    (phone.app.in_flight, phone.app.last_op, phone.app.last_run) = (2, "cancel".into(), "r1".into());
+    phone.app.actions.0.send(Msg::Done("cancel".into(), Err("Already finished".into()))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.pending.as_deref(), Some("Add a dark theme"), "the start is still on its way");
+    assert!(phone.app.await_new.is_some() && phone.app.goal.is_empty(), "its goal stays sent: {:?}", phone.app.goal);
+    assert!(phone.app.busy, "the start is still in flight");
+    assert!(phone.app.last_run.is_empty(), "the cancelled run's button no longer says Cancelling");
+    phone.app.actions.0.send(Msg::Done("start".into(), Ok(()))).unwrap();
+    phone.idle(0.2);
+    assert!(!phone.app.busy);
+    assert_eq!(phone.app.toast.as_ref().map(|t| t.msg.as_str()), Some("Already finished"), "no 'Cancelled' toast for the start");
+    // and the new run still opens when it arrives
+    let mut snap = phone.app.snap.clone().unwrap();
+    snap.runs.insert(0, Run { id: "r2".into(), goal: "Add a dark theme".into(), status: "active".into(), ..Default::default() });
+    phone.app.actions.0.send(Msg::Live(Box::new(snap))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.run.as_deref(), Some("r2"));
+}
+
+#[test]
+fn moving_from_field_to_field_hands_the_keyboard_over_without_closing_it() {
+    // a Close then an Open would drop the keyboard and bring it straight back: a flicker between Address and Port
+    let mut phone = Phone::unpaired();
+    ime::enable(&phone.ctx);
+    phone.app.pair_mode = PairMode::Code;
+    phone.idle(1.5);
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique(("pair", "host"))));
+    phone.idle(0.2);
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Open { field: ime::Field::Address, .. })));
+    let before = phone.ime().len();
+    // focus moves the way a tap does: between frames, while the address field still had it
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique(("pair", "port"))));
+    phone.idle(0.2);
+    let after: Vec<ime::Cmd> = phone.ime().split_off(before);
+    assert!(matches!(after.first(), Some(ime::Cmd::Open { field: ime::Field::Number, .. })), "{after:?}");
+    assert!(!after.iter().any(|c| matches!(c, ime::Cmd::Close { .. })), "no Close between the two fields: {after:?}");
+    // and a field given up with nothing taking over still closes the keyboard
+    phone.ctx.memory_mut(|m| m.surrender_focus(Id::unique(("pair", "port"))));
+    phone.idle(0.2);
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { .. })), "{:?}", phone.ime().last());
+}
+
+#[test]
+fn the_code_field_is_held_to_six_characters_on_androids_side_too() {
+    assert_eq!(ime::Field::Code.max_len(), 6);
+    for f in [ime::Field::Prose, ime::Field::Address, ime::Field::Number, ime::Field::Secret, ime::Field::Search] {
+        assert_eq!(f.max_len(), 0, "{f:?} has no limit");
+    }
+    // the JNI signature passes it, and MedusaActivity applies it as an input filter on the EditText
+    let rust = include_str!("android.rs");
+    let java = include_str!("../android/MedusaActivity.java");
+    assert!(rust.contains("c\"(III[BIIIIIII)V\"") && rust.contains("i(field.max_len())"), "imeOpen gets the limit");
+    let open = java.split("public void imeOpen(").nth(1).expect("imeOpen").split(')').next().unwrap();
+    assert_eq!(open.split(',').count(), 11, "imeOpen takes 11 arguments: {open}");
+    assert!(open.trim_end().ends_with("int maxLen") && java.contains("setFilters(maxLen > 0"), "and applies it");
+}
+
+#[test]
+fn reset_times_round_to_the_next_unit_at_the_boundaries() {
+    const MIN: f64 = 60_000.0;
+    let now = 1_700_000_000_000.0;
+    assert_eq!(usage::resets(now + 59.5 * MIN, now), "resets in 1h", "never 'in 60m'");
+    assert_eq!(usage::resets(now + 59.0 * MIN, now), "resets in 59m");
+    assert_eq!(usage::resets(now + 119.5 * MIN, now), "resets in 2h");
+    let day = usage::resets(now + 24.0 * 60.0 * MIN - 20_000.0, now);
+    assert!(!day.contains("24h") && !day.contains("in 23h 60m"), "a day away reads as a weekday: {day}");
+    assert!(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].iter().any(|d| day == format!("resets {d}")), "{day}");
+    assert_eq!(usage::resets(now + 23.0 * 60.0 * MIN + 1.0, now), "resets in 23h 1m");
 }

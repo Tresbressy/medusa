@@ -248,7 +248,9 @@ pub enum Msg {
     /// Carries nothing and changes nothing in the UI.
     Ping,
     Down(String),
-    Done(Result<(), String>),
+    /// An action's result, with the action's `op` ("start", "cancel", ...): two can be in flight at once (a sheet
+    /// confirmed while a start is on its way), and each result is handled as its own action's.
+    Done(String, Result<(), String>),
 }
 
 // Every request goes straight to a LAN address. ureq would otherwise take HTTP_PROXY, HTTPS_PROXY or ALL_PROXY
@@ -420,6 +422,7 @@ fn read_sse(mut reader: impl BufRead, mut on: impl FnMut(Option<Box<Snapshot>>) 
 
 /// POST /api/action on a short-lived thread; the result comes back as Msg::Done.
 pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Sender<Msg>, ctx: Context) {
+    let op = body["op"].as_str().unwrap_or_default().to_string();
     std::thread::spawn(move || {
         let res = action_agent()
             .post(format!("{base}/api/action"))
@@ -440,7 +443,7 @@ pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Se
             }
             Err(e) => Err(reason(&e)),
         };
-        let _ = tx.send(Msg::Done(out));
+        let _ = tx.send(Msg::Done(op, out));
         ctx.request_repaint();
     });
 }
@@ -933,7 +936,7 @@ mod tests {
                 Msg::Ping => pings += 1,
                 Msg::Live(_) => panic!("the stream sends snapshots through its slot"),
                 Msg::Down(why) => panic!("stream ended: {why}"),
-                Msg::Done(_) => panic!("no action was sent"),
+                Msg::Done(..) => panic!("no action was sent"),
             }
         }
         assert!(notices <= 2, "two snapshots, so at most two notices; the three pings carried none ({notices})");
@@ -1041,7 +1044,7 @@ mod tests {
         assert!(why.contains("Can't reach"), "{why}");
         spawn_action(closed, "secret-token-1".into(), serde_json::json!({"op": "refresh"}), tx, Context::default());
         let why = loop {
-            if let Ok(Msg::Done(Err(e))) = rx.recv_timeout(Duration::from_secs(10)) {
+            if let Ok(Msg::Done(_, Err(e))) = rx.recv_timeout(Duration::from_secs(10)) {
                 break e;
             }
         };

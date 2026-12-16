@@ -82,8 +82,8 @@ pub fn ime(cmd: crate::ime::Cmd) {
     let i = |v: i32| jvalue { i: v };
     let n = |v: usize| jvalue { i: i32::try_from(v).unwrap_or(i32::MAX) };
     match cmd {
-        Cmd::Open { serial, field, text, sel, rect: [x, y, w, h] } => jni_exports::call_activity_text(c"imeOpen", c"(III[BIIIIII)V", &text, |t| {
-            vec![i(serial as i32), i(field.input_type()), i(field.ime_options()), t, n(sel.0), n(sel.1), i(x), i(y), i(w), i(h)]
+        Cmd::Open { serial, field, text, sel, rect: [x, y, w, h] } => jni_exports::call_activity_text(c"imeOpen", c"(III[BIIIIIII)V", &text, |t| {
+            vec![i(serial as i32), i(field.input_type()), i(field.ime_options()), t, n(sel.0), n(sel.1), i(x), i(y), i(w), i(h), i(field.max_len())]
         }),
         Cmd::Set { serial, base, text, sel } => {
             jni_exports::call_activity_text(c"imeSet", c"(II[BII)V", &text, |t| vec![i(serial as i32), i(base as i32), t, n(sel.0), n(sel.1)])
