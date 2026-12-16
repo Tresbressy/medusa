@@ -6,6 +6,9 @@
 //! `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;agents@5;home@6;settings@7` changes the screen at those seconds as the
 //! matching tap would (`run` opens the first run from its card, `send` sends a goal from Home), so shots can catch
 //! transitions mid-way. `tick` accepts the demo's running step (its checklist row ticks off).
+//! `MEDUSA_DT=0.0167` runs egui's clock at that many seconds per frame, however long a frame takes to draw, so shots
+//! (`MEDUSA_SHOT_AT`) and scripted acts land on the same animation frames on any machine, even under a slow
+//! software renderer.
 //! `MEDUSA_DEMO=1` shows the made-up desktop in [`demo`] instead of connecting, for screenshots of every state.
 use eframe::egui::{Context, Pos2, ViewportCommand, pos2};
 use std::sync::OnceLock;
@@ -15,6 +18,15 @@ static TAKEN: AtomicUsize = AtomicUsize::new(0);
 static TAPPED: AtomicUsize = AtomicUsize::new(0);
 static ACTED: AtomicUsize = AtomicUsize::new(0);
 static START: OnceLock<f64> = OnceLock::new();
+static FRAMES: AtomicUsize = AtomicUsize::new(0);
+
+/// With `MEDUSA_DT` set, the clock advances that much per frame (see the module's notes).
+pub fn fixed_clock(raw: &mut eframe::egui::RawInput) {
+    let Some(dt) = std::env::var("MEDUSA_DT").ok().and_then(|v| v.parse::<f64>().ok()).filter(|d| *d > 0.0) else { return };
+    let n = FRAMES.fetch_add(1, Ordering::SeqCst);
+    raw.time = Some(n as f64 * dt);
+    raw.predicted_dt = dt as f32;
+}
 
 pub fn tick(ctx: &Context) {
     let Ok(prefix) = std::env::var("MEDUSA_SHOT") else { return };

@@ -204,6 +204,89 @@ impl Grow {
     }
 }
 
+/// A tab's page and its button in the tab bar as one shape: at 0 the page is its button (the pill, or the round
+/// Desktop button), at 1 it is the whole page. A tab switch runs two of these at once: the page being left shrinks
+/// into its own button while the tapped tab's page grows out of its button, each with its live content scaled
+/// inside it (filling its width, its first rows held at its top), so the shape is never an empty box. Nothing
+/// fades: the shape's corners, size and colour change, and the content inside moves and scales with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabMorph {
+    /// The tab's button.
+    pub tab: Shape,
+    /// The page at rest (the whole screen).
+    pub page: Rect,
+    /// How far down the page its first row sits (just under the header): it is held at the shape's top.
+    pub lead: f32,
+}
+
+/// The corner radius a tab's shape passes through on its way between its button and the page: a card's.
+pub const TAB_MORPH_R: f32 = 30.0;
+
+impl TabMorph {
+    /// The shape at `t` (0 the button, 1 the page). Its top edge leads (it rises out of the tab bar first and
+    /// lands softly under the header), the other edges follow evenly; its corners go from the button's round
+    /// ends to a card's and square off onto the page's edges over the last stretch.
+    pub fn at(&self, t: f32) -> Shape {
+        let t = t.clamp(0.0, 1.0);
+        let (a, b) = (self.tab.rect, self.page);
+        let lead = 1.0 - (1.0 - t) * (1.0 - t);
+        let mix = |p: f32, q: f32, k: f32| p + (q - p) * k;
+        let rect = Rect::from_min_max(pos2(mix(a.left(), b.left(), t), mix(a.top(), b.top(), lead)), pos2(mix(a.right(), b.right(), t), mix(a.bottom(), b.bottom(), t)));
+        let square = 1.0 - motion::ease_in_out((t - 0.7) / 0.3);
+        let r = mix(self.tab.radius, TAB_MORPH_R, motion::ease_out(t / 0.6)) * square;
+        Shape::new(rect, r.clamp(0.0, rect.width().min(rect.height()) / 2.0))
+    }
+
+    /// The content's scale at `t`: the shape's width over the page's, so the page always fills it side to side.
+    pub fn scale(&self, t: f32) -> f32 {
+        (self.at(t).rect.width() / self.page.width().max(1.0)).clamp(0.05, 1.0)
+    }
+
+    /// How the page's content (laid out for the whole screen) is placed at `t`: scaled to the shape's width,
+    /// centred on it, its first row (`lead` down at first, the very top at the end) held at the shape's top.
+    pub fn content(&self, t: f32) -> TSTransform {
+        let s = self.scale(t);
+        let shape = self.at(t).rect;
+        let held = pos2(self.page.center().x, self.first_row(t));
+        let at = pos2(shape.center().x, shape.top());
+        TSTransform::new(at.to_vec2() - held.to_vec2() * s, s)
+    }
+
+    /// Where the content shows, on screen: inside the shape, kept off its round corners (an inset of 0.3 of the
+    /// radius stays inside the rounded outline), so nothing of the page pokes out of the shape.
+    pub fn window(&self, t: f32) -> Rect {
+        let s = self.at(t);
+        s.rect.shrink(s.radius * 0.3)
+    }
+
+    /// The top of what shows of the content, in its own layout: its first row while it is small (what lies under
+    /// the header at rest never rides in the shape), the very top once it is the page.
+    pub fn first_row(&self, t: f32) -> f32 {
+        self.page.top() + self.lead * (1.0 - t.clamp(0.0, 1.0))
+    }
+
+    /// The shape's colour at `t`: the tab button's colour while it is small, turning into the background as it
+    /// becomes the page (opaque all the way). It keeps the button's colour longer than an even blend would, so
+    /// the shape reads as a shape over the page under it while it moves, and is the background when it lands.
+    pub fn fill(&self, t: f32, button: Color32, ground: Color32) -> Color32 {
+        blend(button, ground, t.clamp(0.0, 1.0).powi(2))
+    }
+
+    /// Paints the shape at `t`, with a soft shadow under it while it is in flight (none at either end).
+    pub fn paint(&self, p: &Painter, t: f32, button: Color32, ground: impl Fn(Pos2) -> Color32) {
+        let t = t.clamp(0.0, 1.0);
+        let s = self.at(t);
+        if s.rect.width() < 0.5 || s.rect.height() < 0.5 {
+            return;
+        }
+        let lift = 4.0 * t * (1.0 - t);
+        if lift > 0.01 {
+            paint::shadow(p, s.rect, s.radius, 24.0, 0.5 * lift);
+        }
+        paint::fill_outline(p, &s.outline(), |q| self.fill(t, button, ground(q)));
+    }
+}
+
 /// How far into a grow its opening reaches the container's edges.
 pub const IRIS: f32 = 0.35;
 

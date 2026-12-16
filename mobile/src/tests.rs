@@ -1444,73 +1444,159 @@ impl Phone {
     }
 }
 
-#[test]
-fn switching_tabs_sweeps_the_whole_new_screen_up_from_the_tab_bar_and_never_grows_a_box() {
-    // the phone showed tab changes as a rounded box growing out of the tab's pill, its content shrunk and partly
-    // shown, sometimes large and empty: a tab now comes in whole and in place, uncovered from the bottom up
-    let mut phone = Phone::paired();
-    let home = phone.texts();
-    phone.app.tab = Tab::Desktop;
-    phone.idle(1.5);
-    let agents: std::collections::HashMap<String, Rect> = phone.texts().into_iter().filter(|(s, _)| !home.contains_key(s)).collect();
-    assert!(!agents.is_empty(), "Agents shows something Home does not");
-    phone.app.tab = Tab::Chat;
-    phone.idle(1.5);
-    phone.app.last_grow = None;
-    LAYER_OPACITY.with(|o| o.set(1.0));
-    phone.tap(Phone::spot("tab-desktop").center());
-    assert_eq!(phone.app.tab, Tab::Desktop);
-    assert!(phone.app.nav.as_ref().is_some_and(|n| n.sweep), "a tab change sweeps");
-    let (mut frames, mut cut, mut last) = (0, false, 0.0);
-    while phone.app.nav.is_some() {
-        frames += 1;
-        assert!(frames < 40, "the sweep lands");
-        let (mut shown, mut hidden) = (false, false);
-        for p in phone.painted() {
-            if let Painted::Text(s, r, clip) = p
-                && let Some(at) = agents.get(&s)
-            {
-                if clip.intersects(r) {
-                    assert!((r.min - at.min).length() < 0.75, "{s:?} is drawn where it rests ({:?}), at its own size, not at {:?}", at.min, r.min);
-                    shown = true;
-                } else {
-                    hidden = true;
-                }
-            }
-        }
-        cut |= shown && hidden;
-        let e = phone.app.nav.as_ref().map_or(1.0, |n| n.eased());
-        assert!(e >= last, "the front only rises");
-        last = e;
+impl Phone {
+    /// The tab switch's pages as drawn last frame: (where it is heading, its shape, its progress).
+    fn morphs(&self) -> Vec<(Screen, morph::Shape, f32)> {
+        self.app.last_tabs.iter().map(|(s, m, t)| (s.clone(), m.at(*t), *t)).collect()
     }
-    assert!(cut, "mid-way the front cuts across the new screen (it is uncovered, not faded or scaled in)");
-    assert!(frames <= 26, "about a third of a second at 60 fps, not {frames} frames");
-    assert!(phone.app.last_grow.is_none(), "no container grew: there is no box");
-    assert_eq!(LAYER_OPACITY.with(|o| o.get()), 1.0, "no screen was faded");
-    assert_eq!(phone.app.shown, Screen::Desktop);
+}
+
+/// How far apart two rectangles are, corner to corner.
+fn rect_gap(a: Rect, b: Rect) -> f32 {
+    (a.min - b.min).length().max((a.max - b.max).length())
 }
 
 #[test]
-fn tapping_the_old_tab_mid_sweep_takes_the_front_back_down() {
-    let mut phone = Phone::paired();
+fn switching_tabs_morphs_the_old_page_into_its_button_and_the_new_one_out_of_its_own() {
+    // the owner: "the tab you switch from gets smaller and the one you switch to gets bigger, like a shape
+    // morphing", with the page's real content inside it the whole way (an empty box growing out of the tab was
+    // turned down before) and no fade
+    let mut phone = with_project();
+    let home = phone.texts();
+    phone.app.go_tab(Tab::Desktop);
+    phone.idle(1.5);
+    let desk: std::collections::HashMap<String, Rect> = phone.texts().into_iter().filter(|(s, _)| !home.contains_key(s)).collect();
+    assert!(!desk.is_empty(), "Desktop shows something Home does not");
+    phone.app.go_tab(Tab::Chat);
+    phone.idle(1.5);
+    phone.app.last_grow = None;
+    LAYER_OPACITY.with(|o| o.set(1.0));
+    let chat_button = phone.app.anchors[&Anchor::Tab(Tab::Chat)].shape;
+    let desk_button = phone.app.anchors[&Anchor::Tab(Tab::Desktop)].shape;
+    let full = Rect::from_min_size(Pos2::ZERO, phone.size);
+    phone.tap(Phone::spot("tab-desktop").center());
+    assert_eq!(phone.app.tab, Tab::Desktop);
+    let (mut frames, mut last_out, mut last_in): (usize, Option<morph::Shape>, Option<morph::Shape>) = (0, None, None);
+    let mut first = true;
+    while phone.app.switching() {
+        frames += 1;
+        assert!(frames < 40, "the switch lands");
+        assert!(phone.app.nav.is_none() && phone.app.last_grow.is_none(), "no card-style container: the pages are the shapes");
+        let painted = phone.painted();
+        let morphs = phone.morphs();
+        if phone.app.tabs.is_empty() {
+            break; // this frame landed
+        }
+        let incoming = morphs.iter().find(|m| m.0 == Screen::Desktop).expect("the page heading in is drawn every frame").1;
+        let outgoing = morphs.iter().find(|m| m.0 == Screen::Home).map(|m| m.1);
+        if first {
+            // it starts in its button: no part of it far from the Desktop button
+            assert!(rect_gap(incoming.rect, desk_button.rect) < 90.0, "the new page starts at its button: {:?} vs {:?}", incoming.rect, desk_button.rect);
+            assert!(incoming.radius > desk_button.radius * 0.8, "with the button's round corners: {}", incoming.radius);
+            let out = outgoing.expect("the old page is still there on the first frame");
+            assert!(rect_gap(out.rect, full) < 60.0, "the old page starts as the whole screen: {:?}", out.rect);
+            first = false;
+        }
+        if let Some(prev) = last_in {
+            assert!(incoming.rect.width() >= prev.rect.width() - 0.01 && incoming.rect.height() >= prev.rect.height() - 0.01, "the new page only grows");
+        }
+        if let (Some(prev), Some(out)) = (last_out, outgoing) {
+            assert!(out.rect.width() <= prev.rect.width() + 0.01 && out.rect.height() <= prev.rect.height() + 0.01, "the old page only shrinks");
+            // towards its own button
+            assert!(rect_gap(out.rect, chat_button.rect) <= rect_gap(prev.rect, chat_button.rect) + 0.01, "the old page heads for the Chat button");
+        }
+        // the new page's own words show inside its shape from the first frame it is out of the tab bar (never an
+        // empty box), and nowhere outside it
+        let tabs_top = Phone::spot("tab-chat").top() - 5.0;
+        let mut inside = 0;
+        for p in &painted {
+            if let Painted::Text(s, r, clip) = p
+                && desk.contains_key(s)
+                && clip.intersects(*r)
+            {
+                assert!(incoming.rect.expand(1.0).contains_rect(clip.intersect(*r)), "{s:?} shows only inside its page's shape");
+                inside += 1;
+            }
+        }
+        if incoming.rect.top() < tabs_top - 60.0 {
+            assert!(inside > 0, "frame {frames}: the new page's shape shows its content, not an empty box ({:?})", incoming.rect);
+        }
+        last_in = Some(incoming);
+        last_out = outgoing.or(last_out);
+    }
+    assert!((8..=30).contains(&frames), "about a third of a second at 60 fps, not {frames} frames");
+    let out = last_out.expect("the old page was drawn");
+    assert!(rect_gap(out.rect, chat_button.rect) < 120.0, "the old page ends in the Chat button: {:?}", out.rect);
+    assert_eq!(LAYER_OPACITY.with(|o| o.get()), 1.0, "no page was faded");
+    assert_eq!(phone.app.shown, Screen::Desktop);
+    // landed: the page is drawn as it rests, every word where it rests
+    let settled = phone.texts();
+    for (s, r) in &desk {
+        if let Some(now) = settled.get(s) {
+            assert!((now.min - r.min).length() < 0.75, "{s:?} rests where it did before");
+        }
+    }
+}
+
+#[test]
+fn a_tap_mid_switch_carries_every_page_on_from_where_it_is() {
+    let mut phone = with_project();
     phone.tap(Phone::spot("tab-outputs").center());
-    phone.until(0.3, |a| a.nav.as_ref().map(|n| n.eased()));
-    phone.tap(Phone::spot("tab-chat").center());
-    let nav = phone.app.nav.clone().expect("still in flight, turned around");
-    assert_eq!(nav.drive.target(), 0.0);
-    let was = nav.eased();
-    assert!(was > 0.1, "it had come some way: {was}");
+    phone.until(0.3, |a| a.tabs.last().map(|t| t.open.value()));
+    // a third tab: Outputs and Home both head for their buttons from where they are, Tasks grows out of its own
+    let lift = phone.press(Phone::spot("tab-tasks").center());
+    let before = phone.morphs();
+    let out_was = before.iter().find(|m| m.0 == Screen::Outputs).expect("Outputs on its way").clone();
+    let home_was = before.iter().find(|m| m.0 == Screen::Home).expect("Home on its way out").clone();
+    phone.frame(lift); // (the tap lands as the finger lifts; the pages turn on the next frame)
     phone.frame(vec![]);
-    let now = phone.app.nav.as_ref().unwrap().eased();
-    assert!(now < was && now > was - 0.25, "it goes back down from where it was: {was} then {now}");
+    let after = phone.morphs();
+    let heading = phone.app.tabs.last().expect("still switching");
+    assert_eq!(heading.screen, Screen::Tasks);
+    assert_eq!(phone.app.tabs.len(), 3, "three pages in flight");
+    for (was, name) in [(&out_was, "Outputs"), (&home_was, "Home")] {
+        let now = after.iter().find(|m| m.0 == was.0).unwrap_or_else(|| panic!("{name} is still drawn"));
+        assert!((now.2 - was.2).abs() < 0.2, "{name} carries on from where it was: {} then {}", was.2, now.2);
+        assert!(rect_gap(now.1.rect, was.1.rect) < 150.0, "{name} carries on from where it was: {:?} then {:?}", was.1.rect, now.1.rect);
+    }
+    let tasks = after.iter().find(|m| m.0 == Screen::Tasks).expect("Tasks comes out of its button");
+    assert!(tasks.2 < 0.15, "and starts small: {}", tasks.2);
+    // back to the first tab: Home, still on its way into its button, turns round and grows back
+    phone.frame(vec![]);
+    let home_now = phone.app.tabs.iter().find(|a| a.screen == Screen::Home).map(|a| a.open.value());
+    phone.tap(Phone::spot("tab-chat").center());
+    let heading = phone.app.tabs.last().expect("still switching");
+    assert_eq!(heading.screen, Screen::Home, "the same page comes back");
+    if let Some(was) = home_now {
+        assert!((heading.open.value() - was).abs() < 0.2, "from where it was: {was} then {}", heading.open.value());
+    }
     phone.idle(1.0);
-    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Home);
+    assert!(!phone.app.switching() && phone.app.shown == Screen::Home);
     // with animations removed it is a plain swap
     motion::reduce_here(true);
     phone.tap(Phone::spot("tab-desktop").center());
     phone.frame(vec![]);
-    assert!(phone.app.nav.is_none() && phone.app.shown == Screen::Desktop, "snapped");
+    assert!(!phone.app.switching() && phone.app.shown == Screen::Desktop, "snapped");
     motion::reduce_here(false);
+}
+
+#[test]
+fn the_tab_bar_pill_moves_in_step_with_the_pages() {
+    let mut phone = with_project();
+    phone.tap(Phone::spot("tab-desktop").center());
+    let mut last = 0.0;
+    let mut seen_between = false;
+    while phone.app.switching() {
+        phone.frame(vec![]);
+        let x = phone.app.tab_x(false);
+        assert!(x >= last - 0.01, "the pill only moves one way: {last} then {x}");
+        let heading = phone.app.tabs.last().map_or(1.0, |a| a.open.value());
+        assert!((x / 3.0 - heading).abs() < 0.2, "in step with the page coming in: {x} at {heading}");
+        seen_between |= x > 0.5 && x < 2.5;
+        last = x;
+    }
+    assert!(seen_between, "it passes between the tabs");
+    assert_eq!(phone.app.tab_x(false), 3.0);
 }
 
 #[test]
@@ -1523,7 +1609,7 @@ fn the_header_shows_one_screens_title_at_a_time() {
     phone.idle(1.5);
     let card = phone.app.anchors.get(&Anchor::Run("r7".into())).expect("Home shows the run's card").shape;
     phone.tap(card.rect.center());
-    while phone.app.nav.is_some() {
+    while phone.app.switching() {
         phone.painted();
         let titles = Phone::bar_titles();
         assert!(titles.len() <= 1, "one title at a time: {titles:?}");
@@ -1537,7 +1623,7 @@ fn the_header_shows_one_screens_title_at_a_time() {
     for tab in ["tab-desktop", "tab-tasks"] {
         phone.tap(Phone::spot(tab).center());
         let (mut seen, mut frames) = (Vec::new(), 0);
-        while phone.app.nav.is_some() {
+        while phone.app.switching() {
             frames += 1;
             assert!(frames < 40);
             phone.painted();
@@ -1655,7 +1741,7 @@ fn a_run_opens_out_of_its_card_with_one_goal_and_shrinks_back_into_it() {
         phone.tap(card.rect.center());
         let mut most = 0;
         let mut frames = 0;
-        while phone.app.nav.is_some() {
+        while phone.app.switching() {
             frames += 1;
             assert!(frames < 120);
             let p = phone.painted();
@@ -1669,7 +1755,7 @@ fn a_run_opens_out_of_its_card_with_one_goal_and_shrinks_back_into_it() {
     phone.tap(Phone::spot("tab-chat").center());
     let mut most = 0;
     let mut frames = 0;
-    while phone.app.nav.is_some() {
+    while phone.app.switching() {
         frames += 1;
         assert!(frames < 120);
         most = most.max(goals(&phone.painted()));
@@ -1986,7 +2072,8 @@ fn leaves_cleanly(what: &str, before: &Film, frames: &[Film], after: &Film) {
         let mut last = before[*s];
         for (i, f) in frames.iter().enumerate() {
             match f.get(*s) {
-                None => assert!(last.k <= 0.5, "{what}: {s:?} shows ({:.2}) and is gone the next frame ({i} of {})", last.k, frames.len()),
+                // (a piece that shrinks to nothing, like a header button, has left by the time it is tiny)
+                None => assert!(last.k * (last.rect.height() / before[*s].rect.height().max(1.0)).min(1.0) <= 0.5, "{what}: {s:?} shows ({:.2}) and is gone the next frame ({i} of {})", last.k, frames.len()),
                 Some(l) => {
                     if let (Some(a), Some(b)) = (last.fade, l.fade) {
                         assert!(a - b <= 0.5, "{what}: {s:?} fades from {a:.2} to {b:.2} in one frame ({i} of {})", frames.len());
@@ -2014,8 +2101,8 @@ fn leaves_cleanly(what: &str, before: &Film, frames: &[Film], after: &Film) {
 
 #[test]
 fn every_transition_takes_the_old_screen_away_in_time_and_nothing_pops_as_it_lands() {
-    let busy_nav = |a: &App| a.nav.is_some();
-    // tab sweeps, both ways
+    let busy_nav = |a: &App| a.switching();
+    // tab switches, both ways (each page morphing into and out of its button)
     let mut phone = Phone::paired();
     let home = phone.looks();
     let lift = phone.press(Phone::spot("tab-desktop").center());
@@ -2455,12 +2542,12 @@ fn a_run_opened_from_the_overview_grows_out_of_its_row_and_back_returns_there() 
     phone.tap(row.center());
     assert_eq!((phone.app.tab, phone.app.run.as_deref()), (Tab::Chat, Some("r3")));
     phone.frame(vec![]);
-    assert!(phone.app.nav.as_ref().is_some_and(|n| !n.sweep), "it grows out of its row, not a tab sweep");
+    assert!(phone.app.nav.is_some() && phone.app.tabs.is_empty(), "it grows out of its row, not out of a tab button");
     phone.idle(1.0);
     phone.back();
     assert_eq!((phone.app.tab, phone.app.run.as_deref()), (Tab::Tasks, None), "Back goes to the overview it came from");
     phone.frame(vec![]);
-    assert!(phone.app.nav.as_ref().is_some_and(|n| !n.sweep), "and shrinks back into its row");
+    assert!(phone.app.nav.is_some() && phone.app.tabs.is_empty(), "and shrinks back into its row");
     phone.idle(1.0);
     phone.back();
     assert_eq!(phone.app.tab, Tab::Chat, "then to the chat, as any tab");

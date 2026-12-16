@@ -7,7 +7,7 @@ use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// The mint sweep at `t`. All three stops are mint and still use gamma-space interpolation.
-/// The tab sweep, scanner wavefront and pairing dash field use it. Resting controls use flat fills.
+/// The scanner wavefront and pairing dash field use it. Resting controls use flat fills.
 pub fn medusa(t: f32) -> Color32 {
     #[cfg(test)]
     GRADIENT.with(|g| g.set(g.get() + 1));
@@ -270,46 +270,6 @@ pub fn avatar(p: &Painter, c: Pos2, r: f32) {
     p.circle_filled(c, r, MARK_GROUND);
     p.circle_stroke(c, r - 0.5, Stroke::new(1.0, Color32::from_gray(255).gamma_multiply(0.16)));
     mark(p, Rect::from_center_size(c, Vec2::splat(r * 1.5)), 1.0, (r / 11.0).max(1.0), 1.0);
-}
-
-/// A tab sweep's front at height `y` across `xs`: a fine line of light in the signature colours (lime on the
-/// left to teal on the right) with a soft glow above it and a short spill of light below it, brightest over
-/// the tab it rose from (`focus` x). `e` is the sweep's progress: the light comes up as the front leaves the
-/// tab bar and dies away as it reaches the top, so the finished screen carries no trace of it.
-pub fn sweep_front(p: &Painter, xs: eframe::egui::Rangef, y: f32, focus: f32, e: f32) {
-    let k = (e / 0.06).clamp(0.0, 1.0) * ((1.0 - e) / 0.3).clamp(0.0, 1.0);
-    if k <= 0.001 || xs.span() <= 0.0 {
-        return;
-    }
-    // rows: (offset from the front, strength)
-    const ROWS: [(f32, f32); 6] = [(-30.0, 0.0), (-1.4, 0.22), (-0.6, 0.95), (0.6, 0.95), (1.6, 0.3), (44.0, 0.0)];
-    const COLS: usize = 40;
-    let w = xs.span();
-    let mut m = Mesh::default();
-    for (i, &(dy, a)) in ROWS.iter().enumerate() {
-        for c in 0..=COLS {
-            let f = c as f32 / COLS as f32;
-            let x = xs.min + w * f;
-            let near = (-((x - focus) / (0.42 * w)).powi(2)).exp();
-            let s = k * a * (0.35 + 0.65 * near);
-            let col = medusa(f);
-            // half added light, half cover: it reads as a glow on any background
-            let lit = Color32::from_rgba_premultiplied(
-                (col.r() as f32 * s) as u8,
-                (col.g() as f32 * s) as u8,
-                (col.b() as f32 * s) as u8,
-                (255.0 * s * 0.5) as u8,
-            );
-            m.colored_vertex(pos2(x, y + dy), lit);
-            if i > 0 && c > 0 {
-                let n = (COLS + 1) as u32;
-                let (a0, b0) = ((i as u32 - 1) * n + c as u32 - 1, i as u32 * n + c as u32 - 1);
-                m.add_triangle(a0, a0 + 1, b0);
-                m.add_triangle(a0 + 1, b0 + 1, b0);
-            }
-        }
-    }
-    p.add(Shape::mesh(m));
 }
 
 // How many times the mint sweep was sampled since the counter was last reset (tests only).
