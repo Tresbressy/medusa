@@ -1,7 +1,7 @@
 import { it, expect } from 'vitest'
-import { mkdtempSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { Store } from '../src/store'
 import { Engine } from '../src/engine'
 import { plan, git, head } from '../src/work'
@@ -41,13 +41,22 @@ it('reports shared quota windows and enforces reserve', async () => {
   p.identity = 'Someone else'
   expect(reasonUnavailable(p, q, 10)).toBe('Switch native account')
 })
+it('a linked Claude Code is ready before its first call, and still stops at a known limit', async () => {
+  const q = { ...(await fake('Claude Code', '')), limits: [], updated: 0 } as Awaited<ReturnType<typeof probe>>
+  const p = new Store(':memory:').load().profiles.find((p) => p.provider === 'Claude Code')!
+  p.identity = 'Claude Code'
+  expect(reasonUnavailable(p, q, 10)).toBe('')
+  expect(reasonUnavailable(p, { ...q, limits: [{ name: 'five_hour', left: 5 }] }, 10)).toBe('Quota reserve')
+  expect(reasonUnavailable(p, { ...q, status: 'Usage limit reached' }, 10)).toBe('Usage limit reached')
+  expect(reasonUnavailable(p, { ...q, status: 'Signed out' }, 10)).toBe('Signed out')
+})
 it('rejects overlapping paths and dependency cycles', () => {
   for (const f of ['FILE0.txt', 'file0.txt/child', '../x', '.git/config', 'C:/x']) {
     expect(() => plan(JSON.stringify({ tasks: [tasks[0], { ...tasks[1], files: [f] }] }))).toThrow()
   }
   expect(() => plan(JSON.stringify({ tasks: [{ ...tasks[0], depends: ['t1'] }] }))).toThrow()
 })
-async function setup(agent: typeof invoke) {
+async function setup(agent: typeof invoke, stage?: (engine: Engine, home: string) => Promise<string[]>) {
   const home = mkdtempSync(join(tmpdir(), 'medusa-git-'))
   const dir = join(home, 'repo')
   await git(home, 'init', '-b', 'main', dir)
@@ -65,10 +74,61 @@ async function setup(agent: typeof invoke) {
   const e = new Engine(new Store(join(home, 'db')), home, () => {}, agent, fake)
   await e.project(dir)
   await e.refresh()
-  e.start('test', e.state.settings)
+  e.start('test', e.state.settings, await stage?.(e, home))
   while (e.controller) await new Promise((r) => setTimeout(r, 30))
   return { e, dir, run: e.state.runs[0] }
 }
+it('restores a large file snapshot for the planner and worker after the source changes', async () => {
+  const text = 'Reference wording and Unicode 日本語\n'.repeat(50000)
+  const binary = Buffer.from([0xff, 0x00, 0x01, 0xfd])
+  const paths: string[] = []
+  const binaryPaths: string[] = []
+  const agent: typeof invoke = async (_profile, path, prompt, read) => {
+    if (!prompt.startsWith('Independently review')) {
+      const [file, image] = JSON.parse(prompt.trimEnd().split('\n').at(-1)!)
+      expect(file.name).toBe('requirements.md')
+      expect(readFileSync(file.path, 'utf8')).toBe(text)
+      expect(image.name).toBe('reference.bin')
+      expect(readFileSync(image.path)).toEqual(binary)
+      expect(prompt.length).toBeLessThan(15000)
+      paths.push(file.path)
+      binaryPaths.push(image.path)
+    }
+    if (paths.length === 1) throw Error('Planner temporarily unavailable')
+    if (prompt.startsWith('Plan')) return JSON.stringify({ tasks: [tasks[0]] })
+    if (read) return JSON.stringify({ pass: true, reason: 'Looks good' })
+    writeFileSync(join(path, 'file0.txt'), 'done\n')
+    return 'success'
+  }
+  const { e } = await setup(agent, async (engine, home) => {
+    const source = join(home, 'requirements.md')
+    const binarySource = join(home, 'reference.bin')
+    writeFileSync(source, text)
+    writeFileSync(binarySource, binary)
+    const [file, image] = await engine.attachments.pick([source, binarySource], 5)
+    expect(file.preview).toBe(text.slice(0, 300))
+    writeFileSync(source, 'Edited after picking')
+    writeFileSync(binarySource, 'Edited after picking')
+    return [file.id, image.id]
+  })
+  expect(e.state.runs[0].status).toBe('blocked')
+  const resumed = new Engine(new Store(join(e.home, 'db')), e.home, () => {}, agent, fake)
+  const run = resumed.state.runs[0]
+  resumed.attachments.cleanUnreferenced(resumed.store.list('run_attachments'))
+  resumed.resume(run)
+  while (resumed.controller) await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(run.status, run.note).toBe('ready')
+  expect(paths).toEqual([paths[0], paths[0], paths[0]])
+  expect(binaryPaths).toEqual([binaryPaths[0], binaryPaths[0], binaryPaths[0]])
+  expect(resumed.store.get('run_attachments', run.id)).toEqual([
+    { name: 'requirements.md', id: basename(paths[0], '.md') },
+    { name: 'reference.bin', id: basename(binaryPaths[0], '.bin') },
+  ])
+  expect(JSON.stringify(resumed.state.runs)).not.toContain('Reference wording')
+  expect(run.goal).toBe('test')
+  expect(resumed.attachments.prompt([{ name: 'legacy.txt', text: 'Legacy inline text' }]))
+    .toContain('Legacy inline text')
+}, 30000)
 it('runs four isolated workers, retries a rejection and only merges on approval', async () => {
   let reviews = 0
   const { e, run, dir } = await setup(async (p, path, prompt, read) => {

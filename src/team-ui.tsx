@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, RefreshCw, ShieldCheck, ArrowUpRight, Users } from 'lucide-react'
+import { Check, Copy, RefreshCw, ShieldCheck, ArrowUpRight, Users, TriangleAlert } from 'lucide-react'
 import { type Team, type Member } from './team'
 import { teamBusy } from './labels'
 import { useAfter } from './motion'
@@ -244,6 +244,7 @@ export function TeamPage({ root, usePlan }: { root: string; usePlan: (goal: stri
               <div className="line">
                 <b>{t.members.find((m) => m.key === j.author)?.name || 'Former member'}</b>
                 <span key={j.stage} className="pill" data-status={j.stage}>
+                  {j.stage === 'Failed' && <TriangleAlert aria-hidden />}
                   {j.stage}
                 </span>
               </div>

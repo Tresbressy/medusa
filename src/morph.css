@@ -1,0 +1,247 @@
+/* Shape-shifting (morph.ts). "morph" is the shape that turns from the pressed control into what it opens. The rest of
+   the window is split into parts only while a page or the sidebar moves, so the parts that stay don't fade. */
+[data-look='page'] .stage > .body,
+[data-look='panel'] main {
+  view-transition-name: page;
+}
+[data-look='page'] aside,
+[data-look='panel'] aside {
+  view-transition-name: side;
+}
+[data-look='page'] header {
+  view-transition-name: head;
+}
+[data-look='page'] .dock {
+  view-transition-name: dock;
+}
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: var(--move);
+  animation-timing-function: var(--ease);
+}
+/* The old window stays whole under the new one fading in; the default blend adds the two up and brightens them. */
+::view-transition-old(root) {
+  animation: none;
+}
+::view-transition-new(root) {
+  animation: fade-in 180ms var(--ease) both;
+}
+/* Stacking: the page, the shape over it, and the parts that stay on top, so a shape comes out from behind the sidebar. */
+::view-transition-group(morph) {
+  z-index: 1;
+}
+[data-look='page']::view-transition-group(side),
+[data-look='page']::view-transition-group(head),
+[data-look='page']::view-transition-group(dock) {
+  z-index: 2;
+}
+[data-from='side']::view-transition-group(morph) {
+  z-index: 3;
+}
+[data-look='theme']::view-transition-new(root) {
+  animation: none;
+}
+
+/* Parts that stay: shown live, never faded. */
+::view-transition-old(head),
+[data-look='page']::view-transition-old(side),
+::view-transition-old(dock) {
+  display: none;
+}
+::view-transition-new(head),
+[data-look='page']::view-transition-new(side),
+::view-transition-new(dock) {
+  animation: none;
+}
+/* ...unless they arrive or leave. */
+[data-look]::view-transition-old(side):only-child {
+  display: block;
+  animation: to-left var(--move) var(--ease) both;
+}
+[data-look]::view-transition-new(side):only-child {
+  animation: from-left var(--move) var(--ease) both;
+}
+::view-transition-old(dock):only-child {
+  display: block;
+  animation: to-below 260ms var(--ease) both;
+}
+::view-transition-new(dock):only-child {
+  animation: from-below var(--move) var(--ease) both;
+}
+
+/* Page to page: the old one leaves first, the new one follows from the side of the sidebar it was picked on. */
+[data-look='page']::view-transition-old(page) {
+  animation: fade-out 110ms var(--ease) both;
+}
+[data-look='page']::view-transition-new(page) {
+  animation: fade-in 240ms 90ms var(--ease) both;
+}
+[data-look='page'][data-way='down']::view-transition-old(page) {
+  animation:
+    fade-out 110ms var(--ease) both,
+    to-above 200ms var(--ease) both;
+}
+[data-look='page'][data-way='down']::view-transition-new(page) {
+  animation:
+    fade-in 240ms 90ms var(--ease) both,
+    from-below var(--move) var(--ease) both;
+}
+[data-look='page'][data-way='up']::view-transition-old(page) {
+  animation:
+    fade-out 110ms var(--ease) both,
+    to-below 200ms var(--ease) both;
+}
+[data-look='page'][data-way='up']::view-transition-new(page) {
+  animation:
+    fade-in 240ms 90ms var(--ease) both,
+    from-above var(--move) var(--ease) both;
+}
+/* Under a growing or shrinking shape the page steps back, or comes forward again. */
+[data-look='page'][data-grow]::view-transition-old(page):only-child {
+  animation: step-back 260ms var(--ease) both;
+}
+[data-look='page'][data-grow]::view-transition-new(page):only-child {
+  animation: step-up var(--move) var(--ease) both;
+}
+/* Sidebar contents (menu to settings and back) and the page beside it. */
+[data-look='panel']::view-transition-old(side) {
+  animation: fade-out 120ms var(--ease) both;
+}
+[data-look='panel']::view-transition-new(side) {
+  animation:
+    fade-in 220ms 80ms var(--ease) both,
+    from-right var(--move) var(--ease) both;
+}
+/* Settings turning out of its row: the menu under it lets go in place instead of sliding off. */
+[data-look='panel'][data-grow]::view-transition-old(side):only-child {
+  animation: fade-out 160ms var(--ease) both;
+}
+[data-look='panel'][data-grow]::view-transition-new(side):only-child {
+  animation: fade-in 180ms 40ms var(--ease) both;
+}
+::view-transition-group(side) {
+  overflow: clip;
+  border-radius: var(--r3);
+}
+/* The same page before and after, only wider or narrower: one live copy moves, two would ghost. */
+[data-look='panel']::view-transition-old(page) {
+  display: none;
+}
+[data-look='panel']::view-transition-new(page) {
+  animation: none;
+  inline-size: auto; /* its own size, so it slides instead of zooming */
+  block-size: auto;
+}
+
+/* The shape itself: a solid card whose size, corners and colour move; its old face fades before its new one shows. */
+::view-transition-group(morph) {
+  overflow: clip;
+  box-shadow: var(--shadow-sheet);
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+}
+::view-transition-old(morph) {
+  animation: fade-out 150ms var(--ease) both;
+}
+::view-transition-new(morph) {
+  animation: fade-in 240ms 110ms var(--ease) both;
+}
+/* The small face keeps its size; the big one is scaled to the shape's width, so it zooms with it. */
+[data-grow='out']::view-transition-old(morph),
+[data-grow='in']::view-transition-new(morph) {
+  inline-size: auto;
+  block-size: auto;
+}
+/* Nothing to turn from or into (a shortcut, a row that went away): it swells or sinks in place. */
+::view-transition-new(morph):only-child {
+  animation: swell 320ms var(--ease) both;
+}
+::view-transition-old(morph):only-child {
+  animation: sink 200ms var(--ease) both;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes from-left {
+  from {
+    transform: translateX(-104%);
+  }
+}
+@keyframes to-left {
+  to {
+    transform: translateX(-104%);
+  }
+}
+@keyframes from-right {
+  from {
+    transform: translateX(14px);
+  }
+}
+@keyframes from-below {
+  from {
+    transform: translateY(16px);
+  }
+}
+@keyframes from-above {
+  from {
+    transform: translateY(-16px);
+  }
+}
+@keyframes to-below {
+  to {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes to-above {
+  to {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
+@keyframes step-back {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes step-up {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes swell {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes sink {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* The page you leave: its picture fades as it turns back into a card, which slides into its place in the sidebar,
+   behind the sidebar (morph.ts moves it). With no place on screen it sinks where it is. */
+::view-transition-group(leave) {
+  z-index: 0;
+  overflow: clip;
+}
+::view-transition-old(leave) {
+  animation: fade-out 180ms var(--ease) both;
+}
+[data-leave='sink']::view-transition-old(leave) {
+  animation: sink 220ms var(--ease) both;
+}

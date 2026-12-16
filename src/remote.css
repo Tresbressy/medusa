@@ -85,7 +85,8 @@
   position: absolute;
   inset: 0;
   border-radius: var(--pill);
-  background: var(--line-strong);
+  background: var(--high);
+  box-shadow: inset 0 0 0 1px var(--mark);
   transition: background 160ms var(--ease);
   pointer-events: none;
 }
@@ -97,19 +98,22 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  background: var(--text);
   transition: transform 240ms var(--ease);
 }
 .remote-switch input:checked + span {
   background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-ink);
+}
+.remote-switch input:checked + span::after {
+  background: var(--on-accent);
 }
 .remote-switch input:checked + span::after {
   transform: translateX(16px);
 }
 .remote-switch input:focus-visible + span {
   outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline-offset: 3px;
 }
 .pairing {
   display: grid;
@@ -117,7 +121,7 @@
   gap: 20px;
   align-items: center;
 }
-/* The QR sits on white with its own quiet zone, framed by a hairline. */
+/* The QR sits on white in both themes (scanners need the quiet zone) with a hairline frame. */
 .qr {
   position: relative;
   display: grid;
@@ -142,7 +146,7 @@
 .qr-frame canvas {
   display: block;
   border-radius: calc(var(--r3) - 4px);
-  transition: opacity 200ms ease;
+  transition: opacity 200ms var(--ease);
 }
 .qr[data-dim] canvas {
   opacity: 0.15;
@@ -151,7 +155,7 @@
   display: grid;
   justify-items: center;
   gap: 8px;
-  color: #2e8f5a;
+  color: var(--on-accent);
   font: 600 17px/1.2 var(--sans);
 }
 .qr-done svg {
@@ -159,8 +163,9 @@
   height: 44px;
   padding: 10px;
   border-radius: 50%;
-  background: #2e8f5a;
-  color: #fff;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--on-accent);
+  color: var(--on-accent);
   stroke-width: 2.5;
 }
 .pair-info {
@@ -206,7 +211,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .remote-switch span,
-  .remote-switch span::after {
+  .remote-switch span::after,
+  .qr-frame canvas {
     transition: none;
   }
 }

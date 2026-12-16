@@ -2,6 +2,8 @@ import { History as HistoryIcon } from 'lucide-react'
 import type { Limit, Provider, Run, State } from './types'
 import { percentLeft, remaining } from './types'
 import { elapsed } from './feed'
+import { RunMark } from './run-view'
+import type { OpenRun } from './navigation'
 import './modules.css'
 
 const norm = (p: string) => (p ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
@@ -50,7 +52,8 @@ export const leftLabel = (limits: Limit[]) => (remaining(limits) === null ? 'Usa
 const pct = (rate: number | null) => (rate === null ? '—' : Math.round(rate * 100) + '%')
 const dur = (ms: number | null) => (ms === null ? '—' : elapsed(ms))
 
-export function History({ state, open }: { state: State; open: (runId: string) => void }) {
+// Each row opens its run from its own element, so the run can grow out of the row and Back can return to it.
+export function History({ state, open }: { state: State; open: OpenRun }) {
   const s = summarize(state)
   if (!s.rows.length)
     return (
@@ -111,12 +114,13 @@ export function History({ state, open }: { state: State; open: (runId: string) =
             <tr
               className="history-row"
               key={run.id}
+              data-run-id={run.id}
               tabIndex={0}
-              onClick={() => open(run.id)}
+              onClick={(e) => open(run.id, e.currentTarget)}
               onKeyDown={(e) => {
                 if (e.key !== 'Enter' && e.key !== ' ') return
                 e.preventDefault()
-                open(run.id)
+                open(run.id, e.currentTarget)
               }}
             >
               <td className="history-goal" title={run.goal}>
@@ -126,6 +130,7 @@ export function History({ state, open }: { state: State; open: (runId: string) =
               <td>{dur(duration)}</td>
               <td>
                 <span className="history-chip" data-status={run.status}>
+                  <RunMark status={run.status} />
                   {run.status}
                 </span>
               </td>

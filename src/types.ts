@@ -51,7 +51,10 @@ export type Task = {
   reason?: string
   path?: string
   attempts: number
-  feedback?: string
+  feedback?: string // the latest failure in the engine's words, kept for the next try's prompt ("Previous feedback")
+  // Why the latest attempt ended, as the checklist shows it: '' once a new attempt starts, then the failure or
+  // 'Stopped' when the engine itself stopped the step (a stop, a crash, a lead that could not review).
+  lastReason?: string
   pin?: string
   diff?: string
   started?: number
@@ -82,6 +85,7 @@ export type Run = {
   testLog?: string
   review?: string
   pending?: { task: string; sha: string; base: string } // saved before each cherry-pick
+  warning?: string // set after planning when the plan takes paths TASKS.md assigns to someone else; never a block
 }
 export type State = {
   root: string
@@ -129,10 +133,19 @@ export const reasonUnavailable = (p: Profile, q: Probe | undefined, reserve: num
   if (['Signed out', 'API billing', 'Usage limit reached'].includes(q.status)) return q.status
   const left = remaining(q.limits)
   if (left !== null && left <= reserve) return 'Quota reserve'
+  // Claude Code reports usage only while it works, so waiting for a reading first would block it for good.
   if (
+    p.provider !== 'Claude Code' &&
     (left === null || q.limits.some((l) => l.left === null) || Date.now() - q.updated > 300000) &&
     !p.allowUnknown
   )
     return 'Usage unknown'
   return ''
+}
+// The app's own update: `next` is the version on offer, `percent` the download so far.
+export type Update = {
+  version: string
+  status: 'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'ready'
+  next?: string
+  percent?: number
 }

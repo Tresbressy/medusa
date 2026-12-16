@@ -2,7 +2,7 @@
   "name": "medusa-desktop",
   "productName": "Medusa",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.1",
   "description": "Local multi-agent workspace manager",
   "main": "dist/main.cjs",
   "scripts": {
@@ -11,6 +11,7 @@
     "start": "npm run build && electron .",
     "smoke": "npm run build && node smoke.mjs",
     "package": "npm run build && electron-builder --win nsis --x64",
+    "release": "npm run package -- --publish always",
     "verify": "node verify.mjs"
   },
   "keywords": [],
@@ -35,6 +36,13 @@
         "to": "medusa-team.exe"
       }
     ],
+    "publish": {
+      "provider": "github",
+      "owner": "agnsha",
+      "repo": "medusa",
+      "private": true,
+      "releaseType": "release"
+    },
     "electronDist": "node_modules/electron/dist",
     "win": {
       "signExecutable": false,
@@ -57,6 +65,7 @@
     "@types/react-dom": "^19.3.0",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "esbuild": "^0.28.2",
     "gsap": "^3.15.1",
     "lucide-react": "^1.91.0",

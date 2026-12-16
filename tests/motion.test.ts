@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { gsap } from 'gsap'
 import { enter, leave, stagger } from '../src/motion'
 
 const motion = (on: boolean) => vi.stubGlobal('matchMedia', () => ({ matches: on }))
@@ -31,4 +32,12 @@ it('BUG UI-3: a modal or toast entrance clears its inline transform and opacity 
   expect(String(tween.vars.clearProps)).toMatch(/transform/)
   expect(String(tween.vars.clearProps)).toMatch(/opacity/)
   tween.kill()
+})
+
+it('a mint control does not stay mint while it grows into a page or dialog; grey surfaces keep their tone', async () => {
+  const { vivid } = await import('../src/morph')
+  expect(vivid('rgb(178, 240, 203)')).toBe(true) // the accent, #B2F0CB
+  expect(vivid('rgb(8, 14, 11)')).toBe(false) // the dark background
+  expect(vivid('rgba(255, 255, 255, 0.06)')).toBe(false)
+  expect(vivid('rgb(255, 255, 255)')).toBe(false)
 })

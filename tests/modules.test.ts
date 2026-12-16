@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { elapsed } from '../src/feed'
-import { filterCommands, optionId, step, type Command } from '../src/palette'
+import { activeIndex, filterCommands, optionId, step, type Command } from '../src/palette'
 import { leftLabel, summarize } from '../src/history'
 import type { Run, State } from '../src/types'
 
@@ -83,6 +83,14 @@ describe('history summarize', () => {
 })
 
 describe('ui bugs', () => {
+  it('keeps the picked command highlighted when the list changes under an open palette', () => {
+    const c = (id: string, disabled = false): Command => ({ id, label: id, run: () => {}, disabled })
+    const before = [c('off', true), c('new'), c('run a'), c('run b')]
+    expect(activeIndex(before, '')).toBe(1)
+    expect(activeIndex(before, 'run a')).toBe(2)
+    expect(activeIndex([c('new'), c('pause'), c('run fresh'), c('run a')], 'run a')).toBe(3)
+    expect(activeIndex([c('new'), c('run b')], 'run a')).toBe(-1)
+  })
   it('BUG UI-1: palette option ids are valid single IDREFs (no spaces) and unique', () => {
     const list = [cmd('go Team workspace', 'Go to Team workspace'), cmd('run r1', 'Open run'), cmd('run r1 ', 'Open run again')]
     const ids = list.map(optionId)

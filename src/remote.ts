@@ -1,7 +1,7 @@
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { randomInt, timingSafeEqual } from 'node:crypto'
-import { reasonUnavailable, remaining, type Limit, type State } from './types'
+import { reasonUnavailable, type Limit, type State } from './types'
 import { progress, step } from './checklist'
 
 // Phone remote over the local network. Contract: mobile/API.md.
@@ -30,7 +30,8 @@ const human = (name: string) => {
   return s ? s[0].toUpperCase() + s.slice(1) : 'Usage'
 }
 // Provider limits as at most four windows: 5-hour, then weekly, then the others. Several limits for one window
-// (e.g. per model group) count as the tightest one, as `left` does.
+// (e.g. per model group) count as the tightest one. The tightest window always stays in the list, in the last place
+// if the cap would drop it, so the snapshot's `left` is always the smallest `left` listed.
 export function windows(limits: Limit[], most = 4): Window[] {
   const out: (Window & { order: number })[] = []
   for (const l of limits) {
@@ -48,10 +49,15 @@ export function windows(limits: Limit[], most = 4): Window[] {
     if (same < 0) out.push(w)
     else if (w.left !== null && (out[same].left === null || w.left < out[same].left!)) out[same] = w
   }
-  return out
-    .sort((a, b) => a.order - b.order)
-    .slice(0, most)
-    .map(({ order, ...w }) => w)
+  const sorted = out.sort((a, b) => a.order - b.order)
+  const kept = sorted.slice(0, most)
+  const low = tightest(sorted)
+  if (low !== null && tightest(kept) !== low && kept.length) kept[kept.length - 1] = sorted.find((w) => w.left === low)!
+  return kept.map(({ order, ...w }) => w)
+}
+const tightest = (ws: Window[]) => {
+  const known = ws.flatMap((w) => (w.left === null ? [] : [w.left]))
+  return known.length ? Math.min(...known) : null
 }
 
 export function snapshot(s: State) {
@@ -67,6 +73,7 @@ export function snapshot(s: State) {
       .map((p) => {
         const q = s.probes[p.provider]
         const status = reasonUnavailable(p, q, s.settings.reserve)
+        const limits = q ? windows(q.limits) : []
         return {
           id: p.id,
           provider: p.provider,
@@ -74,8 +81,9 @@ export function snapshot(s: State) {
           model: p.model,
           ready: !status,
           status: status || 'Ready',
-          left: q ? remaining(q.limits) : null,
-          limits: q ? windows(q.limits) : [],
+          // The smallest listed window, which windows() guarantees is the tightest of them all.
+          left: tightest(limits),
+          limits,
         }
       }),
     runs: runs.slice(0, 20).map((r) => ({
@@ -86,6 +94,8 @@ export function snapshot(s: State) {
       created: r.created,
       branch: r.branch,
       progress: progress(r),
+      // Set after planning when the plan takes paths TASKS.md assigns to someone else; a warning, not a block.
+      warning: r.warning ?? null,
       // The run's checklist: one entry per planned task, ticked off as the lead accepts each (checklist.ts).
       tasks: r.tasks.map((t) => {
         const c = step(r, t)
@@ -135,11 +145,11 @@ type Reply = { status: number; body: Record<string, string> }
 const landing = (host: string, code: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pair with Medusa</title><style>
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#faf9f5;color:#141413;font:16px/1.5 system-ui,sans-serif}
-main{width:min(360px,100% - 48px);text-align:center}h1{font:400 28px/1.2 Georgia,serif;margin:0 0 8px}p{color:#6b6961;margin:0 0 16px}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080e0b;color:#fff;font:16px/1.5 system-ui,sans-serif}
+main{width:min(360px,100% - 48px);text-align:center}h1{font:400 28px/1.2 Georgia,serif;margin:0 0 8px}p{color:#c4c5c4;margin:0 0 16px}
 code{display:block;margin:0 0 16px;font:600 32px/1.2 ui-monospace,monospace;letter-spacing:.2em}
-a{display:block;padding:14px;border-radius:12px;background:#d97757;color:#fff;font-weight:600;text-decoration:none}
-small{display:block;margin-top:16px;color:#6b6961}</style></head>
+a{display:block;padding:14px;border-radius:12px;background:#b2f0cb;color:#080e0b;font-weight:600;text-decoration:none}
+small{display:block;margin-top:16px;color:#c4c5c4}</style></head>
 <body><main><h1>Pair with Medusa</h1><p>Desktop ${host}</p><code>${code}</code>
 <a href="intent://pair?host=${host}&amp;code=${code}#Intent;scheme=medusa;package=dev.medusa.remote;end">Open Medusa</a>
 <small>No button? Open the Medusa app, choose Pair, and enter the address and code above.</small></main></body></html>`
@@ -155,8 +165,10 @@ export class Remote {
   // 'off' when the remote stops.
   waiters = new Set<(why?: 'push' | 'timeout' | 'off') => void>()
   timer?: NodeJS.Timeout
-  // `rev` counts snapshots whose content changed; `last` is the content it was counted for.
-  rev = 0
+  // `rev` counts snapshots whose content changed; `last` is the content it was counted for. It starts from the clock
+  // when the remote is switched on (a per-boot epoch), so a `since` a phone kept from before a restart never equals
+  // the new count and is answered at once rather than held with stale data.
+  rev = Date.now()
   last = ''
   challenge?: { id: number; code: string; expires: number; misses: number }
   constructor(

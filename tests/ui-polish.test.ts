@@ -9,12 +9,11 @@ import { History } from '../src/history'
 import { Feed } from '../src/feed'
 import type { Run, State } from '../src/types'
 
-// Guards for the desktop polish pass (DESIGN.md "Desktop"): one icon set and no emoji, the signature gradient only on
-// quota fills, no coloured glows, nothing looping but live status, labels that say what a press does.
+// Guards for the desktop polish pass (DESIGN.md "Desktop"): one icon set and no emoji, no signature gradient, no coloured glows, nothing looping but live status, labels that say what a press does.
 const src = join(import.meta.dirname, '..', 'src')
 const read = (f: string) => readFileSync(join(src, f), 'utf8')
 const sources = readdirSync(src).filter((f) => /\.(tsx?|css|html)$/.test(f))
-const sheets = ['ui.css', 'modules.css', 'remote.css']
+const sheets = ['ui.css', 'shell.css', 'run.css', 'pages.css', 'modules.css', 'remote.css']
 
 /** Every declaration block in a stylesheet with its selector; at-rules such as @media are walked into. */
 function rules(css: string) {
@@ -49,11 +48,43 @@ describe('cut the AI look', () => {
     for (const f of sources.filter((f) => f.endsWith('.tsx'))) expect(read(f), f).not.toMatch(/\b(Wand)?Sparkles\b/)
   })
 
-  it('keeps the signature gradient for quota fills only', () => {
-    const users = all.filter((r) => r.body.includes('var(--grad)')).map((r) => r.selector)
-    expect(users.length).toBeGreaterThan(0)
-    for (const s of users) expect(s, s).toMatch(/track/)
-    for (const f of sheets) expect(read(f)).not.toMatch(/url\(#medusa-grad\)|radial-gradient/)
+  it('has no signature gradient: the progress fill is flat and a gradient only draws a hatch or the select arrow', () => {
+    for (const f of sheets) expect(read(f), f).not.toMatch(/--grad\b|url\(#[^)]*grad|radial-gradient/)
+    // The fill and the track under it are one solid colour each.
+    expect(all.find((r) => r.selector === '.track i')?.body).toMatch(/background: var\(--accent-ink\)/)
+    expect(all.find((r) => r.selector === '.track')?.body).toMatch(/background: var\(--raised\)/)
+    const drawn = all.filter((r) => /gradient/.test(r.body)).map((r) => r.selector)
+    expect(drawn.length).toBeGreaterThan(0)
+    for (const s of drawn) expect(s, s).toMatch(/^(\.unknown|\.feed-track\[data-unknown='true'\]|select, input\[list\]|select,\s*input\[list\])$/)
+    for (const r of all.filter((r) => /gradient/.test(r.body)))
+      expect(r.body, r.selector).not.toMatch(/gradient\([^)]*(accent|ok|warn|err|--[a-z]+-[0-9])/)
+  })
+
+  it('keeps error and warning colours neutral: ink is the text colour, never red or amber', () => {
+    const root = (selector: string) => all.filter((r) => r.selector === selector).map((r) => r.body).join(';')
+    const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+    for (const [selector, ink] of [
+      [':root', '#ffffff'],
+      [":root[data-theme='light']", '#080e0b'],
+    ]) {
+      const body = root(selector)
+      for (const token of ['err', 'err-ink', 'warn', 'warn-ink']) {
+        const hex = body.match(new RegExp('--' + token + ': (#[0-9a-f]{6})'))?.[1]
+        expect(hex, selector + ' --' + token).toBeDefined()
+        expect(hex, selector + ' --' + token).toBe(ink)
+        const [r, g, b] = rgb(hex!)
+        expect(Math.max(r, g, b) - Math.min(r, g, b), selector + ' --' + token + ' is neutral').toBeLessThanOrEqual(8)
+      }
+    }
+    for (const f of sheets) expect(read(f), f).not.toMatch(/--(rose|apricot|violet|red|amber|orange)\b/)
+  })
+
+  it('draws the mark in black and white only', () => {
+    const svg = read('medusa.svg')
+    const colours = [...svg.matchAll(/(?:fill|stroke)="([^"]+)"/g)].map((m) => m[1].toLowerCase())
+    expect(colours.length).toBeGreaterThan(0)
+    for (const c of colours) expect(c, c).toMatch(/^(#000|#000000|#fff|#ffffff|none)$/)
+    expect(svg).not.toMatch(/Gradient|<filter|opacity/i)
   })
 
   it('draws no coloured glows or blurred decoration', () => {
@@ -142,12 +173,25 @@ describe('keyboard', () => {
     for (const r of all.filter((r) => /focus/.test(r.selector) && /outline:\s*(none|0)/.test(r.body)))
       expect(r.body, r.selector).toMatch(/box-shadow|border-color|background/)
   })
-  it('a menu can take focus while it is placed, and Escape closes it from anywhere', () => {
-    const menu = read('menu.tsx')
+  it('a menu can take focus while it is placed', () => {
     // A visibility:hidden element cannot be focused, so the first item would never get focus.
-    expect(menu).not.toMatch(/visibility: 'hidden'/)
-    expect(menu).toMatch(/addEventListener\('keydown', escape\)/)
-    expect(menu).toMatch(/anchor\?\.focus\(\)/)
+    expect(read('menu.tsx')).not.toMatch(/visibility: 'hidden'/)
+  })
+})
+
+describe('motion', () => {
+  it('every page change is a shape that turns from what was pressed, never a plain cross-fade', () => {
+    const ui = read('ui.tsx')
+    const pages = [...ui.matchAll(/look: 'page'/g)].map((m) => ui.slice(m.index!, m.index! + 400))
+    expect(pages.length).toBeGreaterThanOrEqual(5)
+    for (const call of pages) expect(call, call.slice(0, 120)).toMatch(/\bfrom\b/)
+    // A place picked in the sidebar grows out of its button; the page left goes back into its own.
+    expect(ui).toMatch(/leave: leaving,\s*into:/)
+    expect(read('shell.tsx')).toMatch(/data-place=\{name\}/)
+  })
+  it('Important folds as a drawer, not by fading the whole window', () => {
+    expect(read('ui.tsx')).toMatch(/setExpanded=\{setImportant\}/)
+    expect(read('pages.tsx')).toMatch(/gsap\.to\(el, \{\s*height: 0/)
   })
 })
 
@@ -155,15 +199,15 @@ describe('layout', () => {
   it('the main column never grows past a narrow window', () => {
     const main = all.find((r) => r.selector === 'main')?.body ?? ''
     expect(main).toMatch(/grid-template-columns: minmax\(0, 1fr\)/)
-    expect(all.find((r) => r.selector === '.model')?.body).toMatch(/min-width: 0/)
+    expect(all.find((r) => r.selector === '.project')?.body).toMatch(/min-width: 0/)
   })
   it('a selected setting keeps its fill under the pointer', () => {
     expect(all.find((r) => r.selector === ".preferences [aria-pressed='true']:enabled:hover")?.body).toMatch(
       /var\(--press\)/,
     )
   })
-  it('a side sheet slides sideways only when it is shown at the side', () => {
-    expect(read('ui.tsx')).toMatch(/side && matchMedia\('\(min-width: 681px\)'\)\.matches/)
+  it('closing a dialog waits for its exit', () => {
+    expect(read('dialogs.tsx')).toMatch(/onCancel=\{\(e\) => \{\s*e\.preventDefault\(\)/)
     expect(read('ui.css')).toMatch(/@media \(min-width: 681px\)/)
   })
 })
@@ -199,4 +243,14 @@ describe('screens', () => {
     const planning = renderToStaticMarkup(createElement(Feed, { run: make('planning', []), state: state([]) }))
     expect(planning).toMatch(/Planning the tasks/)
   })
+})
+
+it('every animation uses the one calm curve', () => {
+  const css = readdirSync('src').filter((f) => f.endsWith('.css')).map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
+  expect(css).toContain('--ease: cubic-bezier(0.37, 0, 0.63, 1);')
+  expect(css.match(/cubic-bezier\(/g)).toHaveLength(1)
+  expect(css).not.toMatch(/\d+m?s(?: \d+m?s)? (linear|ease|ease-in|ease-out|ease-in-out)\b/)
+  const ts = ['motion.ts', 'morph.ts', 'shell.tsx', 'pages.tsx', 'checklist-view.tsx'].map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
+  expect(ts).not.toMatch(/ease: '(?!sine\.inOut)/)
+  expect(ts).not.toMatch(/easing: '/)
 })

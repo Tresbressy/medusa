@@ -10,7 +10,7 @@ await build({
   outdir: 'dist',
   outExtension: { '.js': '.cjs' },
 })
-await build({ entryPoints: ['src/ui.tsx'], bundle: true, minify: true, outfile: 'dist/ui.js' })
+await build({ entryPoints: ['src/ui.tsx'], bundle: true, minify: true, loader: { '.svg': 'text' }, outfile: 'dist/ui.js' })
 copyFileSync('src/index.html', 'dist/index.html')
 // Windows shell surfaces require ICO. Render each size directly from the SVG.
 copyFileSync('src/medusa.svg', 'dist/medusa.svg')

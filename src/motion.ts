@@ -2,10 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type DependencyList, type
 import { gsap } from 'gsap'
 
 const calm = '(prefers-reduced-motion: no-preference)'
-// DESIGN.md motion: ease out cubic-bezier(.22,1,.36,1), which is GSAP's power4.out (quint out);
-// 160 ms for presses, 240 ms for enters, 320 ms for sheets.
-export const ease = 'power4.out'
-export const ms = { press: 0.16, enter: 0.24, sheet: 0.32 }
+// One calm curve for every animation (the owner's ask): sine ease-in-out, the gentlest symmetric ease (half the
+// top speed of a cubic, so nothing lurches mid-way). GSAP's sine.inOut, the same curve as --ease in ui.css and
+// `curve` for the Web Animations in morph.ts. 140 ms for presses, 200 ms for enters, 260 ms for sheets.
+export const ease = 'sine.inOut'
+export const curve = 'cubic-bezier(0.37, 0, 0.63, 1)'
+export const ms = { press: 0.14, enter: 0.2, sheet: 0.26 }
 gsap.defaults({ ease, duration: ms.press })
 export const moving = () => matchMedia(calm).matches
 
@@ -27,19 +29,19 @@ export function useMotion(
 // One short fade for things that open occasionally (modals, toasts). It clears its inline styles at the end:
 // a leftover transform: translate(0, 0) made the modal a containing block and kept it on its own layer.
 export const enter = (el: Element, from: gsap.TweenVars = {}) =>
-  gsap.from(el, { opacity: 0, y: 8, duration: ms.enter, clearProps: 'opacity,transform', ...from })
+  gsap.from(el, { opacity: 0, y: 4, duration: ms.enter, clearProps: 'opacity,transform', ...from })
 
 export const shake = (el: Element) =>
   gsap.fromTo(
     el,
     { x: 0 },
-    { keyframes: { x: [-4, 4, -2, 0] }, duration: 0.24, ease: 'none', clearProps: 'transform' },
+    { keyframes: { x: [-3, 3, -1, 0] }, duration: 0.24, ease, clearProps: 'transform' },
   )
 
 // Plays a short exit before `done`, or calls it at once when motion is reduced.
 export function leave(el: Element | null, done: () => void) {
   if (!el || !matchMedia(calm).matches) return done()
-  gsap.to(el, { opacity: 0, y: 6, duration: ms.press, ease: 'power2.in', onComplete: done })
+  gsap.to(el, { opacity: 0, y: 3, duration: ms.press, ease, onComplete: done })
 }
 
 // Fires `effect` when `value` changes after the first render, so values already on screen don't animate on load.
@@ -57,7 +59,7 @@ const settle = { opacity: 1, y: 0, ease, stagger: 0.035, overwrite: true, clearP
 
 // List items fade up one after another.
 export const stagger = (els: ArrayLike<Element>, delay = 0) =>
-  gsap.fromTo(first8(els), { opacity: 0, y: 8 }, { ...settle, duration: ms.enter, delay })
+  gsap.fromTo(first8(els), { opacity: 0, y: 4 }, { ...settle, duration: ms.enter, delay })
 
 // True once `wait` ms have passed while `on` stays true. Loaders wait for it, so a fast load shows no loader at all.
 export function useAfter(on: boolean, wait = 300) {
