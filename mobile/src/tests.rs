@@ -123,7 +123,7 @@ fn a_started_run_opens_when_it_arrives() {
     assert_eq!((app.run.as_deref(), app.await_new.as_ref(), app.drawer), (Some("r3"), None, false));
     // an error toast lasts longer than a success
     (app.last_op, app.busy) = ("merge".into(), true);
-    app.actions.0.send(Msg::Done(Err("Merge conflict".into()))).unwrap();
+    app.actions.0.send(Msg::Done("merge".into(), Err("Merge conflict".into()))).unwrap();
     app.drain(3.0);
     let t = app.toast.as_ref().unwrap();
     assert_eq!((t.msg.as_str(), t.color, t.until), ("Merge conflict", ERR, 9.0));
@@ -619,7 +619,7 @@ fn the_keyboard_types_into_the_composer_through_androids_text_field_and_send_cle
     assert!(!phone.ctx.memory(|m| m.has_focus(Id::unique(COMPOSER))));
     assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { .. })), "{:?}", phone.ime().last());
     // once the desktop says yes, the composer is still empty for the next goal, and a new focus opens the keyboard on it
-    phone.app.actions.0.send(Msg::Done(Ok(()))).unwrap();
+    phone.app.actions.0.send(Msg::Done("start".into(), Ok(()))).unwrap();
     phone.idle(0.2);
     assert_eq!(phone.app.goal, "");
     phone.app.focus = true;
@@ -2354,7 +2354,7 @@ fn a_sent_goal_shows_at_once_as_the_users_message_and_becomes_its_run() {
     let ctx = phone.ctx.clone();
     phone.app.start(&ctx);
     phone.frame(vec![]);
-    phone.app.actions.0.send(Msg::Done(Err("The desktop said no".into()))).unwrap();
+    phone.app.actions.0.send(Msg::Done("start".into(), Err("The desktop said no".into()))).unwrap();
     phone.idle(0.2);
     assert_eq!(phone.app.goal, "Add a dark theme");
     assert!(phone.app.pending.is_none() && phone.app.await_new.is_none());
@@ -2727,4 +2727,398 @@ fn a_run_grows_out_of_the_row_tapped_even_where_another_card_stands_for_it() {
     let g = phone.app.last_grow.expect("the run grows");
     let from = g.at(0.0).rect;
     assert!(from.contains(row.center()) && !from.contains(rows[rows.len() - 1].center()), "out of the row, not the card: {from:?}");
+}
+
+#[test]
+fn a_start_that_fails_after_new_run_still_gives_its_goal_back() {
+    // Send, then New run before the desktop answers: the optimistic message is gone, but the goal must not be
+    let mut phone = Phone::paired();
+    phone.app.goal = "Add a dark theme".into();
+    phone.idle(0.3);
+    let ctx = phone.ctx.clone();
+    phone.app.start(&ctx);
+    phone.frame(vec![]);
+    phone.app.new_run();
+    phone.idle(0.3);
+    assert_eq!(phone.app.goal, "", "New run opens an empty composer");
+    phone.app.actions.0.send(Msg::Done("start".into(), Err("The desktop said no".into()))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.goal, "Add a dark theme", "the goal that did not start is back in the composer");
+    assert!(phone.app.pending.is_none() && phone.app.await_new.is_none() && phone.app.starting.is_none());
+    // with something new typed meanwhile, the composer keeps it and the toast keeps the goal that failed
+    let mut phone = Phone::paired();
+    phone.app.goal = "Add a dark theme".into();
+    let ctx = phone.ctx.clone();
+    phone.app.start(&ctx);
+    phone.app.new_run();
+    phone.app.goal = "Something else".into();
+    phone.app.actions.0.send(Msg::Done("start".into(), Err("Can't reach the desktop.".into()))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.goal, "Something else");
+    let t = phone.app.toast.as_ref().expect("a toast");
+    assert_eq!(t.msg, "Can't reach the desktop. Not started: “Add a dark theme”");
+}
+
+#[test]
+fn the_keyboards_send_in_the_same_frame_as_its_text_still_sends() {
+    // MedusaActivity reports the final text right before onImeAction, so on an empty composer both arrive together
+    let mut phone = Phone::paired();
+    ime::enable(&phone.ctx);
+    phone.app.focus = true;
+    phone.idle(0.3);
+    let serial = ime::serial(&phone.ctx);
+    ime::deliver(&phone.ctx, Some(ime::Edit { serial, version: 1, text: "Fix it".into(), sel: (6, 6) }), vec![(serial, ime::Action::Send)]);
+    phone.frame(vec![]);
+    phone.frame(vec![]);
+    assert_eq!(phone.app.pending.as_deref(), Some("Fix it"), "the press was not lost");
+    assert_eq!(phone.app.goal, "");
+}
+
+#[test]
+fn each_actions_result_is_its_own_actions() {
+    // a cancel confirmed while a start is on its way: the cancel's failure must not undo the start, nor the
+    // start's success show the cancel's toast
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot { runs: vec![Run { id: "r1".into(), goal: "Older".into(), status: "active".into(), ..Default::default() }], ..Default::default() });
+    phone.app.goal = "Add a dark theme".into();
+    phone.idle(0.3);
+    let ctx = phone.ctx.clone();
+    phone.app.start(&ctx);
+    (phone.app.busy, phone.app.in_flight, phone.app.last_op) = (true, 1, "start".into()); // as act() would, with a link
+    (phone.app.in_flight, phone.app.last_op, phone.app.last_run) = (2, "cancel".into(), "r1".into());
+    phone.app.actions.0.send(Msg::Done("cancel".into(), Err("Already finished".into()))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.pending.as_deref(), Some("Add a dark theme"), "the start is still on its way");
+    assert!(phone.app.await_new.is_some() && phone.app.goal.is_empty(), "its goal stays sent: {:?}", phone.app.goal);
+    assert!(phone.app.busy, "the start is still in flight");
+    assert!(phone.app.last_run.is_empty(), "the cancelled run's button no longer says Cancelling");
+    phone.app.actions.0.send(Msg::Done("start".into(), Ok(()))).unwrap();
+    phone.idle(0.2);
+    assert!(!phone.app.busy);
+    assert_eq!(phone.app.toast.as_ref().map(|t| t.msg.as_str()), Some("Already finished"), "no 'Cancelled' toast for the start");
+    // and the new run still opens when it arrives
+    let mut snap = phone.app.snap.clone().unwrap();
+    snap.runs.insert(0, Run { id: "r2".into(), goal: "Add a dark theme".into(), status: "active".into(), ..Default::default() });
+    phone.app.actions.0.send(Msg::Live(Box::new(snap))).unwrap();
+    phone.idle(0.2);
+    assert_eq!(phone.app.run.as_deref(), Some("r2"));
+}
+
+#[test]
+fn moving_from_field_to_field_hands_the_keyboard_over_without_closing_it() {
+    // a Close then an Open would drop the keyboard and bring it straight back: a flicker between Address and Port
+    let mut phone = Phone::unpaired();
+    ime::enable(&phone.ctx);
+    phone.app.pair_mode = PairMode::Code;
+    phone.idle(1.5);
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique(("pair", "host"))));
+    phone.idle(0.2);
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Open { field: ime::Field::Address, .. })));
+    let before = phone.ime().len();
+    // focus moves the way a tap does: between frames, while the address field still had it
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique(("pair", "port"))));
+    phone.idle(0.2);
+    let after: Vec<ime::Cmd> = phone.ime().split_off(before);
+    assert!(matches!(after.first(), Some(ime::Cmd::Open { field: ime::Field::Number, .. })), "{after:?}");
+    assert!(!after.iter().any(|c| matches!(c, ime::Cmd::Close { .. })), "no Close between the two fields: {after:?}");
+    // and a field given up with nothing taking over still closes the keyboard
+    phone.ctx.memory_mut(|m| m.surrender_focus(Id::unique(("pair", "port"))));
+    phone.idle(0.2);
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { .. })), "{:?}", phone.ime().last());
+}
+
+#[test]
+fn the_code_field_is_held_to_six_characters_on_androids_side_too() {
+    assert_eq!(ime::Field::Code.max_len(), 6);
+    for f in [ime::Field::Prose, ime::Field::Address, ime::Field::Number, ime::Field::Secret, ime::Field::Search] {
+        assert_eq!(f.max_len(), 0, "{f:?} has no limit");
+    }
+    // the JNI signature passes it, and MedusaActivity applies it as an input filter on the EditText
+    let rust = include_str!("android.rs");
+    let java = include_str!("../android/MedusaActivity.java");
+    assert!(rust.contains("c\"(III[BIIIIIII)V\"") && rust.contains("i(field.max_len())"), "imeOpen gets the limit");
+    let open = java.split("public void imeOpen(").nth(1).expect("imeOpen").split(')').next().unwrap();
+    assert_eq!(open.split(',').count(), 11, "imeOpen takes 11 arguments: {open}");
+    assert!(open.trim_end().ends_with("int maxLen") && java.contains("setFilters(maxLen > 0"), "and applies it");
+}
+
+#[test]
+fn reset_times_round_to_the_next_unit_at_the_boundaries() {
+    const MIN: f64 = 60_000.0;
+    let now = 1_700_000_000_000.0;
+    assert_eq!(usage::resets(now + 59.5 * MIN, now), "resets in 1h", "never 'in 60m'");
+    assert_eq!(usage::resets(now + 59.0 * MIN, now), "resets in 59m");
+    assert_eq!(usage::resets(now + 119.5 * MIN, now), "resets in 2h");
+    let day = usage::resets(now + 24.0 * 60.0 * MIN - 20_000.0, now);
+    assert!(!day.contains("24h") && !day.contains("in 23h 60m"), "a day away reads as a weekday: {day}");
+    assert!(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].iter().any(|d| day == format!("resets {d}")), "{day}");
+    assert_eq!(usage::resets(now + 23.0 * 60.0 * MIN + 1.0, now), "resets in 23h 1m");
+}
+
+impl Phone {
+    /// Runs one frame and returns every piece of text it painted with where it landed (in its clip).
+    fn placed_texts(&mut self) -> Vec<(String, Rect)> {
+        fn walk(s: &egui::Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, out)),
+                egui::Shape::Text(t) => {
+                    let r = t.galley.rect.translate(t.pos.to_vec2());
+                    if !t.galley.text().trim().is_empty() && r.intersects(clip) && t.fallback_color.a() > 0 {
+                        out.push((t.galley.text().to_string(), r));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let mut texts = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, c.clip_rect, &mut texts));
+        out.drop_without_applying_deltas();
+        texts
+    }
+
+    /// Scrolls the screen's list as far down as it goes.
+    fn scroll_to_end(&mut self) {
+        let at = pos2(self.size.x / 2.0, self.size.y * 0.45);
+        for _ in 0..12 {
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -1500.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![egui::Event::PointerMoved(at), wheel]);
+        }
+        self.frame(vec![egui::Event::PointerGone]);
+        self.idle(1.5);
+    }
+}
+
+/// Puts the app on one screen for a layout check.
+type Setup = dyn Fn(&mut App);
+
+#[test]
+fn every_list_scrolls_clear_of_the_composer_and_the_tab_bar_and_no_text_runs_off_the_screen() {
+    // with long words everywhere and many runs, at the smallest and a large phone: scrolled to its end, the last
+    // row of every screen sits above the floating composer and tab bar, and nothing is drawn past the side edges
+    let hints = ["Ask Medusa to build something", "What should Medusa build?", "Build something", "Start another run", "New run"];
+    for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
+        let screens: [(&str, &Setup); 11] = [
+            ("run", &|a| a.run = Some("r1".into())),
+            ("blocked run", &|a| a.run = Some("r3".into())),
+            ("tasks", &|a| a.tab = Tab::Tasks),
+            ("search", &|a| (a.tab, a.search) = (Tab::Tasks, Some("the".into()))),
+            ("outputs", &|a| a.tab = Tab::Outputs),
+            ("desktop", &|a| a.tab = Tab::Desktop),
+            ("runs", &|a| (a.tab, a.page) = (Tab::Tasks, Some(Page::Runs))),
+            ("activity", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::Activity))),
+            ("history", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::History))),
+            ("settings", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::Settings))),
+            ("about", &|a| (a.tab, a.page) = (Tab::Desktop, Some(Page::About))),
+        ];
+        for (name, set) in screens {
+            crate::screens::SPOTS.with(|s| s.borrow_mut().clear());
+            let mut phone = Phone::paired();
+            phone.size = size;
+            phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+            set(&mut phone.app);
+            phone.idle(1.5);
+            phone.scroll_to_end();
+            if ["run", "tasks", "search", "outputs", "runs"].contains(&name) {
+                assert!(phone.app.scroll > 100.0, "{name} at {size:?}: the long list scrolled ({})", phone.app.scroll);
+            }
+            let texts = phone.placed_texts();
+            let tabs = Phone::spot("tab-chat");
+            let chrome = if phone.app.screen().has_composer() { Phone::spot("composer").top().min(tabs.top()) } else { tabs.top() };
+            let bar = 64.0;
+            let list: Vec<&(String, Rect)> = texts.iter().filter(|(t, r)| r.bottom() > bar && !hints.contains(&t.as_str())).collect();
+            let last = list.iter().max_by(|a, b| a.1.bottom().total_cmp(&b.1.bottom())).expect("a list");
+            assert!(last.1.bottom() <= chrome - 4.0, "{name} at {size:?}: \"{}\" ends at {} under the floating bars at {chrome}", last.0, last.1.bottom());
+            // the Made here row scrolls sideways and shows the next card's edge on purpose
+            let made = crate::screens::SPOTS.with(|s| s.borrow().get("made-here").copied());
+            for (t, r) in texts.iter().filter(|(_, r)| made.is_none_or(|m| r.bottom() < m.top() || r.top() > m.bottom())) {
+                assert!(r.left() >= -0.5 && r.right() <= size.x + 0.5 || r.top() > size.y, "{name} at {size:?}: \"{t}\" runs off the side: {r:?}");
+            }
+        }
+    }
+}
+
+/// How much of whatever was painted before shape `after` the shapes painted after it hide at `p` (0 to 1): the
+/// meshes (fades, ground) and filled rectangles that cover the point, by their alpha there.
+fn cover_after(shapes: &[egui::epaint::ClippedShape], after: usize, p: Pos2) -> f32 {
+    fn walk(s: &egui::Shape, p: Pos2, through: &mut f32) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, p, through)),
+            egui::Shape::Mesh(m) => {
+                for [a, b, c] in m.indices.as_chunks::<3>().0 {
+                    let (a, b, c) = (&m.vertices[*a as usize], &m.vertices[*b as usize], &m.vertices[*c as usize]);
+                    let d = (b.pos - a.pos).x * (c.pos - a.pos).y - (b.pos - a.pos).y * (c.pos - a.pos).x;
+                    if d.abs() < 1e-6 {
+                        continue;
+                    }
+                    let u = ((p - a.pos).x * (c.pos - a.pos).y - (p - a.pos).y * (c.pos - a.pos).x) / d;
+                    let v = ((b.pos - a.pos).x * (p - a.pos).y - (b.pos - a.pos).y * (p - a.pos).x) / d;
+                    if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+                        let alpha = (1.0 - u - v) * a.color.a() as f32 + u * b.color.a() as f32 + v * c.color.a() as f32;
+                        *through *= 1.0 - alpha / 255.0;
+                    }
+                }
+            }
+            egui::Shape::Rect(r) if r.rect.contains(p) => *through *= 1.0 - r.fill.a() as f32 / 255.0,
+            _ => {}
+        }
+    }
+    let mut through = 1.0;
+    for c in &shapes[after + 1..] {
+        if c.clip_rect.contains(p) {
+            walk(&c.shape, p, &mut through);
+        }
+    }
+    1.0 - through
+}
+
+#[test]
+fn rows_under_the_bottom_chrome_never_show_between_the_composer_and_the_tab_bar() {
+    // the list dissolves into the composer and tab bar through a fade; below the fade it is covered all the way
+    // down, so rows scrolled behind the bottom chrome never show in the gap between the two
+    for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
+        let mut phone = Phone::paired();
+        phone.size = size;
+        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.tab = Tab::Tasks;
+        phone.idle(1.5);
+        let (composer, tab) = (Phone::spot("composer"), Phone::spot("tab-chat"));
+        let gap = (composer.bottom() + tab.top()) / 2.0;
+        phone.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut phone.app;
+        let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let mut seen = 0;
+        for (i, c) in out.shapes.iter().enumerate() {
+            let egui::Shape::Text(t) = &c.shape else { continue };
+            let r = t.galley.rect.translate(t.pos.to_vec2());
+            if r.top() <= gap && r.bottom() >= gap && !t.galley.text().trim().is_empty() {
+                seen += 1;
+                // along the whole line, its start near the screen's edge included
+                for x in [r.left() + 2.0, r.center().x, r.right() - 2.0] {
+                    let p = pos2(x.clamp(1.0, size.x - 1.0), gap);
+                    let k = cover_after(&out.shapes, i, p);
+                    assert!(k >= 0.9, "{size:?}: \"{}\" shows through at {p:?} ({k:.2} covered)", t.galley.text());
+                }
+            }
+        }
+        assert!(seen > 0, "{size:?}: a row sits behind the gap (the test checks something)");
+        out.drop_without_applying_deltas();
+    }
+}
+
+#[test]
+fn rows_scrolled_under_the_header_never_peek_out_between_its_capsules() {
+    // egui has no backdrop blur: the header's row is solid ground behind the capsules, so a row scrolled up under
+    // it never shows as slivers of words in the gaps between them
+    for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
+        let mut phone = Phone::paired();
+        phone.size = size;
+        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.run = Some("r1".into());
+        phone.idle(1.5); // a run opens at its newest, so its checklist has scrolled up under the header
+        let row = 30.0; // the capsules' middle
+        phone.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut phone.app;
+        let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        // the header starts with the ground across the top of the screen; its own words come after it
+        let header = out.shapes.iter().position(|c| matches!(&c.shape, egui::Shape::Mesh(m) if { let b = m.calc_bounds(); b.top() <= 0.5 && b.width() >= size.x - 1.0 && b.height() < 100.0 })).expect("the header's ground");
+        let mut seen = 0;
+        for (i, c) in out.shapes.iter().enumerate().take(header) {
+            let egui::Shape::Text(t) = &c.shape else { continue };
+            let r = t.galley.rect.translate(t.pos.to_vec2());
+            if r.top() <= row && r.bottom() >= row && c.clip_rect.contains(pos2(r.center().x, row)) && !t.galley.text().trim().is_empty() {
+                seen += 1;
+                let k = (0..=8).map(|n| pos2(r.left() + r.width() * n as f32 / 8.0, row)).map(|p| cover_after(&out.shapes, i, p)).fold(1.0, f32::min);
+                assert!(k >= 0.9, "{size:?}: \"{}\" shows between the header's capsules ({k:.2} covered)", t.galley.text());
+            }
+        }
+        assert!(seen > 0, "{size:?}: a row lies under the header (the test checks something)");
+        out.drop_without_applying_deltas();
+    }
+}
+
+#[test]
+fn a_disabled_main_button_reads_as_disabled_not_as_murky_mint() {
+    // Settings' Save and reconnect waits for an edit: faded mint with its dark words was a dark green pill with
+    // words nobody could read
+    let mut phone = Phone::paired();
+    (phone.app.tab, phone.app.page) = (Tab::Desktop, Some(Page::Settings));
+    phone.idle(1.5);
+    phone.app.edit_token.clear(); // no token typed: nothing to save yet
+    phone.idle(0.5);
+    let texts = phone.placed_texts();
+    let (_, at) = texts.iter().find(|(t, _)| t == "Save and reconnect").expect("the button");
+    phone.time += 1.0 / 60.0;
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+    let mut frame = eframe::Frame::_new_kittest();
+    let app = &mut phone.app;
+    let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+    let mut word = None;
+    for c in &out.shapes {
+        match &c.shape {
+            egui::Shape::Rect(r) if r.rect.contains(at.center()) && r.fill.a() > 0 => {
+                let f = r.fill.to_opaque();
+                assert!(f.g() as i32 - f.r() as i32 <= 12, "the pill is not tinted green: {:?}", r.fill);
+            }
+            egui::Shape::Text(t) if t.galley.text() == "Save and reconnect" => word = Some(t.fallback_color),
+            _ => {}
+        }
+    }
+    out.drop_without_applying_deltas();
+    let word = word.expect("its words");
+    // light words, faded: never the dark ink of a mint button
+    assert!(word.r() as f32 / word.a().max(1) as f32 > 0.6, "its words are light: {word:?}");
+}
+
+#[test]
+fn no_hairline_runs_over_a_cards_rounded_corner() {
+    // a row's separator drawn under the last row of a card cut straight across the card's round bottom corner
+    fn walk(s: &egui::Shape, cards: &mut Vec<(Rect, f32)>, lines: &mut Vec<(f32, f32, f32)>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, cards, lines)),
+            egui::Shape::Rect(r) if r.corner_radius.se >= 8 && r.rect.width() > 120.0 && r.rect.height() > 40.0 => cards.push((r.rect, r.corner_radius.se as f32)),
+            egui::Shape::LineSegment { points: [a, b], .. } if (a.y - b.y).abs() < 0.01 => lines.push((a.x.min(b.x), a.x.max(b.x), a.y)),
+            _ => {}
+        }
+    }
+    let mut screens = resting_screens();
+    for (name, set) in [("long desktop", Tab::Desktop), ("long tasks", Tab::Tasks), ("long outputs", Tab::Outputs)] {
+        let mut phone = Phone::paired();
+        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.tab = set;
+        phone.idle(1.5);
+        screens.push((name, phone));
+    }
+    for (name, mut phone) in screens {
+        phone.time += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let app = &mut phone.app;
+        let out = phone.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+        let (mut cards, mut lines) = (vec![], vec![]);
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut cards, &mut lines));
+        out.drop_without_applying_deltas();
+        for (card, r) in &cards {
+            for &(x0, x1, y) in &lines {
+                let on_edge = (y - card.bottom()).abs() < 1.5 || (y - card.top()).abs() < 1.5;
+                let into_corner = x1 > card.right() - r + 0.5 || x0 < card.left() + r - 0.5;
+                let along = x1 > card.left() && x0 < card.right();
+                assert!(!(on_edge && into_corner && along), "{name}: a hairline at y {y} from {x0} to {x1} crosses the round corner of the card {card:?}");
+            }
+        }
+    }
 }

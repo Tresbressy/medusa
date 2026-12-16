@@ -40,6 +40,10 @@ const TAB_H: f32 = 60.0;
 const BAR_H: f32 = 64.0;
 /// Height of the header's capsules and round buttons.
 const CAPSULE_H: f32 = 52.0;
+/// How far the list takes to dissolve into the bottom chrome.
+const BOTTOM_FADE: f32 = 36.0;
+/// The fade under the top bar's solid ground, ending at the bar's bottom edge.
+const BAR_FADE: f32 = 14.0;
 /// Pull distance that triggers a refresh.
 const PULL: f32 = 64.0;
 
@@ -189,6 +193,9 @@ struct App {
     focus: bool,
     /// A goal just sent: it shows at once as the user's message (Home turns into its run) until the run arrives.
     pending: Option<String>,
+    /// The goal of the start in flight, until the desktop answers. Unlike `pending` (the message on Home, which
+    /// New run clears), it outlives any screen change, so a start that fails still gives its goal back.
+    starting: Option<String>,
     /// The Tasks tab's search, while open: what is typed (runs filter as it changes).
     search: Option<String>,
     /// The search field takes the focus on its next frame (it just opened).
@@ -209,6 +216,8 @@ struct App {
     /// How far a finger has pulled the sheet down, in points.
     sheet_drag: f32,
     busy: bool,
+    /// Actions sent and not yet answered; `busy` while any is.
+    in_flight: u32,
     last_op: String,
     /// The run the last action was for (its button says what is happening while it runs).
     last_run: String,
@@ -623,6 +632,7 @@ impl App {
             goal: String::new(),
             focus: false,
             pending: None,
+            starting: None,
             search: None,
             focus_search: false,
             search_last: String::new(),
@@ -634,6 +644,7 @@ impl App {
             sheet_last: None,
             sheet_drag: 0.0,
             busy: false,
+            in_flight: 0,
             last_op: String::new(),
             last_run: String::new(),
             conn_at: 0.0,
@@ -805,7 +816,7 @@ impl App {
     fn unpair(&mut self) {
         (self.link, self.paired, self.page, self.run, self.tab, self.search) = (None, false, None, None, Tab::Chat, None);
         (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
-        (self.await_new, self.pending) = (None, None); // a run started before unpairing must not open later
+        (self.await_new, self.pending, self.starting, self.in_flight) = (None, None, None, 0); // a run started before unpairing must not open later
         self.host.clear();
         self.token.clear();
         self.pair_token.clear();
@@ -1094,6 +1105,7 @@ impl App {
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
         if self.link.is_some() {
             self.busy = true;
+            self.in_flight += 1;
             self.last_op = body["op"].as_str().unwrap_or_default().into();
             self.last_run = body["run"].as_str().unwrap_or_default().into();
             api::spawn_action(self.base(), self.token.trim().into(), body, self.actions.0.clone(), ctx.clone());
@@ -1115,6 +1127,7 @@ impl App {
         // optimistic: the goal is the user's message at once, and the composer is free again; sent from the Tasks
         // tab, the chat comes forward to show it
         self.pending = Some(goal.clone());
+        self.starting = Some(goal.clone());
         self.goal.clear();
         if self.tab != Tab::Chat {
             self.nav_hint = Some(Anchor::Composer);
@@ -1166,7 +1179,7 @@ impl App {
     /// A fresh Home with the composer focused.
     fn new_run(&mut self) {
         (self.tab, self.run, self.page, self.sheet, self.drawer, self.focus, self.run_from) = (Tab::Chat, None, None, None, false, true, None);
-        self.pending = None; // a goal on its way still opens its run once it arrives
+        self.pending = None; // a goal on its way still opens its run once it arrives (and comes back if it fails)
     }
 
     fn open_sheet(&mut self, sheet: Sheet) {
@@ -1260,24 +1273,41 @@ impl App {
                 }
                 Msg::Down(why) => self.conn = Conn::Down(why),
                 Msg::Ping => {}
-                Msg::Done(r) => {
-                    self.busy = false;
+                Msg::Done(op, r) => {
+                    // each result is its own action's: a cancel confirmed while a start is on its way neither
+                    // speaks for the start nor sends its goal back
+                    self.in_flight = self.in_flight.saturating_sub(1);
+                    self.busy = self.in_flight > 0;
+                    if op == self.last_op {
+                        self.last_run.clear(); // its run's button stops saying what is happening
+                    }
+                    let start = op == "start";
                     match r {
                         Ok(()) => {
                             android::haptic(android::Haptic::Confirm);
                             // a started run says so by opening; the others say what was done
-                            if self.last_op != "start" {
-                                toast = Some((done_message(&self.last_op).to_string(), OK, 2.5));
+                            if start {
+                                self.starting = None;
+                            } else {
+                                toast = Some((done_message(&op).to_string(), OK, 2.5));
                             }
                         }
+                        Err(e) if start => {
+                            // the goal that did not start comes back into the composer; with something new typed
+                            // there, the toast keeps it instead, so it is never lost
+                            (self.pending, self.await_new) = (None, None);
+                            android::haptic(android::Haptic::Reject);
+                            let msg = match self.starting.take() {
+                                Some(goal) if self.goal.trim().is_empty() => {
+                                    self.goal = goal;
+                                    e
+                                }
+                                Some(goal) => format!("{}. Not started: “{}”", e.trim_end_matches('.'), clip(&goal, 60)),
+                                None => e,
+                            };
+                            toast = Some((msg, ERR, 6.0));
+                        }
                         Err(e) => {
-                            // a goal that did not start comes back into the composer, unless something new is there
-                            if let Some(goal) = self.pending.take()
-                                && self.goal.trim().is_empty()
-                            {
-                                self.goal = goal;
-                            }
-                            self.await_new = None;
                             android::haptic(android::Haptic::Reject);
                             toast = Some((e, ERR, 6.0));
                         }
@@ -1300,6 +1330,16 @@ impl App {
             self.say(&msg, color, now, secs);
         }
     }
+}
+
+/// `text` cut to `max` characters with an ellipsis, on one line.
+fn clip(text: &str, max: usize) -> String {
+    let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= max {
+        return one;
+    }
+    let cut: String = one.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
 }
 
 /// What a finished action says in its toast.
@@ -1764,11 +1804,18 @@ impl App {
             });
             // the list dissolves into the bottom chrome through a fade painted over it, under this screen's own
             // suggestions and composer (painted after, they always sit on top of it)
-            let fade = Rect::from_min_max(pos2(full.left(), lay.fade_top), full.max);
-            paint::fill_outline(ui.painter(), &paint::rounded_outline(fade, [0.0; 4]), |q| {
-                let t = ((q.y - fade.top()) / 36.0).clamp(0.0, 1.0);
+            // (the ramp and the cover below it are two shapes: a mesh's colours only blend between its corners, so
+            // one shape to the screen's bottom would ramp over all of that height and let rows show through
+            // between the composer and the tab bar)
+            let ramp = Rect::from_min_max(pos2(full.left(), lay.fade_top), pos2(full.right(), (lay.fade_top + BOTTOM_FADE).min(full.bottom())));
+            paint::fill_outline(ui.painter(), &paint::rounded_outline(ramp, [0.0; 4]), |q| {
+                let t = ((q.y - ramp.top()) / BOTTOM_FADE).clamp(0.0, 1.0);
                 ground.at(full, q).gamma_multiply(0.97 * t)
             });
+            let cover = Rect::from_min_max(ramp.left_bottom(), full.max);
+            if cover.height() > 0.0 {
+                paint::fill_outline(ui.painter(), &paint::rounded_outline(cover, [0.0; 4]), |q| ground.at(full, q).gamma_multiply(0.97));
+            }
             if let Some(r) = lay.suggest {
                 self.suggestions(ui, r, time);
             }
@@ -1795,15 +1842,16 @@ impl App {
     fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, shown: &Screen, hand: (f32, Option<&Screen>), time: f64, ground: &backdrop::Backdrop) {
         let p = ui.painter().clone();
         let full = ui.max_rect();
-        // the status bar's strip, then a short fade: the list never runs into the clock, and shows between the
-        // capsules (egui has no backdrop blur, and see-through text under a capsule would read as a glitch, so the
-        // capsules themselves are opaque)
-        let solid = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + top));
+        // the status bar's strip and the capsules' row are solid ground, then a short fade down to the bar's edge:
+        // the list never runs into the clock, and a scrolled row never peeks out as slivers of words between the
+        // capsules (egui has no backdrop blur). The fade ends where the list starts at rest, so it dims nothing
+        // there; the capsules themselves are opaque.
+        let solid = Rect::from_min_max(rect.min, pos2(rect.right(), (rect.top() + top + BAR_H - BAR_FADE).max(rect.top())));
         if solid.height() > 0.0 {
             paint::fill_outline(&p, &paint::rounded_outline(solid, [0.0; 4]), |q| ground.at(full, q));
         }
-        let fade = Rect::from_min_size(solid.left_bottom(), vec2(rect.width(), 22.0));
-        paint::fill_outline(&p, &paint::rounded_outline(fade, [0.0; 4]), |q| ground.at(full, q).gamma_multiply((1.0 - (q.y - fade.top()) / 22.0).clamp(0.0, 1.0)));
+        let fade = Rect::from_min_size(solid.left_bottom(), vec2(rect.width(), BAR_FADE));
+        paint::fill_outline(&p, &paint::rounded_outline(fade, [0.0; 4]), |q| ground.at(full, q).gamma_multiply((1.0 - (q.y - fade.top()) / BAR_FADE).clamp(0.0, 1.0)));
         let _ = ui.interact(rect, Id::unique("top-bar-blocker"), Sense::click()); // taps never fall through to the list
         let row = Rect::from_min_size(pos2(rect.left() + 12.0, rect.top() + top + (BAR_H - CAPSULE_H) / 2.0), vec2(rect.width() - 24.0, CAPSULE_H));
         let left = Rect::from_min_size(row.min, Vec2::splat(CAPSULE_H));
@@ -2127,7 +2175,8 @@ impl App {
         if k < 0.9 {
             return; // Reconnect takes taps once the banner is out
         }
-        let resp = ui.interact(btn, Id::unique("banner-retry"), Sense::click());
+        // the button is drawn 36 tall inside the banner; the whole banner's height takes its taps (44 and more)
+        let resp = ui.interact(Rect::from_x_y_ranges(btn.x_range(), rect.y_range()), Id::unique("banner-retry"), Sense::click());
         let bt = widgets::press(&resp, btn);
         // the banner's corners (16) less the button's inset (8)
         p.rect_filled(bt, 8.0, if resp.is_pointer_button_down_on() { HIGH } else { RAISED });
@@ -2276,6 +2325,9 @@ impl App {
             ctx.request_repaint();
         }
         let ime_send = ime_action == Some(ime::Action::Send);
+        // asked again after the keyboard's text came in: Android reports the final text right before its Send
+        // key, so both land in the same frame, and `can` (from before) would still see the old, empty goal
+        let can = !self.goal.trim().is_empty() && !self.busy && self.live();
         if can && (tapped(&send_resp) || enter || ime_send) {
             self.start(ctx);
         } else if ime_action.is_some() && self.goal.trim().is_empty() {

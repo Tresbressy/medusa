@@ -33,7 +33,7 @@ pub enum Kind {
     Primary,
     /// Surface with a hairline.
     Secondary,
-    /// Destructive, error-red fill.
+    /// Destructive: a white fill (Medusa colours have no red).
     Danger,
     /// Text only, for the quiet second choice.
     Quiet,
@@ -45,6 +45,9 @@ pub fn pill(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f32)
 }
 
 pub fn pill_h(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f32, h: f32) -> Response {
+    // a disabled mint button would fade to a murky green with its dark words lost on it: it rests as a plain
+    // outlined one instead, faded like every disabled button
+    let kind = if ui.is_enabled() { kind } else { disabled_kind(kind) };
     let fg = match kind {
         Kind::Primary | Kind::Danger => ON_ACCENT,
         Kind::Secondary => TEXT,
@@ -86,6 +89,14 @@ pub fn pill_h(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f3
         p.galley(pos2(left + lead_w, r.center().y - galley.size().y / 2.0), galley, fg);
     }
     resp
+}
+
+/// How a disabled pill of `kind` is drawn: the filled kinds as outlined ones (then faded with the rest).
+fn disabled_kind(kind: Kind) -> Kind {
+    match kind {
+        Kind::Primary | Kind::Danger => Kind::Secondary,
+        k => k,
+    }
 }
 
 /// A 44 pt icon button with no fill at rest; a soft disc shows while pressed.

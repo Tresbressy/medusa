@@ -669,7 +669,7 @@ impl App {
                         }
                     });
                 });
-                spot("made-here", out.inner_rect);
+                spot("made-here", Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), out.content_size.y)));
             }
             // the rest, as one grouped list
             ui.add_space(16.0);
@@ -1448,7 +1448,7 @@ fn info_row(ui: &mut Ui, kind: Icon, title: &str, sub: &str, dot: Color32) {
     p.circle_filled(pos2(x + 3.0, y), 3.0, dot);
     let g = elided(ui, sub, caption(), MUTED, w - 12.0);
     p.galley(pos2(x + 11.0, y - g.size().y / 2.0), g, MUTED);
-    p.hline(x..=rect.right(), rect.bottom(), Stroke::new(1.0, LINE));
+    // the only row of its card: no separator under it (one would cut across the card's round corner)
 }
 
 /// What a button says while its action is on its way to the desktop.
@@ -1747,7 +1747,7 @@ fn overview_line(run: &Run) -> (&'static str, String) {
 
 /// A section caption that folds its section: the caption, and a chevron that turns as it opens.
 fn fold_head(ui: &mut Ui, text: &str, open: bool) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::click());
     let p = ui.painter();
     let tr = widgets::text_at(p, pos2(r.left() + 4.0, r.center().y), Align2::LEFT_CENTER, text, semibold(17.0), MUTED, 0.0);
     let k = ui.ctx().animate_bool_with_time(resp.id.with("turn"), open, if motion::reduced() { 0.0 } else { 0.2 });

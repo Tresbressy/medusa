@@ -5,7 +5,8 @@
 //! first frame, on the pair screen's halo only, so a shot can catch a reversed drop mid-way.
 //! `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;agents@5;home@6;settings@7` changes the screen at those seconds as the
 //! matching tap would (`run` opens the first run from its card, `send` sends a goal from Home), so shots can catch
-//! transitions mid-way. `tick` accepts the demo's running step (its checklist row ticks off).
+//! transitions mid-way. `tick` accepts the demo's running step (its checklist row ticks off). `prompts` and `merge`
+//! open those sheets, `toast` and `done` show an error and a success toast.
 //! `MEDUSA_DT=0.0167` runs egui's clock at that many seconds per frame, however long a frame takes to draw, so shots
 //! (`MEDUSA_SHOT_AT`) and scripted acts land on the same animation frames on any machine, even under a slow
 //! software renderer.
@@ -177,6 +178,10 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
                 run.progress = None;
             }
         }
+        "prompts" => app.open_sheet(crate::Sheet::Prompts),
+        "merge" => app.open_sheet(crate::Sheet::Merge("r2".into())),
+        "toast" => app.say("Can't reach the desktop at 192.168.1.20:47821. Check that Medusa is open.", crate::theme::ERR, ctx.input(|i| i.time), 30.0),
+        "done" => app.say("Paused", crate::theme::OK, ctx.input(|i| i.time), 30.0),
         "settings" => {
             app.nav_hint = Some(Anchor::Page(Page::Settings));
             app.page = Some(Page::Settings);
@@ -270,7 +275,7 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
         left: limits.iter().filter_map(|w| w.left).reduce(f32::min),
         limits,
     };
-    Snapshot {
+    let snap = Snapshot {
         app: "Medusa".into(),
         version: 1,
         root: "C:/code/idea".into(),
@@ -285,5 +290,35 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
             Event { at: now - 6.0 * M, message: "Codex started Switch themes without a reload".into(), run: Some("r1".into()) },
             Event { at: now - 3.0 * M, message: "Claude Code is reviewing contrast".into(), run: Some("r1".into()) },
         ],
+    };
+    if std::env::var("MEDUSA_DEMO").as_deref() == Ok("long") { long(snap, now) } else { snap }
+}
+
+/// `MEDUSA_DEMO=long`: the same desktop with long words everywhere (goals, steps, results, the repository, an
+/// agent's model) and many runs, to catch text running off and rows that do not grow.
+pub(crate) fn long(mut s: crate::api::Snapshot, now: f64) -> crate::api::Snapshot {
+    const LONG: &str = "Rewrite the synchronisation service so that conflicting offline edits from several devices merge without losing anything, and document every edge case";
+    s.root = "C:/Users/someone/source/repos/an-unusually-long-repository-name-for-the-monorepo".into();
+    if let Some(r) = s.runs.first_mut() {
+        r.goal = LONG.into();
+        r.branch = "medusa/rewrite-the-synchronisation-service-for-offline-edits".into();
+        r.note = "Working on 2 tasks while a third waits for an agent with usage left this week".into();
+        for t in &mut r.tasks {
+            t.title = format!("{} across every screen, setting and platform the app supports today", t.title);
+            if let Some(res) = &mut t.result {
+                res.push_str(", then checked again on the smallest phone and the widest desktop window with the longest translations");
+            }
+        }
     }
+    s.agents[0].model = "gpt-6.3-astra-extended-reasoning-preview".into();
+    s.agents[1].label = "Claude Code (work account, second seat)".into();
+    let base = s.runs.clone();
+    for i in 0..14 {
+        let mut r = base[i % base.len()].clone();
+        r.id = format!("x{i}");
+        r.goal = format!("{} (variant {i} with a much longer description than usual)", r.goal);
+        r.created = now - (i as f64 + 2.0) * 3_600_000.0;
+        s.runs.push(r);
+    }
+    s
 }
