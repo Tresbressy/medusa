@@ -180,17 +180,43 @@ pub fn round_line(p: &Painter, pts: &[Pos2], stroke: Stroke) {
     if pts.len() < 2 {
         return;
     }
-    p.line(pts.to_vec(), stroke);
+    // one path with its corners rounded into it, and a dot only at each open end: a dot on a corner overlapped the
+    // line's soft edge there and showed as a bead
+    p.line(round_corners(pts, stroke.width * 0.8, false), stroke);
     let r = stroke.width / 2.0;
-    let c = stroke.color;
-    p.circle_filled(pts[0], r, c);
-    p.circle_filled(pts[pts.len() - 1], r, c);
-    for w in pts.windows(3) {
-        let (a, b) = ((w[1] - w[0]).normalized(), (w[2] - w[1]).normalized());
-        if a.dot(b) < 0.9 {
-            p.circle_filled(w[1], r, c);
+    p.circle_filled(pts[0], r, stroke.color);
+    p.circle_filled(pts[pts.len() - 1], r, stroke.color);
+}
+
+/// `pts` with each sharp corner (a turn of more than ~45 degrees) replaced by a short curve of radius about `r`,
+/// so a stroke turns it the way a pen would instead of with a mitred point. Gentle turns (arcs) are left alone.
+pub fn round_corners(pts: &[Pos2], r: f32, closed: bool) -> Vec<Pos2> {
+    let n = pts.len();
+    let mut out = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let v = pts[i];
+        let (prev, next) = match (i, closed) {
+            (0, false) => (None, pts.get(1)),
+            (_, false) if i == n - 1 => (pts.get(i - 1), None),
+            _ => (Some(&pts[(i + n - 1) % n]), Some(&pts[(i + 1) % n])),
+        };
+        let (Some(&a), Some(&b)) = (prev, next) else {
+            out.push(v);
+            continue;
+        };
+        let (ia, ib) = (v - a, b - v);
+        if ia.length() < 1e-3 || ib.length() < 1e-3 || ia.normalized().dot(ib.normalized()) > 0.7 {
+            out.push(v);
+            continue;
+        }
+        let d = r.min(ia.length() / 3.0).min(ib.length() / 3.0);
+        let (p1, p2) = (v - ia.normalized() * d, v + ib.normalized() * d);
+        for j in 0..=4 {
+            let t = j as f32 / 4.0;
+            out.push((p1.to_vec2() * (1.0 - t) * (1.0 - t) + v.to_vec2() * 2.0 * t * (1.0 - t) + p2.to_vec2() * t * t).to_pos2());
         }
     }
+    out
 }
 
 /// An open polyline with a colour per point (mitred, feathered): the gradient mark and progress strokes.
@@ -229,7 +255,8 @@ pub fn color_line(p: &Painter, pts: &[Pos2], width: f32, color: impl Fn(Pos2) ->
 
 /// Points of an arc around `c`, angle 0 at 3 o'clock, clockwise on screen.
 pub fn arc_points(c: Pos2, r: f32, from: f32, sweep: f32) -> Vec<Pos2> {
-    let n = ((sweep.abs() * r / 4.0).ceil() as usize).clamp(6, 96);
+    // a segment every ~1.2 pt (about 3 px on a phone): coarser arcs showed as polygons with bumps at the vertices
+    let n = ((sweep.abs() * r / 1.2).ceil() as usize).clamp(12, 160);
     (0..=n).map(|i| c + Vec2::angled(from + sweep * i as f32 / n as f32) * r).collect()
 }
 

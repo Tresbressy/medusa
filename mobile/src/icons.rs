@@ -57,23 +57,22 @@ pub fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
     let s = Stroke::new(1.75 * k.max(0.75), color);
     let at = |x: f32, y: f32| c + vec2(x, y) * k;
     let line = |pts: &[(f32, f32)]| round_line(p, &pts.iter().map(|&(x, y)| at(x, y)).collect::<Vec<_>>(), s);
+    // closed shapes are one closed path, so they have no ends to cap and no seam where they meet
     let closed = |pts: &[(f32, f32)]| {
-        let mut v: Vec<Pos2> = pts.iter().map(|&(x, y)| at(x, y)).collect();
-        v.push(v[0]);
-        v.push(v[1]); // overlap one segment so the closing join is round too
-        round_line(p, &v, s);
+        let pts: Vec<Pos2> = pts.iter().map(|&(x, y)| at(x, y)).collect();
+        p.add(Shape::closed_line(crate::paint::round_corners(&pts, s.width * 0.8, true), s));
     };
     let ring = |x: f32, y: f32, r: f32| {
-        p.circle_stroke(at(x, y), r * k, s);
+        let mut pts = arc_points(at(x, y), r * k, 0.0, TAU);
+        pts.pop();
+        p.add(Shape::closed_line(pts, s));
     };
     let dot = |x: f32, y: f32, r: f32| {
         p.circle_filled(at(x, y), r * k, color);
     };
     let rrect = |x0: f32, y0: f32, x1: f32, y1: f32, r: f32| {
         let rect = Rect::from_min_max(at(x0, y0), at(x1, y1));
-        let mut pts = rounded_outline(rect, [r * k; 4]);
-        pts.push(pts[0]);
-        p.line(pts, s);
+        p.add(Shape::closed_line(rounded_outline(rect, [r * k; 4]), s));
     };
     let arc = |x: f32, y: f32, r: f32, from: f32, sweep: f32| {
         round_line(p, &arc_points(at(x, y), r * k, from, sweep), s);
@@ -84,13 +83,13 @@ pub fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
             line(&[(-8.0, 3.5), (2.5, 3.5)]);
         }
         Icon::Compose => {
-            line(&[(0.5, -7.5), (-4.5, -7.5)]);
-            arc(-4.5, -4.5, 3.0, -FRAC_PI_2, -FRAC_PI_2);
-            line(&[(-7.5, -4.5), (-7.5, 4.5)]);
-            arc(-4.5, 4.5, 3.0, PI, -FRAC_PI_2);
-            line(&[(-4.5, 7.5), (4.5, 7.5)]);
-            arc(4.5, 4.5, 3.0, FRAC_PI_2, -FRAC_PI_2);
-            line(&[(7.5, 4.5), (7.5, -0.5)]);
+            // the open square is one path, so its corners carry no caps
+            let mut pts = vec![at(0.5, -7.5)];
+            pts.extend(arc_points(at(-4.5, -4.5), 3.0 * k, -FRAC_PI_2, -FRAC_PI_2));
+            pts.extend(arc_points(at(-4.5, 4.5), 3.0 * k, PI, -FRAC_PI_2));
+            pts.extend(arc_points(at(4.5, 4.5), 3.0 * k, FRAC_PI_2, -FRAC_PI_2));
+            pts.push(at(7.5, -0.5));
+            round_line(p, &pts, s);
             closed(&[(-2.0, 2.0), (-1.4, -1.0), (6.2, -8.6), (8.6, -6.2), (1.0, 1.4)]);
         }
         Icon::Agents => {

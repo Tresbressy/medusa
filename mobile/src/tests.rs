@@ -3181,3 +3181,24 @@ fn every_part_of_the_plus_button_opens_the_starters() {
         assert_eq!(phone.app.sheet, Some(Sheet::Prompts), "a tap {dx} px from the middle of + opens the starters");
     }
 }
+
+#[test]
+fn icon_strokes_turn_smoothly_with_no_beads_on_arcs_or_corners() {
+    // An arc is left as it is, fine enough that no step turns more than ~25 degrees (coarse arcs showed as bumpy polygons)
+    let arc = paint::arc_points(pos2(0.0, 0.0), 3.0, 0.0, std::f32::consts::TAU);
+    assert_eq!(paint::round_corners(&arc, 1.4, false), arc);
+    let turns = |pts: &[Pos2], closed: bool| {
+        let n = pts.len();
+        let idx: Vec<usize> = if closed { (0..n).collect() } else { (1..n - 1).collect() };
+        idx.into_iter().map(|i| ((pts[i] - pts[(i + n - 1) % n]).normalized()).dot((pts[(i + 1) % n] - pts[i]).normalized())).fold(1.0f32, f32::min)
+    };
+    assert!(turns(&arc, false) > 0.9, "arc steps are too coarse");
+    // A square's corners become short curves: no single turn is sharp, so no mitred point or dot is needed
+    let square = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0), pos2(0.0, 10.0)];
+    let round = paint::round_corners(&square, 1.4, true);
+    assert_eq!(round.len(), 4 * 5);
+    assert!(turns(&round, true) > 0.8, "a corner still turns sharply");
+    // An open line keeps its ends exactly where they were
+    let tick = paint::round_corners(&[pos2(0.0, 0.0), pos2(3.0, 3.0), pos2(9.0, -3.0)], 1.4, false);
+    assert_eq!((tick[0], *tick.last().unwrap()), (pos2(0.0, 0.0), pos2(9.0, -3.0)));
+}
