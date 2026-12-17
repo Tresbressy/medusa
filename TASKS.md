@@ -4,6 +4,8 @@ Codex integrated [GitHub’s desktop update](https://github.com/agnsha/medusa/co
 
 The integration covers `src/`, desktop smoke and verification scripts, tests and handoff notes. The full verification passed with 228 desktop tests, 3 team service tests, 160 phone tests, 12 phone contract checks and 2 website tests. Both packaged desktop smoke suites passed. Live billing, physical Android and separate-PC sync remain unverified.
 
+The first CI run exposed a missing website dependency install. `.github/workflows/verify.yml` now installs the website lockfile. Both website tests passed after a clean isolated install. See [PR #9](https://github.com/agnsha/medusa/pull/9).
+
 ---
 
 # Pool usage control (2026-12-16)

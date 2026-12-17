@@ -2,6 +2,10 @@
 
 See [AGENTS.md](AGENTS.md) for Advik's website assignments. Entries appear newest first.
 
+## 2026-12-17 · Website verification in CI
+
+Codex fixed `.github/workflows/verify.yml` after [PR #9](https://github.com/agnsha/medusa/pull/9) failed its website tests on Windows and Linux. A clean checkout followed by the root install and `node verify.mjs` should run both website tests. It failed to resolve Express because the website has a separate lockfile. The workflow now installs it with `npm ci --prefix website --ignore-scripts` before verification. Both website tests passed in an isolated clean install. Website source stays unchanged.
+
 ## 2026-12-17 · Desktop integration verified locally
 
 Codex combined the Team workspace and business budget work with [GitHub’s desktop attachments and plan previews](https://github.com/agnsha/medusa/commit/7170c7b) on `codex/team-pool-1.1.1`. The overlapping desktop files, smoke checks and verification script were reconciled. Website source remains unchanged.

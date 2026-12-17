@@ -16,6 +16,8 @@ The other two contributors own the desktop app and mobile app respectively. Coor
 
 Build and maintain the website server, release metadata, and Windows and Android downloads in `website/`. Keep the desktop preview simulated and replaceable while the desktop team revises its UI. Keep website dependencies and startup independent of the native apps.
 
+**2026-12-17 · CI dependency installation fixed** — The verification workflow now installs the separate website dependencies. See [the website work log](AdvikRohellaChanges.md) for verification.
+
 ## Website download accent · Complete
 
 Use `#E3655B` sparingly on primary download buttons across the website. Keep mint for general navigation and the walkthrough.
