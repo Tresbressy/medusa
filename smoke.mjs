@@ -1124,6 +1124,7 @@ try {
     await button('Back').click()
     c = await rested()
     assert.deepEqual([c.layers, c.bodies, c.styled, c.leftover], [0, 1, '', ''])
+    await main.evaluate(() => new Promise(requestAnimationFrame)) // with no movement, focus returns on the next frame
     assert.equal(await focusIs(), 'r3')
     // The same interruptions as with motion on.
     await main.locator('.body [data-run-id="r3"]').first().click()

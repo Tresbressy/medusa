@@ -576,6 +576,11 @@ aside button.sidebar-plan {
 .composer .submit {
   color: var(--on-accent);
 }
+/* Voice typing: the microphone fills while it listens, so a second press clearly stops it. */
+.composer .round.listening {
+  background: var(--accent);
+  color: var(--on-accent);
+}
 /* The approval pill beside +: what agents may do without asking. Full access is drawn in the caution colour. */
 .composer .pill {
   flex: none;

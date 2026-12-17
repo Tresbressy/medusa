@@ -118,15 +118,15 @@ pub struct Picked {
     pub data: Result<Vec<u8>, String>,
 }
 
-/// Picked files, and what the voice input heard (Ok) or that this phone has none (Err). Per thread in tests, which
-/// run in parallel, so one test's phone never takes another's.
-type Inbox = Mutex<(Vec<Picked>, Option<Result<String, ()>>)>;
+/// Picked files, and a finished voice recording (16 kHz mono 16-bit, Ok) or why there is none (Err). Per thread in
+/// tests, which run in parallel, so one test's phone never takes another's.
+type Inbox = Mutex<(Vec<Picked>, Option<Result<Vec<u8>, String>>)>;
 #[cfg(not(test))]
 static INBOX: Inbox = Mutex::new((Vec::new(), None));
 #[cfg(test)]
 thread_local! { static INBOX: Inbox = const { Mutex::new((Vec::new(), None)) }; }
 
-fn inbox<R>(f: impl FnOnce(&mut (Vec<Picked>, Option<Result<String, ()>>)) -> R) -> R {
+fn inbox<R>(f: impl FnOnce(&mut (Vec<Picked>, Option<Result<Vec<u8>, String>>)) -> R) -> R {
     #[cfg(not(test))]
     return f(&mut INBOX.lock().unwrap_or_else(|e| e.into_inner()));
     #[cfg(test)]
@@ -139,7 +139,8 @@ pub fn pick_file() {
     jni_exports::call_activity(c"pickFile", c"()V", &[]);
 }
 
-/// Opens the system's voice input; the words arrive through `take_heard`.
+/// Starts recording for voice typing, or stops it; the recording arrives through `take_heard`. The PC writes it
+/// down (POST /api/hear), so what is said never goes to Google.
 pub fn listen() {
     #[cfg(target_os = "android")]
     jni_exports::call_activity(c"listen", c"()V", &[]);
@@ -149,7 +150,7 @@ pub fn take_picked() -> Vec<Picked> {
     inbox(|b| std::mem::take(&mut b.0))
 }
 
-pub fn take_heard() -> Option<Result<String, ()>> {
+pub fn take_heard() -> Option<Result<Vec<u8>, String>> {
     inbox(|b| b.1.take())
 }
 
@@ -160,7 +161,7 @@ pub fn picked(p: Picked) {
 }
 
 #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
-pub fn heard(h: Result<String, ()>) {
+pub fn heard(h: Result<Vec<u8>, String>) {
     inbox(|b| b.1 = Some(h));
     wake();
 }
@@ -424,12 +425,27 @@ mod jni_exports {
         super::picked(super::Picked { name, data });
     }
 
-    /// What the voice input heard, or `failed` when this phone has no speech recognizer. UI thread.
+    /// A finished recording (16 kHz mono 16-bit), or why there is none (`pcm` null). Any thread.
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onHeard(env: *mut JNIEnv, _: jclass, text: jstring, failed: jboolean) {
-        // SAFETY: called by the JVM with a valid env and a live string.
-        let text = unsafe { java_string(env, text) }.unwrap_or_default();
-        super::heard(if failed != 0 { Err(()) } else { Ok(text) });
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onHeard(env: *mut JNIEnv, _: jclass, pcm: jbyteArray, error: jstring) {
+        // SAFETY: called by the JVM with a valid env and live (or null) references; the bytes are copied out.
+        let (bytes, error) = unsafe {
+            let bytes = (|| {
+                if pcm.is_null() {
+                    return None;
+                }
+                let (len, region) = ((**env).GetArrayLength?, (**env).GetByteArrayRegion?);
+                let n = len(env, pcm);
+                let mut buf = vec![0u8; usize::try_from(n).ok()?];
+                region(env, pcm, 0, n, buf.as_mut_ptr() as *mut i8);
+                Some(buf)
+            })();
+            (bytes, java_string(env, error))
+        };
+        super::heard(match (bytes, error) {
+            (Some(b), None) => Ok(b),
+            (_, e) => Err(e.unwrap_or_else(|| "The recording couldn't be read".into())),
+        });
     }
 
     /// The camera's state changed (MedusaActivity `CAM_*`, the same numbers as `scanner::CamState`).

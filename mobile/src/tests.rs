@@ -2638,7 +2638,7 @@ fn searching_the_runs_filters_them_as_you_type() {
 }
 
 #[test]
-fn plus_attaches_files_and_the_mic_types_what_it_hears() {
+fn plus_attaches_files_and_the_mic_types_what_the_desktop_hears() {
     // (one test: both inboxes are process-wide, as Android's callbacks are)
     let mut phone = Phone::paired();
     phone.idle(0.5);
@@ -2661,16 +2661,49 @@ fn plus_attaches_files_and_the_mic_types_what_it_hears() {
     assert!(phone.app.files.is_empty(), "the files went with it");
     phone.app.actions.0.send(Msg::Done("start".into(), Ok(()))).unwrap();
     phone.idle(0.5);
-    // the mic: what the voice input hears is typed after what is there
+    // the mic records until tapped again; the desktop writes it down and the words follow what is there
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    phone.app.port = server.local_addr().unwrap().port().to_string();
+    let desktop = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let (mut sock, _) = server.accept().unwrap();
+        let mut r = BufReader::new(sock.try_clone().unwrap());
+        let (mut head, mut line) = (String::new(), String::new());
+        while r.read_line(&mut line).unwrap() > 2 {
+            head.push_str(&line);
+            line.clear();
+        }
+        let len: usize = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ").map(|n| n.trim().parse().unwrap())).unwrap();
+        let mut body = vec![0; len];
+        r.read_exact(&mut body).unwrap();
+        let reply = r#"{"text":"the login bug"}"#;
+        write!(sock, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{reply}", reply.len()).unwrap();
+        (head, body)
+    });
     phone.app.goal = "Fix".into();
     phone.tap(Phone::spot("mic").center());
-    android::heard(Ok("the login bug".into()));
-    phone.idle(0.3);
+    assert!(phone.app.listening && phone.shown().contains("Listening"), "the first tap starts listening");
+    phone.tap(Phone::spot("mic").center());
+    assert!(!phone.app.listening, "the second stops it");
+    android::heard(Ok(vec![1, 0, 2, 0])); // the activity hands over the recording
+    phone.frame(vec![]);
+    assert!(phone.app.writing, "the desktop is writing it down");
+    let (head, body) = desktop.join().unwrap();
+    assert!(head.starts_with("POST /api/hear ") && head.contains("Bearer t"), "{head}");
+    assert_eq!(body, [1, 0, 2, 0], "the recording goes as it is");
+    for _ in 0..200 {
+        phone.idle(0.05);
+        if !phone.app.writing {
+            break;
+        }
+    }
     assert_eq!(phone.app.goal, "Fix the login bug");
     assert!(phone.ctx.memory(|m| m.has_focus(Id::unique(COMPOSER))), "and the composer takes the focus to finish it");
-    android::heard(Err(()));
+    // no microphone: why, and the mic is ready again
+    phone.tap(Phone::spot("mic").center());
+    android::heard(Err("Allow the microphone in Settings to use voice typing".into()));
     phone.idle(0.3);
-    assert!(phone.shown().contains("This phone has no voice input"));
+    assert!(!phone.app.listening && phone.shown().contains("Allow the microphone"));
 }
 
 #[test]

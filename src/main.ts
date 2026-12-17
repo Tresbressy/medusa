@@ -21,6 +21,7 @@ import { Workspace, overlaps } from './team'
 import { Remote, addresses, port } from './remote'
 import { Updater } from './update'
 import { saveAttachments } from './attach'
+import { Hear, FILES_READY, voiceWords } from './hear'
 import { attachmentCount, type RunAttachment } from './attachments'
 const organization = {
   openai: process.env.MEDUSA_ORG_OPENAI_KEY ?? process.env.NEXUS_ORG_OPENAI_KEY,
@@ -31,6 +32,7 @@ delete process.env.NEXUS_ORG_ANTHROPIC_KEY
 delete process.env.MEDUSA_ORG_OPENAI_KEY
 delete process.env.MEDUSA_ORG_ANTHROPIC_KEY
 let workspace: Workspace
+let hear: Hear
 let remote: Remote | undefined
 let updater: Updater
 let pickingAttachments: AbortController | undefined
@@ -105,9 +107,15 @@ async function setRemote(on: boolean, reset = false) {
   remote = undefined
   if (on) {
     // Pairing results go to the settings panel, which ignores events for a code it no longer shows.
-    const next = new Remote(() => engine.state, phone, token, (e) => {
-      if (!main.isDestroyed()) main.webContents.send('remote-pair', e)
-    })
+    const next = new Remote(
+      () => engine.state,
+      phone,
+      token,
+      (e) => {
+        if (!main.isDestroyed()) main.webContents.send('remote-pair', e)
+      },
+      (pcm) => hear.hear(pcm, voiceWords(engine.state.root)),
+    )
     try {
       await next.start()
     } catch (e: any) {
@@ -226,6 +234,11 @@ async function action(op: string, data: any) {
     }
     case 'state':
       return s
+    // Voice typing: {warm} as recording starts (loads the model meanwhile), then {pcm} with what was said.
+    case 'hear':
+      if (data?.warm) return void hear.warm()
+      if (!(data?.pcm instanceof Float32Array)) throw Error('Nothing was recorded')
+      return hear.hear(data.pcm, voiceWords(s.root))
     case 'remote':
       return data && typeof data.on === 'boolean' ? setRemote(data.on, !!data.reset) : remoteInfo()
     case 'remotePair':
@@ -383,6 +396,7 @@ app.on('before-quit', (e) => {
   }
   quitting = true
   remote?.stop()
+  hear?.stop()
 })
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
@@ -390,6 +404,16 @@ app.whenReady().then(() => {
   const home = app.getPath('userData')
   const database = existsSync(join(home, 'nexus.sqlite')) ? 'nexus.sqlite' : 'medusa.sqlite'
   engine = new Engine(new Store(join(home, database)), home, broadcast)
+  const voice = join(home, 'voice')
+  hear = new Hear(
+    app.isPackaged
+      ? join(process.resourcesPath, 'medusa-hear.exe')
+      : join(__dirname, '../hear/target/release/medusa-hear' + (process.platform === 'win32' ? '.exe' : '')),
+    voice,
+    (p) => main?.isDestroyed() === false && main.webContents.send('hear', p),
+  )
+  // Already downloaded: load it now, so the first recording is written down at once.
+  if (!smoke && FILES_READY(voice)) hear.warm()
   // Scheduled runs start from here, while Medusa is open (in the tray counts).
   setInterval(() => engine.due(), 30_000).unref()
   try {

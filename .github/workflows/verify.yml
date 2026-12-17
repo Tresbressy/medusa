@@ -30,6 +30,7 @@ jobs:
         with:
           workspaces: |
             team
+            hear
             mobile
       # Electron's own download is not needed to verify; the bundle and tests run on Node.
       - run: npm ci --ignore-scripts
