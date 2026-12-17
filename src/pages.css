@@ -523,3 +523,36 @@
     background: var(--press);
   }
 }
+
+/* A row with its own remove button: saved goals and schedules on Home. */
+.row-pair {
+  display: flex;
+  align-items: center;
+}
+.row-pair .row-link {
+  flex: 1;
+  min-width: 0;
+}
+.row-pair .remove {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin-inline-end: var(--s2);
+  padding: 0;
+  border-radius: var(--pill);
+  color: var(--muted);
+}
+.row-pair .remove svg {
+  width: 16px;
+}
+.scheduled-goal {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .row-pair .remove:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}

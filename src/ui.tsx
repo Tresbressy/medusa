@@ -7,6 +7,8 @@ import {
   Moon,
   FolderOpen,
   Paperclip,
+  Bookmark,
+  AlarmClock,
   ArrowUpRight,
   RefreshCw,
   SlidersHorizontal,
@@ -23,7 +25,7 @@ import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
 import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles } from './pages'
-import { Layer, Modal, Toast, ProfileForm, RunForm, PlanDetails } from './dialogs'
+import { Layer, Modal, Toast, ProfileForm, RunForm, PlanDetails, ScheduleForm } from './dialogs'
 import {
   desktopPages,
   destinations,
@@ -314,7 +316,16 @@ function App() {
   async function send(op: string, data?: unknown) {
     try {
       warn('')
-      await api.send(op, data)
+      const result = await api.send(op, data)
+      // Run again opens the new run, as a start from the composer does.
+      if (op === 'again')
+        transit(
+          () => {
+            navigate('Chat')
+            select(result)
+          },
+          { look: 'page', from: tapped(), to: () => surface.current },
+        )
       return true
     } catch (e) {
       warn((e as Error).message)
@@ -575,6 +586,20 @@ function App() {
       },
       ...suggestions.map(({ label, icon, prompt }) => ({ id: label, label, icon, run: () => append(prompt) })),
       {
+        id: 'save-goal',
+        label: (s.settings.saved ?? []).includes(goal.trim()) ? 'Saved' : 'Save this goal',
+        icon: Bookmark,
+        disabled: !goal.trim() || (s.settings.saved ?? []).includes(goal.trim()),
+        run: () => void send('keep', { goal, on: true }),
+      },
+      {
+        id: 'schedule',
+        label: 'Schedule this goal',
+        icon: AlarmClock,
+        disabled: !goal.trim(),
+        run: () => open('schedule'),
+      },
+      {
         id: 'handoff',
         label: 'Copy task and open ChatGPT',
         icon: ArrowUpRight,
@@ -619,7 +644,20 @@ function App() {
   const pageBody = (
     <>
       {below === 'Chat' && (
-        <Home runs={all} suggestions={prompts === 'show'} openRun={openRun} append={append} />
+        <Home
+          runs={all}
+          suggestions={prompts === 'show'}
+          openRun={openRun}
+          append={append}
+          saved={s.settings.saved ?? []}
+          schedules={s.settings.schedules ?? []}
+          startSaved={(g) => {
+            write(g)
+            open('start')
+          }}
+          forget={(g) => void send('keep', { goal: g, on: false })}
+          unschedule={(id) => void send('unschedule', id)}
+        />
       )}
       {below === 'Tasks' && (
         <Tasks
@@ -797,6 +835,17 @@ function App() {
             <Modal side title="Phone remote" close={() => open('')}>
               <RemoteSettings />
             </Modal>
+          )}
+          {modal === 'schedule' && (
+            <ScheduleForm
+              goal={goal}
+              close={() => open('')}
+              schedule={async (at, daily) => {
+                const ok = await send('schedule', { goal, at, daily })
+                if (ok) write('')
+                return ok
+              }}
+            />
           )}
           {modal === 'plan' && planOffer && (
             <PlanDetails offer={planOffer} upgrade={() => void send('upgradePlan')} close={() => open('')} />

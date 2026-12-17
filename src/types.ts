@@ -23,8 +23,12 @@ export type Profile = {
 // How far agents may go without asking (the composer's approval pill), kept per project. Unset reads as 'auto'.
 export const accessLevels = ['ask', 'auto', 'full'] as const
 export type Access = (typeof accessLevels)[number]
+// A goal that starts by itself at `at` (epoch ms), and again a day later when `daily`.
+export type Schedule = { id: string; goal: string; at: number; daily: boolean }
 export type Settings = {
   access?: Access
+  saved?: string[] // goals kept to start again in one tap, newest first
+  schedules?: Schedule[]
   enabled: string[]
   lead: string
   test: string

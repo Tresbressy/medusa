@@ -47,6 +47,17 @@ export const reviewBar = {
 }
 const limited = (s: string) =>
   /rate.limit|quota exceeded|usage limit|too many requests|\b(?:status|code|error|http)\W{0,3}429\b/i.test(s)
+// A list of goals (or things with a goal) that fits: at most `most`, each goal 1 to 7,000 characters.
+function goals<T>(list: T[], most: number, goal: (x: T) => unknown, ok: (x: T) => boolean = () => true) {
+  return (
+    Array.isArray(list) &&
+    list.length <= most &&
+    list.every((x) => {
+      const g = goal(x)
+      return typeof g === 'string' && g.trim().length > 0 && g.length <= 7000 && ok(x)
+    })
+  )
+}
 export class Engine {
   state: State
   readonly attachments: AttachmentFiles
@@ -187,7 +198,9 @@ export class Engine {
       value.parallel < 1 ||
       value.parallel > currentPlan().workers ||
       ![0, 5, 10, 20].includes(value.reserve) ||
-      !accessLevels.includes(value.access ?? 'auto')
+      !accessLevels.includes(value.access ?? 'auto') ||
+      !goals(value.saved ?? [], 12, (g) => g) ||
+      !goals(value.schedules ?? [], 10, (x) => x?.goal, (x) => typeof x.id === 'string' && Number.isFinite(x.at) && typeof x.daily === 'boolean')
     )
       throw Error('Invalid settings')
     // Drop deleted or unknown profiles, and the lead once it is no longer allowed.
@@ -205,7 +218,8 @@ export class Engine {
     const s = this.state
     if (this.controller || this.merging || !s.root || !goal.trim() || goal.length > 8000)
       throw Error('Select a repository and enter an objective while idle')
-    const value = this.settings(settings, false)
+    // a run keeps neither list: they belong to the repository
+    const value = this.settings({ ...settings, saved: undefined, schedules: undefined }, false)
     const attachments = this.attachments.manifest(files)
     const id = randomUUID().slice(0, 12),
       dir = join(this.home, 'work', id)
@@ -232,6 +246,48 @@ export class Engine {
     s.runs.unshift(run)
     this.execute(run)
     return id
+  }
+  // Saved goals and schedules belong to the selected repository, kept with its settings.
+  private keepSettings(change: Partial<Settings>) {
+    if (!this.state.root) throw Error('Select a repository first')
+    return this.settings({ ...this.state.settings, ...change }, true)
+  }
+  keep(goal: string, on: boolean) {
+    goal = goal.trim()
+    if (on && !goal) throw Error('Write the goal first')
+    const saved = (this.state.settings.saved ?? []).filter((g) => g !== goal)
+    if (on) saved.unshift(goal)
+    if (saved.length > 12) throw Error('You can keep 12 saved goals. Remove one first.')
+    return this.keepSettings({ saved })
+  }
+  schedule(goal: string, at: number, daily: boolean) {
+    goal = goal.trim()
+    if (!goal || goal.length > 7000 || !Number.isFinite(at)) throw Error('Give the goal and a time')
+    const schedules = [...(this.state.settings.schedules ?? []), { id: randomUUID().slice(0, 8), goal, at, daily }]
+    if (schedules.length > 10) throw Error('You can schedule 10 runs. Remove one first.')
+    return this.keepSettings({ schedules: schedules.sort((a, b) => a.at - b.at) })
+  }
+  unschedule(id: string) {
+    return this.keepSettings({ schedules: (this.state.settings.schedules ?? []).filter((x) => x.id !== id) })
+  }
+  // Called every 30 s: starts the earliest due goal once nothing is running. A daily one moves to its next day
+  // (days the PC was off are skipped); a one-off is removed first, so a start that fails never repeats.
+  // shortcut: only the selected repository's schedules run; keep them per repository if people ask for more.
+  due(now = Date.now()) {
+    const list = this.state.settings.schedules ?? []
+    const next = list.find((x) => x.at <= now)
+    if (!next || this.controller || this.merging || !this.state.root) return
+    const rest = list.filter((x) => x !== next)
+    if (next.daily) {
+      const days = Math.floor((now - next.at) / 86_400_000) + 1
+      rest.push({ ...next, at: next.at + days * 86_400_000 })
+    }
+    this.keepSettings({ schedules: rest.sort((a, b) => a.at - b.at) })
+    try {
+      this.start(next.goal, this.state.settings)
+    } catch (e) {
+      console.warn('Scheduled run did not start: ' + (e as Error).message)
+    }
   }
   // The UI only shows runs of the selected repository, so only those may change.
   mine(r: Run) {

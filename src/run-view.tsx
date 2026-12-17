@@ -12,6 +12,7 @@ import {
   Square,
   Play,
   RotateCw,
+  RotateCcw,
 } from 'lucide-react'
 import { Feed, elapsed } from './feed'
 import { Checklist } from './checklist-view'
@@ -27,6 +28,7 @@ const icons: Record<RunOp, React.ComponentType> = {
   resume: Play,
   cancel: Square,
   merge: GitPullRequest,
+  again: RotateCcw,
 }
 export function RunControls({ run: r, send, pending, setPending }: RunProps) {
   return (

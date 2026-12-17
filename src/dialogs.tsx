@@ -111,6 +111,35 @@ export function PlanDetails({ offer, upgrade, close }: { offer: PlanOffer; upgra
     </Modal>
   )
 }
+// A local datetime-local value, an hour from now on the hour: the input works in the PC's own time.
+export const soon = (now = new Date()) => {
+  const d = new Date(now)
+  d.setHours(d.getHours() + 1, 0, 0, 0)
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+// Start the composer's goal at a set time, once or every day. Medusa starts it while it is open.
+export function ScheduleForm({ goal, schedule, close }: { goal: string; schedule: (at: number, daily: boolean) => Promise<boolean>; close: () => void }) {
+  const [at, setAt] = useState(soon())
+  const [daily, setDaily] = useState(false)
+  const time = new Date(at).getTime()
+  return (
+    <Modal title="Schedule this goal" close={close}>
+      <p className="scheduled-goal">{goal}</p>
+      <label>
+        Start at
+        <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
+      </label>
+      <label className="row">
+        <input type="checkbox" checked={daily} onChange={(e) => setDaily(e.target.checked)} />
+        Every day
+      </label>
+      <small>It starts when nothing else is running. Medusa has to be open, in the tray is fine.</small>
+      <button className="primary" disabled={!Number.isFinite(time)} onClick={async () => (await schedule(time, daily)) && close()}>
+        Schedule
+      </button>
+    </Modal>
+  )
+}
 export function Toast({ text, close }: { text: string; close: () => void }) {
   const ref = useRef<HTMLButtonElement>(null)
   useMotion(ref, (el) => enter(el, { y: 16 }), [])

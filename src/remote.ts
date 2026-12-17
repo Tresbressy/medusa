@@ -6,7 +6,7 @@ import { progress, step } from './checklist'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
-export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'access']
+export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'access', 'save', 'unsave', 'schedule', 'unschedule', 'again']
 
 // Only the selected repository is visible to the phone.
 export const projectRuns = (s: State) => s.runs.filter((r) => r.root === s.root)
@@ -69,6 +69,9 @@ export function snapshot(s: State) {
     root: s.root,
     // The project's approval level: what the phone's pill shows and the next run uses.
     access: s.settings.access ?? 'auto',
+    // Goals kept to start again in one tap, and goals set to start at a time (daily ones repeat).
+    saved: s.settings.saved ?? [],
+    schedules: (s.settings.schedules ?? []).map(({ id, goal, at, daily }) => ({ id, goal, at, daily })),
     refreshing: s.refreshing,
     agents: s.profiles
       .filter((p) => s.settings.enabled.includes(p.id))
@@ -162,6 +165,8 @@ export const holdFor = 25_000
 export const maxHeld = 16
 // An action body: room for 3 files of 10 MB as base64 plus the goal.
 export const actionLimit = 40e6
+// What a phone shows of one task's diff.
+export const diffLimit = 60_000
 
 export class Remote {
   server?: Server
@@ -311,6 +316,14 @@ export class Remote {
           this.waiters.delete(wake)
         })
         return
+      }
+      // One task's changes, asked for when the phone opens them: diffs never ride in the snapshot.
+      if (req.method === 'GET' && url.pathname === '/api/diff') {
+        const run = projectRuns(this.state()).find((r) => r.id === url.searchParams.get('run'))
+        const task = run?.tasks.find((t) => t.id === url.searchParams.get('task'))
+        if (!task) return send(404, { error: 'Task not found' }, fresh)
+        const diff = task.diff ?? ''
+        return send(200, { diff: diff.slice(0, diffLimit), cut: diff.length > diffLimit }, fresh)
       }
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, {

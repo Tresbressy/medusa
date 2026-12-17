@@ -124,8 +124,8 @@ describe('labels say what pressing does', () => {
     expect(runActions(run('active')).map((a) => a.label)).toEqual(['Open in editor', 'Pause run', 'Cancel run'])
     expect(runActions(run('blocked')).map((a) => a.label)).toEqual(['Open in editor', 'Resume run', 'Cancel run'])
     expect(runActions(run('ready', '')).map((a) => a.label)).toEqual(['Cancel run', 'Merge changes'])
-    expect(runActions(run('merged'))).toEqual([runActions(run('merged'))[0]])
-    expect(runActions(run('merged'))[0].op).toBe('open')
+    expect(runActions(run('merged')).map((a) => a.op)).toEqual(['open', 'again'])
+    expect(runActions(run('cancelled', '')).map((a) => a.label)).toEqual(['Run again'])
     for (const status of ['planning', 'active', 'paused', 'blocked', 'testing', 'ready'] as const)
       for (const a of runActions(run(status))) {
         expect(a.label.split(' ').length, a.label).toBeGreaterThanOrEqual(2)
