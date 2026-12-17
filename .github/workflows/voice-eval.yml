@@ -4,6 +4,7 @@ on: { push: { branches: [claude/voice-eval] } }
 jobs:
   eval:
     runs-on: ubuntu-latest
+    strategy: { matrix: { model: [tiny.en-q5_1, small.en-q5_1, small.en-q8_0, medium.en-q5_0] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -13,7 +14,7 @@ jobs:
       - name: Models
         run: |
           mkdir m
-          for n in tiny.en-q5_1 base.en-q5_1 small.en-q5_1 small.en-q8_0 medium.en-q5_0 large-v3-turbo-q5_0 large-v3-turbo-q8_0; do
+          for n in ${{ matrix.model }}; do
             curl -sfL -o m/ggml-$n.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$n.bin || echo "missing $n"
           done
           ls -l m
