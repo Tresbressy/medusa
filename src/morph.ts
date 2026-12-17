@@ -79,10 +79,13 @@ let playing: Animation[] = []
 const stop = () => playing.splice(0).forEach((a) => a.cancel())
 
 // While the pictures are up the page under them takes no clicks: they land on <html>. Such a click ends the movement
-// and goes to whatever is under the pointer, so clicking fast never loses one.
-if (typeof document !== 'undefined')
+// and goes to whatever is under the pointer, so clicking fast never loses one. Only then: a click on a bare page (the
+// window opening before its first state) is no click on whatever appears under the pointer a few frames later.
+let pressedMoving = false
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', () => void (pressedMoving = moving()), true)
   document.addEventListener('click', async (e) => {
-    if (!e.isTrusted || e.target !== root()) return
+    if (!e.isTrusted || e.target !== root() || !(pressedMoving || moving())) return
     const { clientX, clientY } = e
     // The movement may have ended between the press and the release; the click is still owed.
     latest?.skipTransition()
@@ -99,6 +102,7 @@ if (typeof document !== 'undefined')
     // Not el.click(): the pointer is often on a button's icon, and an SVG has no such method.
     el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX, clientY }))
   })
+}
 
 // Runs `change` (state updates) and animates from the old screen to the new one. Several in one click (a menu closes
 // and a page opens) become one movement; inside another change it only adds its updates.
