@@ -20,14 +20,15 @@ export class Hear {
   private ready?: Promise<void>
   private waiting: ((a: Answer) => void)[] = []
   constructor(
-    private exe: string,
+    private exe: string | string[], // the program, or the program and its first arguments (tests run a script)
     private dir: string,
     private progress: (p: Getting) => void = () => {},
   ) {}
 
   private start() {
     if (this.ready) return this.ready
-    const proc = spawn(this.exe, ['serve', this.dir], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+    const [cmd, ...pre] = [this.exe].flat()
+    const proc = spawn(cmd, [...pre, 'serve', this.dir], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
     this.proc = proc
     let buf = ''
     const ready = new Promise<void>((ok, fail) => {

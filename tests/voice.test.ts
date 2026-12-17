@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Remote } from '../src/remote'
@@ -50,8 +50,7 @@ it('the speech process: progress while it gets the model, then one answer per re
   const fake = join(dir, 'fake.mjs')
   writeFileSync(
     fake,
-    `#!/usr/bin/env node
-const say = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
+    `const say = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
 say({ getting: 1e6, of: 4e7 }); say({ ready: true })
 let buf = Buffer.alloc(0), want = null
 process.stdin.on('data', (d) => {
@@ -65,9 +64,8 @@ process.stdin.on('data', (d) => {
   }
 })`,
   )
-  chmodSync(fake, 0o755)
   const seen: number[] = []
-  const hear = new Hear(fake, dir, (p) => seen.push(p.getting))
+  const hear = new Hear([process.execPath, fake], dir, (p) => seen.push(p.getting))
   try {
     const [a, b] = await Promise.all([hear.hear(new Float32Array(3), ['Medusa']), hear.hear(new Float32Array(5))])
     expect([a, b]).toEqual(['3 Medusa', '5 '])
