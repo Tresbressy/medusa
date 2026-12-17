@@ -96,7 +96,10 @@ it('one unreadable row does not stop the app from opening, and old events are pr
   const db = new DatabaseSync(file)
   db.prepare('INSERT INTO runs VALUES(?,?)').run('bad', '{"id":"bad",')
   const add = db.prepare('INSERT INTO events VALUES(?,?,?)')
+  // one transaction: 5,100 separate commits took over 30 s on the Windows runner
+  db.exec('BEGIN')
   for (let i = 0; i < 5100; i++) add.run(i, 'r', 'line ' + i)
+  db.exec('COMMIT')
   db.close()
   const store = new Store(file)
   const s = store.load()
