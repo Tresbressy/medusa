@@ -5,7 +5,11 @@
 //! first frame, on the pair screen's halo only, so a shot can catch a reversed drop mid-way.
 //! `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;agents@5;home@6;settings@7` changes the screen at those seconds as the
 //! matching tap would (`run` opens the first run from its card, `send` sends a goal from Home), so shots can catch
-//! transitions mid-way. `tick` accepts the demo's running step (its checklist row ticks off).
+//! transitions mid-way. `tick` accepts the demo's running step (its checklist row ticks off). `prompts` and `merge`
+//! open those sheets, `toast` and `done` show an error and a success toast.
+//! `MEDUSA_DT=0.0167` runs egui's clock at that many seconds per frame, however long a frame takes to draw, so shots
+//! (`MEDUSA_SHOT_AT`) and scripted acts land on the same animation frames on any machine, even under a slow
+//! software renderer.
 //! `MEDUSA_DEMO=1` shows the made-up desktop in [`demo`] instead of connecting, for screenshots of every state.
 use eframe::egui::{Context, Pos2, ViewportCommand, pos2};
 use std::sync::OnceLock;
@@ -15,6 +19,49 @@ static TAKEN: AtomicUsize = AtomicUsize::new(0);
 static TAPPED: AtomicUsize = AtomicUsize::new(0);
 static ACTED: AtomicUsize = AtomicUsize::new(0);
 static START: OnceLock<f64> = OnceLock::new();
+static FRAMES: AtomicUsize = AtomicUsize::new(0);
+
+static TOUCHED: AtomicUsize = AtomicUsize::new(0);
+
+/// `MEDUSA_TOUCH=x,y@s` (or several, `;`-separated): a real finger tap at x,y (screenshot pixels) s seconds after
+/// the first frame: down on that frame, up on the next, so any control can be pressed for a shot.
+pub fn touch(ctx: &Context, raw: &mut eframe::egui::RawInput) {
+    use eframe::egui::{Event, Modifiers, PointerButton};
+    let Ok(spec) = std::env::var("MEDUSA_TOUCH") else { return };
+    let taps: Vec<(Pos2, f64)> = spec
+        .split(';')
+        .filter_map(|t| {
+            let (xy, at) = t.split_once('@')?;
+            let (x, y) = xy.split_once(',')?;
+            Some((pos2(x.trim().parse().ok()?, y.trim().parse().ok()?), at.trim().parse().ok()?))
+        })
+        .collect();
+    let n = TOUCHED.load(Ordering::SeqCst);
+    let Some(&(px, at)) = taps.get(n / 2) else { return };
+    let Some(now) = raw.time else { return };
+    let start = *START.get_or_init(|| now);
+    if now - start < at {
+        return;
+    }
+    let pos = (px.to_vec2() / ctx.pixels_per_point()).to_pos2();
+    let down = n.is_multiple_of(2);
+    if down {
+        raw.events.push(Event::PointerMoved(pos));
+    }
+    raw.events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE });
+    if !down {
+        raw.events.push(Event::PointerGone);
+    }
+    TOUCHED.store(n + 1, Ordering::SeqCst);
+}
+
+/// With `MEDUSA_DT` set, the clock advances that much per frame (see the module's notes).
+pub fn fixed_clock(raw: &mut eframe::egui::RawInput) {
+    let Some(dt) = std::env::var("MEDUSA_DT").ok().and_then(|v| v.parse::<f64>().ok()).filter(|d| *d > 0.0) else { return };
+    let n = FRAMES.fetch_add(1, Ordering::SeqCst);
+    raw.time = Some(n as f64 * dt);
+    raw.predicted_dt = dt as f32;
+}
 
 pub fn tick(ctx: &Context) {
     let Ok(prefix) = std::env::var("MEDUSA_SHOT") else { return };
@@ -83,8 +130,8 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
         return;
     }
     ACTED.store(n + 1, Ordering::SeqCst);
+    // as a tap on the tab bar: no hint, so the pages slide
     let tab = |app: &mut crate::App, tab: Tab| {
-        app.nav_hint = Some(Anchor::Tab(tab));
         (app.tab, app.page, app.run) = (tab, None, None);
     };
     match what {
@@ -114,7 +161,10 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
         "outputs" => tab(app, Tab::Outputs),
         "agents" | "more" | "desktop" => tab(app, Tab::Desktop),
         "search" => {
-            tab(app, Tab::Tasks);
+            // from Tasks the results grow out of the search button, as a tap on it does
+            if app.tab != Tab::Tasks || app.page.is_some() {
+                tab(app, Tab::Tasks);
+            }
             app.search = Some("dark".into());
         }
         "tick" => {
@@ -128,6 +178,23 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
                 run.progress = None;
             }
         }
+        "prompts" => app.open_sheet(crate::Sheet::Prompts),
+        "drawer" => app.drawer = true,
+        "schedule" => {
+            app.goal = "Update the dependencies and fix what breaks".into();
+            app.open_sheet(crate::Sheet::Schedule);
+        }
+        "changes" => {
+            // the demo's first finished step, opened with a made-up diff
+            if let Some((r, t)) = app.snap.as_ref().and_then(|s| s.runs.first()).and_then(|r| r.tasks.iter().find(|t| t.status == "accepted").map(|t| (r.id.clone(), t.id.clone()))) {
+                let diff = "diff --git a/src/theme.ts b/src/theme.ts\n@@ -12,7 +12,9 @@ export const theme = {\n-  mode: 'light',\n+  mode: prefers('dark') ? 'dark' : 'light',\n+  follow: true,\n   accent: '#2f6b4f',\n";
+                app.task_focus = Some((r.clone(), t.clone(), ctx.input(|i| i.time))); // scrolled to it
+                app.changes = Some((r, t, Some(Ok((diff.into(), false)))));
+            }
+        }
+        "merge" => app.open_sheet(crate::Sheet::Merge("r2".into())),
+        "toast" => app.say("Can't reach the desktop at 192.168.1.20:47821. Check that Medusa is open.", crate::theme::ERR, ctx.input(|i| i.time), 30.0),
+        "done" => app.say("Paused", crate::theme::OK, ctx.input(|i| i.time), 30.0),
         "settings" => {
             app.nav_hint = Some(Anchor::Page(Page::Settings));
             app.page = Some(Page::Settings);
@@ -165,6 +232,7 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
         note: "Working on 2 tasks".into(),
         created: now - 42.0 * M,
         branch: "medusa/dark-theme".into(),
+        lead: "Claude Code · opus · high".into(),
         tasks: vec![
             done(task("t1", "Theme tokens for dark", "accepted", "Codex"), "Added 14 dark tokens and mapped every surface to them", 31.0),
             done(task("t2", "Read the system setting", "accepted", "Claude Code"), "Follows the system theme until the user picks one", 22.0),
@@ -221,10 +289,12 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
         left: limits.iter().filter_map(|w| w.left).reduce(f32::min),
         limits,
     };
-    Snapshot {
+    let snap = Snapshot {
         app: "Medusa".into(),
         version: 1,
         root: "C:/code/idea".into(),
+        access: "auto".into(),
+        power: "high".into(),
         refreshing: false,
         agents: vec![
             agent("codex", "Codex", "gpt-6.3-astra", vec![window("5h", "5-hour", 64.0, 2.2), window("week", "Weekly", 81.0, 100.0)]),
@@ -236,5 +306,37 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
             Event { at: now - 6.0 * M, message: "Codex started Switch themes without a reload".into(), run: Some("r1".into()) },
             Event { at: now - 3.0 * M, message: "Claude Code is reviewing contrast".into(), run: Some("r1".into()) },
         ],
+        saved: vec!["Review the latest changes and fix anything that looks wrong".into(), "Update the dependencies and fix what breaks".into()],
+        schedules: vec![crate::api::Schedule { id: "s1".into(), goal: "Update the dependencies and fix what breaks".into(), at: now + 9.0 * 3_600_000.0, daily: true }],
+    };
+    if std::env::var("MEDUSA_DEMO").as_deref() == Ok("long") { long(snap, now) } else { snap }
+}
+
+/// `MEDUSA_DEMO=long`: the same desktop with long words everywhere (goals, steps, results, the repository, an
+/// agent's model) and many runs, to catch text running off and rows that do not grow.
+pub(crate) fn long(mut s: crate::api::Snapshot, now: f64) -> crate::api::Snapshot {
+    const LONG: &str = "Rewrite the synchronisation service so that conflicting offline edits from several devices merge without losing anything, and document every edge case";
+    s.root = "C:/Users/someone/source/repos/an-unusually-long-repository-name-for-the-monorepo".into();
+    if let Some(r) = s.runs.first_mut() {
+        r.goal = LONG.into();
+        r.branch = "medusa/rewrite-the-synchronisation-service-for-offline-edits".into();
+        r.note = "Working on 2 tasks while a third waits for an agent with usage left this week".into();
+        for t in &mut r.tasks {
+            t.title = format!("{} across every screen, setting and platform the app supports today", t.title);
+            if let Some(res) = &mut t.result {
+                res.push_str(", then checked again on the smallest phone and the widest desktop window with the longest translations");
+            }
+        }
     }
+    s.agents[0].model = "gpt-6.3-astra-extended-reasoning-preview".into();
+    s.agents[1].label = "Claude Code (work account, second seat)".into();
+    let base = s.runs.clone();
+    for i in 0..14 {
+        let mut r = base[i % base.len()].clone();
+        r.id = format!("x{i}");
+        r.goal = format!("{} (variant {i} with a much longer description than usual)", r.goal);
+        r.created = now - (i as f64 + 2.0) * 3_600_000.0;
+        s.runs.push(r);
+    }
+    s
 }

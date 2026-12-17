@@ -150,7 +150,7 @@ impl Grow {
         if !self.opens(&s) {
             return s;
         }
-        let k = motion::ease_out(t / IRIS);
+        let k = motion::ease(t / IRIS);
         let dot = Shape::new(Rect::from_center_size(self.from.rect.center(), Vec2::ZERO), 0.0);
         dot.lerp(&s, k)
     }
@@ -159,7 +159,7 @@ impl Grow {
     /// middle, from 12 % of the way to 62 %.
     pub fn reveal(&self, t: f32) -> Rect {
         let s = self.at(t);
-        let k = motion::ease_in_out((t - 0.12) / 0.5);
+        let k = motion::ease((t - 0.12) / 0.5);
         Rect::from_center_size(s.rect.center(), s.rect.size() * k)
     }
 
@@ -182,12 +182,12 @@ impl Grow {
     /// already gone) lets the card come through it as it lands, instead of the card's lines appearing at once.
     pub fn fill_open(&self, p: &Painter, t: f32, from_color: Color32, ground: impl Fn(Pos2) -> Color32, hole: f32) {
         let s = self.at(t);
-        let k = motion::ease_in_out(t);
+        let k = motion::ease(t);
         let col = |q: Pos2| blend(from_color, ground(q), k);
         let hole = hole.clamp(0.0, 1.0);
         if hole > 0.0 && !self.opens(&s) && s.rect.expand(0.5).contains_rect(self.from.rect) {
             let dot = Shape::new(Rect::from_center_size(self.from.rect.center(), Vec2::ZERO), 0.0);
-            let open = dot.lerp(&self.from, motion::ease_out(hole));
+            let open = dot.lerp(&self.from, motion::ease(hole));
             band(p, &open.ring(), &s.ring(), 6, None, &col);
             return;
         }
@@ -201,6 +201,101 @@ impl Grow {
             paint::fill_outline(p, &s.outline(), col);
         }
         // no outline: a drawn edge made the container read as a box laid over the screen
+    }
+}
+
+/// A tab's page and its button in the tab bar as one shape: at 0 the page is its button (the pill, or the round
+/// Desktop button), at 1 it is the whole page. A tab switch runs two of these at once: the page being left shrinks
+/// into its own button while the tapped tab's page grows out of its button, each with its live content scaled
+/// inside it (filling its width, its first rows held at its top), so the shape is never an empty box. Nothing
+/// fades: the shape's corners, size and colour change, and the content inside moves and scales with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabMorph {
+    /// The tab's button.
+    pub tab: Shape,
+    /// The page at rest (the whole screen).
+    pub page: Rect,
+    /// How far down the page its first row sits (just under the header): it is held at the shape's top.
+    pub lead: f32,
+    /// 0: the page grows out of `tab` (a page opened from the header). ±1: a switch between tab buttons, where the
+    /// page slides in whole from that side (+1 the right) and the page left slides out the other way, side by side.
+    pub slide: f32,
+}
+
+/// The corner radius a tab's shape passes through on its way between its button and the page: a card's.
+pub const TAB_MORPH_R: f32 = 30.0;
+
+impl TabMorph {
+    /// The shape at `t` (0 the button, 1 the page). Its top edge leads (it rises out of the tab bar first and
+    /// lands softly under the header), the other edges follow evenly; its corners go from the button's round
+    /// ends to a card's and square off onto the page's edges over the last stretch.
+    pub fn at(&self, t: f32) -> Shape {
+        let t = t.clamp(0.0, 1.0);
+        if self.slide != 0.0 {
+            return Shape::new(self.page.translate(vec2(self.slide * (1.0 - t) * self.page.width(), 0.0)), 0.0);
+        }
+        let (a, b) = (self.tab.rect, self.page);
+        let lead = t + 0.5 * t * (1.0 - t); // the top leads a little, without a jump
+        let mix = |p: f32, q: f32, k: f32| p + (q - p) * k;
+        let rect = Rect::from_min_max(pos2(mix(a.left(), b.left(), t), mix(a.top(), b.top(), lead)), pos2(mix(a.right(), b.right(), t), mix(a.bottom(), b.bottom(), t)));
+        let square = 1.0 - motion::ease((t - 0.7) / 0.3);
+        let r = mix(self.tab.radius, TAB_MORPH_R, motion::ease(t / 0.6)) * square;
+        Shape::new(rect, r.clamp(0.0, rect.width().min(rect.height()) / 2.0))
+    }
+
+    /// The content's scale at `t`: the shape's width over the page's, so the page always fills it side to side.
+    pub fn scale(&self, t: f32) -> f32 {
+        (self.at(t).rect.width() / self.page.width().max(1.0)).clamp(0.05, 1.0)
+    }
+
+    /// How the page's content (laid out for the whole screen) is placed at `t`: scaled to the shape's width,
+    /// centred on it, its first row (`lead` down at first, the very top at the end) held at the shape's top.
+    pub fn content(&self, t: f32) -> TSTransform {
+        let s = self.scale(t);
+        let shape = self.at(t).rect;
+        let held = pos2(self.page.center().x, self.first_row(t));
+        let at = pos2(shape.center().x, shape.top());
+        TSTransform::new(at.to_vec2() - held.to_vec2() * s, s)
+    }
+
+    /// Where the content shows, on screen: inside the shape, kept off its round corners (an inset of 0.3 of the
+    /// radius stays inside the rounded outline), so nothing of the page pokes out of the shape.
+    pub fn window(&self, t: f32) -> Rect {
+        let s = self.at(t);
+        s.rect.shrink(s.radius * 0.3)
+    }
+
+    /// The top of what shows of the content, in its own layout: its first row while it is small (what lies under
+    /// the header at rest never rides in the shape), the very top once it is the page.
+    pub fn first_row(&self, t: f32) -> f32 {
+        if self.slide != 0.0 {
+            return self.page.top();
+        }
+        self.page.top() + self.lead * (1.0 - t.clamp(0.0, 1.0))
+    }
+
+    /// The shape's colour at `t`: the tab button's colour while it is small, turning into the background as it
+    /// becomes the page (opaque all the way). It keeps the button's colour longer than an even blend would, so
+    /// the shape reads as a shape over the page under it while it moves, and is the background when it lands.
+    pub fn fill(&self, t: f32, button: Color32, ground: Color32) -> Color32 {
+        if self.slide != 0.0 {
+            return ground;
+        }
+        blend(button, ground, t.clamp(0.0, 1.0).powi(2))
+    }
+
+    /// Paints the shape at `t`, with a soft shadow under it while it is in flight (none at either end).
+    pub fn paint(&self, p: &Painter, t: f32, button: Color32, ground: impl Fn(Pos2) -> Color32) {
+        let t = t.clamp(0.0, 1.0);
+        let s = self.at(t);
+        if s.rect.width() < 0.5 || s.rect.height() < 0.5 {
+            return;
+        }
+        let lift = 4.0 * t * (1.0 - t);
+        if lift > 0.01 && self.slide == 0.0 {
+            paint::shadow(p, s.rect, s.radius, 24.0, 0.5 * lift);
+        }
+        paint::fill_outline(p, &s.outline(), |q| self.fill(t, button, ground(q)));
     }
 }
 
@@ -374,7 +469,7 @@ pub struct ScanMorph {
 /// The two halves of the mark's morph: `a` the mark becoming the finder squares, `b` the squares being absorbed
 /// into the brackets. They overlap a little so the motion never stops.
 pub fn phases(t: f32) -> (f32, f32) {
-    (motion::ease_in_out(t / 0.55), motion::ease_in_out((t - 0.45) / 0.55))
+    (motion::ease(t / 0.55), motion::ease((t - 0.45) / 0.55))
 }
 
 impl ScanMorph {
@@ -387,7 +482,7 @@ impl ScanMorph {
     /// by 70 % of the way.
     pub fn iris(&self, t: f32) -> Shape {
         let f = self.frame(t);
-        let k = motion::ease_out(t / 0.7);
+        let k = motion::ease(t / 0.7);
         Shape::new(Rect::from_center_size(f.rect.center(), f.rect.size() * k), f.radius * k)
     }
 
@@ -404,7 +499,7 @@ impl ScanMorph {
             .fold(0.0, f32::max)
             + FRONT_TRAIL
             + 8.0;
-        (c, r0 + (far - r0).max(0.0) * motion::ease_in_out(t / 0.85))
+        (c, r0 + (far - r0).max(0.0) * motion::ease(t / 0.85))
     }
 
     /// The brackets' legs: the whole half-side (one joined outline) until a quarter of the way, then the
@@ -413,7 +508,7 @@ impl ScanMorph {
         let f = self.frame(t);
         let full = (f.rect.width() / 2.0 - f.radius).max(0.0);
         let short = (self.vf.width() * 0.14).clamp(18.0, 40.0);
-        full + (short - full) * motion::ease_in_out((t - 0.2) / 0.8)
+        full + (short - full) * motion::ease((t - 0.2) / 0.8)
     }
 
     /// The tile (or the viewfinder, or anything between) at `t`: its body, the opening drawn by `iris`, the
@@ -431,7 +526,7 @@ impl ScanMorph {
             iris(p, open);
         }
         // the outline, splitting into the brackets
-        let width = 1.3 + (4.0 - 1.3) * motion::ease_in_out(t);
+        let width = 1.3 + (4.0 - 1.3) * motion::ease(t);
         let strength = 0.6 + 0.4 * t;
         // one flat accent, at rest and in motion (the tile, the brackets): no gradient on the outline
         let color = ACCENT.lerp_to_gamma(OK, look.ok).gamma_multiply(strength);
@@ -452,7 +547,7 @@ impl ScanMorph {
         // the mark and the QR it becomes are monochrome, like the launcher icon: no hue, no glow
         let colour = |_: Pos2| MARK;
         // the mark goes in the first part, the squares come in over the second (they overlap a little)
-        let draw = motion::ease_in_out((a - 0.35) / 0.65);
+        let draw = motion::ease((a - 0.35) / 0.65);
         // the QR's data modules pop up in place once the squares are coming, and shrink away into the brackets
         let grow = (draw * (1.0 - b) * 1.4).min(1.0);
         if grow > 0.01 {
@@ -480,8 +575,8 @@ impl ScanMorph {
         let qr = lerp_rect(f.rect.shrink(side * 0.19), f.rect, b);
         let module = qr.width() / 21.0;
         let mark_w = (self.tile.width() / 60.0).max(1.1);
-        let keep = 1.0 - motion::ease_in_out(a / 0.6);
-        let draw = motion::ease_in_out((a - 0.35) / 0.65);
+        let keep = 1.0 - motion::ease(a / 0.6);
+        let draw = motion::ease((a - 0.35) / 0.65);
         let traced = if look.mark >= 1.0 { 1.0 } else { look.mark.max(0.0) };
         let take = |n: f32| if n >= 1.0 { N } else { (N as f32 * n).round() as usize };
         let mut out = Vec::new();
@@ -705,7 +800,7 @@ mod tests {
         let card = Shape::new(Rect::from_min_size(pos2(20.0, 400.0), vec2(360.0, 80.0)), 16.0);
         let g = Grow::new(card, Shape::new(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0)), 0.0));
         assert_eq!(g.iris(0.0).rect.width(), 0.0, "at rest the card itself shows");
-        assert!(g.iris(0.25).rect.contains_rect(card.rect), "covered a quarter of the way in");
+        assert!(g.iris(IRIS).rect.contains_rect(card.rect), "covered by the time the iris has opened");
         assert_eq!(g.iris(IRIS), g.at(IRIS), "and the opening is the whole container from then on");
         assert!(g.reveal(0.05).width() <= 0.0, "the content is masked, not faded, at the start");
         assert_eq!(g.reveal(1.0), g.at(1.0).rect);
@@ -787,5 +882,48 @@ mod tests {
         // the ends: the whole mark at rest, the squares (then the brackets alone) at the far end
         assert!(g.mark_lines(0.0, look).iter().all(|l| l.glow));
         assert!(g.mark_lines(0.5, look).iter().all(|l| !l.glow), "half way it reads as the finder squares");
+    }
+
+    fn tab_morph() -> TabMorph {
+        let button = Rect::from_center_size(pos2(140.0, 860.0), vec2(80.0, 46.0));
+        TabMorph { tab: Shape::new(button, 23.0), page: Rect::from_min_size(Pos2::ZERO, vec2(412.0, 915.0)), lead: 70.0, slide: 0.0 }
+    }
+
+    #[test]
+    fn a_tab_page_is_its_button_at_rest_and_the_whole_page_once_open() {
+        let m = tab_morph();
+        assert_eq!(m.at(0.0), m.tab, "shut, the page is its button: the pill, round ends and all");
+        let open = m.at(1.0);
+        assert_eq!((open.rect, open.radius), (m.page, 0.0), "open, it is the page, square onto the screen's edges");
+        assert_eq!(m.content(1.0), TSTransform::IDENTITY, "and the content sits where it is laid out");
+        assert_eq!(m.first_row(1.0), m.page.top());
+        assert_eq!(m.first_row(0.0), m.page.top() + m.lead, "small, its first rows ride at the top, not the header's band");
+        assert_eq!(m.fill(1.0, Color32::WHITE, Color32::BLACK), Color32::BLACK, "it lands as the background");
+        assert_eq!(m.fill(0.0, Color32::WHITE, Color32::BLACK), Color32::WHITE, "it starts as the button");
+    }
+
+    #[test]
+    fn a_tab_page_grows_steadily_with_its_content_filling_it_and_never_outside_it() {
+        let m = tab_morph();
+        let mut last = m.at(0.0);
+        for i in 1..=60 {
+            let t = i as f32 / 60.0;
+            let s = m.at(t);
+            assert!(s.rect.width() >= last.rect.width() && s.rect.height() >= last.rect.height(), "it only grows on the way out: {t}");
+            assert!(s.rect.top() <= last.rect.top() + 1e-3, "its top edge only rises: {t}");
+            assert!(s.radius <= s.rect.width().min(s.rect.height()) / 2.0 + 1e-3, "its corners fit it: {t}");
+            // the content fills the shape side to side, its first row at the shape's top
+            let c = m.content(t);
+            let left = c * pos2(m.page.left(), m.first_row(t));
+            let right = c * pos2(m.page.right(), m.first_row(t));
+            assert!((left.x - s.rect.left()).abs() < 0.5 && (right.x - s.rect.right()).abs() < 0.5, "content as wide as the shape: {t}");
+            assert!((left.y - s.rect.top()).abs() < 0.5, "first row held at the shape's top: {t}");
+            // what shows of it stays inside the rounded outline
+            let w = m.window(t);
+            assert!(s.rect.contains_rect(w));
+            let centre = s.rect.min + vec2(s.radius, s.radius);
+            assert!((w.min - centre).length() <= s.radius + 1e-3, "the window's corner stays inside the round corner: {t}");
+            last = s;
+        }
     }
 }

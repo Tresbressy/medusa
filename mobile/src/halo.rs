@@ -188,7 +188,7 @@ impl Halo {
                 (u < 1.0).then(|| {
                     // fade in over the first 12 %, out over the last 15 %
                     let env = (u / 0.12).min(1.0) * ((1.0 - u) / 0.15).min(1.0);
-                    Live { at: r.at, u, shrink: 1.0 - motion::ease_out(u), reach: r.reach, env }
+                    Live { at: r.at, u, shrink: 1.0 - motion::ease(u), reach: r.reach, env }
                 })
             })
             .collect()
@@ -282,7 +282,7 @@ mod tests {
         let on = pos2(l.ring(0), 0.0);
         let (pull, glow) = l.at_point(on);
         assert!(glow > 0.5 && pull.x < 0.0, "pulled toward the touch point: {pull:?} {glow}");
-        let (_, between) = l.at_point(pos2(l.ring(0) + 15.0, 0.0));
+        let (_, between) = l.at_point(pos2(l.ring(0) / 2.0, 0.0)); // inside the first ring, where none passes
         assert!(between < glow);
     }
 

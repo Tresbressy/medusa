@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
 import { Remote, addresses, port } from './remote'
 import { Updater } from './update'
+import { saveAttachments } from './attach'
 import { attachmentCount, type RunAttachment } from './attachments'
 const organization = {
   openai: process.env.MEDUSA_ORG_OPENAI_KEY ?? process.env.NEXUS_ORG_OPENAI_KEY,
@@ -122,13 +123,23 @@ async function phone(op: string, data: any) {
   const s = engine.state
   if (op === 'refresh') return engine.refresh()
   if (op === 'start') {
-    if (typeof data.goal !== 'string' || !data.goal.trim() || data.goal.length > 8000)
-      throw Error('Describe the task in under 8,000 characters')
+    const files: { name: unknown; data: unknown }[] = Array.isArray(data.files) ? data.files : []
+    const text = typeof data.goal === 'string' ? data.goal.trim() : ''
+    if ((!text && !files.length) || text.length > 7000) throw Error('Describe the task in under 7,000 characters')
     if (!s.root) throw Error('Select a repository on the PC first')
-    return engine.start(data.goal.trim(), s.settings)
+    return engine.start((text || 'Look at the attached files.') + saveAttachments(join(app.getPath('userData'), 'attachments'), files), s.settings)
+  }
+  if (op === 'save' || op === 'unsave') return void engine.keep(String(data.goal ?? ''), op === 'save')
+  if (op === 'schedule') return void engine.schedule(String(data.goal ?? ''), Number(data.at), data.daily === true)
+  if (op === 'unschedule') return void engine.unschedule(String(data.id ?? ''))
+  if (op === 'access' || op === 'power') {
+    if (!s.root) throw Error('Select a repository on the PC first')
+    return void engine.settings({ ...s.settings, [op]: data.level }, true)
   }
   const r = s.runs.find((x) => x.id === data.run && x.root === s.root)
   if (!r) throw Error('Run not found')
+  // Run again: the same goal as a new run, with the project's settings now.
+  if (op === 'again') return engine.start(r.goal, s.settings)
   if (op === 'merge') {
     if (r.status !== 'ready') throw Error('Run is not ready to merge')
     return engine.merge(r)
@@ -245,7 +256,14 @@ async function action(op: string, data: any) {
     case 'account':
       return engine.account(data.profile, data.link)
     case 'settings':
-      return engine.settings(data, true)
+      // a window's copy may be a moment behind the phone: these two lists change only through their own calls
+      return engine.settings({ ...data, saved: s.settings.saved, schedules: s.settings.schedules }, true)
+    case 'keep':
+      return engine.keep(String(data?.goal ?? ''), data?.on !== false)
+    case 'schedule':
+      return engine.schedule(String(data?.goal ?? ''), Number(data?.at), data?.daily === true)
+    case 'unschedule':
+      return engine.unschedule(String(data ?? ''))
     case 'pickAttachments': {
       if (pickingAttachments) throw Error('Already adding files')
       const remaining = attachmentCount - engine.attachments.manifest(data).length
@@ -290,8 +308,12 @@ async function action(op: string, data: any) {
       return openIDE(t?.path || r.path, r.profiles.find((p) => p.id === t?.worker)?.provider)
     case 'pause':
       return engine.pause(r)
+    case 'again':
+      return engine.start(r.goal, s.settings)
     case 'resume':
       return engine.resume(r)
+    case 'approve':
+      return engine.approve(r, data.task)
     case 'cancel':
       return engine.cancel(r)
     case 'pin':
@@ -368,6 +390,8 @@ app.whenReady().then(() => {
   const home = app.getPath('userData')
   const database = existsSync(join(home, 'nexus.sqlite')) ? 'nexus.sqlite' : 'medusa.sqlite'
   engine = new Engine(new Store(join(home, database)), home, broadcast)
+  // Scheduled runs start from here, while Medusa is open (in the tray counts).
+  setInterval(() => engine.due(), 30_000).unref()
   try {
     engine.attachments.cleanUnreferenced(engine.store.list<RunAttachment[]>('run_attachments'))
   } catch (error) {

@@ -6,7 +6,7 @@ import { progress, step } from './checklist'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
-export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh']
+export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'access', 'power', 'save', 'unsave', 'schedule', 'unschedule', 'again']
 
 // Only the selected repository is visible to the phone.
 export const projectRuns = (s: State) => s.runs.filter((r) => r.root === s.root)
@@ -67,6 +67,13 @@ export function snapshot(s: State) {
     app: 'Medusa',
     version: 1,
     root: s.root,
+    // The project's approval level: what the phone's pill shows and the next run uses.
+    access: s.settings.access ?? 'auto',
+    // The project's thinking power (power.ts): how strong and costly the next run's models are.
+    power: s.settings.power ?? 'high',
+    // Goals kept to start again in one tap, and goals set to start at a time (daily ones repeat).
+    saved: s.settings.saved ?? [],
+    schedules: (s.settings.schedules ?? []).map(({ id, goal, at, daily }) => ({ id, goal, at, daily })),
     refreshing: s.refreshing,
     agents: s.profiles
       .filter((p) => s.settings.enabled.includes(p.id))
@@ -94,6 +101,8 @@ export function snapshot(s: State) {
       created: r.created,
       branch: r.branch,
       progress: progress(r),
+      // the lead that plans and reviews, with its model and effort, apart from the workers on each step
+      lead: r.leadAgent ?? null,
       // Set after planning when the plan takes paths TASKS.md assigns to someone else; a warning, not a block.
       warning: r.warning ?? null,
       // The run's checklist: one entry per planned task, ticked off as the lead accepts each (checklist.ts).
@@ -156,6 +165,12 @@ small{display:block;margin-top:16px;color:#c4c5c4}</style></head>
 
 // How long GET /api/state?since=<rev> holds a request open when nothing has changed.
 export const holdFor = 25_000
+// Open event streams and long-polls together. A phone holds one; a few more cover a reconnect racing the old one.
+export const maxHeld = 16
+// An action body: room for 3 files of 10 MB as base64 plus the goal.
+export const actionLimit = 40e6
+// What a phone shows of one task's diff.
+export const diffLimit = 60_000
 
 export class Remote {
   server?: Server
@@ -275,6 +290,8 @@ export class Remote {
       const query = url.pathname === '/api/events' ? url.searchParams.get('token') : null
       if (!this.authorized(req.headers.authorization, query))
         return send(401, { error: 'Pair with the token shown in Medusa settings' })
+      const held = (url.pathname === '/api/events' || url.searchParams.has('since')) && this.clients.size + this.waiters.size >= maxHeld
+      if (req.method === 'GET' && held) return send(503, { error: 'Too many open connections' }, { connection: 'close' })
       if (req.method === 'GET' && url.pathname === '/api/state') {
         const json = { 'content-type': 'application/json', 'cache-control': 'no-store' }
         const body = this.body()
@@ -304,6 +321,14 @@ export class Remote {
         })
         return
       }
+      // One task's changes, asked for when the phone opens them: diffs never ride in the snapshot.
+      if (req.method === 'GET' && url.pathname === '/api/diff') {
+        const run = projectRuns(this.state()).find((r) => r.id === url.searchParams.get('run'))
+        const task = run?.tasks.find((t) => t.id === url.searchParams.get('task'))
+        if (!task) return send(404, { error: 'Task not found' }, fresh)
+        const diff = task.diff ?? ''
+        return send(200, { diff: diff.slice(0, diffLimit), cut: diff.length > diffLimit }, fresh)
+      }
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, {
           'content-type': 'text/event-stream',
@@ -320,16 +345,28 @@ export class Remote {
         return
       }
       if (req.method === 'POST' && url.pathname === '/api/action') {
+        const tooLarge = () => send(413, { error: 'Request too large' }, { connection: 'close' })
+        if (Number(req.headers['content-length']) > actionLimit) return tooLarge()
         let body = ''
         req.setEncoding('utf8')
         req.on('data', (d) => {
           body += d
-          if (body.length > 65536) req.destroy()
+          if (body.length > actionLimit) {
+            req.removeAllListeners('data').removeAllListeners('end')
+            tooLarge()
+            req.destroy()
+          }
         })
         req.on('end', async () => {
           try {
-            const data = JSON.parse(body || '{}')
-            if (!ops.includes(data.op)) throw Error('Unknown action')
+            let data: any
+            try {
+              data = JSON.parse(body || '{}')
+            } catch {
+              throw Error('Unreadable request')
+            }
+            // Only a plain object with a known op reaches the engine: null, arrays and numbers are refused here.
+            if (!data || typeof data !== 'object' || Array.isArray(data) || !ops.includes(data.op)) throw Error('Unknown action')
             await this.act(data.op, data)
             send(200, { ok: true })
           } catch (e: any) {

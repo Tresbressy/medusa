@@ -17,6 +17,9 @@ import {
   ListChecks,
   Smartphone,
   Settings as Gear,
+  Bookmark,
+  AlarmClock,
+  X,
 } from 'lucide-react'
 import { gsap } from 'gsap'
 import { useMotion, useChange, stagger, moving, ease, ms } from './motion'
@@ -48,6 +51,7 @@ import {
   type State,
   type Settings,
   type Run,
+  type Schedule,
   type Profile,
   type Provider,
   type Probe,
@@ -243,7 +247,13 @@ function RunRow({ run, openRun }: { run: Run; openRun: OpenRun }) {
 const newest = (a: Run, b: Run) => b.created - a.created
 // The mark's snakes without their tile. Home draws them as lines, like the phone app's first screen.
 const outlines = [...mark.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1])
-export function Home({ runs, suggestions: show, openRun, append }: HomeProps) {
+// When a scheduled goal starts, in the PC's own words: "Every day at 21:00" or "Thu 18 Dec, 09:00".
+export function when(at: number, daily: boolean) {
+  const d = new Date(at)
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return daily ? 'Every day at ' + time : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + time
+}
+export function Home({ runs, suggestions: show, openRun, append, saved, schedules, startSaved, forget, unschedule }: HomeProps) {
   const [more, setMore] = useState(false)
   const open = runs
     .filter((r) => !['merged', 'cancelled'].includes(r.status))
@@ -266,6 +276,49 @@ export function Home({ runs, suggestions: show, openRun, append }: HomeProps) {
           <div className="group card">
             {open.map((r) => (
               <RunRow key={r.id} run={r} openRun={openRun} />
+            ))}
+          </div>
+        </section>
+      )}
+      {saved.length > 0 && (
+        <section className="pickup" aria-labelledby="saved">
+          <h2 id="saved">Saved goals</h2>
+          <div className="group card">
+            {saved.map((g) => (
+              <div key={g} className="row-pair">
+                <button className="row-link" title={g} onClick={() => startSaved(g)}>
+                  <Bookmark className="lead" aria-hidden />
+                  <span className="grow">
+                    <span className="goal">{g}</span>
+                  </span>
+                </button>
+                <button className="remove" aria-label={'Remove saved goal: ' + g} onClick={() => forget(g)}>
+                  <X />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {schedules.length > 0 && (
+        <section className="pickup" aria-labelledby="scheduled">
+          <h2 id="scheduled">Scheduled</h2>
+          <div className="group card">
+            {schedules.map((x) => (
+              <div key={x.id} className="row-pair">
+                <div className="row-link">
+                  <AlarmClock className="lead" aria-hidden />
+                  <span className="grow">
+                    <span className="goal" title={x.goal}>
+                      {x.goal}
+                    </span>
+                    <small>{when(x.at, x.daily)}</small>
+                  </span>
+                </div>
+                <button className="remove" aria-label={'Remove schedule: ' + x.goal} onClick={() => unschedule(x.id)}>
+                  <X />
+                </button>
+              </div>
             ))}
           </div>
         </section>
@@ -684,6 +737,11 @@ export type HomeProps = {
   suggestions: boolean
   openRun: OpenRun
   append: (prompt: string) => void
+  saved: string[]
+  schedules: Schedule[]
+  startSaved: (goal: string) => void
+  forget: (goal: string) => void
+  unschedule: (id: string) => void
 }
 export type TasksProps = {
   runs: Run[]

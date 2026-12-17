@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Check } from 'lucide-react'
 
 export type MenuItem = {
   id: string
@@ -6,6 +7,9 @@ export type MenuItem = {
   icon?: React.ComponentType
   hint?: string
   disabled?: boolean
+  detail?: string // a second line under the label
+  checked?: boolean // set on every item of a pick-one menu: a tick marks the one in force
+  warn?: boolean // drawn in the caution colour, for a choice that lifts a safety limit
   run: () => void
 }
 
@@ -46,11 +50,13 @@ export function nextTabbable(from: Element, back: boolean, skip?: Element | null
 export function Menu({
   anchor,
   label,
+  title,
   items,
   close,
 }: {
   anchor: HTMLElement | null
   label: string
+  title?: string
   items: MenuItem[]
   close: () => void
 }) {
@@ -118,11 +124,14 @@ export function Menu({
   }
   return (
     <div ref={ref} className="menu" role="menu" aria-label={label} style={{ position: 'fixed', ...at }} onKeyDown={key}>
+      {title && <p className="menu-title">{title}</p>}
       {items.map((item, i) => (
         <button
           key={item.id}
           ref={(b) => void (buttons.current[i] = b)}
-          role="menuitem"
+          role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+          aria-checked={item.checked}
+          className={item.warn ? 'warn' : undefined}
           tabIndex={-1}
           disabled={item.disabled}
           onClick={() => {
@@ -132,8 +141,16 @@ export function Menu({
           }}
         >
           {item.icon && <item.icon />}
-          <span>{item.label}</span>
+          {item.detail ? (
+            <span className="stack">
+              {item.label}
+              <small>{item.detail}</small>
+            </span>
+          ) : (
+            <span>{item.label}</span>
+          )}
           {item.hint && <small>{item.hint}</small>}
+          {item.checked && <Check className="tick" />}
         </button>
       ))}
     </div>

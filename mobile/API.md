@@ -15,6 +15,8 @@ Returns a `Snapshot`:
   "app": "Medusa",
   "version": 1,
   "root": "C:/code/repo",
+  "access": "auto",
+  "power": "high",
   "refreshing": false,
   "agents": [
     { "id": "codex-default", "provider": "Codex", "label": "Codex", "model": "gpt-6.3-astra",
@@ -28,6 +30,7 @@ Returns a `Snapshot`:
     { "id": "r1", "goal": "Add dark mode", "status": "active", "note": "Working on 1 task", "created": 1797240000000,
       "branch": "medusa/r1",
       "progress": { "done": 1, "total": 4 },
+      "lead": "Claude Code · opus · high",
       "tasks": [
         { "id": "t1", "title": "Theme tokens", "status": "running", "worker": "Codex",
           "skill": "Frontend", "attempts": 1, "started": 1797240100000,
@@ -50,22 +53,35 @@ Returns a `Snapshot`:
 ```
 
 - `agents[].left` is percent quota left, or `null` when unknown. `status` is the reason it is unavailable, or `Ready`.
-- `agents[].limits` lists the agent's usage windows, at most four: `5h` first, then `week`, then any others.
+- `agents[].limits` lists the agent's usage windows, at most four: `5h` first, then `week`, then any others
+  (when there are more than four, the tightest window takes the last place, so it is never left out).
   Each is `{ window, label, left, reset }`: `window` is `"5h"`, `"week"` or a short lowercase name of another
   limit (e.g. `"opus weekly"`), `label` is what to call it (`"5-hour"`, `"Weekly"`, `"Opus weekly"`), `left` is
   percent left 0–100 or `null` when unknown, and `reset` is when it resets in epoch milliseconds or `null`.
   The desktop maps its provider limits onto windows: Codex `… 5h` / `… 7d` (300 / 10080 minute windows) and
   Claude's `five_hour` / `seven_day`, `weekly`. Several limits for one window (per model group) count as the
-  tightest one, as `left` does, so `left` is the smallest `limits[].left`. The list is empty when nothing is
+  tightest one. `left` is always the smallest `limits[].left` (`null` when none is known). The list is empty when nothing is
   known. Desktops before this field send none: phones read a missing, `null` or malformed `limits` as empty,
   and skip any entry they cannot read.
 - `runs[].note` is the desktop's line about the run: what it is doing, or for a `blocked` run why it stopped
   (for example `No eligible lead. Check account links, usage and run settings.`). Fix the cause and `resume`.
+- `runs[].warning` is a string or `null`: set after planning when the plan takes paths that the repository's
+  TASKS.md assigns to someone else (`TASKS.md assigns planned paths to someone else: t2 src/a.ts (Ana)`). It never
+  stops the run. Desktops before this field send none: read a missing `warning` as `null`.
+- `events` are the run's milestones (planned, a step started, review requested, accepted, blocked …), never the
+  agents' individual tool calls: those only move a step's live `step` line. Obvious credentials are redacted from
+  events, `step`, `result` and `reason`.
+- `saved` is the selected repository's kept goals, newest first, at most 12 strings. `schedules` is its goals
+  the desktop starts by itself, soonest first, at most 10: `{ "id", "goal", "at": <epoch ms of the next start>,
+  "daily": <bool> }`. A schedule starts only while the desktop app is open and nothing else is running there; a
+  `daily` one then moves on a day. Desktops before these fields send none: read a missing one as empty.
 - `runs` newest first, at most 20. `events` newest last, at most 40.
 - Run `status`: `planning | active | paused | blocked | testing | ready | cancelled | merged`.
 - Task `status`: `queued | running | reviewing | accepted | blocked`.
-- `rev` is a whole number that goes up each time the snapshot's content changes (it starts again from 1 when the
-  remote is switched on). A snapshot with the same `rev` as the last one adds nothing. See the long-poll below.
+- `rev` is a whole number that goes up by one each time the snapshot's content changes. It starts from the desktop's
+  clock (epoch milliseconds) each time the remote is switched on, a per-boot epoch, so a `rev` from before a restart
+  never matches the new one; compare `rev`s for equality only. A snapshot with the same `rev` as the last one adds
+  nothing. See the long-poll below.
 
 ### Run checklist
 
@@ -78,7 +94,7 @@ ticks a step off when a worker finishes and the lead accepts the work. Every fie
 | `agent` | string or `null` | who has the step, as people say it: the provider, plus the profile name when it has one (`"Codex"`, `"Codex · Work"`). Set while `running` / `reviewing` (the worker that did it), once `accepted` and when `blocked` (who had it last); `null` while `queued`. |
 | `step` | string or `null` | the step's live progress line, at most 80 characters (`"Running npm test"`, `"Editing theme.ts"`, `"Claude Code is reviewing the change"`). Only while `running` or `reviewing`. Agent noise such as usage updates is left out. |
 | `result` | string or `null` | what the step delivered: one plain sentence of at most 140 characters, from the worker's summary or the lead's review, never a diff or code. Only once `accepted`. |
-| `reason` | string or `null` | why the step stopped, in plain words, at most 140 characters (`"The lead turned it down: …"`, `"The agent ran out of time."`). Set when `blocked`, and while `queued` for a retry after a failed attempt. |
+| `reason` | string or `null` | why the step's latest attempt stopped, in plain words, at most 140 characters (`"The lead turned it down: …"`, `"The agent ran out of time."`, `"Stopped before it finished."` after a stop or a crash). Set when `blocked`, and while `queued` to be tried again after a failed attempt or to be reviewed again after the lead could not review it (`"The lead answered without a verdict; it will review again."`). |
 | `finished` | epoch ms or `null` | when the lead accepted it. Only once `accepted`. |
 
 `attempts` counts tries, retries included (a step blocks after its second failed try; Resume sets it back to 0).
@@ -100,7 +116,7 @@ that cannot keep the stream open can long-poll `GET /api/state?since=<rev>` inst
 
 With `since` equal to the desktop's current `rev`, the request is held until the snapshot changes and then answers
 with the new snapshot (within about 250 ms of the change), or after 25 s with the unchanged one. Any other `since`
-(older, newer after a desktop restart, or malformed) answers at once, like a plain `GET /api/state`. Turning the
+(older, from before a desktop restart, or malformed) answers at once, like a plain `GET /api/state`. Turning the
 remote off answers held requests with `503`. Responses use `Cache-Control: no-store`.
 
 ## GET /api/events
@@ -110,16 +126,28 @@ Server-Sent Events. Sends `data: <Snapshot JSON>` right away and after every cha
 
 ## POST /api/action
 
-Body `{ "op": "...", "run": "<run id>", "goal": "<text>" }`.
+Body `{ "op": "...", "run": "<run id>", "goal": "<text>", "files": [{ "name": "a.pdf", "data": "<base64>" }] }`.
 
 | op | needs | does |
 |---|---|---|
-| `start` | `goal` | starts a run in the selected repo with the saved settings |
+| `start` | `goal` and/or `files` | starts a run in the selected repo with the saved settings; up to 3 `files` of 10 MB each are saved on the desktop, outside the repo, and named in the goal |
 | `pause` / `resume` / `cancel` | `run` | same as the desktop buttons |
 | `merge` | `run` (status `ready`) | fast-forward merges the run |
 | `refresh` | - | refreshes agent quotas |
+| `again` | `run` (status `merged` or `cancelled`) | starts a new run with the same goal and the saved settings |
+| `save` / `unsave` | `goal` | keeps a goal for the selected repo (newest first, at most 12) or forgets it |
+| `schedule` | `goal`, `at` (epoch ms), `daily` (bool) | the desktop starts `goal` at `at` (at most 10 per repo) |
+| `unschedule` | `id` | removes a schedule |
+| `access` | `level`: `ask`, `auto` or `full` | sets how far the selected repo's agents go without asking, remembered for that repo: `ask` keeps them in their worktree, offline, and the lead fails anything risky; `auto` (the default) has the lead fail only real bugs and real risk; `full` lets them use the internet and any file, and the lead checks only that the task is done |
+| `power` | `level`: `low`, `medium`, `high` or `max` | sets the selected repo's thinking power, remembered for that repo: the next run, started from the phone or the PC, picks its models and effort by it (`high` is the default). The lead stays on a strong model at every level (Claude Code: Opus, Fable at `max`) and only thinks less lower down; workers get lighter models too (Claude Code: Haiku, Sonnet, Opus, Fable from `low` to `max`). Each Claude Code pick has a second model to fall back to; Codex uses a light (workers only) or strongest model only when its account lists one, else its default |
 
 Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`.
+
+## GET /api/diff?run=<run id>&task=<task id>
+
+One step's changes, which the snapshot leaves out to stay small: `{ "diff": "<unified diff>", "cut": <bool> }`,
+the first 60 000 characters, `cut` when there was more. `404` with `{ "error": "Task not found" }` for a run or
+step the desktop no longer lists. Needs the bearer token like every other route.
 
 ## Pairing
 

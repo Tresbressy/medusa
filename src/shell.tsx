@@ -26,7 +26,10 @@ import {
   Check,
   Download,
   RefreshCw,
+  ShieldCheck,
+  ShieldAlert,
   Layers,
+  Gauge,
 } from 'lucide-react'
 import './shell.css' // before run-view, which brings its own sheet: shell, then run
 import { useMotion, moving, stagger, ease, ms } from './motion'
@@ -42,9 +45,10 @@ import {
   type PanelMode,
 } from './navigation'
 import { currentPlan } from './plan'
-import { reviewCount } from './labels'
+import { accessLabels, reviewCount } from './labels'
+import { powerLabels } from './power'
 import { RunMark } from './run-view'
-import type { Run, Update } from './types'
+import type { Access, Power, Run, Update } from './types'
 import type { Attachment } from './attachments'
 export const suggestions = [
   { label: 'Build a feature', icon: CodeXml, prompt: 'Build a feature that ' },
@@ -76,18 +80,22 @@ function UpdateButton({ update, act }: { update: Update; act: (step: 'check' | '
       onClick={() => act(status === 'available' ? 'download' : status === 'ready' ? 'restart' : 'check')}
     >
       {status === 'available' || status === 'downloading' ? <Download /> : <RefreshCw />}
-      {status === 'idle' && 'Check for updates'}
-      {status === 'checking' && 'Checking for updates'}
-      {status === 'latest' && 'Up to date. Check again'}
-      {status === 'available' && `Download update ${next}`}
-      {status === 'downloading' && `Downloading update ${percent}%`}
-      {status === 'ready' && 'Restart to update'}
+      <span className="label">
+        {status === 'idle' && 'Check for updates'}
+        {status === 'checking' && 'Checking for updates'}
+        {status === 'latest' && 'Up to date. Check again'}
+        {status === 'available' && `Download update ${next}`}
+        {status === 'downloading' && `Downloading update ${percent}%`}
+        {status === 'ready' && 'Restart to update'}
+      </span>
     </button>
   )
 }
-// The navigation panel's contents; App owns the <aside> around them.
+// The navigation panel's contents; App owns the <aside> around them. Closed on a wide window it stays as a rail:
+// the same rows, narrowed to their icons, so closing it is one movement and nothing disappears.
 let listed = false
 export function Sidebar({
+  rail = false,
   page,
   runs,
   recent,
@@ -103,6 +111,7 @@ export function Sidebar({
   update,
   act,
 }: {
+  rail?: boolean
   page: Page
   runs: Run[]
   recent: boolean
@@ -147,9 +156,9 @@ export function Sidebar({
           <X />
         </button>
       </div>
-      <button className="border new" onClick={() => draft()}>
+      <button className="border new" title={rail ? 'New run' : undefined} onClick={() => draft()}>
         <SquarePen />
-        New run
+        <span className="label">New run</span>
       </button>
       <div className="pages">
         <span className="nav-pill" ref={pill} aria-hidden />
@@ -159,10 +168,11 @@ export function Sidebar({
             data-place={name}
             className={name === place ? 'chosen' : ''}
             aria-current={name === place ? 'page' : undefined}
+            title={rail ? name : undefined}
             onClick={() => navigate(name)}
           >
             <Icon />
-            {name}
+            <span className="label">{name}</span>
             {name === 'Outputs' && readyCount > 0 && (
               <>
                 <span className="count" aria-hidden>
@@ -175,7 +185,7 @@ export function Sidebar({
         ))}
       </div>
       {recent && (
-        <>
+        <div className="sidebar-recent" inert={rail}>
           <div className="navtitle">Recent runs</div>
           <div className="recent" ref={recentList}>
             {runs.length ? (
@@ -194,7 +204,7 @@ export function Sidebar({
               <small>No runs yet</small>
             )}
           </div>
-        </>
+        </div>
       )}
       <footer>
         {['available', 'downloading', 'ready'].includes(update.status) && <UpdateButton update={update} act={act} />}
@@ -203,21 +213,22 @@ export function Sidebar({
           className="sidebar-plan"
           aria-haspopup="menu"
           aria-expanded={planOpen}
+          title={rail ? 'Your plan' : undefined}
           onClick={togglePlans}
         >
           <Layers aria-hidden />
-          <span>
+          <span className="label">
             Your plan
             <small>{currentPlan().name}</small>
           </span>
           <ChevronDown aria-hidden />
         </button>
-        <button data-settings="" onClick={settings}>
+        <button data-settings="" title={rail ? 'Settings' : undefined} onClick={settings}>
           <Gear />
-          Settings
+          <span className="label">Settings</span>
           <ChevronRight />
         </button>
-        <div className="row">
+        <div className="row" inert={rail}>
           <div className="machine">
             <Monitor />
           </div>
@@ -348,6 +359,7 @@ export function Header({
   root,
   status,
   panel,
+  rail,
   toggle,
   toggleRef,
   choose,
@@ -361,6 +373,7 @@ export function Header({
   root: string
   status: string
   panel: PanelMode
+  rail: boolean
   toggle: () => void
   toggleRef: React.RefObject<HTMLButtonElement | null>
   choose: () => Promise<boolean>
@@ -403,12 +416,12 @@ export function Header({
       </button>
       <div className="capsule">
         {/* With the sidebar open these live there; the header keeps only what the sidebar lacks. */}
-        {panel !== 'nav' && (
+        {panel !== 'nav' && !rail && (
           <button className="round" aria-label="New run" title="New run" onClick={() => draft()}>
             <SquarePen />
           </button>
         )}
-        {!panel && (
+        {!panel && !rail && (
           <button className="round gear" aria-label="Open settings" title="Settings" onClick={settings}>
             <Gear />
           </button>
@@ -444,6 +457,14 @@ export function Composer({
   toolsRef,
   toolsOpen,
   toggleTools,
+  access,
+  accessRef,
+  accessOpen,
+  toggleAccess,
+  power,
+  powerRef,
+  powerOpen,
+  togglePower,
   configure,
   agents,
   requestRun,
@@ -462,6 +483,14 @@ export function Composer({
   toolsRef: React.RefObject<HTMLButtonElement | null>
   toolsOpen: boolean
   toggleTools: () => void
+  access: Access
+  accessRef: React.RefObject<HTMLButtonElement | null>
+  accessOpen: boolean
+  toggleAccess: () => void
+  power: Power
+  powerRef: React.RefObject<HTMLButtonElement | null>
+  powerOpen: boolean
+  togglePower: () => void
   configure: () => void
   agents: () => void
   requestRun: () => Promise<void>
@@ -508,6 +537,30 @@ export function Composer({
             onClick={toggleTools}
           >
             <Plus />
+          </button>
+          <button
+            ref={accessRef}
+            className={'pill access' + (access === 'full' ? ' warn' : '')}
+            aria-label={'Approvals: ' + accessLabels[access].label}
+            title={accessLabels[access].detail}
+            aria-haspopup="menu"
+            aria-expanded={accessOpen}
+            onClick={toggleAccess}
+          >
+            {access === 'full' ? <ShieldAlert /> : <ShieldCheck />}
+            <span className="label">{accessLabels[access].label}</span>
+          </button>
+          <button
+            ref={powerRef}
+            className="pill power"
+            aria-label={'Thinking power: ' + powerLabels[power].label}
+            title={powerLabels[power].detail}
+            aria-haspopup="menu"
+            aria-expanded={powerOpen}
+            onClick={togglePower}
+          >
+            <Gauge />
+            <span className="label">{powerLabels[power].label}</span>
           </button>
           <textarea
             ref={input}

@@ -7,6 +7,8 @@ import {
   Moon,
   FolderOpen,
   Paperclip,
+  Bookmark,
+  AlarmClock,
   ArrowUpRight,
   RefreshCw,
   SlidersHorizontal,
@@ -23,7 +25,7 @@ import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
 import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles } from './pages'
-import { Layer, Modal, Toast, ProfileForm, RunForm, PlanDetails } from './dialogs'
+import { Layer, Modal, Toast, ProfileForm, RunForm, PlanDetails, ScheduleForm } from './dialogs'
 import {
   desktopPages,
   destinations,
@@ -42,9 +44,10 @@ import {
 } from './navigation'
 import { tapped, transit } from './morph'
 import { currentPlan, planOffers, type PlanOffer } from './plan'
-import type { State, Settings, Profile, Update } from './types'
+import { accessLevels, powers, type State, type Settings, type Profile, type Update } from './types'
 import { TeamPage } from './team-ui'
-import { refreshLabel } from './labels'
+import { accessLabels, accessTitle, refreshLabel } from './labels'
+import { powerLabels, powerTitle } from './power'
 import { Menu, type MenuItem } from './menu'
 import { attachmentCount, type Attachment } from './attachments'
 declare global {
@@ -129,6 +132,8 @@ function App() {
     [pending, setPending] = useState('')
   const moreButton = useRef<HTMLButtonElement>(null)
   const toolsButton = useRef<HTMLButtonElement>(null)
+  const accessButton = useRef<HTMLButtonElement>(null)
+  const powerButton = useRef<HTMLButtonElement>(null)
   const planButton = useRef<HTMLButtonElement>(null)
   const draftGeneration = useRef(0)
   const slow = useAfter(!s)
@@ -180,6 +185,12 @@ function App() {
   const toggle = useRef<HTMLButtonElement>(null)
   const closePanel = () => {
     if (shownLayer.current.menu === 'plans') openMenu('')
+    // Wide: the panel narrows to its rail in one CSS movement (shell.css), and the page widens with it.
+    if (wide.matches && panelMode === 'nav') {
+      putPanel('')
+      setPinned('closed')
+      return toggle.current?.focus()
+    }
     transit(
       () => {
         putPanel('')
@@ -307,7 +318,16 @@ function App() {
   async function send(op: string, data?: unknown) {
     try {
       warn('')
-      await api.send(op, data)
+      const result = await api.send(op, data)
+      // Run again opens the new run, as a start from the composer does.
+      if (op === 'again')
+        transit(
+          () => {
+            navigate('Chat')
+            select(result)
+          },
+          { look: 'page', from: tapped(), to: () => surface.current },
+        )
       return true
     } catch (e) {
       warn((e as Error).message)
@@ -368,7 +388,12 @@ function App() {
     setPending('start')
     warn('')
     try {
-      const id: string = await api.send('start', { goal, settings, attachments: attachments.map(({ id }) => id) })
+      // The composer's pills (approvals, thinking power) are what count, even if Run settings were opened before.
+      const id: string = await api.send('start', {
+        goal,
+        settings: { ...settings, access: s.settings.access, power: s.settings.power },
+        attachments: attachments.map(({ id }) => id),
+      })
       write((now) => (now === goal ? '' : now))
       setAttachments((now) => (now === attachments ? [] : now))
       configure(undefined)
@@ -563,6 +588,20 @@ function App() {
       },
       ...suggestions.map(({ label, icon, prompt }) => ({ id: label, label, icon, run: () => append(prompt) })),
       {
+        id: 'save-goal',
+        label: (s.settings.saved ?? []).includes(goal.trim()) ? 'Saved' : 'Save this goal',
+        icon: Bookmark,
+        disabled: !goal.trim() || (s.settings.saved ?? []).includes(goal.trim()),
+        run: () => void send('keep', { goal, on: true }),
+      },
+      {
+        id: 'schedule',
+        label: 'Schedule this goal',
+        icon: AlarmClock,
+        disabled: !goal.trim(),
+        run: () => open('schedule'),
+      },
+      {
         id: 'handoff',
         label: 'Copy task and open ChatGPT',
         icon: ArrowUpRight,
@@ -571,6 +610,21 @@ function App() {
       },
       { id: 'config', label: 'Run settings', icon: SlidersHorizontal, run: () => open('config') },
     ],
+    // Saved with the project's settings, so each repository keeps its own level.
+    access: accessLevels.map((level) => ({
+      id: level,
+      ...accessLabels[level],
+      checked: (s.settings.access ?? 'auto') === level,
+      warn: level === 'full',
+      run: () => void send('settings', { ...s.settings, access: level }),
+    })),
+    // Also the project's: the next run, from here or the phone, picks its models by it (power.ts).
+    power: powers.map((level) => ({
+      id: level,
+      ...powerLabels[level],
+      checked: (s.settings.power ?? 'high') === level,
+      run: () => void send('settings', { ...s.settings, power: level }),
+    })),
     plans: planOffers.map((offer) => ({
       id: offer.name,
       label: offer.name,
@@ -585,6 +639,8 @@ function App() {
     more: { button: moreButton, label: 'More options' },
     tools: { button: toolsButton, label: 'Task tools' },
     plans: { button: planButton, label: 'Medusa plans' },
+    access: { button: accessButton, label: 'Approvals' },
+    power: { button: powerButton, label: 'Thinking power' },
   }
   const pickReview = (id: string) => {
     if (id !== reviewed?.id)
@@ -598,7 +654,20 @@ function App() {
   const pageBody = (
     <>
       {below === 'Chat' && (
-        <Home runs={all} suggestions={prompts === 'show'} openRun={openRun} append={append} />
+        <Home
+          runs={all}
+          suggestions={prompts === 'show'}
+          openRun={openRun}
+          append={append}
+          saved={s.settings.saved ?? []}
+          schedules={s.settings.schedules ?? []}
+          startSaved={(g) => {
+            write(g)
+            open('start')
+          }}
+          forget={(g) => void send('keep', { goal: g, on: false })}
+          unschedule={(id) => void send('unschedule', id)}
+        />
       )}
       {below === 'Tasks' && (
         <Tasks
@@ -638,17 +707,19 @@ function App() {
   return (
     <>
       {panelMode && !isWide && <div className="scrim" onClick={closePanel} />}
-      {panelMode && (
+      {(panelMode || isWide) && (
         <aside
           ref={sidebar}
           tabIndex={-1}
-          aria-label={panelMode === 'nav' ? 'Navigation' : 'Settings'}
+          className={panelMode ? undefined : 'rail'}
+          aria-label={panelMode === 'settings' ? 'Settings' : 'Navigation'}
           onScroll={() => {
             if (shownLayer.current.menu === 'plans') openMenu('')
           }}
         >
-          {panelMode === 'nav' ? (
+          {panelMode !== 'settings' ? (
             <Sidebar
+              rail={!panelMode}
               page={page}
               runs={all}
               recent={recent}
@@ -690,10 +761,12 @@ function App() {
           root={s.root}
           status={projectStatus(all, shown)}
           panel={panelMode}
+          rail={isWide && !panelMode}
           toggle={() => {
             if (panelMode) return closePanel()
-            if (wide.matches) setPinned('open')
-            setPanel('nav')
+            if (!wide.matches) return setPanel('nav')
+            setPinned('open')
+            putPanel('nav')
           }}
           toggleRef={toggle}
           choose={choose}
@@ -739,6 +812,14 @@ function App() {
             toolsRef={toolsButton}
             toolsOpen={menu === 'tools'}
             toggleTools={() => openMenu(shownLayer.current.menu === 'tools' ? '' : 'tools')}
+            access={s.settings.access ?? 'auto'}
+            accessRef={accessButton}
+            accessOpen={menu === 'access'}
+            toggleAccess={() => openMenu(shownLayer.current.menu === 'access' ? '' : 'access')}
+            power={s.settings.power ?? 'high'}
+            powerRef={powerButton}
+            powerOpen={menu === 'power'}
+            togglePower={() => openMenu(shownLayer.current.menu === 'power' ? '' : 'power')}
             configure={() => open('config')}
             agents={() => navigate('Agents')}
             requestRun={requestRun}
@@ -769,6 +850,17 @@ function App() {
               <RemoteSettings />
             </Modal>
           )}
+          {modal === 'schedule' && (
+            <ScheduleForm
+              goal={goal}
+              close={() => open('')}
+              schedule={async (at, daily) => {
+                const ok = await send('schedule', { goal, at, daily })
+                if (ok) write('')
+                return ok
+              }}
+            />
+          )}
           {modal === 'plan' && planOffer && (
             <PlanDetails offer={planOffer} upgrade={() => void send('upgradePlan')} close={() => open('')} />
           )}
@@ -782,6 +874,7 @@ function App() {
           key={menu}
           anchor={menuAnchors[menu].button.current}
           label={menuAnchors[menu].label}
+          title={menu === 'access' ? accessTitle : menu === 'power' ? powerTitle : undefined}
           items={menus[menu]}
           close={() => openMenu('')}
         />

@@ -40,7 +40,7 @@ impl App {
             motion::busy();
         }
         let code = self.pair_mode == PairMode::Code;
-        let code_k = if motion::reduced() { code as u8 as f32 } else { ctx.animate_bool_with_time_and_easing(Id::unique("pair-mode-k"), code, 0.35, motion::ease_in_out) };
+        let code_k = if motion::reduced() { code as u8 as f32 } else { ctx.animate_bool_with_time_and_easing(Id::unique("pair-mode-k"), code, 0.35, motion::ease) };
         // the halo takes the top half; typing the code needs the room, so it folds down to a band
         let view_h = screen.height() - top;
         let scan_h = (view_h * 0.4).clamp(210.0, 430.0);
@@ -65,7 +65,7 @@ impl App {
                 let (fc, fr) = morph::ScanMorph { tile: tile_rect, vf, screen: ctx.content_rect() }.front(t);
                 // the sweep eases off as the scanner closes back onto the tile, so the dashes are all home before
                 // it lands (they would snap back in one frame)
-                (fc, fr, motion::ease_in_out(t / 0.3))
+                (fc, fr, motion::ease(t / 0.3))
             });
             let p = ui.painter();
             self.halo.paint(p, halo::Field { rect: field, centre: c, hole: tile * 0.74 + 8.0 }, time, 1.0, ok, front);
@@ -76,8 +76,8 @@ impl App {
                 // the mark traces itself as the screen opens, unless the splash has just drawn it into the tile;
                 // a finished pairing turns the tile green and undraws the mark as the check draws in
                 let fresh = self.splash.is_some_and(|sp| at <= sp + 0.56);
-                let trace = if fresh { 1.0 } else { motion::ease_in_out(motion::linear(time, at + 0.1, 0.9)) };
-                let mark = trace * (1.0 - success.map_or(0.0, |t| motion::ease_in_out(motion::linear(time, t, 0.35))));
+                let trace = if fresh { 1.0 } else { motion::ease(motion::linear(time, at + 0.1, 0.9)) };
+                let mark = trace * (1.0 - success.map_or(0.0, |t| motion::ease(motion::linear(time, t, 0.35))));
                 let geo = morph::ScanMorph { tile: tile_rect, vf: tile_rect, screen: ctx.content_rect() };
                 geo.paint_tile(p, 0.0, morph::Look { ok, mark }, |_, _| {});
             }
@@ -86,7 +86,7 @@ impl App {
                 let r = tile * 0.56;
                 let pts = paint::arc_points(c, r, -std::f32::consts::FRAC_PI_2, ring * std::f32::consts::TAU);
                 paint::round_line(p, &pts, Stroke::new(3.0, OK));
-                check(p, c, r, motion::ease_out(motion::linear(time, t + 0.2, 0.3)), OK);
+                check(p, c, r, motion::ease(motion::linear(time, t + 0.2, 0.3)), OK);
             }
             Frame::new().inner_margin(Margin::symmetric(GUTTER as i8, 0)).show(ui, |ui| {
                 let w = ui.available_width().min(400.0);
@@ -309,7 +309,7 @@ impl App {
                 let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
                 self.anchor(Anchor::Mark, r.shrink(4.0), r.width() / 2.0, Color32::TRANSPARENT, time); // the launch iris closes on it as a circle of background
                 let fresh = self.splash.is_some_and(|sp| self.enter_at() <= sp + 0.56);
-                let trace = if fresh { 1.0 } else { motion::ease_in_out(motion::linear(time, self.enter_at(), 0.8)) };
+                let trace = if fresh { 1.0 } else { motion::ease(motion::linear(time, self.enter_at(), 0.8)) };
                 paint::mark(ui.painter(), r.shrink(4.0), trace, 1.4, 1.0);
                 ui.add_space(10.0);
                 heading(ui, hello, display(30.0), TEXT);
@@ -341,6 +341,7 @@ impl App {
                         // the run grows out of its card
                         self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, time);
                         if tapped(&resp) {
+                            self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, time); // it grows out of this one, not another for the same run
                             self.open_run(&run.id);
                         }
                         if working(&run.status) && self.live() {
@@ -459,7 +460,7 @@ impl App {
                     }
                     // the facts as a short list with bold labels
                     let agents = run_agents(&run);
-                    let facts: Vec<(&str, String)> = [("Branch", run.branch.clone()), ("Agents", agents)].into_iter().filter(|(_, v)| !v.is_empty()).collect();
+                    let facts: Vec<(&str, String)> = [("Branch", run.branch.clone()), ("Lead", run.lead.clone()), ("Workers", agents)].into_iter().filter(|(_, v)| !v.is_empty()).collect();
                     if !facts.is_empty() {
                         ui.add_space(8.0);
                         for (label, value) in facts {
@@ -500,6 +501,22 @@ impl App {
                             let lit = focus.as_ref().filter(|(_, task, _)| *task == t.id).map(|(_, _, at)| *at);
                             let (row, ticking) = checklist_row(ui, &run, t, i + 1 == n, now, time, live, lit);
                             timer |= ticking;
+                            // a finished step opens its changes under it, fetched from the desktop on the tap
+                            if t.status == "accepted" {
+                                let open = self.changes.as_ref().is_some_and(|(r, k, _)| *r == run.id && *k == t.id);
+                                let hit = ui.interact(row, Id::unique(("changes", &run.id, &t.id)), Sense::click());
+                                if tapped(&hit) && self.live() {
+                                    android::haptic(android::Haptic::Select);
+                                    self.changes = (!open).then(|| (run.id.clone(), t.id.clone(), None));
+                                    if !open {
+                                        api::spawn_diff(self.base(), self.token.trim().into(), run.id.clone(), t.id.clone(), self.actions.0.clone(), ctx.clone());
+                                    }
+                                }
+                                if open {
+                                    let got = self.changes.as_ref().and_then(|c| c.2.clone());
+                                    changes_block(ui, got.as_ref(), time);
+                                }
+                            }
                             if let Some(at) = lit {
                                 let flag = Id::unique(("focus-scrolled", at.to_bits()));
                                 if !ui.ctx().data(|d| d.get_temp::<bool>(flag).unwrap_or(false)) {
@@ -546,8 +563,13 @@ impl App {
                     let bw = ((ui.available_width() - 8.0) / 2.0).min(220.0);
                     ui.horizontal(|ui| {
                         if finished(st) {
-                            ui.add_space(6.0);
-                            ui.label(RichText::new(if st == "merged" { "This run is merged." } else { "This run was cancelled." }).font(body()).color(MUTED));
+                            // the same goal as a new run, from the latest code
+                            if tapped(&pill(ui, doing("again", "Run again"), Some(Icon::Refresh), Kind::Primary, bw)) {
+                                self.await_new = Some(snap.runs.first().map(|r| r.id.clone()).unwrap_or_default());
+                                self.act(ctx, op("again"));
+                            }
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(if st == "merged" { "Merged." } else { "Cancelled." }).font(body()).color(MUTED));
                             return;
                         }
                         if st == "ready" {
@@ -611,7 +633,7 @@ impl App {
             let k = if motion::reduced() {
                 f32::from(u8::from(self.important_open))
             } else {
-                ui.ctx().animate_bool_with_time_and_easing(Id::unique("important-open"), self.important_open, 0.24, motion::ease_out)
+                ui.ctx().animate_bool_with_time_and_easing(Id::unique("important-open"), self.important_open, 0.24, motion::ease)
             };
             let mid = Id::unique("important-h");
             let full_h = ui.ctx().data(|d| d.get_temp::<f32>(mid)).unwrap_or(important.len().max(1) as f32 * IMPORTANT_ROW);
@@ -633,6 +655,7 @@ impl App {
                     self.anchor(Anchor::Run(run.id.clone()), resp.rect, 14.0, SURFACE, time);
                     self.live_fx |= live && working(&run.status) && !motion::reduced();
                     if tapped(&resp) {
+                        self.hint(Anchor::Run(run.id.clone()), resp.rect, 14.0, SURFACE, time); // it grows out of this one, not another for the same run
                         self.open_run_from(&run.id);
                     }
                 }
@@ -648,6 +671,22 @@ impl App {
             if tapped(&all) {
                 self.page = Some(Page::Runs);
             }
+            // goals the desktop starts by itself; a tap asks before removing one
+            if !snap.schedules.is_empty() {
+                ui.add_space(10.0);
+                group_head(ui, &format!("Scheduled · {}", snap.schedules.len()));
+                card_with(ui, Margin::same(4), |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (i, x) in snap.schedules.iter().enumerate() {
+                        let row = crate::choice_row(ui, if x.daily { Icon::Refresh } else { Icon::Clock }, &x.goal, &crate::when(x.at, x.daily, now), TEXT, None);
+                        spot(["schedule-0", "schedule-1", "schedule-2"][i.min(2)], row.rect);
+                        if tapped(&row) {
+                            self.hint(Anchor::Sheet, row.rect, 16.0, RAISED, time);
+                            self.open_sheet(Sheet::Unschedule(x.id.clone()));
+                        }
+                    }
+                });
+            }
             // what the runs made, a row of result cards that runs off the edge
             if !made.is_empty() {
                 ui.add_space(14.0);
@@ -661,12 +700,13 @@ impl App {
                             let resp = output_card(ui, run, &snap, now, MADE_W, MADE_PREVIEW, !self.growing(&run.id));
                             self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time);
                             if tapped(&resp) {
+                                self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time); // it grows out of this one, not another for the same run
                                 self.open_run_from(&run.id);
                             }
                         }
                     });
                 });
-                spot("made-here", out.inner_rect);
+                spot("made-here", Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), out.content_size.y)));
             }
             // the rest, as one grouped list
             ui.add_space(16.0);
@@ -716,6 +756,7 @@ impl App {
                 self.live_fx |= live && working(&run.status) && !motion::reduced();
                 if tapped(&resp) {
                     ui.ctx().memory_mut(|m| m.surrender_focus(Id::unique("search")));
+                    self.hint(Anchor::Run(run.id.clone()), resp.rect, 14.0, SURFACE, time); // it grows out of this one, not another for the same run
                     self.open_run_from(&run.id);
                 }
             }
@@ -753,6 +794,7 @@ impl App {
                 let resp = rise(ui, motion::stagger(time, at, i, 0.35), |ui| output_card(ui, run, &snap, now, w, h, goal));
                 self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time);
                 if tapped(&resp) {
+                    self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time); // it grows out of this one, not another for the same run
                     self.open_run_from(&run.id);
                 }
                 ui.add_space(14.0);
@@ -875,6 +917,7 @@ impl App {
                         // a working run's status dot pulses (the only loop on the page), at the slow live rate
                         self.ambient |= live && working(&run.status);
                         if tapped(&resp) {
+                            self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, time); // it grows out of this one, not another for the same run
                             self.open_run_from(&run.id);
                         }
                         ui.add_space(2.0);
@@ -931,7 +974,7 @@ impl App {
                     ui.add_space(8.0);
                     ui.vertical_centered(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(112.0, 112.0), Sense::hover());
-                        paint::mark(ui.painter(), r.shrink(8.0), motion::ease_in_out(motion::linear(time, at, 0.9)), 1.6, 1.0);
+                        paint::mark(ui.painter(), r.shrink(8.0), motion::ease(motion::linear(time, at, 0.9)), 1.6, 1.0);
                         ui.add_space(8.0);
                         widgets::text_at(ui.painter(), pos2(r.center().x, ui.cursor().top()), Align2::CENTER_TOP, "Medusa", display(26.0), TEXT, -0.02);
                         ui.add_space(34.0);
@@ -1199,7 +1242,7 @@ fn agent_row(ui: &mut Ui, a: &Agent, now: f64, last: bool) {
             Some(col) => {
                 paint::ring_gauge(p, c, 29.0, 5.0, shown, RAISED, |f| col.lerp_to_gamma(TEXT, 0.12 * (1.0 - f)));
                 widgets::text_at(p, c + vec2(0.0, -1.0), Align2::CENTER_CENTER, &format!("{:.0}", a.left.unwrap_or(0.0)), display(19.0), TEXT, -0.01);
-                p.text(c + vec2(0.0, 13.0), Align2::CENTER_CENTER, "% left", egui::FontId::new(9.5, theme::family("medium")), MUTED);
+                p.text(c + vec2(0.0, 13.0), Align2::CENTER_CENTER, "% left", egui::FontId::new(10.0, theme::family("medium")), MUTED);
             }
             None => {
                 p.circle_stroke(c, 29.0, Stroke::new(5.0, RAISED));
@@ -1211,7 +1254,7 @@ fn agent_row(ui: &mut Ui, a: &Agent, now: f64, last: bool) {
         let name = elided(ui, &a.provider, semibold(17.0), TEXT, tw);
         let nh = name.size().y;
         p.galley(pos2(x, r.top() + 4.0), name, TEXT);
-        let model = elided(ui, &a.model, mono(12.5), MUTED, tw);
+        let model = elided(ui, &a.model, mono(12.0), MUTED, tw);
         p.galley(pos2(x, r.top() + 8.0 + nh), model, MUTED);
         ui.scope_builder(UiBuilder::new().max_rect(Rect::from_min_max(pos2(x - 2.0, r.bottom() - 24.0), r.max)), |ui| {
             let color = if a.ready { OK } else { WARN };
@@ -1313,7 +1356,7 @@ fn code_boxes(ui: &mut Ui, code: &mut String, error: bool, time: f64) {
 fn pair_button(ui: &mut Ui, state: &PairState, time: f64, label: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     let busy = *state == PairState::Pairing;
-    let k = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("morph"), busy, 0.25, motion::ease_in_out);
+    let k = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("morph"), busy, 0.25, motion::ease);
     let w = rect.width() + (176.0f32.min(rect.width()) - rect.width()) * k;
     let r = widgets::press(&resp, Rect::from_center_size(rect.center(), vec2(w, rect.height())));
     let p = ui.painter();
@@ -1442,7 +1485,7 @@ fn info_row(ui: &mut Ui, kind: Icon, title: &str, sub: &str, dot: Color32) {
     p.circle_filled(pos2(x + 3.0, y), 3.0, dot);
     let g = elided(ui, sub, caption(), MUTED, w - 12.0);
     p.galley(pos2(x + 11.0, y - g.size().y / 2.0), g, MUTED);
-    p.hline(x..=rect.right(), rect.bottom(), Stroke::new(1.0, LINE));
+    // the only row of its card: no separator under it (one would cut across the card's round corner)
 }
 
 /// What a button says while its action is on its way to the desktop.
@@ -1548,6 +1591,48 @@ thread_local! {
 /// reviewed, a tick once accepted, a clear stop mark when blocked), the title with the agent working it, and a line
 /// under it (the live step while it runs, the result once done, why it stopped). A step the desktop ticks off while
 /// it shows draws its tick in (at once with reduced motion). Returns the row and whether a timer shows.
+/// A finished step's changes, as the desktop sent them: added lines green, removed ones red, in mono.
+fn changes_block(ui: &mut Ui, got: Option<&api::Diff>, time: f64) {
+    ui.add_space(4.0);
+    let w = ui.available_width();
+    let (text, cut) = match got {
+        None => {
+            let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
+            paint::typing_dots(ui.painter(), pos2(r.left() + 38.0, r.center().y), time, MUTED);
+            return;
+        }
+        Some(Err(e)) => (format!("Could not load the changes: {e}"), false),
+        Some(Ok((d, _))) if d.trim().is_empty() => ("This step changed no files.".to_string(), false),
+        Some(Ok((d, cut))) => (d.clone(), *cut),
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = w - 24.0;
+    // shortcut: the first 300 lines are drawn; the desktop shows the rest
+    let lines: Vec<&str> = text.lines().collect();
+    for line in lines.iter().take(300) {
+        let color = if line.starts_with('+') && !line.starts_with("+++") {
+            OK
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            ERR
+        } else if line.starts_with("@@") || line.starts_with("diff ") {
+            FAINT
+        } else {
+            MUTED
+        };
+        job.append(line, 0.0, egui::TextFormat { font_id: mono(12.0), color, line_height: Some(16.0), ..Default::default() });
+        job.append("\n", 0.0, egui::TextFormat { font_id: mono(12.0), line_height: Some(16.0), ..Default::default() });
+    }
+    if cut || lines.len() > 300 {
+        job.append("Longer than this. The desktop shows all of it.", 0.0, egui::TextFormat { font_id: caption(), color: FAINT, ..Default::default() });
+    }
+    let g = ui.painter().layout_job(job);
+    let (r, _) = ui.allocate_exact_size(vec2(w, g.size().y + 20.0), Sense::hover());
+    spot("changes", r);
+    ui.painter().rect_filled(r, 12.0, BG);
+    ui.painter().galley(r.min + vec2(12.0, 10.0), g, MUTED);
+    ui.add_space(6.0);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f64, live: bool, lit: Option<f64>) -> (Rect, bool) {
     let w = ui.available_width();
@@ -1572,7 +1657,7 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
         }
         _ => (None, FAINT, None),
     };
-    let rw = right.as_ref().map_or(0.0, |r| ui.painter().layout_no_wrap(r.clone(), mono(12.5), MUTED).size().x + 8.0);
+    let rw = right.as_ref().map_or(0.0, |r| ui.painter().layout_no_wrap(r.clone(), mono(12.0), MUTED).size().x + 8.0);
     let sub = line.as_ref().map(|l| widgets::wrapped(ui, l, caption(), line_color, w - x - rw, 2));
     let h = 14.0 + title.size().y + sub.as_ref().map_or(0.0, |g| g.size().y + 3.0) + 10.0;
     let (r, _) = ui.allocate_exact_size(vec2(w, h.max(46.0)), Sense::hover());
@@ -1605,7 +1690,7 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
             }
             let pop = 1.0 + 0.16 * (k * std::f32::consts::PI).sin();
             p.circle_filled(c, 10.0 * pop, OK);
-            check_w(p, c, 13.0, motion::ease_out(k), ON_ACCENT, 2.2);
+            check_w(p, c, 13.0, motion::ease(k), ON_ACCENT, 2.2);
         }
         "blocked" => {
             p.circle_filled(c, 10.0, ERR);
@@ -1639,7 +1724,7 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
         let y = r.top() + 14.0 + title_h + 3.0;
         p.galley(pos2(r.left() + x, y), g, line_color);
         if let Some(right) = &right {
-            widgets::text_at(p, pos2(r.right(), y), Align2::RIGHT_TOP, right, mono(12.5), MUTED, 0.0);
+            widgets::text_at(p, pos2(r.right(), y), Align2::RIGHT_TOP, right, mono(12.0), MUTED, 0.0);
         }
     }
     if !last {
@@ -1741,7 +1826,7 @@ fn overview_line(run: &Run) -> (&'static str, String) {
 
 /// A section caption that folds its section: the caption, and a chevron that turns as it opens.
 fn fold_head(ui: &mut Ui, text: &str, open: bool) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::click());
     let p = ui.painter();
     let tr = widgets::text_at(p, pos2(r.left() + 4.0, r.center().y), Align2::LEFT_CENTER, text, semibold(17.0), MUTED, 0.0);
     let k = ui.ctx().animate_bool_with_time(resp.id.with("turn"), open, if motion::reduced() { 0.0 } else { 0.2 });
@@ -1863,7 +1948,7 @@ fn output_card(ui: &mut Ui, run: &Run, snap: &Snapshot, now: f64, w: f32, previe
     let meta = elided(ui, &made_meta(run, snap, now), caption(), MUTED, tw - 4.0);
     let h = preview_h + 10.0 + title.size().y + 2.0 + meta.size().y;
     let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
-    let k = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.16, motion::ease_out);
+    let k = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.16, motion::ease);
     let preview = Rect::from_min_size(r.min, vec2(w, preview_h)).shrink(k * 3.0);
     let p = ui.painter();
     p.rect_filled(preview, R_CARD, PAPER);

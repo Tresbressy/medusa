@@ -1,68 +1,113 @@
 # Medusa design language
 
-One look for the desktop app and the phone app: calm, dark-first, warm neutrals, one signature gradient used
-sparingly, generous spacing, quiet motion. Original to Medusa; it borrows no other product's logo, colours or layout.
+One look for the desktop app and the phone app: black, white and mint, nothing else. Calm, dark-first, generous
+spacing, quiet motion. Original to Medusa; it borrows no other product's logo, colours or layout.
 
 ## Colour
 
-| Token | Dark | Light (desktop) | Use |
+The split is 60 / 30 / 10: background, then text, cards and lines (white on dark, near-black on white, and see-through
+tints of it), then mint. Dark is the default. Settings offers **Medusa** as the theme, plus Light and Dark. Warm and
+Grove are gone: a saved Warm or Grove becomes Medusa.
+
+| Token | Dark | Light | Use |
 |---|---|---|---|
-| `bg` | `#151413` | `#FAF9F6` | window background |
-| `surface` | `#1E1D1B` | `#FFFFFF` | cards, composer, sheets |
-| `raised` | `#282725` | `#F2F0EB` | pressed, hovered, inputs |
-| `line` | `rgba(255,255,255,.08)` | `rgba(20,18,15,.09)` | hairlines, borders |
-| `text` | `#F4F2ED` | `#1B1A17` | primary text |
-| `muted` | `#A39F96` | `#6E6A62` | secondary text |
-| `faint` | `#6F6B64` | `#A29E95` | hints, disabled |
-| `ok` | `#7CC39A` | `#2E8F5A` | ready, accepted, merged |
-| `warn` | `#E9B25E` | `#B5791E` | paused, quota low |
-| `err` | `#EF7A6B` | `#C2412F` | blocked, failed |
+| `bg` | `#080E0B` | `#FFFFFF` | window background |
+| `panel` | `#121815` | `#F5F5F5` | sidebar |
+| `surface` | `#171C1A` | `#F0F1F0` | cards, composer, sheets |
+| `raised` | `#212624` | `#E6E7E6` | inputs, tracks, hover fills |
+| `high` | `#303533` | `#D7D8D8` | pressed on raised, review fill |
+| `text` | `#FFFFFF` | `#080E0B` | primary text |
+| `muted` | `#C4C5C4` | `#393E3B` | secondary text |
+| `faint` | `#AEB0AF` | `#535755` | hints, disabled |
+| `line` / `line-strong` | white at 10 % / 20 % | `#080E0B` at 12 % / 24 % | hairlines, borders |
+| `hover` / `press` | white at 5 % / 9 % | `#080E0B` at 5 % / 9 % | hover and pressed fills |
+| `accent` | `#B2F0CB` | `#B2F0CB` | mint, as a fill only |
+| `on-accent` | `#080E0B` | `#080E0B` | ink on mint, always |
+| `accent-ink` / `focus` | `#B2F0CB` | `#080E0B` | mint on dark; near-black on white |
+| `mark` | `#AEB0AF` | `#535755` | meaningful unfilled rings and control edges |
+| `ok` | `#B2F0CB` | `#B2F0CB` | done |
+| `warn`, `err` | `#FFFFFF` | `#080E0B` | paused, blocked, failed: full-strength text |
 
-**Signature gradient** `medusa`: `#F4A261 → #E5636F → #9D6BF2` (apricot, coral rose, violet), 135°.
-Never for body text or large backgrounds.
+Secondary surfaces and text are opaque equivalents of white or near-black tints, so contrast is predictable.
+Text holds at least 4.5:1 and marks 3:1 on every surface in both modes, and `tests/ui-contrast.test.ts` reads the
+tokens from `src/ui.css` to keep it so.
 
-**Desktop** uses the gradient only where it carries meaning: the **quota and progress fills** (an amount) and the
-**brand mark** (`medusa.svg`). Everything else is flat:
+- Mint is for the one main action, the selected tab, progress, live status and focus. The send button and Start run are
+  flat mint with `on-accent` ink. Other primary buttons are `text` on `bg`.
+- On white, mint is never text, a thin line or a focus ring: those use `#080E0B`. A mint fill on white gets a dark
+  boundary (ticks, selected tabs, pills, switches), and progress fills are dark in light mode.
+- No coral, red, amber or blue, and no signature gradient. The only gradients left are the select chevron and the
+  neutral hatch that marks unknown usage.
+- One exception: Full access in the composer's approvals (`--caution`, orange `#FFA463` on dark, `#A84300` on
+  white), because it lifts the agents' safety limits. It always comes with its words and an alert or shield icon.
+- State is never carried by colour alone. Done is a filled mint tick. Paused is a pause icon and the word. Blocked and
+  failed are an alert icon and the word in full-strength text. Low quota keeps the normal progress fill and says
+  "Low" in words once 20 % or less is left.
+- Focus is a single 2 px ring in `focus`, with no halo; on a mint control it sits 3 px out so it stays apart from the
+  fill.
+- No glows, coloured shadows, ambient orbs or blurred decoration. Live state is a mint dot that pulses.
+- The Medusa mark is white on black (`medusa.svg`, a black tile with white paths); there is no tile gradient. The window
+  background is `#080E0B`, and the phone pairing page uses the same dark column with a mint button.
 
-- The one action that sets agents to work (the composer's send, Start run) is the rose stop as a solid `accent`
-  fill with `on-grad` ink (4.5:1 or more in every theme, tested). Other primary buttons are `text` on `bg`.
-- Focus is a single 2 px ring in `accent-ink` (3:1 or more on every surface, tested), with no halo. The composer
-  shows it as its border plus one inset pixel.
-- No glows, coloured shadows, ambient orbs or blurred decoration. Live state is a solid accent dot.
-- Palette swatches are the palette's background and accent split on the diagonal (two flat colours).
-- Status pills and the Review count are text, not bare dots.
+## Desktop structure
 
-The phone keeps its own gradient uses, listed under Phone below (primary action, active-run glow, focus at 40 %
-alpha, the tab-switch front, the pairing halo).
+The desktop takes the phone's floating shell and shapes it for a wide window. It is not a stretched phone: there is no
+bottom tab bar and no hidden drawer on a wide window.
 
-## Phone (Grove, dark)
+- **Sidebar**: a floating rounded panel (248 px, inset 12 px, 22 px radius, `panel` with a hairline): the mark, New run,
+  Chat, Tasks, Outputs, Desktop, then recent runs. Hidden, it narrows (280 ms, `--ease`) to a 56 px rail of its icons; in a window narrower than 760 px it opens as an
+  overlay with a scrim. The selected place gets a mint pill that slides.
+- **Project capsule** on top: the repository's initial, its name and a live status line ("2 of 6 done", "Idle", "1 run
+  working"). Clicking it changes the repository.
+- **Composer pill** floats at the bottom of Chat and Tasks: +, the text, run settings and send. There is no mic: the PC
+  has no speech input.
+- **Ctrl+K** still jumps straight to every page.
 
-The phone app uses the desktop's **Grove** palette in its dark theme (`src/ui.css`,
-`:root[data-palette='grove'][data-theme='dark']`), in `mobile/src/theme.rs`. Same roles as above:
+| Place | Holds |
+|---|---|
+| Chat | Home (greeting, pick up where you left off, starters) or the open run |
+| Tasks | Runs that need you, all runs, search |
+| Outputs | What runs made, with the Review page: diffs, test results, merge. The count of runs to review sits here |
+| Desktop | Grouped rows opening Agents, Accounts, History, Intelligence, Team workspace (when the plan has it), Phone remote, Settings |
+
+**An open run.** Left: the goal as the user's bubble, Medusa's reply card (status sentence, current step as a link,
+branch, agents, live line, timer), then the actions the run allows. Right, always visible: Plan (the checklist with its
+expandable details) and Activity (the feed). Narrow windows use one column in the phone's order: reply, Plan, Activity,
+actions.
+
+A run's checklist is one grouped list inside the run card: a row per step, split by hairlines, led by a 20 px state
+mark (an empty `mark` ring while queued; a ring with a live dot while working; a review mark with the words "In review";
+a mint disc with a dark check once done; an alert icon and "Blocked" when blocked), then the title with one line under it
+(the live progress line, the result, or the reason), and who has it on the right (under the lines in a column narrower
+than 560 px). Above it, "3 of 7 done" and a progress track. A row opens into the step's details; there is no card per
+step.
+
+## Phone (Medusa, dark)
+
+The phone uses the dark column of the same palette, in `mobile/src/theme.rs`. Only the colours change from Grove; layout
+and motion stay.
 
 | Token | Phone | Use |
 |---|---|---|
-| `bg` | `#121815` | screen background |
-| `panel` | `#151C18` | the side drawer |
-| `surface` | `#19211D` | cards, composer, sheets |
-| `raised` | `#222C27` | pressed, inputs, the toggle track |
-| `high` | `#2C3832` | pressed on raised, the toggle thumb |
-| `line` | `rgba(255,255,255,.08)` | hairlines |
-| `text` | `#EDF6E6` | primary text (16:1 on bg) |
-| `muted` | `#A5B9AB` | secondary text (8.7:1) |
-| `faint` | `#7B8E81` | hints, meta (5.2:1 on bg, 4.7:1 on surface) |
-| `ok` / `warn` / `err` | `#7CC39A` / `#E9B25E` / `#EF7A6B` | as on the desktop |
-| `accent` / `accent-down` | `#6CBF90` / `#5AA87C` | primary buttons, send, focus ring, pull arc / pressed |
-| `on-accent` | `#0E1A13` | ink on accent and status fills (6:1 or more) |
+| `bg` | `#080E0B` | screen background |
+| `panel` | `#121815` | the side drawer |
+| `surface` | `#171C1A` | cards, composer, sheets |
+| `raised` | `#212624` | pressed, inputs, the toggle track |
+| `high` | `#303533` | pressed on raised, the toggle thumb |
+| `line` / `line-strong` | white at 10 % / 20 % | hairlines |
+| `text` / `muted` / `faint` | `#FFFFFF` / `#C4C5C4` / `#AEB0AF` | text, secondary, hints |
+| `accent` | `#B2F0CB` | primary buttons, focus ring, single-colour marks, progress, pull arc |
+| `accent-down` | `#95C9AA` | pressed accent |
+| `on-accent` | `#080E0B` | ink on mint |
+| `err` | `#FFFFFF` | blocked and failed, shown with a mark and the word |
+| `warn`, `sky` | `#C4C5C4` | paused, secondary marks |
+| `mark` | `#FFFFFF` | the Medusa mark; white on a black ground |
 
-**Signature gradient** (Grove): `#B6D98A → #6CBF90 → #4AA3B0` (lime, jade, teal), 135°. On the phone it belongs to
-moments of change only: the tab sweep's front, the scanner's wavefront, the background blending between screens, and
-the pair screen's dash field. A screen at rest is flat Grove colour: buttons, focus rings, the
-selected tab, progress bars and the pairing tile are flat jade (`accent`) or a status colour, with no glow, shimmer or
-glint, and a test holds every resting screen to it. A working run reads lime, a ready one `ok`. The Medusa mark itself is monochrome: a white
-mark on a black squircle for the launcher icon (it stands out on light wallpapers and stays legible on dark ones), and
-near-white `mark` (`#F2F2F2`) strokes with no gradient and no glow wherever the app draws it (splash, pairing tile,
-Home, About, the drawer's avatar on a near-black disc). `theme.rs` tests the text and ink pairs above for 4.5:1 and the teal, sky and faint marks for 3:1.
+Every old gradient stop points at the same mint, so the tab sweep, the scanner's wavefront and the pair screen's dash
+field keep their timing and geometry but are one colour. A screen at rest is flat: buttons, focus rings, the selected
+tab, progress bars and the pairing tile are flat mint or a state's word and mark, with no glow, shimmer or glint, and a test
+holds every resting screen to it. The Medusa mark is white on a black squircle for the launcher icon and white wherever
+the app draws it. `theme.rs` tests the text and ink pairs for 4.5:1 and the marks for 3:1.
 
 The pair screen: a field of short dashes on rings around the mark's tile (tangential, brighter at the centre,
 dissolving at the edges) turns and breathes slowly; a tap sends a drop in reverse, its rings closing in on the
@@ -81,7 +126,7 @@ does: "Scan QR code", "Pair again", "Keep the current desktop", "Reconnect", "Re
 list scrolls under them and only the status bar's strip blends into the background):
 
 - **Header** (52 pt capsules): a round menu button on the left (Back on a page; the drawer never opens from Android's
-  back-gesture strip); in the middle the project's capsule, its mark (the repo's initial on a dark jade disc), its name
+  back-gesture strip); in the middle the project's capsule, its mark (the repo's initial on a `high` disc), its name
   and a live status line ("Planning the tasks…", "3 of 7 done", "1 run working", "Idle", "Offline"), which cross-fades
   when it changes; on the right the chat's capsule with New run (in a run) and the desktop's avatar (the Medusa mark,
   white on black), or the overview's round search button. Tap the project's capsule for the overview, the avatar for
@@ -95,16 +140,16 @@ list scrolls under them and only the status bar's strip blends into the backgrou
   up (or back up), so the keyboard's own voice key is one tap away; the app has no speech recogniser of its own.
 
 **A run's chat**: the goal as the user's bubble on the right; Medusa's reply as a wide rounded panel (`surface`, 22)
-with plain sentences, the step it is on as an inline link (lime, underlined) that lights its row in the checklist, and
+with plain sentences, the step it is on as an inline underlined link that lights its row in the checklist, and
 a short list with bold labels (Branch, Agents), then the live step beside typing dots. Under it the **plan as a
 checklist**: "Plan" and "3 of 7 done" over a thin bar; each step has its mark (an empty circle while queued, an arc
-that turns only while it runs or is reviewed, a jade tick once accepted, a red stop mark when blocked), its title, the
+that turns only while it runs or is reviewed, a mint tick once accepted, a stop mark when blocked), its title, the
 agent's chip, and one line under it (the live step, the result once done, why it is blocked). A step the desktop ticks
 off draws its tick in with a short pop (at once under reduced motion) and the header's line moves on with it.
 
 **Tasks** (the overview): "Important · N" folds open and shut (runs that are blocked, ready, paused or working, each
-with its mark, its goal on one line, the status word in its colour with what it is on, and how long ago); "All runs ›";
-"Made here", a row of light result cards (`paper` `#E9F0E4` with `ink` text, the run's results ticked) that runs off
+with its mark, its goal on one line, the status word with what it is on, and how long ago); "All runs ›";
+"Made here", a row of light result cards (`paper` white with `ink` text, the run's results ticked) that runs off
 the screen's edge, each with its goal and "branch · ready to merge · 2h" under it; then the grouped list. Search opens
 in the header's capsule and filters the runs as you type; Back closes it. A run opened from a row or card grows out of
 it and Back shrinks it back there.
@@ -119,7 +164,10 @@ Inter (bundled on the phone, system stack first on desktop: `-apple-system, "SF 
 | Title | 20 / 600 | −0.01 em |
 | Headline | 16 / 600 | 0 |
 | Body | 15 / 400, line 1.45 | 0 |
-| Caption | 12.5 / 500 | +0.01 em |
+| Caption | 12 / 500 | +0.01 em |
+
+Between these, only whole sizes: 13 (secondary rows, sidebar), 14 (list rows, buttons), 17 (sheet titles). No half
+points, on either app, so a size in one reads the same in the other.
 
 ## Shape and space
 
@@ -133,27 +181,28 @@ the container's radius minus the padding (menu rows 16 − 6, palette rows 22 �
 Related items share one card split by hairlines (History totals, working agents in a run) rather than a card per
 item, and a card never sits inside another card or a sheet.
 
-A run's checklist is one such grouped list inside the run card: a row per step, split by hairlines, led by a
-20 px state mark (an empty `line-strong` ring to do; a ring with a dot while working, `accent` running and `violet`
-in review; a solid `ok` disc with a check once done; lucide's alert circle in `err` when blocked), then the title
-with one line under it (the live progress line, the result, or the reason in `err`; a retry's reason in `warn`), and
-who has it on the right (under the lines in a column narrower than 560 px). Above it, "3 of 7 done" and a progress
-track. A row opens into the step's details; there is no card per step.
-
 Desktop surfaces: centered dialogs only for decisions (Confirm run); forms and settings (Run settings, a profile,
 Phone remote) open as a side sheet docked to the right edge, full height, so the page stays in view; menus (More,
 the composer's +) are dropdowns anchored to their button with arrow keys, Home/End, Enter and Escape.
 
 ## Motion
 
-Ease out `cubic-bezier(.22,1,.36,1)`; 160 ms for presses, 240 ms for enters, 320 ms for sheets.
+One calm curve for every animation on both apps: sine ease-in-out, `cubic-bezier(0.37, 0, 0.63, 1)` (GSAP `sine.inOut`, `--ease` in CSS, `motion::ease` on the phone). Short and small: 140 ms for presses, 200 ms for enters, 260 ms for sheets, 320 ms for page morphs; slides of 16 px at most and scales no smaller than 0.97.
 Press: scale to 0.97. Lists: 35 ms stagger, capped at 8 items, once per visit. Live state: gentle pulse, never
 blinking. Everything snaps to its end state when the system asks for reduced motion.
 
 Desktop: the pulse on live status (a working run or agent, a running checklist step's dot) is the only loop, and it
-stops when the work does. A step that is ticked off while it is on screen pops its mark from 0.4 to full size and
-fades its result line in (240 ms, ease out); steps already done when the list appears hold still, and with reduced
-motion nothing moves.
+stops when the work does. **Shape-shifting:** what is pressed turns into what it opens, and Back or Close turns it back
+(`src/morph.ts`, the browser's view transitions): a run's card or row into the run, a Desktop row into its page, a button
+into its sheet or menu, the confirm dialog into the run it starts. The shape stays a solid card with round corners and a
+hairline edge on the way (360 to 420 ms, `cubic-bezier(.3,0,.1,1)`); its old face fades before the new one shows. From the
+sidebar it comes out from behind the panel. The four places slide up or down the way they sit in the sidebar, the sidebar
+slides in and out, and light or dark spreads from the button. The next click takes over at once. Judge motion by its
+frames, not by whether it ran.
+The selected-tab pill slides in the sidebar (240 ms). A step that is ticked off while it is on screen pops its mark from
+0.4 to full size and fades its result line in (240 ms, ease out); steps already done when the list appears hold still.
+Quota fills move over 240 ms. With reduced motion everything snaps to its end state. GSAP drives the small
+parts; there is no other motion dependency.
 No launch splash, typed placeholder, word reveal, 3D tilt or rolling numbers. Loaders wait 300 ms, so a fast load
 shows none; past that the window shows its shape in flat blocks (no shimmer, no spinner), and progress is written
 as what is happening ("Refreshing usage", "Starting the phone remote", "Syncing the workspace"), never "Loading".
@@ -177,12 +226,12 @@ about half way, before the container cuts it; bar titles, bar buttons, a sheet's
 wavefront and the halo's push thin or fade over a few frames; nothing of the old screen shows past about 65 % of a
 transition, and every frame that is still moving at the end matches the screen it lands on. Grows run on a
 slightly underdamped spring (about 0.33 s, its overshoot clamped away) instead of a long critically damped tail.
-Switching tabs uncovers the new screen whole and in place behind a thin signature-gradient front that
+Switching tabs uncovers the new screen whole and in place behind a thin mint front that
 rises from the tab bar (brightest over the tapped tab) while the background blends to its palette. The phone's UI is
-zoomed to a design width of about 392 points (between 0.9 and 1.3 times), so every phone shows the same proportions. Behind every screen one gradient background blends between each screen's own palette target. The signature
+zoomed to a design width of about 392 points (between 0.9 and 1.3 times), so every phone shows the same proportions. Behind every screen one background blends between each screen's own palette target. The signature
 move: opening the scanner turns the pairing tile into the viewfinder (the outline grows and splits into four
 brackets, the Medusa mark becomes the QR code's finder squares, the camera opens through an iris and the dimmed
-surround is uncovered behind a lime-to-teal wavefront that sweeps the halo's dashes outward).
+surround is uncovered behind a mint wavefront that sweeps the halo's dashes outward).
 
 ## Icons
 

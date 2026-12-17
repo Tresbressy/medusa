@@ -23,6 +23,11 @@ export class Store {
  CREATE TABLE IF NOT EXISTS events(at INTEGER,run TEXT,message TEXT);
  CREATE TABLE IF NOT EXISTS usage_snapshots(at INTEGER,provider TEXT,identity TEXT,limits TEXT);
  `)
+    // Only the newest are ever read (200 events, 100 readings); keep a margin and let the file stop growing.
+    this.db.exec(`
+ DELETE FROM events WHERE rowid <= (SELECT max(rowid) FROM events) - 5000;
+ DELETE FROM usage_snapshots WHERE rowid <= (SELECT max(rowid) FROM usage_snapshots) - 1000;
+ `)
   }
   put(table: string, id: string, data: unknown) {
     this.db.prepare('INSERT OR REPLACE INTO ' + table + ' VALUES(?,?)').run(id, JSON.stringify(data))
@@ -42,19 +47,29 @@ export class Store {
       throw error
     }
   }
+  // A row that no longer parses (a disk fault, a crash mid-write) is skipped, so one bad row never stops the app
+  // from opening; it stays in the file for a look later.
   list<T>(table: string): T[] {
     return this.db
       .prepare('SELECT data FROM ' + table + ' ORDER BY rowid')
       .all()
-      .map((r) => JSON.parse(String(r.data)))
+      .flatMap((r) => {
+        try {
+          return [JSON.parse(String(r.data)) as T]
+        } catch {
+          console.warn('Skipped an unreadable row in ' + table)
+          return []
+        }
+      })
   }
   settings(root: string, profiles: Profile[]) {
     return this.get<Settings>('projects', root) || defaults(profiles)
   }
   load(): State {
     const profiles = this.list<Profile>('accounts')
-    if (!profiles.length)
-      for (const provider of providers) {
+    // every provider has a profile, also in a store from before that provider was added
+    for (const provider of providers)
+      if (!profiles.some((p) => p.provider === provider)) {
         const p = {
           id: provider,
           provider,

@@ -110,6 +110,27 @@ test('a long-poll wakes on the next change, and the checklist advances over time
   assert.notEqual(JSON.stringify(live(next)?.tasks.map((t) => [t.status, t.step])), before, 'a step moved')
 })
 
+test('saved goals, schedules and a step\'s changes', async () => {
+  const state = async () => (await fetch(base + '/api/state', { headers: auth })).json()
+  const ok = async (body) => assert.deepEqual(await (await fetch(base + '/api/action', json(body))).json(), { ok: true })
+  await ok({ op: 'save', goal: ' Ship it ' })
+  assert.deepEqual((await state()).saved, ['Ship it'])
+  await ok({ op: 'unsave', goal: 'Ship it' })
+  assert.deepEqual((await state()).saved, [])
+  await ok({ op: 'schedule', goal: 'Nightly', at: Date.now() + 3600000, daily: true })
+  const [x] = (await state()).schedules
+  assert.equal(x.goal, 'Nightly')
+  assert.equal(x.daily, true)
+  await ok({ op: 'unschedule', id: x.id })
+  assert.deepEqual((await state()).schedules, [])
+  const run = (await state()).runs.find((r) => r.tasks.length)
+  const diff = await fetch(`${base}/api/diff?run=${run.id}&task=${run.tasks[0].id}`, { headers: auth })
+  assert.equal(diff.status, 200)
+  assert.equal(typeof (await diff.json()).diff, 'string')
+  assert.equal((await fetch(`${base}/api/diff?run=${run.id}&task=nope`, { headers: auth })).status, 404)
+  assert.equal((await fetch(`${base}/api/diff?run=${run.id}&task=${run.tasks[0].id}`)).status, 401)
+})
+
 test('events stream a snapshot right away, also with ?token=', async () => {
   const ctl = new AbortController()
   const res = await fetch(`${base}/api/events?token=${token}`, { signal: ctl.signal })
@@ -132,6 +153,22 @@ test('actions answer ok or a 400 with an error message', async () => {
   assert.equal(s.runs[0].goal, 'Contract run')
   r = await fetch(base + '/api/action', json({ op: 'merge', run: s.runs[0].id }))
   assert.equal(r.status, 400, 'only a ready run merges')
+})
+
+test('access sets the approval level the snapshot reports', async () => {
+  assert.equal((await (await fetch(base + '/api/state', { headers: auth })).json()).access, 'auto')
+  assert.equal((await fetch(base + '/api/action', json({ op: 'access', level: 'sudo' }))).status, 400)
+  assert.deepEqual(await (await fetch(base + '/api/action', json({ op: 'access', level: 'full' }))).json(), { ok: true })
+  assert.equal((await (await fetch(base + '/api/state', { headers: auth })).json()).access, 'full')
+  await fetch(base + '/api/action', json({ op: 'access', level: 'auto' }))
+})
+
+test('power sets the thinking power the snapshot reports', async () => {
+  assert.equal((await (await fetch(base + '/api/state', { headers: auth })).json()).power, 'high')
+  assert.equal((await fetch(base + '/api/action', json({ op: 'power', level: 'ultra' }))).status, 400)
+  assert.deepEqual(await (await fetch(base + '/api/action', json({ op: 'power', level: 'max' }))).json(), { ok: true })
+  assert.equal((await (await fetch(base + '/api/state', { headers: auth })).json()).power, 'max')
+  await fetch(base + '/api/action', json({ op: 'power', level: 'high' }))
 })
 
 test('the pairing landing page is public, validated and never cached', async () => {

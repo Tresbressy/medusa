@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { Desktop, Home, Outputs, Tasks } from '../src/pages'
+import { Desktop, Home, Outputs, Tasks, when } from '../src/pages'
 import {
   destinations,
   desktopPages,
@@ -180,10 +180,11 @@ describe('pages', () => {
     run('f', 'planning', 5),
   ]
   const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el)
+  const none = { saved: [], schedules: [], startSaved: noop, forget: noop, unschedule: noop }
   const count = (s: string, re: RegExp) => (s.match(re) ?? []).length
 
   it('Home picks up at most three unfinished runs, each opening itself, and keeps starters', () => {
-    const out = html(createElement(Home, { runs, suggestions: true, openRun: noop, append: noop }))
+    const out = html(createElement(Home, { runs, suggestions: true, openRun: noop, append: noop, ...none }))
     expect(out).toContain('What should your agents work on?')
     expect(out).toContain('Pick up where you left off')
     expect(count(out, /data-run-id="/g)).toBe(3)
@@ -191,8 +192,19 @@ describe('pages', () => {
     expect(count(out, /<button[^>]*><svg[^>]*lucide/g)).toBeGreaterThanOrEqual(3)
     expect(out).toContain('More suggestions')
   })
+  it('Home lists saved goals and schedules, each with its own remove button', () => {
+    const at = new Date(2026, 11, 18, 21, 0).getTime()
+    const props = { runs: [], suggestions: false, openRun: noop, append: noop, ...none }
+    const out = html(createElement(Home, { ...props, saved: ['Run the tests'], schedules: [{ id: 's', goal: 'Nightly lint', at, daily: true }] }))
+    expect(out).toContain('Saved goals')
+    expect(out).toContain('aria-label="Remove saved goal: Run the tests"')
+    expect(out).toContain('Scheduled')
+    expect(out).toContain(when(at, true))
+    expect(when(at, true)).toMatch(/^Every day at /)
+    expect(html(createElement(Home, props))).not.toContain('Saved goals')
+  })
   it('Home has no pickup section without unfinished runs', () => {
-    const out = html(createElement(Home, { runs: [runs[3]], suggestions: false, openRun: noop, append: noop }))
+    const out = html(createElement(Home, { runs: [runs[3]], suggestions: false, openRun: noop, append: noop, ...none }))
     expect(out).not.toContain('Pick up')
     expect(out).not.toContain('class="suggestions"')
   })

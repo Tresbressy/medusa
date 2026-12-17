@@ -38,7 +38,8 @@ try {
 
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     New-Item -ItemType Directory "$tmp\classes", "$tmp\dex" | Out-Null
-    Step { & "$env:JAVA_HOME\bin\javac.exe" --release 11 -classpath $jar -d "$tmp\classes" "$root\android\MedusaActivity.java" }
+    # -parameters: JDK 21+ otherwise writes unnamed parameters for anonymous classes, and this d8 crashes on them
+    Step { & "$env:JAVA_HOME\bin\javac.exe" --release 11 -parameters -classpath $jar -d "$tmp\classes" "$root\android\MedusaActivity.java" }
     $classes = @((Get-ChildItem -Recurse "$tmp\classes" -Filter *.class).FullName) # an array, or @classes splats characters
     $mode = if ($Debug) { '--debug' } else { '--release' }
     # d8.bat mangles Windows drive paths, so run the jar directly

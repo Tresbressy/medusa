@@ -73,6 +73,16 @@ impl Field {
         }
     }
 
+    /// The most characters the EditText takes (0: no limit). The code field is held to six on Android's side
+    /// too: trimmed only here, a fast typist would see a seventh character flash in and the keyboard's
+    /// composition restart as this side cut it back.
+    pub fn max_len(self) -> i32 {
+        match self {
+            Field::Code => 6,
+            _ => 0,
+        }
+    }
+
     /// The EditText's `imeOptions`: the Enter key's action, never the full-screen editor.
     pub fn ime_options(self) -> i32 {
         match self {
@@ -143,10 +153,21 @@ struct Bridge {
     /// From MedusaActivity, waiting for the field's next frame.
     edit: Option<Edit>,
     actions: Vec<(u32, Action)>,
+    /// A field gave the keyboard up; the Close waits for the end of the frame, or of the next one when another
+    /// widget took the focus, because a field that takes over sends Open instead (MedusaActivity restarts the
+    /// input on it) and a Close first would drop the keyboard and bring it straight back up: a flicker.
+    closing: Option<Closing>,
     out: Vec<Cmd>,
     /// Everything sent so far (tests only read it).
     #[cfg(test)]
     log: Vec<Cmd>,
+}
+
+#[derive(Clone, Copy)]
+struct Closing {
+    serial: u32,
+    /// Frames still to wait for another field to take over.
+    wait: u8,
 }
 
 fn key() -> Id {
@@ -212,9 +233,8 @@ pub fn sync(ctx: &Context, resp: &Response, text: &mut String, field: Field) -> 
     let sel = selection(&state, text);
     if active != Some(id) {
         with(ctx, |b| {
-            if b.active.is_some() {
-                b.out.push(Cmd::Close { serial: b.serial }); // another field had it: the new one takes over
-            }
+            // another field had it (or just gave it up): no Close, the Open below hands the keyboard over
+            b.closing = None;
             b.serial += 1;
             (b.active, b.version, b.edit, b.rect) = (Some(id), 0, None, rect);
             b.actions.clear();
@@ -272,6 +292,17 @@ pub fn end_frame(ctx: &Context) -> Vec<Cmd> {
     if active.is_some() && active != focused {
         close(ctx);
     }
+    with(ctx, |b| {
+        if let Some(c) = b.closing {
+            // a widget that has the focus now may be a field that opens next frame: give it that frame
+            if c.wait > 0 && focused.is_some() {
+                b.closing = Some(Closing { wait: c.wait - 1, ..c });
+            } else {
+                b.closing = None;
+                b.out.push(Cmd::Close { serial: c.serial });
+            }
+        }
+    });
     // the keyboard is MedusaActivity's: egui must never also ask NativeActivity for one (it would hide ours)
     ctx.output_mut(|o| o.ime = None);
     with(ctx, |b| {
@@ -282,19 +313,9 @@ pub fn end_frame(ctx: &Context) -> Vec<Cmd> {
     })
 }
 
-/// Brings the keyboard back up for the field that has it (the user put it away and asks again, say with the
-/// composer's mic). Nothing when no field has it.
-pub fn show(ctx: &Context) {
-    with(ctx, |b| {
-        if b.on && b.active.is_some() {
-            b.out.push(Cmd::Show { serial: b.serial });
-        }
-    });
-}
-
 fn close(ctx: &Context) {
     with(ctx, |b| {
-        b.out.push(Cmd::Close { serial: b.serial });
+        b.closing = Some(Closing { serial: b.serial, wait: 1 });
         (b.active, b.edit) = (None, None);
         b.actions.clear();
     });

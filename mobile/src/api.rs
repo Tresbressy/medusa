@@ -19,6 +19,13 @@ pub struct Snapshot {
     pub version: u32,
     #[serde(deserialize_with = "nullable")]
     pub root: String,
+    /// The repo's approval level, `ask`, `auto` or `full`; empty from an older desktop, read as `auto`.
+    #[serde(deserialize_with = "nullable")]
+    pub access: String,
+    /// The repo's thinking power, `low`, `medium`, `high` or `max`: how strong the next run's models are. Empty
+    /// from an older desktop, read as `high`.
+    #[serde(deserialize_with = "nullable")]
+    pub power: String,
     #[serde(deserialize_with = "nullable")]
     pub refreshing: bool,
     #[serde(deserialize_with = "nullable")]
@@ -27,6 +34,26 @@ pub struct Snapshot {
     pub runs: Vec<Run>,
     #[serde(deserialize_with = "nullable")]
     pub events: Vec<Event>,
+    /// Goals kept to start again, newest first (desktops older than the field send none).
+    #[serde(deserialize_with = "nullable")]
+    pub saved: Vec<String>,
+    /// Goals the desktop starts by itself at a time, soonest first.
+    #[serde(deserialize_with = "nullable")]
+    pub schedules: Vec<Schedule>,
+}
+
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Schedule {
+    #[serde(deserialize_with = "nullable")]
+    pub id: String,
+    #[serde(deserialize_with = "nullable")]
+    pub goal: String,
+    /// When it next starts, in epoch milliseconds.
+    #[serde(deserialize_with = "nullable")]
+    pub at: f64,
+    #[serde(deserialize_with = "nullable")]
+    pub daily: bool,
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
@@ -132,6 +159,10 @@ pub struct Run {
     pub created: f64,
     #[serde(deserialize_with = "nullable")]
     pub branch: String,
+    /// The lead that plans and reviews, with its model and effort ("Claude Code · opus · low"); empty from an older
+    /// desktop or before planning.
+    #[serde(deserialize_with = "nullable")]
+    pub lead: String,
     #[serde(deserialize_with = "nullable")]
     pub tasks: Vec<Task>,
     /// How far the plan is, when the desktop counts it itself (`runs[].progress`, newer desktops). Missing, null
@@ -248,7 +279,11 @@ pub enum Msg {
     /// Carries nothing and changes nothing in the UI.
     Ping,
     Down(String),
-    Done(Result<(), String>),
+    /// An action's result, with the action's `op` ("start", "cancel", ...): two can be in flight at once (a sheet
+    /// confirmed while a start is on its way), and each result is handled as its own action's.
+    Done(String, Result<(), String>),
+    /// One task's changes (run id, task id): the diff and whether the desktop cut it short.
+    Diff(String, String, Diff),
 }
 
 // Every request goes straight to a LAN address. ureq would otherwise take HTTP_PROXY, HTTPS_PROXY or ALL_PROXY
@@ -287,10 +322,12 @@ pub fn spawn_stream(base: String, token: String, tx: Sender<Msg>, ctx: Context) 
     std::thread::spawn(move || {
         let agent = stream_agent();
         let mut backoff = 1;
+        // kept across reconnects, so a run that became ready while the link was down still says so once back
+        let mut watch = Watch::default();
         loop {
             // a fresh slot per connection: a notice queued before a drop must not hand out a later snapshot
             let slot = Slot::default();
-            let reason = match read_stream(&agent, &base, &token, &tx, &slot, &ctx, &mut backoff) {
+            let reason = match read_stream(&agent, &base, &token, &tx, &slot, &ctx, &mut backoff, &mut watch) {
                 Some(r) => r,
                 None => return, // UI dropped this connection
             };
@@ -304,7 +341,40 @@ pub fn spawn_stream(base: String, token: String, tx: Sender<Msg>, ctx: Context) 
     });
 }
 
+/// Which runs reached a state that needs the user or is news, since the last snapshot: what the phone alerts
+/// for. Runs the stream thread, which keeps going while Android has the app in the background.
+#[derive(Default)]
+pub struct Watch {
+    seen: std::collections::HashMap<String, String>,
+    primed: bool,
+}
+
+impl Watch {
+    /// (run id, title, text) for each run whose status turned ready, blocked or merged. The first snapshot only
+    /// sets what was already so: opening the app never alerts for old news.
+    pub fn changes(&mut self, snap: &Snapshot) -> Vec<(String, String, &'static str)> {
+        let mut out = Vec::new();
+        for r in &snap.runs {
+            let was = self.seen.insert(r.id.clone(), r.status.clone());
+            let text = match r.status.as_str() {
+                "ready" => "Ready to review and merge",
+                "blocked" => "Blocked and waiting for you",
+                "merged" => "Merged",
+                _ => continue,
+            };
+            if self.primed && was.as_deref() != Some(r.status.as_str()) {
+                let goal = r.goal.lines().next().unwrap_or_default().trim();
+                let title = if goal.chars().count() > 80 { format!("{}…", goal.chars().take(79).collect::<String>()) } else { goal.to_string() };
+                out.push((r.id.clone(), title, text));
+            }
+        }
+        self.primed = true;
+        out
+    }
+}
+
 /// Returns why the stream ended, or None when the UI no longer listens.
+#[allow(clippy::too_many_arguments)]
 fn read_stream(
     agent: &ureq::Agent,
     base: &str,
@@ -313,6 +383,7 @@ fn read_stream(
     slot: &Slot,
     ctx: &Context,
     backoff: &mut u64,
+    watch: &mut Watch,
 ) -> Option<String> {
     // Bearer header instead of ?token= so the token never lands in URLs or logs.
     let resp = match agent
@@ -326,6 +397,9 @@ fn read_stream(
     read_sse(std::io::BufReader::new(resp.into_body().into_reader()), |event| match event {
         Some(snap) => {
             *backoff = 1;
+            for (id, title, text) in watch.changes(&snap) {
+                crate::android::alert(&id, &title, text);
+            }
             let waiting = slot.lock().ok()?.replace(snap).is_some();
             if !waiting {
                 tx.send(Msg::Fresh(slot.clone())).ok()?;
@@ -420,6 +494,7 @@ fn read_sse(mut reader: impl BufRead, mut on: impl FnMut(Option<Box<Snapshot>>) 
 
 /// POST /api/action on a short-lived thread; the result comes back as Msg::Done.
 pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Sender<Msg>, ctx: Context) {
+    let op = body["op"].as_str().unwrap_or_default().to_string();
     std::thread::spawn(move || {
         let res = action_agent()
             .post(format!("{base}/api/action"))
@@ -440,7 +515,35 @@ pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Se
             }
             Err(e) => Err(reason(&e)),
         };
-        let _ = tx.send(Msg::Done(out));
+        let _ = tx.send(Msg::Done(op, out));
+        ctx.request_repaint();
+    });
+}
+
+/// One task's changes: the diff and whether the desktop cut it short, or why it could not be had.
+pub type Diff = Result<(String, bool), String>;
+
+/// Fetches one task's changes (`GET /api/diff`); the snapshot leaves diffs out to stay small.
+pub fn spawn_diff(base: String, token: String, run: String, task: String, tx: Sender<Msg>, ctx: Context) {
+    std::thread::spawn(move || {
+        let res = action_agent()
+            .get(format!("{base}/api/diff"))
+            .query("run", &run)
+            .query("task", &task)
+            .header("Authorization", format!("Bearer {token}"))
+            .call();
+        let out = match res {
+            Ok(mut r) => {
+                let v: serde_json::Value = serde_json::from_str(&r.body_mut().read_to_string().unwrap_or_default()).unwrap_or_default();
+                match v["diff"].as_str() {
+                    Some(d) => Ok((d.to_string(), v["cut"] == true)),
+                    None if r.status() == 401 => Err("Wrong token".into()),
+                    None => Err(v["error"].as_str().map_or_else(|| format!("HTTP {}", r.status()), String::from)),
+                }
+            }
+            Err(e) => Err(reason(&e)),
+        };
+        let _ = tx.send(Msg::Diff(run, task, out));
         ctx.request_repaint();
     });
 }
@@ -933,7 +1036,7 @@ mod tests {
                 Msg::Ping => pings += 1,
                 Msg::Live(_) => panic!("the stream sends snapshots through its slot"),
                 Msg::Down(why) => panic!("stream ended: {why}"),
-                Msg::Done(_) => panic!("no action was sent"),
+                Msg::Done(..) | Msg::Diff(..) => panic!("no action was sent"),
             }
         }
         assert!(notices <= 2, "two snapshots, so at most two notices; the three pings carried none ({notices})");
@@ -1041,7 +1144,7 @@ mod tests {
         assert!(why.contains("Can't reach"), "{why}");
         spawn_action(closed, "secret-token-1".into(), serde_json::json!({"op": "refresh"}), tx, Context::default());
         let why = loop {
-            if let Ok(Msg::Done(Err(e))) = rx.recv_timeout(Duration::from_secs(10)) {
+            if let Ok(Msg::Done(_, Err(e))) = rx.recv_timeout(Duration::from_secs(10)) {
                 break e;
             }
         };
@@ -1104,6 +1207,24 @@ mod tests {
             assert!(agent.config().proxy().is_none(), "{:?}", agent.config().proxy());
         }
         assert_eq!(pair_agent().config().max_redirects(), 0, "pairing follows no redirects");
+    }
+
+    #[test]
+    fn alerts_only_for_news_that_needs_the_user() {
+        let snap = |runs: &[(&str, &str)]| Snapshot {
+            runs: runs.iter().map(|(id, status)| Run { id: (*id).into(), status: (*status).into(), goal: format!("Goal {id}\nmore"), ..Default::default() }).collect(),
+            ..Default::default()
+        };
+        let mut w = Watch::default();
+        assert!(w.changes(&snap(&[("a", "ready"), ("b", "active")])).is_empty(), "opening the app is not news");
+        assert!(w.changes(&snap(&[("a", "ready"), ("b", "active")])).is_empty(), "the same state twice is said once");
+        let news = w.changes(&snap(&[("a", "merged"), ("b", "blocked"), ("c", "ready")]));
+        let ids: Vec<_> = news.iter().map(|(id, title, text)| (id.as_str(), title.as_str(), *text)).collect();
+        assert_eq!(
+            ids,
+            [("a", "Goal a", "Merged"), ("b", "Goal b", "Blocked and waiting for you"), ("c", "Goal c", "Ready to review and merge")]
+        );
+        assert!(w.changes(&snap(&[("b", "active")])).is_empty(), "working again is no alert");
     }
 
     #[test]

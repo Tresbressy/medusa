@@ -3,9 +3,14 @@ package dev.medusa.remote;
 import android.Manifest;
 import android.animation.ValueAnimator;
 import android.app.NativeActivity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Insets;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraAccessException;
@@ -22,8 +27,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.speech.RecognizerIntent;
 import android.text.Editable;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.Size;
@@ -39,7 +47,10 @@ import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -75,7 +86,14 @@ public class MedusaActivity extends NativeActivity {
     /** The system gesture insets in pixels; the left one is the back gesture's strip. */
     private static native void onGestureInsets(int left, int right);
 
+    /** A file picked with + : its name and bytes, or `error` (then `data` is null) saying why it can't be sent. */
+    private static native void onPicked(String name, byte[] data, String error);
+
+    /** What the user said to the voice input, or `failed` when this phone has no speech recognizer. */
+    private static native void onHeard(String text, boolean failed);
+
     private static final int IME_SEND = 1, IME_DONE = 2;
+    private static final int PICK = 41, LISTEN = 42, MAX_FILE = 10 * 1024 * 1024;
 
     private static final int CAM_OFF = 0, CAM_STARTING = 1, CAM_RUNNING = 2, CAM_DENIED = 3, CAM_DENIED_FOREVER = 4,
             CAM_NONE = 5, CAM_FAILED = 6;
@@ -357,10 +375,11 @@ public class MedusaActivity extends NativeActivity {
 
     /**
      * Called from Rust when a field takes the focus: Android's input type and IME options for it, its text (UTF-8),
-     * selection (UTF-16) and place (window pixels). The keyboard comes up for it.
+     * selection (UTF-16), place (window pixels) and the most characters it takes (0: no limit; a code field, whose
+     * spaces and dashes are dropped first, so a pasted "K7M-W3P" still fits). The keyboard comes up for it.
      */
     public void imeOpen(final int gen, final int type, final int options, final byte[] text, final int selStart, final int selEnd,
-            final int x, final int y, final int w, final int h) {
+            final int x, final int y, final int w, final int h, final int maxLen) {
         final String t = utf8(text);
         runOnUiThread(() -> {
             imeGen = gen;
@@ -372,6 +391,7 @@ public class MedusaActivity extends NativeActivity {
                 ime.setFocusableInTouchMode(true);
                 if (ime.getInputType() != type) ime.setInputType(type);
                 ime.setImeOptions(options);
+                ime.setFilters(maxLen > 0 ? new InputFilter[] {codeFilter(maxLen)} : new InputFilter[0]);
             } finally {
                 imeQuiet = false;
             }
@@ -384,6 +404,23 @@ public class MedusaActivity extends NativeActivity {
                 if (imeGen == gen && ime.isFocused()) imm().showSoftInput(ime, 0);
             });
         });
+    }
+
+    /**
+     * Keeps a code field to letters and digits, at most {@code max} of them, as the keyboard types or pastes, so
+     * nothing past the limit ever shows. Input that already fits passes untouched (its composing span kept).
+     */
+    private static InputFilter codeFilter(final int max) {
+        return (source, start, end, dest, dstart, dend) -> {
+            StringBuilder keep = new StringBuilder();
+            for (int i = start; i < end; i++) {
+                char c = source.charAt(i);
+                if (Character.isLetterOrDigit(c)) keep.append(c);
+            }
+            int room = Math.max(0, max - (dest.length() - (dend - dstart)));
+            if (keep.length() == end - start && keep.length() <= room) return null;
+            return keep.length() > room ? keep.substring(0, room) : keep.toString();
+        };
     }
 
     /** Called from Rust after it changed the field (a tap moved the cursor, the composer was cleared), based on change `base`. */
@@ -686,5 +723,117 @@ public class MedusaActivity extends NativeActivity {
         if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return; // reopened from recents
         String uri = intent.getDataString();
         if (uri != null) onLink(uri);
+    }
+
+    private static final String ALERTS = "android.permission.POST_NOTIFICATIONS"; // Android 13+
+    private static final int REQUEST_ALERTS = 48;
+
+    /** Asks once (Android 13+) to show alerts, the first time the app is connected to the desktop. */
+    public void askAlerts() {
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(ALERTS) == PackageManager.PERMISSION_GRANTED) return;
+            android.content.SharedPreferences prefs = getSharedPreferences("medusa", MODE_PRIVATE);
+            if (prefs.getBoolean("askedAlerts", false) || asking) return;
+            prefs.edit().putBoolean("askedAlerts", true).apply();
+            requestPermissions(new String[] {ALERTS}, REQUEST_ALERTS);
+        });
+    }
+
+    /**
+     * Called from Rust (src/android.rs) on the stream thread when a run needs the user or is done: "run id, title,
+     * text" joined by U+001F as UTF-8. Shown only while the app is not in front; a tap opens that run.
+     */
+    public void alert(final byte[] utf8) {
+        final String[] part = new String(utf8, StandardCharsets.UTF_8).split("\u001f", 3);
+        if (part.length != 3) return;
+        runOnUiThread(() -> {
+            if (resumed) return; // the app on screen already shows it
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null || (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(ALERTS) != PackageManager.PERMISSION_GRANTED)) return;
+            nm.createNotificationChannel(new NotificationChannel("runs", "Runs", NotificationManager.IMPORTANCE_DEFAULT));
+            Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse("medusa://run?id=" + Uri.encode(part[0])), this, MedusaActivity.class);
+            PendingIntent tap = PendingIntent.getActivity(this, part[0].hashCode(), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            int icon = getResources().getIdentifier("ic_launcher_monochrome", "drawable", getPackageName());
+            Notification n = new Notification.Builder(this, "runs")
+                    .setSmallIcon(icon != 0 ? icon : android.R.drawable.stat_notify_more)
+                    .setContentTitle(part[1])
+                    .setContentText(part[2])
+                    .setContentIntent(tap)
+                    .setAutoCancel(true)
+                    .build();
+            nm.notify(part[0].hashCode(), n); // one alert per run: a newer state replaces the older
+        });
+    }
+
+    /** Android's own file picker (photos, PDFs, text, any file). The pick comes back in onActivityResult. */
+    public void pickFile() {
+        runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            try {
+                startActivityForResult(i, PICK);
+            } catch (Exception e) {
+                onPicked("", null, "This phone has no file picker");
+            }
+        });
+    }
+
+    /** The system's voice input (Google's speech recognizer); it asks for the microphone itself. */
+    public void listen() {
+        runOnUiThread(() -> {
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_PROMPT, "What should Medusa build?");
+            try {
+                startActivityForResult(i, LISTEN);
+            } catch (Exception e) {
+                onHeard("", true);
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || data == null) return; // cancelled: nothing to do
+        if (request == LISTEN) {
+            ArrayList<String> said = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (said != null && !said.isEmpty()) onHeard(said.get(0), false);
+        } else if (request == PICK && data.getData() != null) {
+            final Uri uri = data.getData();
+            new Thread(() -> read(uri)).start(); // off the UI thread: a file can be large or on the network
+        }
+    }
+
+    private void read(Uri uri) {
+        String name = "file";
+        try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                if (!c.isNull(0)) name = c.getString(0);
+                if (!c.isNull(1) && c.getLong(1) > MAX_FILE) {
+                    onPicked(name, null, "is over 10 MB");
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            // no name or size: read it anyway
+        }
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new java.io.IOException();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > MAX_FILE) {
+                    onPicked(name, null, "is over 10 MB");
+                    return;
+                }
+            }
+            onPicked(name, out.toByteArray(), null);
+        } catch (Exception e) {
+            onPicked(name, null, "could not be read");
+        }
     }
 }

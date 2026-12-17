@@ -20,7 +20,7 @@ pub fn tapped(resp: &Response) -> bool {
 
 /// Pressed things ease down to 97 % and spring back on release: the app heard the tap.
 pub fn press(resp: &Response, rect: Rect) -> Rect {
-    let k = resp.ctx.animate_bool_with_time_and_easing(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.16, motion::ease_out);
+    let k = resp.ctx.animate_bool_with_time_and_easing(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.16, motion::ease);
     if k > 0.0 && k < 1.0 {
         motion::busy();
     }
@@ -33,7 +33,7 @@ pub enum Kind {
     Primary,
     /// Surface with a hairline.
     Secondary,
-    /// Destructive, error-red fill.
+    /// Destructive: a white fill (Medusa colours have no red).
     Danger,
     /// Text only, for the quiet second choice.
     Quiet,
@@ -45,6 +45,9 @@ pub fn pill(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f32)
 }
 
 pub fn pill_h(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f32, h: f32) -> Response {
+    // a disabled mint button would fade to a murky green with its dark words lost on it: it rests as a plain
+    // outlined one instead, faded like every disabled button
+    let kind = if ui.is_enabled() { kind } else { disabled_kind(kind) };
     let fg = match kind {
         Kind::Primary | Kind::Danger => ON_ACCENT,
         Kind::Secondary => TEXT,
@@ -88,6 +91,14 @@ pub fn pill_h(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f3
     resp
 }
 
+/// How a disabled pill of `kind` is drawn: the filled kinds as outlined ones (then faded with the rest).
+fn disabled_kind(kind: Kind) -> Kind {
+    match kind {
+        Kind::Primary | Kind::Danger => Kind::Secondary,
+        k => k,
+    }
+}
+
 /// A 44 pt icon button with no fill at rest; a soft disc shows while pressed.
 pub fn icon_button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash + std::fmt::Debug, kind: Icon, color: Color32) -> Response {
     let resp = ui.interact(rect, Id::unique(("icon-button", id)), Sense::click());
@@ -123,7 +134,7 @@ pub fn tap_card<R>(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, add:
     let id = Id::unique(("tap-card", id));
     let prev = ui.ctx().read_response(id);
     let down = prev.as_ref().is_some_and(|r| r.is_pointer_button_down_on());
-    let k = ui.ctx().animate_bool_with_time_and_easing(id.with("press"), down, 0.16, motion::ease_out);
+    let k = ui.ctx().animate_bool_with_time_and_easing(id.with("press"), down, 0.16, motion::ease);
     if k > 0.0 && k < 1.0 {
         motion::busy();
     }
@@ -241,7 +252,7 @@ pub fn segmented(ui: &mut Ui, id: Id, options: &[&str], selected: usize, time: f
     let (rect, _) = ui.allocate_exact_size(vec2(w, TAP), Sense::hover());
     let n = options.len().max(1) as f32;
     let seg = rect.width() / n;
-    let x = motion::spring(ui.ctx(), id.with("thumb"), selected as f32, time);
+    let x = motion::follow(ui.ctx(), id.with("thumb"), selected as f32, time);
     let p = ui.painter().clone();
     p.rect(rect, rect.height() / 2.0, RAISED, Stroke::new(1.0, LINE), StrokeKind::Inside);
     let thumb = Rect::from_min_size(pos2(rect.left() + seg * x, rect.top()), vec2(seg, rect.height())).shrink(4.0);
@@ -254,7 +265,7 @@ pub fn segmented(ui: &mut Ui, id: Id, options: &[&str], selected: usize, time: f
         // the label lights up as the thumb arrives under it
         let on = (1.0 - (x - i as f32).abs()).clamp(0.0, 1.0);
         let color = MUTED.lerp_to_gamma(TEXT, on);
-        let g = elided(ui, label, semibold(14.5), color, (seg - 16.0).max(1.0));
+        let g = elided(ui, label, semibold(14.0), color, (seg - 16.0).max(1.0));
         p.galley(r.center() - g.size() / 2.0, g, color);
         if resp.clicked() && i != selected {
             android::haptic(android::Haptic::Select);
@@ -396,7 +407,7 @@ pub fn pulse(p: &Painter, c: Pos2, r: f32, color: Color32, time: f64) {
         return;
     }
     let f = (time * 0.8).fract() as f32;
-    p.circle_filled(c, r + 8.0 * motion::ease_out(f), color.gamma_multiply(0.3 * (1.0 - f)));
+    p.circle_filled(c, r + 8.0 * motion::ease(f), color.gamma_multiply(0.3 * (1.0 - f)));
 }
 
 /// A small status dot, pulsing while `live`.

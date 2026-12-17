@@ -44,6 +44,24 @@ pub fn haptic(kind: Haptic) {
     let _ = kind;
 }
 
+/// Asks once, the first time the app is connected, to show alerts (Android 13+; earlier ones allow them).
+pub fn ask_alerts() {
+    #[cfg(target_os = "android")]
+    jni_exports::call_activity(c"askAlerts", c"()V", &[]);
+}
+
+/// A system notification for run `id` while the app is not in front (MedusaActivity checks): tapping it opens
+/// the run. Called on the stream thread, which keeps running while the app is in the background.
+pub fn alert(id: &str, title: &str, text: &str) {
+    #[cfg(target_os = "android")]
+    {
+        let msg = format!("{id}\u{1f}{}\u{1f}{}", title.replace('\u{1f}', " "), text.replace('\u{1f}', " "));
+        jni_exports::call_activity_text(c"alert", c"([B)V", &msg, |a| vec![a]);
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (id, title, text);
+}
+
 /// Starts (asking for the camera permission first if needed) or stops MedusaActivity's Camera2 capture.
 #[cfg(target_os = "android")]
 pub fn camera(on: bool) {
@@ -82,8 +100,8 @@ pub fn ime(cmd: crate::ime::Cmd) {
     let i = |v: i32| jvalue { i: v };
     let n = |v: usize| jvalue { i: i32::try_from(v).unwrap_or(i32::MAX) };
     match cmd {
-        Cmd::Open { serial, field, text, sel, rect: [x, y, w, h] } => jni_exports::call_activity_text(c"imeOpen", c"(III[BIIIIII)V", &text, |t| {
-            vec![i(serial as i32), i(field.input_type()), i(field.ime_options()), t, n(sel.0), n(sel.1), i(x), i(y), i(w), i(h)]
+        Cmd::Open { serial, field, text, sel, rect: [x, y, w, h] } => jni_exports::call_activity_text(c"imeOpen", c"(III[BIIIIIII)V", &text, |t| {
+            vec![i(serial as i32), i(field.input_type()), i(field.ime_options()), t, n(sel.0), n(sel.1), i(x), i(y), i(w), i(h), i(field.max_len())]
         }),
         Cmd::Set { serial, base, text, sel } => {
             jni_exports::call_activity_text(c"imeSet", c"(II[BII)V", &text, |t| vec![i(serial as i32), i(base as i32), t, n(sel.0), n(sel.1)])
@@ -92,6 +110,59 @@ pub fn ime(cmd: crate::ime::Cmd) {
         Cmd::Move { serial, rect: [x, y, w, h] } => jni_exports::call_activity(c"imeMove", c"(IIIII)V", &[i(serial as i32), i(x), i(y), i(w), i(h)]),
         Cmd::Close { serial } => jni_exports::call_activity(c"imeClose", c"(I)V", &[i(serial as i32)]),
     }
+}
+
+/// A file the user picked with + (MedusaActivity.pickFile): its name and bytes, or why it can't be sent.
+pub struct Picked {
+    pub name: String,
+    pub data: Result<Vec<u8>, String>,
+}
+
+/// Picked files, and what the voice input heard (Ok) or that this phone has none (Err). Per thread in tests, which
+/// run in parallel, so one test's phone never takes another's.
+type Inbox = Mutex<(Vec<Picked>, Option<Result<String, ()>>)>;
+#[cfg(not(test))]
+static INBOX: Inbox = Mutex::new((Vec::new(), None));
+#[cfg(test)]
+thread_local! { static INBOX: Inbox = const { Mutex::new((Vec::new(), None)) }; }
+
+fn inbox<R>(f: impl FnOnce(&mut (Vec<Picked>, Option<Result<String, ()>>)) -> R) -> R {
+    #[cfg(not(test))]
+    return f(&mut INBOX.lock().unwrap_or_else(|e| e.into_inner()));
+    #[cfg(test)]
+    INBOX.with(|m| f(&mut m.lock().unwrap_or_else(|e| e.into_inner())))
+}
+
+/// Opens Android's file picker; the pick arrives through `take_picked`.
+pub fn pick_file() {
+    #[cfg(target_os = "android")]
+    jni_exports::call_activity(c"pickFile", c"()V", &[]);
+}
+
+/// Opens the system's voice input; the words arrive through `take_heard`.
+pub fn listen() {
+    #[cfg(target_os = "android")]
+    jni_exports::call_activity(c"listen", c"()V", &[]);
+}
+
+pub fn take_picked() -> Vec<Picked> {
+    inbox(|b| std::mem::take(&mut b.0))
+}
+
+pub fn take_heard() -> Option<Result<String, ()>> {
+    inbox(|b| b.1.take())
+}
+
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))] // the activity and tests are the sources
+pub fn picked(p: Picked) {
+    inbox(|b| b.0.push(p));
+    wake();
+}
+
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+pub fn heard(h: Result<String, ()>) {
+    inbox(|b| b.1 = Some(h));
+    wake();
 }
 
 /// Asks egui for a frame from any thread (a camera frame or state arrived). Does nothing before egui starts.
@@ -121,7 +192,7 @@ fn deliver(uri: String) {
 
 #[cfg(target_os = "android")]
 mod jni_exports {
-    use jni_sys::{JNI_OK, JNIEnv, JavaVM, jboolean, jclass, jint, jobject, jstring, jvalue};
+    use jni_sys::{JNI_OK, JNIEnv, JavaVM, jboolean, jbyteArray, jclass, jint, jobject, jstring, jvalue};
     use std::ffi::CStr;
 
     /// Calls a void method of the activity that started the app (`haptic(int)`, `cameraStart()`, ...). Runs on
@@ -327,6 +398,38 @@ mod jni_exports {
         if let Some(frame) = frame_from_yuv(y, ys, u, v, uvs, uvp, w, h, rot as u32) {
             android_camera::submit(frame);
         }
+    }
+
+    /// A file picked with +, or why it can't be sent (`data` null). Any thread.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onPicked(env: *mut JNIEnv, _: jclass, name: jstring, data: jbyteArray, error: jstring) {
+        // SAFETY: called by the JVM with a valid env and live (or null) references; the bytes are copied out.
+        let (name, bytes, error) = unsafe {
+            let bytes = (|| {
+                if data.is_null() {
+                    return None;
+                }
+                let (len, region) = ((**env).GetArrayLength?, (**env).GetByteArrayRegion?);
+                let n = len(env, data);
+                let mut buf = vec![0u8; usize::try_from(n).ok()?];
+                region(env, data, 0, n, buf.as_mut_ptr() as *mut i8);
+                Some(buf)
+            })();
+            (java_string(env, name).unwrap_or_default(), bytes, java_string(env, error))
+        };
+        let data = match (bytes, error) {
+            (Some(b), None) => Ok(b),
+            (_, e) => Err(e.unwrap_or_else(|| "could not be read".into())),
+        };
+        super::picked(super::Picked { name, data });
+    }
+
+    /// What the voice input heard, or `failed` when this phone has no speech recognizer. UI thread.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onHeard(env: *mut JNIEnv, _: jclass, text: jstring, failed: jboolean) {
+        // SAFETY: called by the JVM with a valid env and a live string.
+        let text = unsafe { java_string(env, text) }.unwrap_or_default();
+        super::heard(if failed != 0 { Err(()) } else { Ok(text) });
     }
 
     /// The camera's state changed (MedusaActivity `CAM_*`, the same numbers as `scanner::CamState`).

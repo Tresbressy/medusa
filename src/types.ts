@@ -19,8 +19,22 @@ export type Profile = {
   allowUnknown: boolean
   confirmed?: boolean
   effort?: string
+  fallback?: string // the model a run falls back to when this one is busy or unavailable (power.ts)
+  power?: Power // the thinking power that picked this profile's model and effort for a run (power.ts)
 }
+// How far agents may go without asking (the composer's approval pill), kept per project. Unset reads as 'auto'.
+export const accessLevels = ['ask', 'auto', 'full'] as const
+export type Access = (typeof accessLevels)[number]
+// How strong and costly a run's models are (power.ts), kept per project. Unset reads as 'high'.
+export const powers = ['low', 'medium', 'high', 'max'] as const
+export type Power = (typeof powers)[number]
+// A goal that starts by itself at `at` (epoch ms), and again a day later when `daily`.
+export type Schedule = { id: string; goal: string; at: number; daily: boolean }
 export type Settings = {
+  access?: Access
+  power?: Power
+  saved?: string[] // goals kept to start again in one tap, newest first
+  schedules?: Schedule[]
   enabled: string[]
   lead: string
   test: string
@@ -60,6 +74,8 @@ export type Task = {
   started?: number
   commit?: string
   reviewPending?: string // worker summary of a patch the lead failed to review
+  rejected?: string // worker summary of the patch the lead last turned down, which you may approve once
+  approved?: boolean // you approved the patch in its worktree: it is accepted without the lead
   // Checklist (checklist.ts): who has the step, what it is doing now, and what it delivered.
   agent?: string // human label of the assigned agent, e.g. "Codex" or "Codex · Work"
   step?: string // latest meaningful progress line while running or reviewing
@@ -77,6 +93,7 @@ export type Run = {
   settings: Settings
   profiles: Profile[]
   lead: string
+  leadAgent?: string // the lead as people read it, with its model and effort ("Claude Code · opus · low")
   tasks: Task[]
   created: number
   status: 'planning' | 'active' | 'paused' | 'blocked' | 'testing' | 'ready' | 'cancelled' | 'merged'
@@ -99,6 +116,8 @@ export type State = {
   refreshing: boolean
 }
 export const defaults = (profiles: Profile[]): Settings => ({
+  access: 'auto',
+  power: 'high',
   enabled: profiles.filter((p) => !p.monitor).map((p) => p.id),
   lead: '',
   test: 'Manual review',

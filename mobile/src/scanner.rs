@@ -556,7 +556,7 @@ impl App {
             }
             // the front's light comes up as it leaves the tile and dies away as it closes back onto it, so no ring
             // of light is left hugging the tile while the morph lands
-            morph::wavefront(&p, fc, fr, morph::FRONT_TRAIL, screen, 0.85 * motion::ease_in_out(t / 0.3));
+            morph::wavefront(&p, fc, fr, morph::FRONT_TRAIL, screen, 0.85 * motion::ease(t / 0.3));
 
             // the tile becoming the viewfinder, with the camera opening through its middle
             let look = morph::Look { ok: 0.0, mark: 1.0 };
@@ -655,8 +655,8 @@ impl App {
                 let g = widgets::wrapped(ui, msg, medium(14.0), TEXT, text_w - 52.0, 3);
                 let r = Rect::from_min_size(pos2(screen.center().x - (g.size().x + 52.0) / 2.0, y), vec2(g.size().x + 52.0, (g.size().y + 20.0).max(TAP)));
                 let ic = pos2(r.left() + 24.0, r.center().y);
-                let a = motion::ease_out(m / 0.4);
-                let grow = motion::ease_in_out((m - 0.3) / 0.7);
+                let a = motion::ease(m / 0.4);
+                let grow = motion::ease((m - 0.3) / 0.7);
                 let dot = Rect::from_center_size(ic, Vec2::splat(r.height() * 0.8 * a));
                 let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(r, 22.0), grow);
                 let mp = p.with_clip_rect(shown(r));
@@ -757,7 +757,7 @@ fn scan_line(p: &Painter, vf: Rect, time: f64) {
     let period = 2.6;
     let phase = (time % period) / period * 2.0;
     let (t, down) = if phase < 1.0 { (phase as f32, true) } else { (2.0 - phase as f32, false) };
-    let y = vf.top() + 22.0 + (vf.height() - 44.0) * motion::ease_in_out(t);
+    let y = vf.top() + 22.0 + (vf.height() - 44.0) * motion::ease(t);
     let (l, r) = (vf.left() + 22.0, vf.right() - 22.0);
     let trail = 34.0;
     let band = if down { Rect::from_min_max(pos2(l, y - trail), pos2(r, y)) } else { Rect::from_min_max(pos2(l, y), pos2(r, y + trail)) };

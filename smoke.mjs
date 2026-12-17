@@ -302,6 +302,32 @@ try {
     await main.getByRole('menuitem', { name: 'Account usage' }).click()
     await fits()
   })
+  await step('approvals pill: three levels, Full access in the caution colour, kept for the project', async () => {
+    await button('More options').click()
+    await main.getByRole('menuitem', { name: 'Chat' }).click()
+    const pill = main.getByRole('button', { name: /^Approvals: / })
+    assert.equal(await pill.getAttribute('aria-label'), 'Approvals: Approve for me')
+    await pill.click()
+    const menu = main.getByRole('menu', { name: 'Approvals' })
+    await menu.getByText('How should agents be approved?').waitFor()
+    assert.equal(await menu.getByRole('menuitemradio', { checked: true }).getAttribute('aria-checked'), 'true')
+    assert.match(await menu.getByRole('menuitemradio', { checked: true }).innerText(), /^Approve for me/)
+    await main.screenshot({ path: 'dist/approvals-menu.png' })
+    await menu.getByRole('menuitemradio', { name: /^Full access/ }).click()
+    await main.waitForFunction(() => document.querySelector('.composer .access')?.getAttribute('aria-label') === 'Approvals: Full access')
+    assert.notEqual(
+      await main.evaluate(() => getComputedStyle(document.querySelector('.composer .access')).color),
+      await main.evaluate(() => getComputedStyle(document.querySelector('.composer .round')).color),
+    )
+    await main.reload()
+    await main.locator('h1').waitFor()
+    assert.equal(await pill.getAttribute('aria-label'), 'Approvals: Full access', 'kept after a reload')
+    await pill.click()
+    await main.getByRole('menuitemradio', { name: /^Approve for me/ }).click()
+    await main.waitForFunction(() => document.querySelector('.composer .access')?.getAttribute('aria-label') === 'Approvals: Approve for me')
+    await button('More options').click()
+    await main.getByRole('menuitem', { name: 'Account usage' }).click()
+  })
   await step('five accounts in Accounts and in the tray popup', async () => {
     assert.equal(await main.locator('.accounts .account').count(), 5)
     await tray.locator('.tray h2 img[src="medusa.svg"]').evaluate((img) => img.decode())
@@ -534,7 +560,7 @@ try {
   await step('warm palette migrates: light, hidden recent and suggestions, closed sidebar, Ctrl+Enter', async () => {
     await seed({ palette: 'warm', theme: 'light', recent: 'hide', suggestions: 'hide', sidebar: 'closed', submitKey: 'Ctrl+Enter' })
     assert.deepEqual(await keys(), ['light', 'medusa', 'medusa'])
-    assert.equal(await main.locator('aside').count(), 0)
+    assert.equal(await main.locator('aside:not(.rail)').count(), 0)
     assert.equal(await main.locator('.suggestions').count(), 0)
     await task.fill('Draft')
     await task.press('Enter')
@@ -550,6 +576,34 @@ try {
     await task.press('Enter')
     await main.getByRole('dialog', { name: 'Confirm run' }).waitFor()
     await main.keyboard.press('Escape')
+  })
+  await step('wide sidebar closes to a rail of icons in one movement, and opens again', async () => {
+    await main.setViewportSize({ width: 1280, height: 800 })
+    const aside = main.locator('aside')
+    if (await aside.evaluate((el) => el.classList.contains('rail'))) await button('Show sidebar').click()
+    await main.locator('aside:not(.rail)').waitFor()
+    const wideMain = await main.locator('main').evaluate((el) => el.getBoundingClientRect().width)
+    await main.locator('header').getByRole('button', { name: 'Hide sidebar' }).click()
+    // The width moves (no snap to a new frame) and the page widens with it.
+    assert.equal(await main.evaluate(() => document.getAnimations().some((a) => a.transitionProperty === 'width')), true)
+    await main.locator('aside.rail').waitFor()
+    await main.waitForFunction(() => document.querySelector('aside').getBoundingClientRect().width === 56)
+    assert.ok((await main.locator('main').evaluate((el) => el.getBoundingClientRect().width)) > wideMain + 150)
+    const rail = await aside.evaluate((el) => ({
+      words: [...el.querySelectorAll('.label, .wordmark')].every((w) => getComputedStyle(w).opacity === '0'),
+      icons: [...el.querySelectorAll('.pages button > svg')].map((s) => s.getBoundingClientRect().width),
+      recentInert: !!el.querySelector('.sidebar-recent[inert]') || !el.querySelector('.sidebar-recent'),
+      scrolls: el.scrollHeight > el.clientHeight || getComputedStyle(el).overflowX !== 'hidden',
+    }))
+    assert.deepEqual(rail, { words: true, icons: [18, 18, 18, 18], recentInert: true, scrolls: false })
+    assert.equal(await main.locator('header').getByRole('button', { name: 'New run' }).count(), 0)
+    await side('Tasks').click()
+    await main.locator('h1', { hasText: 'Tasks' }).waitFor()
+    await side('Chat').click()
+    await button('Show sidebar').click()
+    await main.locator('aside:not(.rail)').waitFor()
+    await main.waitForFunction(() => document.querySelector('aside').getBoundingClientRect().width === 248)
+    assert.equal(await main.evaluate(() => localStorage.getItem('sidebar')), 'open')
   })
   await step('grove with an unknown mode falls back to dark; fresh profile writes no palette', async () => {
     await seed({ palette: 'grove', theme: 'bogus' })
@@ -963,7 +1017,8 @@ try {
     assert.equal(await focusIs(), 'More options')
     await button('More options').click()
     await main.mouse.click(700, 30)
-    assert.equal(await main.getByRole('menu').count(), 0)
+    // It shrinks back into its button first, so it is gone once that movement ends.
+    await main.getByRole('menu').waitFor({ state: 'detached', timeout: 2000 })
     // Tab and Shift+Tab close the menu and go on from its button, never from the top of the window.
     await button('More options').focus()
     await main.keyboard.press('Enter')

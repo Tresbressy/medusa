@@ -124,8 +124,8 @@ describe('labels say what pressing does', () => {
     expect(runActions(run('active')).map((a) => a.label)).toEqual(['Open in editor', 'Pause run', 'Cancel run'])
     expect(runActions(run('blocked')).map((a) => a.label)).toEqual(['Open in editor', 'Resume run', 'Cancel run'])
     expect(runActions(run('ready', '')).map((a) => a.label)).toEqual(['Cancel run', 'Merge changes'])
-    expect(runActions(run('merged'))).toEqual([runActions(run('merged'))[0]])
-    expect(runActions(run('merged'))[0].op).toBe('open')
+    expect(runActions(run('merged')).map((a) => a.op)).toEqual(['open', 'again'])
+    expect(runActions(run('cancelled', '')).map((a) => a.label)).toEqual(['Run again'])
     for (const status of ['planning', 'active', 'paused', 'blocked', 'testing', 'ready'] as const)
       for (const a of runActions(run(status))) {
         expect(a.label.split(' ').length, a.label).toBeGreaterThanOrEqual(2)
@@ -253,4 +253,11 @@ it('every animation uses the one calm curve', () => {
   const ts = ['motion.ts', 'morph.ts', 'shell.tsx', 'pages.tsx', 'checklist-view.tsx'].map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
   expect(ts).not.toMatch(/ease: '(?!sine\.inOut)/)
   expect(ts).not.toMatch(/easing: '/)
+})
+
+it('both apps share one type scale in whole points, so a size reads the same on PC and phone', () => {
+  const css = readdirSync('src').filter((f) => f.endsWith('.css')).map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
+  expect(css.match(/font(?:-size)?:[^;]*\b\d+\.\d+px/g) ?? []).toEqual([])
+  const rs = readdirSync('mobile/src').filter((f) => f.endsWith('.rs') && f !== 'tests.rs').map((f) => readFileSync(join('mobile/src', f), 'utf8')).join('\n')
+  expect(rs.match(/(?:semibold|medium|display|display_bold|mono|proportional)\(\d+\.[1-9]\)|FontId::new\(\d+\.[1-9],/g) ?? []).toEqual([])
 })

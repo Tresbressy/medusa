@@ -114,6 +114,67 @@ aside {
   padding: 0 var(--s2);
   outline: none;
   z-index: 1;
+  overflow-x: hidden;
+}
+/* Closed on a wide window the panel narrows to a rail of its icons (56 px centres the 18 px icons), and the page
+   widens with it in the same movement. The words fade as they are covered and come back as it opens. */
+@media (prefers-reduced-motion: no-preference) {
+  aside,
+  aside .brand {
+    transition:
+      width 280ms var(--ease),
+      padding 280ms var(--ease);
+  }
+  aside .label,
+  aside .wordmark,
+  aside button > svg:last-child:not(:first-child),
+  aside .count,
+  .sidebar-recent > *,
+  footer .row {
+    transition: opacity 160ms 120ms var(--ease);
+  }
+  .rail .label,
+  .rail .wordmark,
+  .rail button > svg:last-child:not(:first-child),
+  .rail .sidebar-recent > *,
+  .rail footer .row {
+    transition-delay: 0ms;
+  }
+}
+/* Nothing wraps while the panel narrows, or the footer would grow taller and scroll. */
+aside .label,
+aside .wordmark,
+aside .navtitle,
+aside .recent > small,
+footer .row {
+  white-space: nowrap;
+}
+.sidebar-recent {
+  display: contents;
+}
+.rail {
+  width: 56px;
+}
+.rail .brand {
+  padding-left: 6px;
+}
+.rail .label,
+.rail .wordmark,
+.rail button > svg:last-child:not(:first-child),
+.rail .sidebar-recent > *,
+.rail footer .row {
+  opacity: 0;
+  pointer-events: none;
+}
+/* What waits for review stays visible on the rail, as a dot on its icon. */
+.rail .pages .count {
+  position: absolute;
+  top: 5px;
+  left: 22px;
+  min-width: 8px;
+  height: 8px;
+  padding: 0;
+  font-size: 0;
 }
 .brand {
   flex: none;
@@ -262,7 +323,7 @@ aside .chosen .count {
 }
 .recent button {
   min-height: 32px;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 /* Inside the row: the list clips what lies outside it. */
 .recent button:focus-visible {
@@ -289,7 +350,7 @@ footer {
 }
 footer .row {
   padding: var(--s2) 10px 0;
-  font-size: 13.5px;
+  font-size: 13px;
   gap: 10px;
 }
 footer .row > div:last-child {
@@ -502,12 +563,37 @@ aside button.sidebar-plan {
   line-height: 24px;
   scrollbar-width: thin;
 }
+/* On a narrow window the hint is cut, not wrapped to a second line. */
+.composer textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .composer .round {
   border-radius: var(--pill);
   color: var(--muted);
 }
 .composer .submit {
   color: var(--on-accent);
+}
+/* The approval pill beside +: what agents may do without asking. Full access is drawn in the caution colour. */
+.composer .pill {
+  flex: none;
+  height: 36px;
+  gap: 6px;
+  padding: 0 12px 0 10px;
+  border-radius: var(--pill);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.composer .pill svg {
+  width: 16px;
+  height: 16px;
+}
+.composer .pill.warn {
+  color: var(--caution);
 }
 .composer .submit svg {
   stroke-width: 2.25;
@@ -614,7 +700,8 @@ aside button.sidebar-plan {
   .body {
     scrollbar-gutter: auto;
   }
-  .availability .label {
+  .availability .label,
+  .composer .pill .label {
     display: none;
   }
   /* The live line needs the room more than the arrow does. */
@@ -639,6 +726,13 @@ aside button.sidebar-plan {
   .composer .round:enabled:hover {
     color: var(--text);
     background: var(--press);
+  }
+  .composer .pill:hover {
+    color: var(--text);
+    background: var(--high);
+  }
+  .composer .pill.warn:hover {
+    color: var(--caution);
   }
   .composer .submit:enabled:hover {
     background: color-mix(in srgb, var(--accent) 88%, var(--text));

@@ -1,14 +1,13 @@
 //! Painting helpers egui does not have: fills and strokes with a colour per point (mesh vertex colours, with an
-//! anti-aliased feather), soft shadows, round-capped polylines, typing dots and ring gauges. The signature
-//! gradient lives here too, for the transitions and the pair screen's dash field.
+//! anti-aliased feather), soft shadows, round-capped polylines, typing dots and ring gauges. The mint sweep
+//! lives here too, for the transitions and the pair screen's dash field.
 use crate::motion;
 use crate::theme::{JADE, LIME, MARK, MARK_GROUND, SCRIM, TEAL};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-/// The signature gradient at `t` (0 lime, 0.5 jade, 1 teal), interpolated like CSS (gamma space). Only motion
-/// paints it (a tab sweep's front, the scanner's wavefront) and the pair screen's dash field; resting controls
-/// are flat Grove colours (tests count its uses per frame).
+/// The mint sweep at `t`. All three stops are mint and still use gamma-space interpolation.
+/// The scanner wavefront and pairing dash field use it. Resting controls use flat fills.
 pub fn medusa(t: f32) -> Color32 {
     #[cfg(test)]
     GRADIENT.with(|g| g.set(g.get() + 1));
@@ -181,17 +180,43 @@ pub fn round_line(p: &Painter, pts: &[Pos2], stroke: Stroke) {
     if pts.len() < 2 {
         return;
     }
-    p.line(pts.to_vec(), stroke);
+    // one path with its corners rounded into it, and a dot only at each open end: a dot on a corner overlapped the
+    // line's soft edge there and showed as a bead
+    p.line(round_corners(pts, stroke.width * 0.8, false), stroke);
     let r = stroke.width / 2.0;
-    let c = stroke.color;
-    p.circle_filled(pts[0], r, c);
-    p.circle_filled(pts[pts.len() - 1], r, c);
-    for w in pts.windows(3) {
-        let (a, b) = ((w[1] - w[0]).normalized(), (w[2] - w[1]).normalized());
-        if a.dot(b) < 0.9 {
-            p.circle_filled(w[1], r, c);
+    p.circle_filled(pts[0], r, stroke.color);
+    p.circle_filled(pts[pts.len() - 1], r, stroke.color);
+}
+
+/// `pts` with each sharp corner (a turn of more than ~45 degrees) replaced by a short curve of radius about `r`,
+/// so a stroke turns it the way a pen would instead of with a mitred point. Gentle turns (arcs) are left alone.
+pub fn round_corners(pts: &[Pos2], r: f32, closed: bool) -> Vec<Pos2> {
+    let n = pts.len();
+    let mut out = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let v = pts[i];
+        let (prev, next) = match (i, closed) {
+            (0, false) => (None, pts.get(1)),
+            (_, false) if i == n - 1 => (pts.get(i - 1), None),
+            _ => (Some(&pts[(i + n - 1) % n]), Some(&pts[(i + 1) % n])),
+        };
+        let (Some(&a), Some(&b)) = (prev, next) else {
+            out.push(v);
+            continue;
+        };
+        let (ia, ib) = (v - a, b - v);
+        if ia.length() < 1e-3 || ib.length() < 1e-3 || ia.normalized().dot(ib.normalized()) > 0.7 {
+            out.push(v);
+            continue;
+        }
+        let d = r.min(ia.length() / 3.0).min(ib.length() / 3.0);
+        let (p1, p2) = (v - ia.normalized() * d, v + ib.normalized() * d);
+        for j in 0..=4 {
+            let t = j as f32 / 4.0;
+            out.push((p1.to_vec2() * (1.0 - t) * (1.0 - t) + v.to_vec2() * 2.0 * t * (1.0 - t) + p2.to_vec2() * t * t).to_pos2());
         }
     }
+    out
 }
 
 /// An open polyline with a colour per point (mitred, feathered): the gradient mark and progress strokes.
@@ -230,7 +255,8 @@ pub fn color_line(p: &Painter, pts: &[Pos2], width: f32, color: impl Fn(Pos2) ->
 
 /// Points of an arc around `c`, angle 0 at 3 o'clock, clockwise on screen.
 pub fn arc_points(c: Pos2, r: f32, from: f32, sweep: f32) -> Vec<Pos2> {
-    let n = ((sweep.abs() * r / 4.0).ceil() as usize).clamp(6, 96);
+    // a segment every ~1.2 pt (about 3 px on a phone): coarser arcs showed as polygons with bumps at the vertices
+    let n = ((sweep.abs() * r / 1.2).ceil() as usize).clamp(12, 160);
     (0..=n).map(|i| c + Vec2::angled(from + sweep * i as f32 / n as f32) * r).collect()
 }
 
@@ -273,47 +299,7 @@ pub fn avatar(p: &Painter, c: Pos2, r: f32) {
     mark(p, Rect::from_center_size(c, Vec2::splat(r * 1.5)), 1.0, (r / 11.0).max(1.0), 1.0);
 }
 
-/// A tab sweep's front at height `y` across `xs`: a fine line of light in the signature colours (lime on the
-/// left to teal on the right) with a soft glow above it and a short spill of light below it, brightest over
-/// the tab it rose from (`focus` x). `e` is the sweep's progress: the light comes up as the front leaves the
-/// tab bar and dies away as it reaches the top, so the finished screen carries no trace of it.
-pub fn sweep_front(p: &Painter, xs: eframe::egui::Rangef, y: f32, focus: f32, e: f32) {
-    let k = (e / 0.06).clamp(0.0, 1.0) * ((1.0 - e) / 0.3).clamp(0.0, 1.0);
-    if k <= 0.001 || xs.span() <= 0.0 {
-        return;
-    }
-    // rows: (offset from the front, strength)
-    const ROWS: [(f32, f32); 6] = [(-30.0, 0.0), (-1.4, 0.22), (-0.6, 0.95), (0.6, 0.95), (1.6, 0.3), (44.0, 0.0)];
-    const COLS: usize = 40;
-    let w = xs.span();
-    let mut m = Mesh::default();
-    for (i, &(dy, a)) in ROWS.iter().enumerate() {
-        for c in 0..=COLS {
-            let f = c as f32 / COLS as f32;
-            let x = xs.min + w * f;
-            let near = (-((x - focus) / (0.42 * w)).powi(2)).exp();
-            let s = k * a * (0.35 + 0.65 * near);
-            let col = medusa(f);
-            // half added light, half cover: it reads as a glow on any background
-            let lit = Color32::from_rgba_premultiplied(
-                (col.r() as f32 * s) as u8,
-                (col.g() as f32 * s) as u8,
-                (col.b() as f32 * s) as u8,
-                (255.0 * s * 0.5) as u8,
-            );
-            m.colored_vertex(pos2(x, y + dy), lit);
-            if i > 0 && c > 0 {
-                let n = (COLS + 1) as u32;
-                let (a0, b0) = ((i as u32 - 1) * n + c as u32 - 1, i as u32 * n + c as u32 - 1);
-                m.add_triangle(a0, a0 + 1, b0);
-                m.add_triangle(a0 + 1, b0 + 1, b0);
-            }
-        }
-    }
-    p.add(Shape::mesh(m));
-}
-
-// How many times the signature gradient was asked for since the counter was last reset (tests only).
+// How many times the mint sweep was sampled since the counter was last reset (tests only).
 #[cfg(test)]
 thread_local! {
     pub(crate) static GRADIENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -324,10 +310,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gradient_stops_and_axis() {
-        assert_eq!(medusa(0.0), LIME);
-        assert_eq!(medusa(0.5), JADE);
-        assert_eq!(medusa(1.0), TEAL);
+    fn mint_sweep_samples_and_axis() {
+        let mint = Color32::from_rgb(0xb2, 0xf0, 0xcb);
+        assert_eq!(medusa(0.0), mint);
+        assert_eq!(medusa(0.5), mint);
+        assert_eq!(medusa(1.0), mint);
         let r = Rect::from_min_size(Pos2::ZERO, vec2(100.0, 40.0));
         assert!(along(r, 135.0, r.left_top()).abs() < 1e-4, "135deg starts top-left");
         assert!((along(r, 135.0, r.right_bottom()) - 1.0).abs() < 1e-4, "and ends bottom-right");

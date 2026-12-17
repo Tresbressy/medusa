@@ -1,8 +1,8 @@
 // Button labels and progress lines, kept in one place so each says exactly what pressing it does and what is
 // happening while it runs. Pure, so tests can check the wording without rendering the app.
-import type { Run } from './types'
+import type { Access, Run } from './types'
 
-export type RunOp = 'open' | 'pause' | 'resume' | 'cancel' | 'merge'
+export type RunOp = 'open' | 'pause' | 'resume' | 'cancel' | 'merge' | 'again'
 export type RunAction = { op: RunOp; label: string; busy: string; tone: 'border' | 'danger' | 'primary' }
 
 // The actions a run offers in its current state, in reading order; the one that finishes the run comes last.
@@ -17,6 +17,9 @@ export function runActions(r: Pick<Run, 'status' | 'base'>): RunAction[] {
     out.push({ op: 'cancel', label: 'Cancel run', busy: 'Cancelling run', tone: 'danger' })
   // Merge asks for confirmation in a native dialog first, so its label stays put while that dialog is open.
   if (r.status === 'ready') out.push({ op: 'merge', label: 'Merge changes', busy: 'Merge changes', tone: 'primary' })
+  // A finished run's goal, as a new run with today's settings.
+  if (r.status === 'merged' || r.status === 'cancelled')
+    out.push({ op: 'again', label: 'Run again', busy: 'Starting again', tone: 'border' })
   return out
 }
 
@@ -47,3 +50,11 @@ export const taskMeta = (provider: string | undefined, minutes: number) =>
 
 // The sidebar's Review count, read aloud as words rather than a bare number.
 export const reviewCount = (n: number) => (n === 1 ? '1 run ready to review' : n + ' runs ready to review')
+
+// The composer's approval pill (the phone's copy is in mobile/src/lib.rs).
+export const accessTitle = 'How should agents be approved?'
+export const accessLabels: Record<Access, { label: string; detail: string }> = {
+  ask: { label: 'Ask for approval', detail: 'Offline in their folder; risky work stops' },
+  auto: { label: 'Approve for me', detail: 'Only stop what looks unsafe' },
+  full: { label: 'Full access', detail: 'Internet and any file on your computer' },
+}

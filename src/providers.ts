@@ -273,9 +273,12 @@ export async function invoke(
   readonly: boolean,
   signal: AbortSignal,
   progress: (s: string, limit?: Limit) => void,
+  full = false, // Full access: the worker may use the internet and any file, with no prompts
 ) {
   const bin = cli(p.provider)
   if (!bin) throw Error('CLI unavailable')
+  const adapter = adapters[p.provider]
+  if (!adapter) throw Error('Manual handoff only')
   let result = '',
     failure = ''
   const onLine = (line: string) => {
@@ -303,16 +306,28 @@ export async function invoke(
           reset: reset(w.resetsAt),
         })
   }
-  const call = (args: string[], input = '') =>
-    command(bin.file, [...bin.args, ...args], cwd, signal, input, 1800000, onLine)
-  const adapter = adapters[p.provider]
-  if (!adapter) throw Error('Manual handoff only')
-  const { args, input } = adapter.args(p, readonly, prompt)
-  const out = await call(args, input)
-  if (adapter.read) ({ result, failure } = adapter.read(out))
-  if (failure || !result) throw Error(failure || 'Agent returned no final response')
-  return String(result)
+  const once = async (q: Profile) => {
+    result = failure = ''
+    const { args, input } = adapter.args(q, readonly, prompt, full && !readonly)
+    const out = await command(bin.file, [...bin.args, ...args], cwd, signal, input, 1800000, onLine)
+    if (adapter.read) ({ result, failure } = adapter.read(out))
+    if (failure || !result) throw Error(failure || 'Agent returned no final response')
+    return String(result)
+  }
+  try {
+    return await once(p)
+  } catch (e) {
+    // The model or effort the thinking power picked can be one this CLI version or account cannot run. Then the
+    // call goes once more on the provider's own default, so a run never stops over the level alone.
+    if (!p.power || signal.aborted || !refused.test(String((e as Error)?.message))) throw e
+    progress('Using the default model of ' + p.provider)
+    return once({ ...p, model: '', effort: '', fallback: undefined, power: undefined })
+  }
 }
+// How the CLIs say they cannot take a model or a flag: an unknown option, or a model that is unknown, retired or
+// not on the account.
+export const refused =
+  /unknown (option|argument)|unrecognized|invalid (model|value|effort|choice)|model\b.{0,80}\b(not found|not available|does not exist|not supported|unsupported|no access)|do not have access to (the )?model/i
 
 const model = (p: Profile) => (p.model ? ['--model', p.model] : [])
 type Bin = NonNullable<ReturnType<typeof locate>>
@@ -321,7 +336,7 @@ type Bin = NonNullable<ReturnType<typeof locate>>
 type Adapter = {
   bin: string // command name looked up on PATH
   // Arguments for one call, and the prompt on stdin when the CLI reads it there.
-  args: (p: Profile, readonly: boolean, prompt: string) => { args: string[]; input?: string }
+  args: (p: Profile, readonly: boolean, prompt: string, full: boolean) => { args: string[]; input?: string }
   // For CLIs that print one JSON result instead of streaming events.
   read?: (out: string) => { result: string; failure: string }
   // Fills in sign-in status, identity and usage limits.
@@ -366,13 +381,13 @@ const oneShot: Pick<Adapter, 'args' | 'read' | 'maxPrompt'> = {
 const adapters: Partial<Record<Provider, Adapter>> = {
   Codex: {
     bin: 'codex',
-    args: (p, readonly, prompt) => ({
+    args: (p, readonly, prompt, full) => ({
       args: [
         'exec',
         '--json',
         '--ephemeral',
         '-s',
-        readonly ? 'read-only' : 'workspace-write',
+        readonly ? 'read-only' : full ? 'danger-full-access' : 'workspace-write',
         ...model(p),
         ...(p.effort ? ['-c', 'model_reasoning_effort="' + p.effort + '"'] : []),
         '-',
@@ -383,15 +398,16 @@ const adapters: Partial<Record<Provider, Adapter>> = {
   },
   'Claude Code': {
     bin: 'claude',
-    args: (p, readonly, prompt) => ({
+    args: (p, readonly, prompt, full) => ({
       args: [
         '-p',
         '--verbose',
         '--output-format',
         'stream-json',
         '--permission-mode',
-        readonly ? 'plan' : 'acceptEdits',
+        readonly ? 'plan' : full ? 'bypassPermissions' : 'acceptEdits',
         ...model(p),
+        ...(p.fallback ? ['--fallback-model', p.fallback] : []),
         ...(p.effort ? ['--effort', p.effort] : []),
       ],
       input: prompt,
@@ -431,3 +447,5 @@ const adapters: Partial<Record<Provider, Adapter>> = {
     },
   },
 }
+// The command-line flags one call of `p` gets, as invoke passes them (for tests and diagnostics).
+export const flags = (p: Profile, readonly = true) => adapters[p.provider]?.args(p, readonly, '', false).args ?? []

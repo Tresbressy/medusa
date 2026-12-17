@@ -11,6 +11,8 @@ import {
   Pause,
   Square,
   Play,
+  RotateCw,
+  RotateCcw,
 } from 'lucide-react'
 import { Feed, elapsed } from './feed'
 import { Checklist } from './checklist-view'
@@ -26,6 +28,7 @@ const icons: Record<RunOp, React.ComponentType> = {
   resume: Play,
   cancel: Square,
   merge: GitPullRequest,
+  again: RotateCcw,
 }
 export function RunControls({ run: r, send, pending, setPending }: RunProps) {
   return (
@@ -93,6 +96,16 @@ const taskDetail = (run: Run, send: Send) => (t: Task) => (
       {t.path && (
         <button className="border" onClick={() => send('open', { run: run.id, task: t.id })}>
           Open task in editor <ArrowUpRight />
+        </button>
+      )}
+      {t.status === 'blocked' && t.rejected !== undefined && ['blocked', 'paused'].includes(run.status) && (
+        <button className="primary" title="Accept this patch as it is, without the lead" onClick={() => send('approve', { run: run.id, task: t.id })}>
+          <Check /> Approve once
+        </button>
+      )}
+      {t.status === 'blocked' && ['blocked', 'paused'].includes(run.status) && (
+        <button className="border" onClick={() => send('resume', { run: run.id })}>
+          <RotateCw /> Retry
         </button>
       )}
       {['queued', 'blocked'].includes(t.status) && (
@@ -195,7 +208,8 @@ function Reply({ run, show }: { run: Run; show: (task: string) => void }) {
   const note = !over && run.status !== 'planning' && !echo.test(run.note) && run.note
   const facts = [
     ['Branch', run.branch],
-    ['Agents', agents.join(', ')],
+    ['Lead', run.leadAgent],
+    ['Workers', agents.join(', ')],
     ['Integration check', run.settings.test],
   ].filter(([, value]) => value)
   return (

@@ -40,6 +40,10 @@ const TAB_H: f32 = 60.0;
 const BAR_H: f32 = 64.0;
 /// Height of the header's capsules and round buttons.
 const CAPSULE_H: f32 = 52.0;
+/// How far the list takes to dissolve into the bottom chrome.
+const BOTTOM_FADE: f32 = 36.0;
+/// The fade under the top bar's solid ground, ending at the bar's bottom edge.
+const BAR_FADE: f32 = 14.0;
 /// Pull distance that triggers a refresh.
 const PULL: f32 = 64.0;
 
@@ -107,7 +111,47 @@ enum Sheet {
     Cancel(String),
     Merge(String),
     Prompts,
+    /// The composer's approvals: how far agents go without asking.
+    Access,
+    /// How strong the next run's models are (from the + sheet).
+    Power,
+    /// When to start the goal typed in the composer.
+    Schedule,
+    /// Removing a scheduled goal (its id).
+    Unschedule(String),
 }
+
+/// A row of the + sheet.
+#[derive(Clone, PartialEq, Debug)]
+enum Add {
+    Attach,
+    /// The thinking power, with the level it is at.
+    Power,
+    /// Keep the typed goal to start again later.
+    Save,
+    /// Start the typed goal at a time.
+    Schedule,
+    /// A kept goal, shown while the composer is empty.
+    Saved(String),
+    Starter(usize),
+}
+
+/// The approval levels, as the desktop's composer pill names them (src/labels.ts): what is sent, the name, what
+/// it means.
+const ACCESS: [(&str, &str, &str); 3] = [
+    ("ask", "Ask for approval", "Offline in their folder; risky work stops"),
+    ("auto", "Approve for me", "Only stop what looks unsafe"),
+    ("full", "Full access", "Internet and any file on your computer"),
+];
+
+/// The thinking power levels, as the desktop's composer pill names them (src/power.ts): what is sent, the name,
+/// what it means.
+const POWER: [(&str, &str, &str); 4] = [
+    ("low", "Low", "A strong lead with light, cheap workers"),
+    ("medium", "Medium", "A strong lead with balanced workers"),
+    ("high", "High", "Strong models that think carefully"),
+    ("max", "Max", "The strongest models, thinking the most"),
+];
 
 /// The composer's + sheet: the start of a goal for each common kind of run. A pick puts it in the composer to be
 /// finished (the ones ending in a space want the rest typed).
@@ -186,13 +230,20 @@ struct App {
     actions: (Sender<Msg>, Receiver<Msg>),
     snap: Option<Snapshot>,
     goal: String,
+    /// Files to send with the goal (name and bytes), picked with +; at most 3.
+    files: Vec<(String, Vec<u8>)>,
     focus: bool,
     /// A goal just sent: it shows at once as the user's message (Home turns into its run) until the run arrives.
     pending: Option<String>,
+    /// The goal of the start in flight, until the desktop answers. Unlike `pending` (the message on Home, which
+    /// New run clears), it outlives any screen change, so a start that fails still gives its goal back.
+    starting: Option<String>,
     /// The Tasks tab's search, while open: what is typed (runs filter as it changes).
     search: Option<String>,
     /// The search field takes the focus on its next frame (it just opened).
     focus_search: bool,
+    /// The last words searched, which the results keep as they shrink back into the search button.
+    search_last: String,
     /// The Tasks tab's "Important" section is open.
     important_open: bool,
     /// A task link tapped in a run's chat: the run, the task, and when (its checklist row lights up briefly).
@@ -207,6 +258,8 @@ struct App {
     /// How far a finger has pulled the sheet down, in points.
     sheet_drag: f32,
     busy: bool,
+    /// Actions sent and not yet answered; `busy` while any is.
+    in_flight: u32,
     last_op: String,
     /// The run the last action was for (its button says what is happening while it runs).
     last_run: String,
@@ -250,6 +303,15 @@ struct App {
     /// The main area's screen when no transition runs, and the screen change in flight, if any.
     shown: Screen,
     nav: Option<Nav<Screen>>,
+    /// A tab switch in flight: each tab's page on its way into or out of its button, the page heading in last
+    /// (drawn on top). Empty at rest; while it runs, `nav` is empty and each page holds its own grow.
+    tabs: Vec<TabArea>,
+    /// The tab pages' shapes drawn last, and their progress (tests read them).
+    last_tabs: Vec<(Screen, morph::TabMorph, f32)>,
+    /// The alerts permission is asked once a launch, on the first live snapshot.
+    asked_alerts: bool,
+    /// The task whose changes are open under its row on the run screen (run, task), and what the desktop sent.
+    changes: Option<(String, String, Option<api::Diff>)>,
     /// The same one level up: the pair screen or the paired app.
     root_shown: Root,
     root_nav: Option<Nav<Root>>,
@@ -318,6 +380,8 @@ enum Screen {
     Home,
     Run(String),
     Tasks,
+    /// Tasks while searching: the results grow out of the search button and shrink back into it.
+    Search,
     Outputs,
     Desktop,
     /// A page, one level into a tab (All runs and Settings from Tasks; Settings, Activity, History and About from
@@ -331,7 +395,7 @@ impl Screen {
     fn depth(&self) -> u8 {
         match self {
             Screen::Run(_) => 2,
-            Screen::Page(..) => 1,
+            Screen::Page(..) | Screen::Search => 1,
             _ => 0,
         }
     }
@@ -342,14 +406,14 @@ impl Screen {
 
     /// Screens with the composer at the bottom: the chat (Home and a run) and the Tasks overview.
     fn has_composer(&self) -> bool {
-        matches!(self, Screen::Home | Screen::Run(_) | Screen::Tasks)
+        matches!(self, Screen::Home | Screen::Run(_) | Screen::Tasks | Screen::Search)
     }
 
     /// The tab this screen belongs to: moving between tabs sweeps, moving within one grows.
     fn tab(&self) -> Tab {
         match self {
             Screen::Home | Screen::Run(_) => Tab::Chat,
-            Screen::Tasks => Tab::Tasks,
+            Screen::Tasks | Screen::Search => Tab::Tasks,
             Screen::Outputs => Tab::Outputs,
             Screen::Desktop => Tab::Desktop,
             Screen::Page(t, _) => *t,
@@ -361,6 +425,7 @@ impl Screen {
         match self {
             Screen::Run(id) => Anchor::Run(id.clone()),
             Screen::Page(_, p) => Anchor::Page(*p),
+            Screen::Search => Anchor::Search,
             s => Anchor::Tab(s.tab()),
         }
     }
@@ -370,7 +435,7 @@ impl Screen {
         match self {
             Screen::Home => B::HOME,
             Screen::Run(_) => B::RUN,
-            Screen::Tasks => B::LIST,
+            Screen::Tasks | Screen::Search => B::LIST,
             Screen::Outputs => B::HISTORY,
             Screen::Desktop => B::AGENTS,
             Screen::Page(_, Page::Settings) => B::SETTINGS,
@@ -380,6 +445,9 @@ impl Screen {
         }
     }
 }
+
+/// What [`App::show_as`] puts aside: the state that decides what a screen shows.
+type Shown = (Tab, Option<Page>, Option<String>, f32, Pull, bool, Option<String>);
 
 /// The top level: pairing, or the paired app.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -403,6 +471,8 @@ enum Anchor {
     Mark,
     /// The button that opened the sheet.
     Sheet,
+    /// Tasks' search button.
+    Search,
 }
 
 /// Where an anchor was last drawn: its shape, its fill colour, and when.
@@ -414,18 +484,14 @@ struct Spot {
 }
 
 /// A screen change in flight: `top` grows out of an anchor on `base` (progress 1) or shrinks back into it (0).
-/// A navigation the other way mid-flight turns the same progress around.
-///
-/// Two kinds: a screen one level in (a run, a More page, the pair screen) grows out of the card or row that
-/// opened it; a switch between tabs is a `sweep`: the new screen, whole and at its own size, is uncovered by a
-/// luminous front rising from the tab bar to the top, while the background blends between the two.
+/// A navigation the other way mid-flight turns the same progress around. A screen one level in (a run, a page,
+/// the pair screen) grows out of the card or row that opened it; a switch between tabs is a [`TabArea`] morph.
 #[derive(Clone, Debug)]
 struct Nav<S> {
     base: S,
     top: S,
     drive: motion::Drive,
     hint: Option<Anchor>,
-    sweep: bool,
     /// How far the screen being left has gone into the background (0..1), in a grow: the screen underneath as
     /// the new one grows over it, or the content of the one shrinking back into its card. Nothing of the old
     /// screen stays in view once the new one owns the screen, and nothing of it vanishes in one frame.
@@ -442,12 +508,9 @@ struct Leave {
     last: Option<f64>,
 }
 
-/// How long a tab sweep takes, front from the tab bar to the top.
-const SWEEP_SECS: f32 = 0.32;
-
 /// 0 below `a`, 1 above `b`, eased between.
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    motion::ease_in_out((x - a) / (b - a))
+    motion::ease((x - a) / (b - a))
 }
 
 impl Leave {
@@ -469,11 +532,11 @@ impl Leave {
 }
 
 impl<S: PartialEq + Clone> Nav<S> {
-    fn new(from: S, to: S, back: bool, hint: Option<Anchor>, sweep: bool) -> Self {
-        let mut drive = if sweep { motion::Drive::glide(0.0, SWEEP_SECS) } else { motion::Drive::brisk(if back { 1.0 } else { 0.0 }) };
+    fn new(from: S, to: S, back: bool, hint: Option<Anchor>) -> Self {
+        let mut drive = motion::Drive::brisk(if back { 1.0 } else { 0.0 });
         drive.set(if back { 0.0 } else { 1.0 });
         let leave = Leave::default();
-        if back { Nav { base: to, top: from, drive, hint, sweep, leave } } else { Nav { base: from, top: to, drive, hint, sweep, leave } }
+        if back { Nav { base: to, top: from, drive, hint, leave } } else { Nav { base: from, top: to, drive, hint, leave } }
     }
 
     /// Steps the transition to `now`; returns its progress.
@@ -483,15 +546,109 @@ impl<S: PartialEq + Clone> Nav<S> {
         t
     }
 
-    /// The progress as drawn: a sweep's even glide eased out (fast off the tab bar, landing softly at the top);
-    /// a grow's spring is already eased.
-    fn eased(&self) -> f32 {
-        let t = self.drive.value();
-        if self.sweep { 1.0 - (1.0 - t).powi(3) } else { t }
-    }
-
     fn heading(&self) -> &S {
         if self.drive.target() >= 0.5 { &self.top } else { &self.base }
+    }
+}
+
+/// One tab's page in a tab switch: it grows out of its button in the tab bar into the whole page (`open` 1), or
+/// shrinks back into it (0), as a shape with its live content inside ([`morph::TabMorph`]). A switch runs two at
+/// once (the page left shrinks into its button while the tapped tab's grows out of its own), and a tap on a third
+/// tab mid-way adds a third: every page keeps going from where it is, none jumps. `screen` is where the page is
+/// (or is heading, while a grow inside it, `nav`, is still in flight: a run opened just before the switch).
+#[derive(Clone, Debug)]
+struct TabArea {
+    screen: Screen,
+    open: motion::Drive,
+    nav: Option<Nav<Screen>>,
+    /// What the page grows out of when it was opened by something other than its tab button (the header's
+    /// avatar, the project capsule): it shrinks back into that too. None: its tab button.
+    from: Option<Spot>,
+}
+
+impl TabArea {
+    fn new(screen: Screen, from: f32, to: f32, nav: Option<Nav<Screen>>) -> Self {
+        let mut open = motion::Drive::morph(from);
+        open.set(to);
+        TabArea { screen, open, nav, from: None }
+    }
+
+    /// Where the page is heading.
+    fn heading(&self) -> &Screen {
+        self.nav.as_ref().map_or(&self.screen, |n| n.heading())
+    }
+
+    /// The tab whose button the page grows out of and shrinks back into.
+    fn tab(&self) -> Tab {
+        self.heading().tab()
+    }
+
+    /// The tab bar's index for this page as drawn (a run growing out of another tab's row is between the two).
+    fn index(&self) -> f32 {
+        match &self.nav {
+            Some(n) => tab_index(n.base.tab()) + (tab_index(n.top.tab()) - tab_index(n.base.tab())) * n.drive.value(),
+            None => tab_index(self.screen.tab()),
+        }
+    }
+
+    /// The background as drawn.
+    fn backdrop(&self) -> backdrop::Backdrop {
+        match &self.nav {
+            Some(n) => n.base.backdrop().lerp(&n.top.backdrop(), n.drive.value()),
+            None => self.screen.backdrop(),
+        }
+    }
+}
+
+/// How much of a tab page's way (0..1) is spent hidden in its button, under the tab bar.
+const TAB_TUCK: f32 = 0.06;
+
+/// A tab's place in the tab bar (Desktop's round button last).
+fn tab_index(t: Tab) -> f32 {
+    t as usize as f32
+}
+
+/// Whether going from `old` to `new` (with what was pressed, `hint`) is a switch between tabs, shown by the tabs'
+/// pages morphing into and out of their buttons: the tab changes, and neither is a run opening from (or closing
+/// back into) another tab's card or row, nor a screen opened by a press of something else (a drawer row, the
+/// composer), which grows out of that instead.
+fn tab_switch(old: &Screen, new: &Screen, hint: Option<&Anchor>) -> bool {
+    let into_run = |a: &Screen, b: &Screen| matches!(b, Screen::Run(_)) && !matches!(a, Screen::Home | Screen::Run(_));
+    old.tab() != new.tab() && !into_run(old, new) && !into_run(new, old) && hint.is_none_or(|h| matches!(h, Anchor::Tab(_)))
+}
+
+/// One area's screen follows `cur` by a grow: a grow in flight towards or from `cur` turns around; otherwise a
+/// new one starts from where the area is heading. Returns whether a new one started, and whether it goes back.
+fn regrow(shown: &mut Screen, nav: &mut Option<Nav<Screen>>, cur: &Screen, hint: Option<Anchor>) -> Option<bool> {
+    if let Some(n) = nav {
+        if *cur == n.top {
+            n.drive.set(1.0);
+            return None;
+        } else if *cur == n.base {
+            n.drive.set(0.0);
+            return None;
+        }
+        // somewhere else altogether: start over from where this one was heading
+        *shown = n.heading().clone();
+        *nav = None;
+    }
+    if *cur == *shown {
+        return None;
+    }
+    let old = std::mem::replace(shown, cur.clone());
+    let back = cur.depth() < old.depth();
+    *nav = Some(Nav::new(old, cur.clone(), back, hint));
+    Some(back)
+}
+
+/// Steps a grow in flight; once it lands, the area shows where it went.
+fn step_nav(shown: &mut Screen, nav: &mut Option<Nav<Screen>>, time: f64) {
+    if let Some(n) = nav {
+        let t = n.step(time);
+        if !n.drive.moving() {
+            *shown = if t >= 1.0 { n.top.clone() } else { n.base.clone() };
+            *nav = None;
+        }
     }
 }
 
@@ -519,10 +676,13 @@ impl App {
             actions: channel(),
             snap: None,
             goal: String::new(),
+            files: Vec::new(),
             focus: false,
             pending: None,
+            starting: None,
             search: None,
             focus_search: false,
+            search_last: String::new(),
             important_open: true,
             task_focus: None,
             run_from: None,
@@ -531,6 +691,7 @@ impl App {
             sheet_last: None,
             sheet_drag: 0.0,
             busy: false,
+            in_flight: 0,
             last_op: String::new(),
             last_run: String::new(),
             conn_at: 0.0,
@@ -557,6 +718,10 @@ impl App {
             scaled: false,
             shown: Screen::Home,
             nav: None,
+            tabs: Vec::new(),
+            last_tabs: Vec::new(),
+            asked_alerts: false,
+            changes: None,
             root_shown: Root::Pair,
             root_nav: None,
             anchors: Default::default(),
@@ -653,6 +818,13 @@ impl App {
 
     /// A `medusa://pair` link from the browser: pair right away, or ask first when it would replace a paired desktop.
     fn on_link(&mut self, ctx: &egui::Context, uri: &str, now: f64) {
+        // a tapped alert: its run opens (an id it no longer has shows the run's own "not found")
+        if let Some(id) = run_link(uri) {
+            if self.paired {
+                self.open_run(&id);
+            }
+            return;
+        }
         let Some(t) = api::parse_link(uri) else {
             self.say("That pairing link is not valid. Scan the QR code again.", ERR, now, 5.0);
             return;
@@ -700,7 +872,7 @@ impl App {
     fn unpair(&mut self) {
         (self.link, self.paired, self.page, self.run, self.tab, self.search) = (None, false, None, None, Tab::Chat, None);
         (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
-        (self.await_new, self.pending) = (None, None); // a run started before unpairing must not open later
+        (self.await_new, self.pending, self.starting, self.in_flight) = (None, None, None, 0); // a run started before unpairing must not open later
         self.host.clear();
         self.token.clear();
         self.pair_token.clear();
@@ -729,6 +901,7 @@ impl App {
             (Tab::Chat, _, Some(id)) => Screen::Run(id.clone()),
             (Tab::Chat, _, None) => Screen::Home,
             (t, Some(p), _) => Screen::Page(t, p),
+            (Tab::Tasks, None, _) if self.search.is_some() => Screen::Search,
             (Tab::Tasks, None, _) => Screen::Tasks,
             (Tab::Outputs, None, _) => Screen::Outputs,
             (Tab::Desktop, None, _) => Screen::Desktop,
@@ -736,8 +909,13 @@ impl App {
     }
 
     /// Puts the state that decides what a screen shows to `s`, and returns what was there.
-    fn show_as(&mut self, s: &Screen) -> (Tab, Option<Page>, Option<String>, f32, Pull, bool) {
-        let saved = (self.tab, self.page, self.run.clone(), self.scroll, self.pull, self.still);
+    fn show_as(&mut self, s: &Screen) -> Shown {
+        let saved = (self.tab, self.page, self.run.clone(), self.scroll, self.pull, self.still, self.search.clone());
+        // the overview under the results shows as it is; the results shrinking back keep the last words searched
+        self.search = match s {
+            Screen::Search => Some(self.search.clone().unwrap_or_else(|| self.search_last.clone())),
+            _ => None,
+        };
         match s {
             Screen::Home => (self.tab, self.run) = (Tab::Chat, None),
             Screen::Run(id) => (self.tab, self.run) = (Tab::Chat, Some(id.clone())),
@@ -748,14 +926,16 @@ impl App {
         saved
     }
 
-    fn restore(&mut self, saved: (Tab, Option<Page>, Option<String>, f32, Pull, bool)) {
-        (self.tab, self.page, self.run, self.scroll, self.pull, self.still) = saved;
+    fn restore(&mut self, saved: Shown) {
+        (self.tab, self.page, self.run, self.scroll, self.pull, self.still, self.search) = saved;
     }
 
     /// Remembers where `anchor` is drawn this frame (only for the screen as it really sits, not one being
     /// scaled inside a transition).
     fn anchor(&mut self, anchor: Anchor, rect: Rect, radius: f32, fill: Color32, time: f64) {
-        if !self.still && !self.scaled {
+        // what was just pressed keeps its place: another drawing of the same thing (the run's card under the row
+        // tapped, the tab button the header's avatar stands for) does not take it over
+        if !self.still && !self.scaled && self.nav_hint.as_ref() != Some(&anchor) {
             self.anchors.insert(anchor, Spot { shape: morph::Shape::new(rect, radius), fill, at: time });
         }
     }
@@ -783,37 +963,83 @@ impl App {
 
     /// Follows the state with the main area's screen: a change starts a transition (out of the anchor that
     /// opened it, or back into it), a change back mid-way turns the transition around from where it is.
+    /// The header control a tab was opened from (its avatar, its project capsule), if not its tab button: the
+    /// tab bar's own buttons give no hint.
+    fn pressed(&self, hint: Option<&Anchor>, time: f64) -> Option<Spot> {
+        hint.filter(|h| matches!(h, Anchor::Tab(_))).and_then(|h| self.spot(h, time))
+    }
+
     fn follow_nav(&mut self, time: f64) {
         let cur = self.screen();
-        if let Some(nav) = &mut self.nav {
-            if cur == nav.top {
-                nav.drive.set(1.0);
-            } else if cur == nav.base {
-                nav.drive.set(0.0);
+        let hint = self.nav_hint.take();
+        if self.tabs.is_empty() {
+            let old = self.nav.as_ref().map_or(&self.shown, |n| n.heading()).clone();
+            let turning = self.nav.as_ref().is_some_and(|n| cur == n.top || cur == n.base);
+            if !turning && cur != old && tab_switch(&old, &cur, hint.as_ref()) {
+                // the page left shrinks into its button (a grow in flight in it carries on), the tapped tab's
+                // page grows out of its own
+                let mut new = TabArea::new(cur.clone(), 0.0, 1.0, None);
+                new.from = self.pressed(hint.as_ref(), time);
+                self.tabs = vec![TabArea::new(old, 1.0, 0.0, self.nav.take()), new];
+                self.shown = cur;
+                // its entrances do not replay inside a shape that is still growing (they would show it half there)
+                self.screen_changed(time, true);
+            } else if let Some(back) = regrow(&mut self.shown, &mut self.nav, &cur, hint) {
+                self.screen_changed(time, back);
+            }
+        } else {
+            let last = self.tabs.len() - 1;
+            let heading = self.tabs[last].heading().clone();
+            let turning = self.tabs[last].nav.as_ref().is_some_and(|n| cur == n.top || cur == n.base);
+            if cur != heading && !turning && tab_switch(&heading, &cur, hint.as_ref()) {
+                // another tab mid-way: its page (still on its way out, or a new one) heads for the page, every
+                // other one for its button, each from where it is
+                let k = match self.tabs.iter().position(|a| a.tab() == cur.tab()) {
+                    Some(k) => k,
+                    None => {
+                        let mut new = TabArea::new(cur.clone(), 0.0, 1.0, None);
+                        new.from = self.pressed(hint.as_ref(), time);
+                        self.tabs.push(new);
+                        self.tabs.len() - 1
+                    }
+                };
+                let mut area = self.tabs.remove(k);
+                for a in &mut self.tabs {
+                    a.open.set(0.0);
+                }
+                area.open.set(1.0);
+                if *area.heading() != cur {
+                    // a page changed while it was on its way out comes back as it is now
+                    (area.screen, area.nav) = (cur.clone(), None);
+                }
+                self.tabs.push(area);
+                self.shown = cur;
+                self.screen_changed(time, true);
             } else {
-                // somewhere else altogether: start over from where this one was heading
-                self.shown = nav.heading().clone();
-                self.nav = None;
+                // within the page heading in (Back, a row): a grow inside its shape
+                let area = &mut self.tabs[last];
+                if let Some(back) = regrow(&mut area.screen, &mut area.nav, &cur, hint) {
+                    self.shown = cur;
+                    self.screen_changed(time, back);
+                }
             }
         }
-        if self.nav.is_none() && cur != self.shown {
-            let old = std::mem::replace(&mut self.shown, cur.clone());
-            // a run opened from (or closed back into) another tab's row or card grows out of it like one in its own
-            // tab; every other change of tab sweeps
-            let into_run = |a: &Screen, b: &Screen| matches!(b, Screen::Run(_)) && !matches!(a, Screen::Home | Screen::Run(_));
-            let sweep = old.tab() != cur.tab() && !into_run(&old, &cur) && !into_run(&cur, &old);
-            let back = !sweep && cur.depth() < old.depth();
-            self.nav = Some(Nav::new(old, cur, back, self.nav_hint.take(), sweep));
-            // a tab sweeps in whole: its entrances do not replay under the front (they would show it half there)
-            self.screen_changed(time, back || sweep);
+        step_nav(&mut self.shown, &mut self.nav, time);
+        for a in &mut self.tabs {
+            a.open.step(time);
+            step_nav(&mut a.screen, &mut a.nav, time);
         }
-        self.nav_hint = None;
-        if let Some(nav) = &mut self.nav {
-            let t = nav.step(time);
-            if !nav.drive.moving() {
-                self.shown = if t >= 1.0 { nav.top.clone() } else { nav.base.clone() };
-                self.nav = None;
-            }
+        // a page back in its button is gone; once only the page heading in is left, and it has landed, the switch
+        // is over and its page (and any grow still in flight in it) is the main area again
+        let last = self.tabs.len().saturating_sub(1);
+        let mut i = 0;
+        self.tabs.retain(|a| {
+            i += 1;
+            i - 1 == last || a.open.moving() || a.open.value() > 0.0
+        });
+        if self.tabs.len() == 1 && !self.tabs[0].open.moving() && self.tabs[0].open.value() >= 1.0 {
+            let a = self.tabs.remove(0);
+            (self.shown, self.nav) = (a.screen, a.nav);
         }
     }
 
@@ -832,11 +1058,12 @@ impl App {
             // grows the app out of the pairing tile instead
             let back = cur == Root::Main && !paired_now;
             let hint = if paired_now { Anchor::Tile } else { Anchor::PairRow };
-            self.root_nav = Some(Nav::new(self.root_shown, cur, back, Some(hint), false));
+            self.root_nav = Some(Nav::new(self.root_shown, cur, back, Some(hint)));
             self.root_shown = cur;
             if let Some(nav) = self.nav.take() {
                 self.shown = nav.heading().clone();
             }
+            self.tabs.clear();
             if cur == Root::Main && !back {
                 self.shown = self.screen(); // a fresh start: Home, no transition of its own inside this one
             }
@@ -871,9 +1098,22 @@ impl App {
         };
         let pair = B::PAIR.lerp(&B::PAIRED, ok).lerp(&B::SCAN, self.scan.value());
         let of = |s: &Screen| s.backdrop();
-        let main = match &self.nav {
-            Some(n) => of(&n.base).lerp(&of(&n.top), n.eased()),
-            None => of(&self.shown),
+        let main = if self.tabs.is_empty() {
+            match &self.nav {
+                Some(n) => of(&n.base).lerp(&of(&n.top), n.drive.value()),
+                None => of(&self.shown),
+            }
+        } else {
+            // every page in a tab switch, by how much of the screen it has
+            let (mut acc, mut total) = (self.tabs[0].backdrop(), 0.0);
+            for a in &self.tabs {
+                let w = a.open.value();
+                total += w;
+                if total > 1e-4 {
+                    acc = acc.lerp(&a.backdrop(), w / total);
+                }
+            }
+            acc
         };
         let side = |r: Root| if r == Root::Pair { pair } else { main };
         match &self.root_nav {
@@ -918,9 +1158,24 @@ impl App {
         self.say("Connecting to the new address", WARN, time, 2.5);
     }
 
+    /// The selected repo's approval level (`ask`, `auto` or `full`); an older desktop sends none, which is `auto`.
+    fn access(&self) -> &str {
+        match self.snap.as_ref().map(|s| s.access.as_str()) {
+            Some(a @ ("ask" | "full")) => a,
+            _ => "auto",
+        }
+    }
+
+    /// The selected repo's thinking power; an older desktop sends none, which is `high`.
+    fn power(&self) -> &'static str {
+        let now = self.snap.as_ref().map_or("", |s| s.power.as_str());
+        POWER.iter().find(|p| p.0 == now).map_or("high", |p| p.0)
+    }
+
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
         if self.link.is_some() {
             self.busy = true;
+            self.in_flight += 1;
             self.last_op = body["op"].as_str().unwrap_or_default().into();
             self.last_run = body["run"].as_str().unwrap_or_default().into();
             api::spawn_action(self.base(), self.token.trim().into(), body, self.actions.0.clone(), ctx.clone());
@@ -938,10 +1193,15 @@ impl App {
 
     fn start(&mut self, ctx: &egui::Context) {
         self.await_new = Some(self.snap.as_ref().and_then(|s| s.runs.first()).map(|r| r.id.clone()).unwrap_or_default());
-        let goal = self.goal.trim().to_string();
+        let goal = match self.goal.trim() {
+            "" => "Look at the attached files.".to_string(),
+            g => g.to_string(),
+        };
+        let files: Vec<_> = self.files.drain(..).map(|(name, data)| serde_json::json!({ "name": name, "data": base64(&data) })).collect();
         // optimistic: the goal is the user's message at once, and the composer is free again; sent from the Tasks
         // tab, the chat comes forward to show it
         self.pending = Some(goal.clone());
+        self.starting = Some(goal.clone());
         self.goal.clear();
         if self.tab != Tab::Chat {
             self.nav_hint = Some(Anchor::Composer);
@@ -949,14 +1209,20 @@ impl App {
         }
         self.run_from = None;
         android::haptic(android::Haptic::Select);
-        self.act(ctx, serde_json::json!({ "op": "start", "goal": goal }));
+        self.act(ctx, serde_json::json!({ "op": "start", "goal": goal, "files": files }));
         ctx.memory_mut(|m| m.surrender_focus(Id::unique(COMPOSER))); // closes the soft keyboard
+    }
+
+    /// A screen change of the main area is in flight (a grow, or a tab switch).
+    #[cfg(test)]
+    fn switching(&self) -> bool {
+        self.nav.is_some() || !self.tabs.is_empty()
     }
 
     /// Whether run `id` is growing out of its card or row right now (or shrinking back into it): the card leaves its
     /// goal to the run's own, so the goal never shows twice.
     fn growing(&self, id: &str) -> bool {
-        self.nav.as_ref().is_some_and(|n| !n.sweep && matches!(&n.top, Screen::Run(r) if r == id))
+        self.nav.as_ref().is_some_and(|n| matches!(&n.top, Screen::Run(r) if r == id))
     }
 
     /// Opens a run as the Home chat, from anywhere; closes whatever floats over it.
@@ -987,7 +1253,7 @@ impl App {
     /// A fresh Home with the composer focused.
     fn new_run(&mut self) {
         (self.tab, self.run, self.page, self.sheet, self.drawer, self.focus, self.run_from) = (Tab::Chat, None, None, None, false, true, None);
-        self.pending = None; // a goal on its way still opens its run once it arrives
+        self.pending = None; // a goal on its way still opens its run once it arrives (and comes back if it fails)
     }
 
     fn open_sheet(&mut self, sheet: Sheet) {
@@ -1002,7 +1268,11 @@ impl App {
         let (op, id) = match &sheet {
             Sheet::Cancel(id) => ("cancel", id),
             Sheet::Merge(id) => ("merge", id),
-            Sheet::Prompts => return,
+            Sheet::Unschedule(id) => {
+                self.act(ctx, serde_json::json!({ "op": "unschedule", "id": id }));
+                return;
+            }
+            Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule => return,
         };
         self.act(ctx, serde_json::json!({ "op": op, "run": id }));
     }
@@ -1042,7 +1312,8 @@ impl App {
 
     /// The connection-lost banner, everywhere except screens that show the offline state themselves.
     fn shows_banner(&self) -> bool {
-        let offline_screen = self.snap.is_none() && (self.tab == Tab::Desktop && self.page.is_none() || (self.tab == Tab::Chat && self.run.is_some()));
+        // Tasks, Outputs and Desktop at their top, and an open run, show "Can't reach the desktop" in place.
+        let offline_screen = self.snap.is_none() && if self.tab == Tab::Chat { self.run.is_some() } else { self.page.is_none() };
         self.down().is_some() && !offline_screen
     }
 
@@ -1078,27 +1349,56 @@ impl App {
                     }
                     self.snap = Some(*s);
                     self.conn = Conn::Live;
+                    if !self.asked_alerts {
+                        self.asked_alerts = true; // once a launch; Android itself never asks twice
+                        android::ask_alerts();
+                    }
                 }
                 Msg::Down(why) => self.conn = Conn::Down(why),
                 Msg::Ping => {}
-                Msg::Done(r) => {
-                    self.busy = false;
+                Msg::Diff(run, task, r) => {
+                    // only the row still open takes it; a closed or since-changed one drops a late answer
+                    if let Some((open_run, open_task, got)) = self.changes.as_mut()
+                        && *open_run == run && *open_task == task
+                    {
+                        *got = Some(r);
+                    }
+                }
+                Msg::Done(op, r) => {
+                    // each result is its own action's: a cancel confirmed while a start is on its way neither
+                    // speaks for the start nor sends its goal back
+                    self.in_flight = self.in_flight.saturating_sub(1);
+                    self.busy = self.in_flight > 0;
+                    if op == self.last_op {
+                        self.last_run.clear(); // its run's button stops saying what is happening
+                    }
+                    let start = op == "start";
                     match r {
                         Ok(()) => {
                             android::haptic(android::Haptic::Confirm);
                             // a started run says so by opening; the others say what was done
-                            if self.last_op != "start" {
-                                toast = Some((done_message(&self.last_op).to_string(), OK, 2.5));
+                            if start {
+                                self.starting = None;
+                            } else {
+                                toast = Some((done_message(&op).to_string(), OK, 2.5));
                             }
                         }
+                        Err(e) if start => {
+                            // the goal that did not start comes back into the composer; with something new typed
+                            // there, the toast keeps it instead, so it is never lost
+                            (self.pending, self.await_new) = (None, None);
+                            android::haptic(android::Haptic::Reject);
+                            let msg = match self.starting.take() {
+                                Some(goal) if self.goal.trim().is_empty() => {
+                                    self.goal = goal;
+                                    e
+                                }
+                                Some(goal) => format!("{}. Not started: “{}”", e.trim_end_matches('.'), clip(&goal, 60)),
+                                None => e,
+                            };
+                            toast = Some((msg, ERR, 6.0));
+                        }
                         Err(e) => {
-                            // a goal that did not start comes back into the composer, unless something new is there
-                            if let Some(goal) = self.pending.take()
-                                && self.goal.trim().is_empty()
-                            {
-                                self.goal = goal;
-                            }
-                            self.await_new = None;
                             android::haptic(android::Haptic::Reject);
                             toast = Some((e, ERR, 6.0));
                         }
@@ -1123,6 +1423,22 @@ impl App {
     }
 }
 
+/// The run a tapped alert opens: `medusa://run?id=<id>`, an id of letters, digits and dashes.
+fn run_link(uri: &str) -> Option<String> {
+    let id = uri.strip_prefix("medusa://run?id=")?;
+    (!id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| id.to_string())
+}
+
+/// `text` cut to `max` characters with an ellipsis, on one line.
+fn clip(text: &str, max: usize) -> String {
+    let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= max {
+        return one;
+    }
+    let cut: String = one.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
+}
+
 /// What a finished action says in its toast.
 fn done_message(op: &str) -> &'static str {
     match op {
@@ -1132,6 +1448,11 @@ fn done_message(op: &str) -> &'static str {
         "cancel" => "Run cancelled",
         "merge" => "Merged",
         "refresh" => "Refreshing usage",
+        "save" => "Goal saved",
+        "unsave" => "Saved goal removed",
+        "schedule" => "Scheduled",
+        "unschedule" => "Schedule removed",
+        "again" => "Starting again",
         _ => "Done",
     }
 }
@@ -1232,10 +1553,16 @@ impl eframe::App for App {
                 timer = self.roots(ui, &ctx, top, bottom, now, time, pairing, &ground);
             }
         });
+        let (mut push, mut recede) = (0.0, 0.0);
         if !covered && !pairing {
-            self.drawer_ui(&ctx, top, bottom, time);
-            self.sheet_ui(&ctx, bottom, time);
+            push = self.drawer_ui(&ctx, top, bottom, time);
+            recede = self.sheet_ui(&ctx, bottom, time);
         }
+        // the app moves aside with the drawer (pushed, not covered) and settles back a little under a sheet
+        let screen = ctx.content_rect();
+        let scale = 1.0 - 0.04 * recede.clamp(0.0, 1.0);
+        let shift = vec2(push * drawer_width(screen), 0.0) + screen.center().to_vec2() * (1.0 - scale);
+        ctx.set_transform_layer(egui::LayerId::background(), egui::emath::TSTransform::new(shift, scale));
         let scan_wake = self.scanner_ui(&ctx, top, bottom, time);
         if !motion::reduced() && time < splash + SPLASH {
             self.splash_ui(&ctx, time - splash, &ground);
@@ -1278,6 +1605,12 @@ impl eframe::App for App {
         ime_cmds.into_iter().for_each(android::ime);
         #[cfg(not(target_os = "android"))]
         drop(ime_cmds);
+    }
+
+    #[cfg(debug_assertions)]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        devshot::fixed_clock(raw);
+        devshot::touch(ctx, raw);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1323,7 +1656,7 @@ impl App {
             let shape = grow.at(t);
             let c = shape.rect.center();
             let r = from.shape.rect.width() * 0.56 * (1.0 - t) + 26.0 * t;
-            let left = 1.0 - motion::ease_in_out(t / 0.8);
+            let left = 1.0 - motion::ease(t / 0.8);
             let p = ui.painter();
             let pts = paint::arc_points(c, r, -std::f32::consts::FRAC_PI_2, left * std::f32::consts::TAU);
             paint::round_line(p, &pts, Stroke::new(3.0, OK.lerp_to_gamma(ACCENT, t)));
@@ -1371,7 +1704,9 @@ impl App {
     /// The paired app: the current screen scrolls under a top bar, a floating composer (Home) and a floating tab
     /// bar, all drawn over it in the same layer so they win the taps. A screen change draws both screens: the
     /// one underneath, then the other inside a container growing out of (or shrinking back into) the card, row
-    /// or tab that opened it. `frozen`: drawn under the pair screen, as it was when that opened.
+    /// or tab that opened it. A tab switch draws each tab's page as a shape morphing between its tab button and
+    /// the whole page (the one heading in on top). `frozen`: drawn under the pair screen, as it was when that
+    /// opened.
     #[allow(clippy::too_many_arguments)]
     fn main_ui(&mut self, ui: &mut Ui, ctx: &egui::Context, top: f32, bottom: f32, now: f64, time: f64, frozen: bool, ground: &backdrop::Backdrop) -> bool {
         let full = ui.max_rect();
@@ -1388,89 +1723,60 @@ impl App {
         }
         let banner = self.banner_m.step(time);
         let nav = if frozen { None } else { self.nav.clone() };
+        let tabs = if frozen { Vec::new() } else { self.tabs.clone() };
         // the screens with a composer (Home, an open run, Tasks) share it: between two of them it stays put as
         // chrome; to or from another screen it belongs to its own side and moves with it
-        let shared = match &nav {
+        let composer = |shown: &Screen, nav: Option<&Nav<Screen>>| match nav {
             Some(n) => n.base.has_composer() && n.top.has_composer(),
-            None => cur.has_composer(),
+            None => shown.has_composer(),
         };
+        let shared = if tabs.is_empty() { composer(&cur, nav.as_ref()) } else { tabs.iter().all(|a| composer(&a.screen, a.nav.as_ref())) };
         let mut timer = false;
         let lay = self.layout(&cur, full, top, bottom, banner);
-        // the screen whose bar shows: one title at a time, never two overlapping or one half cut
-        let mut bar_screen = cur.clone();
-        // how much of that bar's own title and buttons shows (0..1), and the screen whose bar it hands over to or
-        // takes over from: the old ones leave before the bar changes and the new ones come in after, never cut
-        let mut bar_k = 1.0;
-        let mut bar_other: Option<Screen> = None;
-        // a tab sweep's front: where it is, how far it has come, and the x of the tab it rises from
-        let mut front: Option<(f32, f32, f32)> = None;
-        match &nav {
-            None => timer |= self.draw_screen(ui, ctx, &cur, true, top, bottom, now, time, banner, None, !shared, ground),
-            Some(n) if n.sweep => {
-                // the old screen stays as it is; the new one, whole and at its own size, is uncovered by a front
-                // rising from the tab bar, over an opaque ground (the blended background) of its own
-                let e = n.eased();
-                timer |= self.draw_screen(ui, ctx, &n.base, n.base == cur, top, bottom, now, time, banner, None, !shared, ground);
-                if n.base != cur {
-                    block(ui, full, "nav-base-block");
-                }
-                let start = self.layout(&n.top, full, top, bottom, banner).tabs.center().y;
-                let y = sweep_front(full, start, e);
-                let clip = Rect::from_min_max(pos2(full.left(), y), full.max);
-                if clip.height() > 0.0 {
-                    ground.paint(&ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())), full);
-                    timer |= self.draw_screen(ui, ctx, &n.top, n.top == cur, top, bottom, now, time, banner, Some(Mask::Clip(clip)), !shared, ground);
-                    if n.top != cur {
-                        block(ui, clip, "nav-top-block");
-                    }
-                }
-                let x = self.anchors.get(&Anchor::Tab(n.heading().tab())).map_or(full.center().x, |s| s.shape.rect.center().x);
-                front = Some((y, e, x));
-                // the bar changes as the front reaches it: from then on the whole screen under it is the new one
-                // (the front's light then passes over the new title)
-                let (yb, span) = (lay.bar.bottom(), (lay.bar.bottom() - full.top()).max(1.0));
-                (bar_screen, bar_other, bar_k) = if y > yb {
-                    // the old bar leaves over about five frames, before the front gets near it (a front this
-                    // fast would otherwise take it in two)
-                    (n.base.clone(), Some(n.top.clone()), smooth(yb, yb + 90.0, y).min(1.0 - smooth(0.18, 0.48, n.drive.value())))
-                } else {
-                    (n.top.clone(), Some(n.base.clone()), smooth(0.0, 0.6, (yb - y) / span))
-                };
-                if !n.drive.moving() {
-                    bar_k = 1.0;
-                }
+        // the screen whose bar shows (one title at a time, never two overlapping or one half cut), how far the bar
+        // has come from the other screen's to its own (0.5 to 1: it changes hands half way), and that other
+        // screen: what both bars have morphs from one to the other, the old pieces leave before the bar changes
+        // hands and the new ones come in after, never cut
+        let (bar_screen, bar_k, bar_other);
+        self.last_tabs.clear();
+        if tabs.is_empty() {
+            let shown = if nav.is_some() { self.shown.clone() } else { cur.clone() };
+            let (t, bar) = self.draw_area(ui, ctx, &shown, nav.as_ref(), &cur, top, bottom, now, time, banner, shared, ground, None);
+            timer |= t;
+            (bar_screen, bar_k, bar_other) = bar;
+        } else {
+            // a tab switch: each page a shape between its tab button and the whole page, the one heading in drawn
+            // last (on top); the tab bar, drawn after, covers each button, so a page leaves into its button and
+            // comes out of it
+            let cells = tab_cells(lay.tabs);
+            let mut open: Vec<(f32, Screen)> = Vec::new();
+            let target = tab_index(cur.tab());
+            // the page coming in enters from the side of the tab it is to the one most on screen; the others leave
+            // towards their own side, so a switch reads as the pages lying side by side in the tab bar's order
+            let was = tabs.iter().rev().skip(1).max_by(|a, b| a.open.value().total_cmp(&b.open.value())).map_or(target, |a| a.index());
+            for (k, a) in tabs.iter().enumerate() {
+                let side = if k + 1 == tabs.len() { target - was } else { a.index() - target };
+                let slide = if a.from.is_some() { 0.0 } else if side < 0.0 { -1.0 } else { 1.0 };
+                // a page growing out of its button is wholly in it for the last few percent of its way there:
+                // the spring's long, slow end is never shown as a sliver lingering over the bar
+                let t = if slide != 0.0 { a.open.value() } else { ((a.open.value() - TAB_TUCK) / (1.0 - TAB_TUCK)).clamp(0.0, 1.0) };
+                let at = cells[a.tab() as usize].1;
+                let (button, fill) = a.from.map_or((morph::Shape::new(at, at.height() / 2.0), RAISED), |s| (s.shape, s.fill));
+                let m = morph::TabMorph { tab: button, page: full, lead: self.layout(a.heading(), full, top, bottom, banner).pad.top, slide };
+                self.last_tabs.push((a.heading().clone(), m, t));
+                open.push((a.open.value(), a.heading().clone()));
+                m.paint(ui.painter(), t, fill, |q| ground.at(full, q));
+                let (dt, _) = self.draw_area(ui, ctx, &a.screen, a.nav.as_ref(), &cur, top, bottom, now, time, banner, shared, ground, Some((m, t, k)));
+                timer |= dt;
             }
-            Some(n) => {
-                let t = n.drive.value();
-                timer |= self.draw_screen(ui, ctx, &n.base, n.base == cur, top, bottom, now, time, banner, None, !shared, ground);
-                if n.base != cur {
-                    block(ui, full, "nav-base-block");
-                }
-                // the screen being left blends into the background as the new one grows over it, so none of it
-                // (a large title, the card above) stays beside the container once that owns the screen
-                sink(ui.painter(), ground, full, n.leave.base);
-                let from = self.origin(n.hint.as_ref(), n.top.anchor(), full, time);
-                // the page or run grows with its first rows (just under the bar) held at the container's top
-                let lead = self.layout(&n.top, full, top, bottom, banner).pad.top;
-                let grow = morph::Grow::new(from.shape, morph::Shape::new(full, 0.0)).pinned(lead);
-                self.last_grow = Some(grow);
-                // shrinking back with its content gone, the container lets the card it stands in for come through
-                // as it lands
-                let hole = n.leave.top * (1.0 - smooth(0.0, 0.12, t));
-                grow.fill_open(ui.painter(), t, from.fill, |q| ground.at(full, q), hole);
-                let veil = Veil { k: n.leave.top, from: from.fill, ground: *ground, full };
-                timer |= self.draw_screen(ui, ctx, &n.top, n.top == cur, top, bottom, now, time, banner, Some(Mask::Grow(grow, t, Some(veil))), !shared, ground);
-                if n.top != cur {
-                    block(ui, grow.at(t).rect, "nav-top-block");
-                } else if displaced(grow.content(t), full) {
-                    // still growing: its controls are hit where they will land, not where they are drawn (the
-                    // chrome drawn after this stays tappable)
-                    block(ui, full, "nav-top-moving");
-                }
-                // the bar changes half way
-                (bar_screen, bar_other) = if t >= 0.5 { (n.top.clone(), Some(n.base.clone())) } else { (n.base.clone(), Some(n.top.clone())) };
-                bar_k = smooth(0.0, 0.2, (t - 0.5).abs());
-            }
+            // nothing in flight takes a tap (the chrome drawn after this does: another tab turns the switch)
+            block(ui, full, "tabs-moving");
+            // the bar of the page with the most of the screen, handing over to the next as they pass each other
+            open.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let gap = open[0].0 - open.get(1).map_or(0.0, |o| o.0);
+            bar_screen = open[0].1.clone();
+            bar_other = open.get(1).map(|o| o.1.clone());
+            bar_k = if tabs.len() == 1 { 1.0 } else { 0.5 + gap / 2.0 };
         }
 
         if !frozen {
@@ -1480,30 +1786,106 @@ impl App {
         if shared && cur.has_composer() {
             self.composer(ui, ctx, lay.composer, time);
         }
-        if let Some((y, _, _)) = front
-            && y < lay.bar.bottom()
-        {
-            // the front is in the bar: what is left of the old screen up there goes under the new screen's bar
-            // (Home's bar is bare)
-            let rest = Rect::from_min_max(full.min, pos2(full.right(), y));
-            ground.paint(&ui.painter().with_clip_rect(rest.intersect(ui.clip_rect())), full);
-        }
         ui.scope_builder(UiBuilder::new().max_rect(full).id_salt("top-bar"), |ui| {
             self.top_bar(ui, ctx, lay.bar, top, &bar_screen, (bar_k, bar_other.as_ref()), time, ground);
         });
-        if let Some((y, e, x)) = front {
-            paint::sweep_front(ui.painter(), full.x_range(), y, x, e);
-        }
         if banner > 0.0 {
             self.banner(ui, ctx, Rect::from_min_size(pos2(full.left() + 16.0, lay.bar.bottom() + 4.0), vec2(full.width() - 32.0, 52.0)), banner);
         }
         if !lay.keyboard {
-            self.tab_bar(ui, lay.tabs, time);
+            let x = self.tab_x(frozen);
+            self.tab_bar(ui, lay.tabs, x, time);
         }
         if let Some(saved) = saved {
             self.restore(saved);
         }
         timer
+    }
+
+    /// Where the tab bar's selected pill is (a tab's index, between two while it moves): in step with the pages,
+    /// each tab's index weighted by how much of the screen its page has, so it slides as the pages morph and
+    /// turns around with them.
+    fn tab_x(&self, frozen: bool) -> f32 {
+        if frozen {
+            return tab_index(self.shown.tab());
+        }
+        if self.tabs.is_empty() {
+            return match &self.nav {
+                Some(n) => tab_index(n.base.tab()) + (tab_index(n.top.tab()) - tab_index(n.base.tab())) * n.drive.value(),
+                None => tab_index(self.tab),
+            };
+        }
+        let (sum, total) = self.tabs.iter().fold((0.0, 0.0), |(s, w), a| (s + a.index() * a.open.value(), w + a.open.value()));
+        if total > 1e-4 { sum / total } else { tab_index(self.tab) }
+    }
+
+    /// One area of the main screen: `shown`, or the grow in flight in it (`nav`: the screen under, the other
+    /// growing out of its card or row over it). `tab`: drawn as a tab's page morphing between its button and the
+    /// whole page (its shape, its progress and its place in the switch). Returns whether a timer shows, and the
+    /// bar it wants (its screen, how far it has come from the other's, and that other screen).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_area(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &egui::Context,
+        shown: &Screen,
+        nav: Option<&Nav<Screen>>,
+        cur: &Screen,
+        top: f32,
+        bottom: f32,
+        now: f64,
+        time: f64,
+        banner: f32,
+        shared: bool,
+        ground: &backdrop::Backdrop,
+        tab: Option<(morph::TabMorph, f32, usize)>,
+    ) -> (bool, (Screen, f32, Option<Screen>)) {
+        let full = ui.max_rect();
+        let Some(n) = nav else {
+            let t = self.draw_screen(ui, ctx, shown, shown == cur, top, bottom, now, time, banner, tab.map(|(m, t, _)| Mask::Morph(m, t)), !shared, ground);
+            return (t, (shown.clone(), 1.0, None));
+        };
+        let mut out = (false, (shown.clone(), 1.0, None));
+        let grow = |this: &mut Self, ui: &mut Ui, key: usize| {
+            let from = this.origin(n.hint.as_ref(), n.top.anchor(), full, time);
+            // out of (or back into) a button, the screen is wholly in it for the first (last) few percent of its
+            // way: the spring's slow end is not shown as a blob lingering beside the button
+            let button = from.shape.rect.width().max(from.shape.rect.height()) <= TAP + 8.0;
+            let t = if button { ((n.drive.value() - TAB_TUCK) / (1.0 - TAB_TUCK)).clamp(0.0, 1.0) } else { n.drive.value() };
+            let mut timer = this.draw_screen(ui, ctx, &n.base, n.base == *cur, top, bottom, now, time, banner, None, !shared, ground);
+            if n.base != *cur {
+                block(ui, full, &format!("nav-base-block-{key}"));
+            }
+            // the screen being left blends into the background as the new one grows over it, so none of it
+            // (a large title, the card above) stays beside the container once that owns the screen
+            sink(ui.painter(), ground, full, n.leave.base);
+            // the page or run grows with its first rows (just under the bar) held at the container's top
+            let lead = this.layout(&n.top, full, top, bottom, banner).pad.top;
+            let g = morph::Grow::new(from.shape, morph::Shape::new(full, 0.0)).pinned(lead);
+            this.last_grow = Some(g);
+            // shrinking back with its content gone, the container lets the card it stands in for come through
+            // as it lands
+            let hole = n.leave.top * (1.0 - smooth(0.0, 0.12, t));
+            g.fill_open(ui.painter(), t, from.fill, |q| ground.at(full, q), hole);
+            let veil = Veil { k: n.leave.top, from: from.fill, ground: *ground, full };
+            timer |= this.draw_screen(ui, ctx, &n.top, n.top == *cur, top, bottom, now, time, banner, Some(Mask::Grow(g, t, Some(veil))), !shared, ground);
+            if n.top != *cur {
+                block(ui, g.at(t).rect, &format!("nav-top-block-{key}"));
+            } else if displaced(g.content(t), full) {
+                // still growing: its controls are hit where they will land, not where they are drawn (the
+                // chrome drawn after this stays tappable)
+                block(ui, full, &format!("nav-top-moving-{key}"));
+            }
+            // the bar changes half way
+            let (bar, other) = if t >= 0.5 { (n.top.clone(), Some(n.base.clone())) } else { (n.base.clone(), Some(n.top.clone())) };
+            (timer, (bar, 0.5 + (t - 0.5).abs(), other))
+        };
+        match tab {
+            None => out = grow(self, ui, 9),
+            // a tab switch caught a grow mid-way: the grow carries on inside the tab's shape
+            Some((m, t, key)) => layer(ui, ("tab-area", key), full, Some(Mask::Morph(m, t)), |ui| out = grow(self, ui, key)),
+        }
+        out
     }
 
     /// One screen of the paired app, with Home's own chrome (the suggestions, and the composer when `home_chrome`)
@@ -1514,7 +1896,7 @@ impl App {
         let full = ui.max_rect();
         let saved = (!current).then(|| self.show_as(s));
         let scaled = self.scaled;
-        self.scaled |= matches!(mask, Some(Mask::Grow(..)));
+        self.scaled |= matches!(mask, Some(Mask::Grow(..) | Mask::Morph(..)));
         let lay = self.layout(s, full, top, bottom, banner);
         let content = Rect::from_min_max(pos2(full.left() + GUTTER, full.top()), pos2(full.right() - GUTTER, full.bottom()));
         let mut timer = false;
@@ -1536,11 +1918,18 @@ impl App {
             });
             // the list dissolves into the bottom chrome through a fade painted over it, under this screen's own
             // suggestions and composer (painted after, they always sit on top of it)
-            let fade = Rect::from_min_max(pos2(full.left(), lay.fade_top), full.max);
-            paint::fill_outline(ui.painter(), &paint::rounded_outline(fade, [0.0; 4]), |q| {
-                let t = ((q.y - fade.top()) / 36.0).clamp(0.0, 1.0);
+            // (the ramp and the cover below it are two shapes: a mesh's colours only blend between its corners, so
+            // one shape to the screen's bottom would ramp over all of that height and let rows show through
+            // between the composer and the tab bar)
+            let ramp = Rect::from_min_max(pos2(full.left(), lay.fade_top), pos2(full.right(), (lay.fade_top + BOTTOM_FADE).min(full.bottom())));
+            paint::fill_outline(ui.painter(), &paint::rounded_outline(ramp, [0.0; 4]), |q| {
+                let t = ((q.y - ramp.top()) / BOTTOM_FADE).clamp(0.0, 1.0);
                 ground.at(full, q).gamma_multiply(0.97 * t)
             });
+            let cover = Rect::from_min_max(ramp.left_bottom(), full.max);
+            if cover.height() > 0.0 {
+                paint::fill_outline(ui.painter(), &paint::rounded_outline(cover, [0.0; 4]), |q| ground.at(full, q).gamma_multiply(0.97));
+            }
             if let Some(r) = lay.suggest {
                 self.suggestions(ui, r, time);
             }
@@ -1567,48 +1956,53 @@ impl App {
     fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, top: f32, shown: &Screen, hand: (f32, Option<&Screen>), time: f64, ground: &backdrop::Backdrop) {
         let p = ui.painter().clone();
         let full = ui.max_rect();
-        // the status bar's strip, then a short fade: the list never runs into the clock, and shows between the
-        // capsules (egui has no backdrop blur, and see-through text under a capsule would read as a glitch, so the
-        // capsules themselves are opaque)
-        let solid = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + top));
+        // the status bar's strip and the capsules' row are solid ground, then a short fade down to the bar's edge:
+        // the list never runs into the clock, and a scrolled row never peeks out as slivers of words between the
+        // capsules (egui has no backdrop blur). The fade ends where the list starts at rest, so it dims nothing
+        // there; the capsules themselves are opaque.
+        let solid = Rect::from_min_max(rect.min, pos2(rect.right(), (rect.top() + top + BAR_H - BAR_FADE).max(rect.top())));
         if solid.height() > 0.0 {
             paint::fill_outline(&p, &paint::rounded_outline(solid, [0.0; 4]), |q| ground.at(full, q));
         }
-        let fade = Rect::from_min_size(solid.left_bottom(), vec2(rect.width(), 22.0));
-        paint::fill_outline(&p, &paint::rounded_outline(fade, [0.0; 4]), |q| ground.at(full, q).gamma_multiply((1.0 - (q.y - fade.top()) / 22.0).clamp(0.0, 1.0)));
+        let fade = Rect::from_min_size(solid.left_bottom(), vec2(rect.width(), BAR_FADE));
+        paint::fill_outline(&p, &paint::rounded_outline(fade, [0.0; 4]), |q| ground.at(full, q).gamma_multiply((1.0 - (q.y - fade.top()) / BAR_FADE).clamp(0.0, 1.0)));
         let _ = ui.interact(rect, Id::unique("top-bar-blocker"), Sense::click()); // taps never fall through to the list
         let row = Rect::from_min_size(pos2(rect.left() + 12.0, rect.top() + top + (BAR_H - CAPSULE_H) / 2.0), vec2(rect.width() - 24.0, CAPSULE_H));
         let left = Rect::from_min_size(row.min, Vec2::splat(CAPSULE_H));
-        let (k, other) = hand;
-        let searching = *shown == Screen::Tasks && self.search.is_some();
+        // `p`: how much of the way the header has come from `other`'s to `shown`'s (0.5 to 1: it changes hands
+        // half way); `k`: how much of a piece only `shown` has is grown in (0 at the hand-over)
+        let (p, other) = hand;
+        let k = smooth(0.0, 0.4, 2.0 * p - 1.0);
         let right_kind = |s: &Screen| match s {
             Screen::Home => Right::Avatar,
             Screen::Run(_) => Right::ComposeAvatar,
-            Screen::Tasks if searching => Right::CloseSearch,
+            Screen::Search => Right::CloseSearch,
             Screen::Tasks => Right::Search,
             _ => Right::None,
         };
         let rk_kind = right_kind(shown);
-        let right = Rect::from_min_max(pos2(row.right() - rk_kind.width(), row.top()), row.max);
-        // a piece both headers have stays whole; one that changes shrinks away while the other grows in
+        let ro_kind = other.map_or(rk_kind, right_kind);
+        // a piece both headers have stays whole and morphs (its capsule changes shape, an icon that differs
+        // shrinks away and the new one grows in its place); a piece only one has grows out of its middle or
+        // shrinks into it. No piece fades.
         let changes = |f: &dyn Fn(&Screen) -> u8| other.is_some_and(|o| f(o) != f(shown));
         let lk = if changes(&|s| matches!(s, Screen::Page(..)) as u8) { k } else { 1.0 };
-        let rk = if changes(&|s| right_kind(s) as u8) { k } else { 1.0 };
-        let ck = if changes(&|s| centre_kind(s) as u8) { k } else { 1.0 };
-        let leaving = |ui: &mut Ui, at: Rect, kk: f32, add: &mut dyn FnMut(&mut Ui, Rect)| {
-            if kk <= 0.01 {
+        let both_right = rk_kind != Right::None && ro_kind != Right::None;
+        let rw = if both_right { ro_kind.width() + (rk_kind.width() - ro_kind.width()) * p } else { rk_kind.width() };
+        let right = Rect::from_min_max(pos2(row.right() - rw, row.top()), row.max);
+        let scaled = |ui: &mut Ui, at: Rect, s: f32, add: &mut dyn FnMut(&mut Ui, Rect)| {
+            if s <= 0.01 {
                 return;
             }
-            ui.scope(|ui| {
-                ui.multiply_opacity(kk);
-                add(ui, Rect::from_center_size(at.center(), at.size() * (0.7 + 0.3 * kk)));
-            });
+            let c = at.center().to_vec2();
+            let tf = TSTransform::from_translation(c) * TSTransform::from_scaling(s) * TSTransform::from_translation(-c);
+            ui.with_visual_transform(tf, |ui| add(ui, at));
         };
 
-        // left: back on a page, the drawer elsewhere
+        // left: back on a page, the drawer elsewhere (the capsule stays, its icon turns into the other)
         let back = matches!(shown, Screen::Page(..));
-        leaving(ui, left, lk, &mut |ui, r| {
-            capsule(ui.painter(), r);
+        capsule(ui.painter(), left);
+        scaled(ui, left, lk, &mut |ui, r| {
             let resp = widgets::icon_button(ui, r, if back { "back" } else { "menu" }, if back { Icon::Back } else { Icon::Menu }, TEXT);
             screens::spot("header-left", r);
             if tapped(&resp) {
@@ -1621,113 +2015,151 @@ impl App {
             }
         });
 
-        // right
-        leaving(ui, right, rk, &mut |ui, r| {
-            match rk_kind {
-                Right::None => {}
-                Right::Search | Right::CloseSearch => {
-                    capsule(ui.painter(), r);
-                    let close = rk_kind == Right::CloseSearch;
-                    let resp = widgets::icon_button(ui, r, "search", if close { Icon::Close } else { Icon::Search }, TEXT);
-                    screens::spot("search", r);
-                    if tapped(&resp) {
-                        if close {
-                            self.search = None;
-                        } else {
-                            (self.search, self.focus_search) = (Some(String::new()), true);
+        // right: a capsule both headers have changes its width; its contents turn into the other's
+        if rk_kind != Right::None {
+            let whole = if both_right { 1.0 } else { k };
+            let inner = if rk_kind == ro_kind || !both_right { 1.0 } else { k };
+            // the avatar is at the right end of both the chat's capsules: it stays as it is
+            let avatar_stays = matches!((rk_kind, ro_kind), (Right::Avatar | Right::ComposeAvatar, Right::Avatar | Right::ComposeAvatar));
+            scaled(ui, right, whole, &mut |ui, r| {
+                capsule(ui.painter(), r);
+                match rk_kind {
+                    Right::None => {}
+                    Right::Search | Right::CloseSearch => {
+                        let close = rk_kind == Right::CloseSearch;
+                        let b = Rect::from_min_size(pos2(r.right() - CAPSULE_H, r.top()), Vec2::splat(CAPSULE_H));
+                        scaled(ui, b, inner, &mut |ui, b| {
+                            let resp = widgets::icon_button(ui, b, "search", if close { Icon::Close } else { Icon::Search }, TEXT);
+                            screens::spot("search", b);
+                            // the results grow out of it and shrink back into it
+                            self.anchor(Anchor::Search, b, CAPSULE_H / 2.0, RAISED, time);
+                            if tapped(&resp) {
+                                if close {
+                                    self.search = None;
+                                } else {
+                                    (self.search, self.focus_search) = (Some(String::new()), true);
+                                }
+                            }
+                        });
+                    }
+                    Right::Avatar | Right::ComposeAvatar => {
+                        if rk_kind == Right::ComposeAvatar {
+                            // a run has New run in its corner; Home is already a new run
+                            let b = Rect::from_center_size(pos2(r.left() + 6.0 + TAP / 2.0, r.center().y), Vec2::splat(TAP));
+                            scaled(ui, b, if ro_kind == Right::ComposeAvatar { 1.0 } else { k }, &mut |ui, b| {
+                                screens::spot("compose", b);
+                                if tapped(&widgets::icon_button(ui, b, "compose", Icon::Compose, TEXT)) {
+                                    self.new_run();
+                                }
+                            });
                         }
+                        // the desktop this phone drives: its avatar opens the Desktop tab
+                        let a = Rect::from_center_size(pos2(r.right() - CAPSULE_H / 2.0, r.center().y), Vec2::splat(TAP));
+                        scaled(ui, a, if avatar_stays { 1.0 } else { inner }, &mut |ui, a| {
+                            screens::spot("avatar", a);
+                            let resp = ui.interact(a, Id::unique("header-avatar"), Sense::click());
+                            let s = widgets::press(&resp, a).width() / a.width();
+                            paint::avatar(ui.painter(), a.center(), 18.0 * s);
+                            if tapped(&resp) {
+                                self.hint(Anchor::Tab(Tab::Desktop), a, a.width() / 2.0, MARK_GROUND, time);
+                                self.go_tab(Tab::Desktop);
+                            }
+                        });
                     }
                 }
-                Right::Avatar | Right::ComposeAvatar => {
-                    capsule(ui.painter(), r);
-                    if rk_kind == Right::ComposeAvatar {
-                        // a run has New run in its corner; Home is already a new run
-                        let b = Rect::from_center_size(pos2(r.left() + 6.0 + TAP / 2.0, r.center().y), Vec2::splat(TAP));
-                        screens::spot("compose", b);
-                        if tapped(&widgets::icon_button(ui, b, "compose", Icon::Compose, TEXT)) {
-                            self.new_run();
-                        }
-                    }
-                    // the desktop this phone drives: its avatar opens the Desktop tab
-                    let a = Rect::from_center_size(pos2(r.right() - CAPSULE_H / 2.0, r.center().y), Vec2::splat(TAP));
-                    screens::spot("avatar", a);
-                    let resp = ui.interact(a, Id::unique("header-avatar"), Sense::click());
-                    let s = widgets::press(&resp, a).width() / a.width();
-                    paint::avatar(ui.painter(), a.center(), 18.0 * s);
-                    if tapped(&resp) {
-                        self.hint(Anchor::Tab(Tab::Desktop), a, a.width() / 2.0, MARK_GROUND, time);
-                        self.go_tab(Tab::Desktop);
-                    }
-                }
-            }
-        });
+            });
+        }
 
         // the middle
-        let band = Rect::from_min_max(pos2(left.right() + 8.0, row.top()), pos2(if rk_kind == Right::None { row.right() - CAPSULE_H - 8.0 } else { right.left() - 8.0 }, row.bottom()));
+        let band_for = |rk: Right| Rect::from_min_max(pos2(left.right() + 8.0, row.top()), pos2(if rk == Right::None { row.right() - CAPSULE_H - 8.0 } else { row.right() - rk.width() - 8.0 }, row.bottom()));
+        let band = band_for(rk_kind);
         let (title, sub, always) = self.bar_text(shown);
-        match centre_kind(shown) {
-            Centre::Chat if ck > 0.01 => {
-                let mut c = ui.painter().clone();
-                c.multiply_opacity(ck);
-                capsule(&c, band);
-                let resp = ui.interact(band, Id::unique("header-project"), Sense::click());
-                screens::spot("header-project", band);
-                project_mark(&c, pos2(band.left() + CAPSULE_H / 2.0, band.center().y), 18.0, &title);
-                let text = Rect::from_min_max(pos2(band.left() + CAPSULE_H + 2.0, band.top()), pos2(band.right() - 14.0, band.bottom()));
-                self.bar_title(ui, &c, shown, text, false, (1.0, 1.0));
-                if tapped(&resp) {
-                    self.hint(Anchor::Tab(Tab::Tasks), band, CAPSULE_H / 2.0, RAISED, time);
-                    self.go_tab(Tab::Tasks); // the project's overview
-                }
-            }
-            Centre::Project if searching => {
-                capsule(ui.painter(), band);
-                icon(ui.painter(), Icon::Search, pos2(band.left() + 24.0, band.center().y), 18.0, MUTED);
-                let field = Rect::from_min_max(pos2(band.left() + 40.0, band.top()), pos2(band.right() - 10.0, band.bottom()));
-                screens::spot("search-field", band);
-                let mut q = self.search.clone().unwrap_or_default();
-                ui.scope_builder(UiBuilder::new().max_rect(field).layout(Layout::left_to_right(Align::Center)).id_salt("search-field"), |ui| {
-                    let out = egui::TextEdit::singleline(&mut q)
-                        .id(Id::unique("search"))
-                        .frame(Frame::NONE.inner_margin(Margin::symmetric(4, 14)))
-                        .hint_text(RichText::new("Search runs").color(FAINT))
-                        .font(egui::FontId::proportional(16.0))
-                        .desired_width(field.width() - 8.0)
-                        .show(ui);
-                    if ime::sync(ctx, &out.response, &mut q, ime::Field::Search).is_some() {
-                        out.response.surrender_focus(); // its Search key puts the keyboard away: the results are there
-                    }
-                    if std::mem::take(&mut self.focus_search) {
-                        out.response.request_focus();
+        // the project's capsule: stretched between the buttons in the chat, hugging the mark and name on Tasks
+        let hug = |ui: &Ui, title: &str| {
+            let g = elided(ui, title, semibold(17.0), TEXT, band.width() - CAPSULE_H - 18.0);
+            let w = (CAPSULE_H + g.size().x + 20.0).min(band.width());
+            Rect::from_center_size(row.center(), vec2(w, CAPSULE_H))
+        };
+        let project = |s: &Screen, rk: Right| match centre_kind(s) {
+            Centre::Chat => Some((band_for(rk), 1.0)),
+            Centre::Project => Some((hug(ui, &title), 0.0)),
+            _ => None,
+        };
+        let this = project(shown, rk_kind);
+        let that = other.and_then(|o| project(o, ro_kind));
+        match (centre_kind(shown), this) {
+            (_, Some((rect, chat))) => {
+                // morphing between the chat's capsule and Tasks' (`c`: how much of the chat's it is), or growing
+                // out of its middle when the other header has none
+                let (cap, c, whole) = match that {
+                    Some((from, oc)) => (morph::lerp_rect(from, rect, p), oc + (chat - oc) * p, 1.0),
+                    None => (rect, chat, k),
+                };
+                scaled(ui, cap, whole, &mut |ui, cap| {
+                    capsule(ui.painter(), cap);
+                    let resp = ui.interact(cap, Id::unique("header-project"), Sense::click());
+                    screens::spot("header-project", cap);
+                    let painter = ui.painter().with_clip_rect(cap.shrink(1.0).intersect(ui.clip_rect()));
+                    project_mark(&painter, pos2(cap.left() + CAPSULE_H / 2.0, cap.center().y), 18.0, &title);
+                    let text = Rect::from_min_max(pos2(cap.left() + CAPSULE_H + 2.0, cap.top()), pos2(band.right() - 14.0, cap.bottom()));
+                    self.bar_title(ui, &painter, shown, text, c);
+                    if centre_kind(shown) == Centre::Chat && tapped(&resp) {
+                        self.hint(Anchor::Tab(Tab::Tasks), cap, CAPSULE_H / 2.0, RAISED, time);
+                        self.go_tab(Tab::Tasks); // the project's overview
                     }
                 });
-                if self.search.is_some() {
-                    self.search = Some(q);
-                }
             }
-            Centre::Project if ck > 0.01 => {
-                // the project's mark and name, as one capsule hugging them
-                let g = elided(ui, &title, semibold(17.0), TEXT, band.width() - CAPSULE_H - 18.0);
-                let w = (CAPSULE_H + g.size().x + 20.0).min(band.width());
-                let cap = Rect::from_center_size(pos2(row.center().x, row.center().y), vec2(w, CAPSULE_H));
-                let mut c = ui.painter().clone();
-                c.multiply_opacity(ck);
-                capsule(&c, cap);
-                project_mark(&c, pos2(cap.left() + CAPSULE_H / 2.0, cap.center().y), 18.0, &title);
-                let text = Rect::from_min_max(pos2(cap.left() + CAPSULE_H + 2.0, cap.top()), pos2(cap.right() - 8.0, cap.bottom()));
-                self.bar_title(ui, &c, shown, text, false, (1.0, 1.0));
+            (Centre::Search, _) => {
+                // Tasks' search field, in the stretched capsule: opening (or closing), it slides out of the search
+                // button's side (or back in), its words showing as it opens; from another tab it grows from its
+                // middle
+                let (cap, whole) = if other == Some(&Screen::Tasks) {
+                    let shut = Rect::from_min_max(pos2(band.right() - CAPSULE_H, band.top()), band.max);
+                    (morph::lerp_rect(shut, band, smooth(0.0, 1.0, 2.0 * p - 1.0)), 1.0)
+                } else {
+                    (band, if other.is_some_and(|o| *o != Screen::Search) { k } else { 1.0 })
+                };
+                scaled(ui, cap, whole, &mut |ui, cap| {
+                    capsule(ui.painter(), cap);
+                    ui.set_clip_rect(cap.shrink(1.0).intersect(ui.clip_rect()));
+                    // the magnifier rides the capsule's left end: shut, the capsule is a round button holding it
+                    icon(ui.painter(), Icon::Search, pos2(cap.left() + 24.0, band.center().y), 18.0, MUTED);
+                    let field = Rect::from_min_max(pos2(cap.left() + 40.0, band.top()), pos2(band.right() - 10.0, band.bottom()));
+                    screens::spot("search-field", band);
+                    let mut q = self.search.clone().unwrap_or_else(|| self.search_last.clone());
+                    ui.scope_builder(UiBuilder::new().max_rect(field).layout(Layout::left_to_right(Align::Center)).id_salt("search-field"), |ui| {
+                        let out = egui::TextEdit::singleline(&mut q)
+                            .id(Id::unique("search"))
+                            .frame(Frame::NONE.inner_margin(Margin::symmetric(4, 14)))
+                            .hint_text(RichText::new("Search runs").color(FAINT))
+                            .font(egui::FontId::proportional(16.0))
+                            .desired_width(field.width() - 8.0)
+                            .show(ui);
+                        if ime::sync(ctx, &out.response, &mut q, ime::Field::Search).is_some() {
+                            out.response.surrender_focus(); // its Search key puts the keyboard away: the results are there
+                        }
+                        if std::mem::take(&mut self.focus_search) {
+                            out.response.request_focus();
+                        }
+                    });
+                    if self.search.is_some() {
+                        self.search_last.clone_from(&q);
+                        self.search = Some(q);
+                    }
+                });
             }
-            Centre::Title if !always => {
+            (Centre::Title, _) if !always => {
                 // a page's own title takes over in a small capsule as its large title scrolls away
                 let sk = if *shown == self.screen() { ((self.scroll - 26.0) / 18.0).clamp(0.0, 1.0) } else { 0.0 };
                 let kk = sk * k;
                 if kk > 0.0 {
                     let g = elided(ui, &title, headline(), TEXT, band.width() - 32.0);
                     let cap = Rect::from_center_size(pos2(row.center().x, row.center().y + (1.0 - sk) * 4.0), vec2(g.size().x + 36.0, CAPSULE_H - 8.0));
-                    let mut c = ui.painter().clone();
-                    c.multiply_opacity(kk);
-                    capsule(&c, cap);
-                    self.bar_title(ui, &c, shown, cap.shrink2(vec2(18.0, 0.0)), true, (1.0, 1.0));
+                    scaled(ui, cap, kk, &mut |ui, cap| {
+                        capsule(ui.painter(), cap);
+                        let painter = ui.painter().clone();
+                        self.bar_title_centred(ui, &painter, shown, cap.shrink2(vec2(18.0, 0.0)));
+                    });
                 } else {
                     #[cfg(test)]
                     BAR_TITLES.with(|b| b.borrow_mut().push(format!("{shown:?}")));
@@ -1744,7 +2176,7 @@ impl App {
         let repo = repo_name(self.snap.as_ref());
         match s {
             Screen::Home | Screen::Run(_) => (repo, self.header_status(s).0, true),
-            Screen::Tasks => (repo, String::new(), true),
+            Screen::Tasks | Screen::Search => (repo, String::new(), true),
             Screen::Outputs => ("Outputs".into(), String::new(), false),
             Screen::Desktop => ("Desktop".into(), String::new(), false),
             Screen::Page(_, p) => (page_title(*p).into(), String::new(), false),
@@ -1773,9 +2205,10 @@ impl App {
         }
     }
 
-    /// Draws `s`'s title (and its status line, for the chat) in `text`, left-aligned or centred (`centred`).
-    /// `k`: how much of the title and of the line under it shows.
-    fn bar_title(&mut self, ui: &Ui, p: &egui::Painter, s: &Screen, text: Rect, centred: bool, k: (f32, f32)) {
+    /// Draws `s`'s title (and its status line, for the chat) left-aligned in `text`. `c`: how much of the chat's
+    /// layout it has (1: the title over the status line; 0: the title alone, in the middle; between, while the
+    /// project's capsule morphs, the status line slides out under the capsule's edge, which cuts it).
+    fn bar_title(&mut self, ui: &Ui, p: &egui::Painter, s: &Screen, text: Rect, c: f32) {
         #[cfg(test)]
         BAR_TITLES.with(|b| b.borrow_mut().push(format!("{s:?}")));
         let (title, _, _) = self.bar_text(s);
@@ -1786,22 +2219,36 @@ impl App {
         let titles = crossfade(ui.ctx(), "bar-title", &title, time);
         let subs = crossfade(ui.ctx(), "bar-sub", &sub, time);
         let g = fit(&title, semibold(17.0), TEXT);
-        let has_sub = subs.iter().any(|(t, _)| !t.is_empty());
-        let sh = if has_sub { fit("Ag", medium(13.5), color).size().y } else { 0.0 };
-        let h = g.size().y + sh;
-        let x = |w: f32| if centred { text.center().x - w / 2.0 } else { text.left() };
-        let y = text.center().y - h / 2.0;
+        let sh = fit("Ag", medium(13.0), color).size().y;
+        let c = c.clamp(0.0, 1.0);
+        let y = text.center().y - (g.size().y + sh * c) / 2.0;
+        let under = y + g.size().y;
+        let sub_y = under + (text.bottom() + 1.0 - under).max(0.0) * motion::ease(1.0 - c); // over the whole morph, no one-frame drop
         for (t, o) in titles {
             let g = fit(&t, semibold(17.0), TEXT);
             let mut tp = p.clone();
-            tp.multiply_opacity(k.0 * o);
-            tp.galley(pos2(x(g.size().x), y), g, TEXT);
+            tp.multiply_opacity(o);
+            tp.galley(pos2(text.left(), y), g, TEXT);
         }
         for (t, o) in subs.into_iter().filter(|(t, _)| !t.is_empty()) {
-            let sg = fit(&t, medium(13.5), color);
+            let sg = fit(&t, medium(13.0), color);
             let mut sp = p.clone();
-            sp.multiply_opacity(k.1 * o);
-            sp.galley(pos2(x(sg.size().x), y + g.size().y), sg, color);
+            sp.multiply_opacity(o);
+            sp.galley(pos2(text.left(), sub_y), sg, color);
+        }
+    }
+
+    /// A page's title, centred in `text` (its small capsule once its large title has scrolled away).
+    fn bar_title_centred(&mut self, ui: &Ui, p: &egui::Painter, s: &Screen, text: Rect) {
+        #[cfg(test)]
+        BAR_TITLES.with(|b| b.borrow_mut().push(format!("{s:?}")));
+        let (title, _, _) = self.bar_text(s);
+        let time = ui.input(|i| i.time);
+        for (t, o) in crossfade(ui.ctx(), "bar-title", &title, time) {
+            let g = elided(ui, &t, semibold(17.0), TEXT, text.width().max(1.0));
+            let mut tp = p.clone();
+            tp.multiply_opacity(o);
+            tp.galley(pos2(text.center().x - g.size().x / 2.0, text.center().y - g.size().y / 2.0), g, TEXT);
         }
     }
 
@@ -1819,8 +2266,8 @@ impl App {
     fn banner(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, k: f32) {
         let why = self.banner_why.clone();
         let ic = pos2(rect.left() + 26.0, rect.center().y);
-        let a = motion::ease_out(k / 0.35);
-        let b = motion::ease_in_out((k - 0.25) / 0.75);
+        let a = motion::ease(k / 0.35);
+        let b = motion::ease((k - 0.25) / 0.75);
         let dot = Rect::from_center_size(ic, Vec2::splat(rect.height() * 0.8 * a));
         let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(rect, 16.0), b);
         let r = shape.rect;
@@ -1842,7 +2289,8 @@ impl App {
         if k < 0.9 {
             return; // Reconnect takes taps once the banner is out
         }
-        let resp = ui.interact(btn, Id::unique("banner-retry"), Sense::click());
+        // the button is drawn 36 tall inside the banner; the whole banner's height takes its taps (44 and more)
+        let resp = ui.interact(Rect::from_x_y_ranges(btn.x_range(), rect.y_range()), Id::unique("banner-retry"), Sense::click());
         let bt = widgets::press(&resp, btn);
         // the banner's corners (16) less the button's inset (8)
         p.rect_filled(bt, 8.0, if resp.is_pointer_button_down_on() { HIGH } else { RAISED });
@@ -1854,10 +2302,8 @@ impl App {
 
     /// The floating tab bar: a capsule of icon-only tabs (Chat, Tasks, Outputs) whose selected one sits in a
     /// darker pill that springs between them, and the round Desktop button at its right end.
-    fn tab_bar(&mut self, ui: &mut Ui, strip: Rect, time: f64) {
-        let side = 16.0;
-        let round = Rect::from_min_size(pos2(strip.right() - side - TAB_H, strip.top()), Vec2::splat(TAB_H));
-        let rect = Rect::from_min_max(pos2(strip.left() + side, strip.top()), pos2(round.left() - 10.0, strip.bottom()));
+    fn tab_bar(&mut self, ui: &mut Ui, strip: Rect, x: f32, time: f64) {
+        let (rect, round) = tab_capsules(strip);
         let p = ui.painter().clone();
         for r in [rect, round] {
             paint::shadow(&p, r, TAB_H / 2.0, 18.0, 0.5);
@@ -1866,9 +2312,8 @@ impl App {
         }
         let inner = rect.shrink(5.0);
         let cw = inner.width() / 3.0;
-        // the selected pill springs to its tab and settles after a small overshoot; past the capsule's last tab it
-        // hands over to the round button, which darkens as it arrives
-        let x = motion::spring(ui.ctx(), Id::unique("tab-pill"), self.tab as usize as f32, time);
+        // the selected pill moves in step with the pages morphing between the tabs (`x`); past the capsule's last
+        // tab it hands over to the round button, which darkens as it arrives
         let pill_k = (3.0 - x).clamp(0.0, 1.0);
         let pill_rect = Rect::from_center_size(pos2(inner.left() + cw * (x.min(2.0) + 0.5), inner.center().y), vec2(cw - 2.0, inner.height()));
         if pill_k > 0.0 {
@@ -1879,14 +2324,11 @@ impl App {
             let r = round.shrink(5.0);
             p.rect(r, r.height() / 2.0, RAISED.gamma_multiply(round_k), Stroke::new(1.0, LINE_STRONG.gamma_multiply(round_k)), egui::StrokeKind::Inside);
         }
+        let cells = tab_cells(strip);
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
-            let (cell, at) = if tab == Tab::Desktop {
-                (round, round.shrink(5.0))
-            } else {
-                let cell = Rect::from_min_size(pos2(inner.left() + cw * i as f32, inner.top()), vec2(cw, inner.height()));
-                (cell, Rect::from_center_size(cell.center(), vec2(cw - 2.0, inner.height())))
-            };
-            // each tab's screen grows out of its cell, shaped like the pill
+            let (cell, at) = cells[i];
+            // each tab's page grows out of its cell, shaped like the pill (unless the header's control for it
+            // was just pressed: then it grows out of that, see `anchor`)
             self.anchor(Anchor::Tab(tab), at, at.height() / 2.0, RAISED, time);
             let resp = ui.interact(cell, Id::unique(("tab", i)), Sense::click());
             screens::spot(tab.spot(), cell);
@@ -1914,6 +2356,8 @@ impl App {
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
         let id = Id::unique(COMPOSER);
         self.anchor(Anchor::Composer, rect, COMPOSER_R, SURFACE, time); // a run it starts grows out of it
+        self.inbox(time);
+        self.attachments(ui, rect);
         let focused = ctx.memory(|m| m.has_focus(id));
         let p = ui.painter().clone();
         let fk = ctx.animate_bool_with_time(id.with("focus"), focused, 0.2);
@@ -1935,38 +2379,46 @@ impl App {
             self.hint(Anchor::Sheet, plus, TAP / 2.0, RAISED, time);
             self.open_sheet(Sheet::Prompts);
         }
+        // the approvals, beside +: a lock while agents ask or the lead checks for risk, the alert in the caution
+        // colour once they have full access
+        let full = self.access() == "full";
+        let shield = Rect::from_min_size(pos2(plus.right(), base_y - TAP / 2.0), vec2(TAP, TAP));
+        let shield_resp = widgets::icon_button(ui, shield, "access", if full { Icon::Alert } else { Icon::Lock }, if full { CAUTION } else { MUTED });
+        screens::spot("access", shield);
+        if tapped(&shield_resp) {
+            self.hint(Anchor::Sheet, shield, TAP / 2.0, RAISED, time);
+            self.open_sheet(Sheet::Access);
+        }
 
-        let can = !self.goal.trim().is_empty() && !self.busy && self.live();
+        let can = (!self.goal.trim().is_empty() || !self.files.is_empty()) && !self.busy && self.live();
         let send = Rect::from_center_size(pos2(rect.right() - 27.0, base_y), vec2(TAP, TAP));
         let mic = Rect::from_center_size(pos2(send.left() - TAP / 2.0 + 2.0, base_y), vec2(TAP, TAP));
         screens::spot("send", send);
         screens::spot("mic", mic);
         screens::spot("composer", rect);
         let send_resp = ui.interact(send, Id::unique("send"), if can { Sense::click() } else { Sense::hover() });
-        let ke = ctx.animate_bool_with_time_and_easing(id.with("can"), can, 0.2, motion::ease_out);
+        let ke = ctx.animate_bool_with_time_and_easing(id.with("can"), can, 0.2, motion::ease);
         let down = send_resp.is_pointer_button_down_on();
         let r = 18.0 * if down { 0.92 } else { 1.0 };
         p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { MUTED } else { TEXT }, ke));
         icon(&p, Icon::Send, send.center(), 18.0, FAINT.lerp_to_gamma(ON_ACCENT, ke));
         let mic_resp = widgets::icon_button(ui, mic, "mic", Icon::Mic, MUTED);
         if tapped(&mic_resp) {
-            // the keyboard comes up for the composer (or back up, if it was put away): its own mic is one tap away
-            if focused {
-                ime::show(ctx);
-            } else {
-                self.focus = true;
-            }
+            // the system's voice input; what it hears is typed into the composer
+            android::haptic(android::Haptic::Tap);
+            android::listen();
         }
 
         // the text: grows to five lines, then scrolls
-        let text_rect = Rect::from_min_max(pos2(plus.right() - 4.0, rect.top()), pos2(mic.left() - 2.0, rect.bottom()));
+        // starts where the + ends, so the whole + takes its taps
+        let text_rect = Rect::from_min_max(pos2(shield.right(), rect.top()), pos2(mic.left() - 2.0, rect.bottom()));
         let enter = focused && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
         if enter {
             ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         }
         // the hint stays on one line: the long one where it fits, a shorter one on a narrow phone
         let hints: &[&str] = if self.run.is_some() && self.tab == Tab::Chat { &["Start another run", "New run"] } else { &["Ask Medusa to build something", "What should Medusa build?", "Build something"] };
-        let fits = |h: &str| ui.painter().layout_no_wrap(h.into(), egui::FontId::proportional(16.5), FAINT).size().x <= text_rect.width() - 12.0;
+        let fits = |h: &str| ui.painter().layout_no_wrap(h.into(), egui::FontId::proportional(16.0), FAINT).size().x <= text_rect.width() - 12.0;
         let hint = hints.iter().copied().find(|h| fits(h)).unwrap_or(hints[hints.len() - 1]);
         let mut text_h = 20.0;
         let mut ime_action = None;
@@ -1975,11 +2427,11 @@ impl App {
                 let out = egui::TextEdit::multiline(&mut self.goal)
                     .id(id)
                     // a custom frame replaces the theme's, so the padding lives on the frame
-                    .frame(Frame::NONE.inner_margin(Margin { left: 4, right: 4, top: 15, bottom: 13 }))
+                    .frame(Frame::NONE.inner_margin(Margin { left: 0, right: 4, top: 15, bottom: 13 }))
                     .hint_text(RichText::new(hint).color(FAINT))
-                    .font(egui::FontId::proportional(16.5))
+                    .font(egui::FontId::proportional(16.0))
                     .desired_rows(1)
-                    .desired_width(text_rect.width() - 8.0)
+                    .desired_width(text_rect.width() - 4.0)
                     .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
                     .show(ui);
                 text_h = out.galley.size().y;
@@ -1997,10 +2449,56 @@ impl App {
             ctx.request_repaint();
         }
         let ime_send = ime_action == Some(ime::Action::Send);
+        // asked again after the keyboard's text came in: Android reports the final text right before its Send
+        // key, so both land in the same frame, and `can` (from before) would still see the old, empty goal
+        let can = (!self.goal.trim().is_empty() || !self.files.is_empty()) && !self.busy && self.live();
         if can && (tapped(&send_resp) || enter || ime_send) {
             self.start(ctx);
         } else if ime_action.is_some() && self.goal.trim().is_empty() {
             ctx.memory_mut(|m| m.surrender_focus(id)); // Send on an empty goal puts the keyboard away
+        }
+    }
+
+    /// Picks and voice input that came back from Android since the last frame.
+    fn inbox(&mut self, time: f64) {
+        for p in android::take_picked() {
+            match p.data {
+                Ok(_) if self.files.len() >= 3 => self.say("Attach up to 3 files", ERR, time, 2.5),
+                Ok(data) => self.files.push((p.name, data)),
+                Err(why) => self.say(format!("{} {why}", p.name).trim(), ERR, time, 3.0),
+            }
+        }
+        match android::take_heard() {
+            Some(Ok(words)) if !words.trim().is_empty() => {
+                let sep = if self.goal.is_empty() || self.goal.ends_with(char::is_whitespace) { "" } else { " " };
+                self.goal = format!("{}{sep}{}", self.goal, words.trim());
+                self.focus = true;
+            }
+            Some(Err(())) => self.say("This phone has no voice input", ERR, time, 2.5),
+            _ => {}
+        }
+    }
+
+    /// The files going with the next goal, as small capsules just above the composer; × takes one off.
+    fn attachments(&mut self, ui: &mut Ui, composer: Rect) {
+        let mut x = composer.left();
+        let mut gone = None;
+        for (i, (name, _)) in self.files.iter().enumerate() {
+            let g = elided(ui, name, medium(13.0), TEXT, 150.0);
+            let r = Rect::from_min_size(pos2(x, composer.top() - 44.0), vec2(g.size().x + 74.0, 36.0));
+            x = r.right() + 8.0;
+            capsule(ui.painter(), r);
+            icon(ui.painter(), Icon::Folder, pos2(r.left() + 20.0, r.center().y), 16.0, MUTED);
+            ui.painter().galley(pos2(r.left() + 36.0, r.center().y - g.size().y / 2.0), g, TEXT);
+            let close = Rect::from_center_size(pos2(r.right() - 18.0, r.center().y), Vec2::splat(TAP));
+            screens::spot(["file-0", "file-1", "file-2"][i.min(2)], close);
+            if tapped(&ui.interact(close, Id::unique(("file-x", i)), Sense::click())) {
+                gone = Some(i);
+            }
+            icon(ui.painter(), Icon::Close, close.center(), 14.0, MUTED);
+        }
+        if let Some(i) = gone {
+            self.files.remove(i);
         }
     }
 
@@ -2073,7 +2571,7 @@ impl App {
         if cancelled {
             if let Some(s) = self.swipe.take() {
                 self.drawer = s.from > 0.5;
-                motion::spring_fling(ctx, id, (s.from + (s.last.x - s.origin.x) / w).clamp(0.0, 1.0), 0.0, time);
+                motion::follow_set(ctx, id, (s.from + (s.last.x - s.origin.x) / w).clamp(0.0, 1.0), time);
             }
             (self.edge_drag, self.dead_press) = (false, origin);
             return;
@@ -2098,14 +2596,14 @@ impl App {
             }
             let progress = (s.from + (s.last.x - s.origin.x) / w).clamp(0.0, 1.0);
             if down {
-                motion::spring_set(ctx, id, progress, time);
+                motion::follow_set(ctx, id, progress, time);
                 motion::busy();
             } else {
                 self.drawer = settle(progress, vel.x / w);
                 if self.drawer {
                     android::haptic(android::Haptic::Tap);
                 }
-                motion::spring_fling(ctx, id, progress, (vel.x / w).clamp(-6.0, 6.0), time);
+                motion::follow_set(ctx, id, progress, time);
                 self.swipe = None;
             }
             return;
@@ -2122,12 +2620,13 @@ impl App {
         }
     }
 
-    fn drawer_ui(&mut self, ctx: &egui::Context, top: f32, bottom: f32, time: f64) {
+    /// The drawer, and how far it is open (0..1, a little past 1 as its spring settles).
+    fn drawer_ui(&mut self, ctx: &egui::Context, top: f32, bottom: f32, time: f64) -> f32 {
         // a spring, so a tap mid-way reverses smoothly; the scrim follows the same value
-        let t = motion::spring(ctx, Id::unique("drawer"), if self.drawer { 1.0 } else { 0.0 }, time);
+        let t = motion::follow(ctx, Id::unique("drawer"), if self.drawer { 1.0 } else { 0.0 }, time);
         if self.swipe.is_none() && t <= 0.001 {
             self.drawer_at = time; // rows stagger in from the next opening
-            return;
+            return 0.0;
         }
         let t = t.max(0.0);
         let screen = ctx.content_rect();
@@ -2194,6 +2693,7 @@ impl App {
                         self.anchor(Anchor::Run(run.id.clone()), resp.rect, 14.0, RAISED, time);
                         if resp.clicked() {
                             android::haptic(android::Haptic::Tap);
+                            self.hint(Anchor::Run(run.id.clone()), resp.rect, 14.0, RAISED, time); // it grows out of this one, not another for the same run
                             self.open_run(&run.id);
                         }
                         if working(&run.status) && self.live() {
@@ -2220,25 +2720,33 @@ impl App {
                 (self.tab, self.page, self.drawer) = (Tab::Desktop, Some(Page::Settings), false);
             }
         });
+        t
     }
 
     /// Bottom sheet: grows out of the button that opened it (its outline, corners and fill morph into the sheet's,
     /// its content revealed through it) over a dimming scrim, and shrinks back into the button when it closes.
     /// It follows a finger pulling it down; let go past a third of its height or with a flick, it goes.
-    fn sheet_ui(&mut self, ctx: &egui::Context, bottom: f32, time: f64) {
-        let prompts = matches!(self.sheet.as_ref().or(self.sheet_last.as_ref()), Some(Sheet::Prompts));
-        let h = if prompts { 76.0 + STARTER_H * STARTERS.len() as f32 + 12.0 } else { CONFIRM_H };
+    /// The open sheet, and how far it is open (0..1).
+    fn sheet_ui(&mut self, ctx: &egui::Context, bottom: f32, time: f64) -> f32 {
+        // a list sheet (+ or the approvals) is as tall as its rows; a question is CONFIRM_H
+        let rows = match self.sheet.as_ref().or(self.sheet_last.as_ref()) {
+            Some(Sheet::Prompts) => self.add_rows().len(),
+            Some(Sheet::Access) => ACCESS.len(),
+            Some(Sheet::Power) => POWER.len(),
+            Some(Sheet::Schedule) => presets(now_ms()).len(),
+            _ => 0,
+        };
+        let prompts = rows > 0;
+        let h = if prompts { 76.0 + STARTER_H * rows as f32 + 12.0 } else { CONFIRM_H };
         self.sheet_m.set(self.sheet.is_some() as u8 as f32);
         let m = self.sheet_m.step(time);
-        // the finger's pull: followed exactly while dragging, springing back once let go, held while it goes away
+        // the finger's pull: followed exactly while dragging, easing back once let go
         let off_id = Id::unique("sheet-off");
         let off = if self.sheet_drag > 0.0 {
-            motion::spring_set(ctx, off_id, self.sheet_drag, time);
+            motion::follow_set(ctx, off_id, self.sheet_drag, time);
             self.sheet_drag
-        } else if self.sheet.is_some() {
-            motion::spring(ctx, off_id, 0.0, time)
         } else {
-            ctx.data(|d| d.get_temp::<(f32, f32, f64)>(off_id)).map_or(0.0, |s| s.0)
+            motion::follow(ctx, off_id, 0.0, time)
         };
         if self.sheet.is_some() {
             self.sheet_last = self.sheet.clone();
@@ -2246,10 +2754,10 @@ impl App {
             self.sheet_drag = 0.0;
         }
         if m <= 0.0 && !self.sheet_m.moving() {
-            motion::spring_set(ctx, off_id, 0.0, time);
-            return;
+            motion::follow_set(ctx, off_id, 0.0, time);
+            return 0.0;
         }
-        let Some(sheet) = self.sheet_last.clone() else { return };
+        let Some(sheet) = self.sheet_last.clone() else { return 0.0 };
         let screen = ctx.content_rect();
         egui::Area::new(Id::unique("sheet-scrim")).fade_in(false).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
@@ -2262,7 +2770,15 @@ impl App {
         let goal = run.as_ref().map_or("This run".to_string(), |r| format!("“{}”", r.goal));
         let branch = run.as_ref().map(|r| r.branch.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| "its branch".into());
         let (title, text, yes, no, yes_kind) = match sheet {
-            Sheet::Prompts => ("Start from", String::new(), "", "", Kind::Primary),
+            Sheet::Prompts => ("Add", String::new(), "", "", Kind::Primary),
+            Sheet::Access => ("Approvals", String::new(), "", "", Kind::Primary),
+            Sheet::Power => ("Thinking power", String::new(), "", "", Kind::Primary),
+            Sheet::Schedule => ("Start it", String::new(), "", "", Kind::Primary),
+            Sheet::Unschedule(ref id) => {
+                let s = self.snap.as_ref().and_then(|s| s.schedules.iter().find(|x| &x.id == id));
+                let what = s.map_or("This goal".to_string(), |x| format!("“{}”", clip(&x.goal, 60)));
+                ("Remove this schedule?", format!("{what} no longer starts by itself. Runs it already started carry on."), "Remove", "Keep it", Kind::Danger)
+            }
             Sheet::Cancel(_) => (
                 "Cancel this run?",
                 format!("{goal} stops now. Finished work stays on {branch}; nothing is merged."),
@@ -2326,11 +2842,108 @@ impl App {
                     let list = Rect::from_min_max(pos2(rest.left() + 12.0, rest.top() + 76.0), rest.max - vec2(12.0, 12.0));
                     ui.scope_builder(UiBuilder::new().max_rect(list).id_salt("sheet-starters"), |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        for (i, (kind, name, start)) in STARTERS.into_iter().enumerate() {
-                            let row = starter_row(ui, kind, name, start);
-                            screens::spot(["starter-0", "starter-1", "starter-2", "starter-3", "starter-4"][i], row.rect);
-                            if tapped(&row) && self.sheet.is_some() {
-                                self.fill_goal(ctx, start);
+                        if sheet == Sheet::Access {
+                            let now = self.access().to_string();
+                            for (i, (level, name, what)) in ACCESS.into_iter().enumerate() {
+                                let full = level == "full";
+                                let kind = [Icon::Lock, Icon::Sparkle, Icon::Alert][i];
+                                let row = choice_row(ui, kind, name, what, if full { CAUTION } else { TEXT }, (level == now.as_str()).then_some(Icon::Check));
+                                screens::spot(["access-ask", "access-auto", "access-full"][i], row.rect);
+                                if tapped(&row) && self.sheet.is_some() {
+                                    android::haptic(android::Haptic::Select);
+                                    self.sheet = None;
+                                    if level != now.as_str() {
+                                        // the tick and the button move at once; the desktop keeps it for this repo
+                                        if let Some(s) = self.snap.as_mut() {
+                                            s.access = level.into();
+                                        }
+                                        self.act(ctx, serde_json::json!({ "op": "access", "level": level }));
+                                    }
+                                }
+                            }
+                            return;
+                        }
+                        if sheet == Sheet::Power {
+                            let now = self.power();
+                            for (i, (level, name, what)) in POWER.into_iter().enumerate() {
+                                let row = choice_row(ui, Icon::Sparkle, name, what, TEXT, (level == now).then_some(Icon::Check));
+                                screens::spot(["power-low", "power-medium", "power-high", "power-max"][i], row.rect);
+                                if tapped(&row) && self.sheet.is_some() {
+                                    android::haptic(android::Haptic::Select);
+                                    self.sheet = None;
+                                    if level != now {
+                                        // the tick moves at once; the desktop keeps the level for this repo and
+                                        // the next run, started here or there, picks its models by it
+                                        if let Some(s) = self.snap.as_mut() {
+                                            s.power = level.into();
+                                        }
+                                        self.act(ctx, serde_json::json!({ "op": "power", "level": level }));
+                                    }
+                                }
+                            }
+                            return;
+                        }
+                        if sheet == Sheet::Schedule {
+                            let goal = self.goal.trim().to_string();
+                            for (i, (name, line, at, daily)) in presets(now_ms()).into_iter().enumerate() {
+                                let row = choice_row(ui, if daily { Icon::Refresh } else { Icon::Clock }, name, &line, TEXT, None);
+                                screens::spot(["when-0", "when-1", "when-2", "when-3"][i], row.rect);
+                                if tapped(&row) && self.sheet.is_some() {
+                                    android::haptic(android::Haptic::Select);
+                                    self.sheet = None;
+                                    self.goal.clear();
+                                    self.act(ctx, serde_json::json!({ "op": "schedule", "goal": goal, "at": at, "daily": daily }));
+                                }
+                            }
+                            return;
+                        }
+                        let power = POWER.iter().find(|p| p.0 == self.power()).map_or("High", |p| p.1);
+                        let rows = self.add_rows();
+                        let first_saved = rows.iter().position(|a| matches!(a, Add::Saved(_))).unwrap_or(0);
+                        for (i, add) in rows.into_iter().enumerate() {
+                            let (row, remove) = match &add {
+                                Add::Attach => (starter_row(ui, Icon::Folder, "Attach a file", "A photo, PDF, text or any file, up to 10 MB"), false),
+                                Add::Power => (starter_row(ui, Icon::Sparkle, &format!("Thinking power · {power}"), "How strong the next run's models are"), false),
+                                Add::Save => (starter_row(ui, Icon::Plus, "Save this goal", "Start it again later in one tap"), false),
+                                Add::Schedule => (starter_row(ui, Icon::Clock, "Schedule this goal", "The desktop starts it when you pick"), false),
+                                Add::Saved(g) => saved_row(ui, g),
+                                Add::Starter(k) => {
+                                    let (kind, name, start) = STARTERS[*k];
+                                    (starter_row(ui, kind, name, start), false)
+                                }
+                            };
+                            let name = match &add {
+                                Add::Attach => "attach",
+                                Add::Power => "add-power",
+                                Add::Save => "add-save",
+                                Add::Schedule => "add-schedule",
+                                Add::Saved(_) => ["saved-0", "saved-1", "saved-2"][(i - first_saved).min(2)],
+                                Add::Starter(k) => ["starter-0", "starter-1", "starter-2", "starter-3", "starter-4"][*k],
+                            };
+                            screens::spot(name, row.rect);
+                            if !tapped(&row) || self.sheet.is_none() {
+                                continue;
+                            }
+                            match add {
+                                Add::Attach => {
+                                    self.sheet = None;
+                                    android::pick_file();
+                                }
+                                Add::Save => {
+                                    self.sheet = None;
+                                    self.act(ctx, serde_json::json!({ "op": "save", "goal": self.goal.trim() }));
+                                }
+                                Add::Schedule => {
+                                    android::haptic(android::Haptic::Select);
+                                    self.sheet = Some(Sheet::Schedule);
+                                }
+                                Add::Power => {
+                                    android::haptic(android::Haptic::Select);
+                                    self.sheet = Some(Sheet::Power);
+                                }
+                                Add::Saved(g) if remove => self.act(ctx, serde_json::json!({ "op": "unsave", "goal": g })),
+                                Add::Saved(g) => self.fill_goal(ctx, &g),
+                                Add::Starter(k) => self.fill_goal(ctx, STARTERS[k].2),
                             }
                         }
                     });
@@ -2356,7 +2969,7 @@ impl App {
                     });
                 });
                 if hide > 0.001 {
-                    let k = motion::ease_in_out(m);
+                    let k = motion::ease(m);
                     let fill = morph::blend(RAISED, SURFACE, k).gamma_multiply(hide.min(1.0));
                     paint::fill_outline(ui.painter(), &paint::rounded_outline(rest, [28.0; 4]), |_| fill);
                 }
@@ -2366,6 +2979,7 @@ impl App {
                 ui.interact(rest, Id::unique("sheet-moving"), Sense::click_and_drag());
             }
         });
+        m
     }
 
     /// The first 0.95 s: the Medusa mark traces itself over a cover painted in the backdrop, the wordmark rises,
@@ -2377,8 +2991,8 @@ impl App {
         let screen = ctx.content_rect();
         let time = ctx.input(|i| i.time);
         motion::busy();
-        let draw = motion::ease_in_out(((s - 0.02) / 0.5) as f32);
-        let out = motion::ease_in_out(((s - 0.55) / (SPLASH - 0.55)) as f32);
+        let draw = motion::ease(((s - 0.02) / 0.5) as f32);
+        let out = motion::ease(((s - 0.55) / (SPLASH - 0.55)) as f32);
         let c = screen.center() - vec2(0.0, 36.0);
         let big = Rect::from_center_size(c, Vec2::splat(132.0));
         // where it lands: the tile's mark, else Home's mark, else a small mark in the middle
@@ -2411,7 +3025,7 @@ impl App {
         let m = morph::lerp_rect(big, mark, out);
         paint::mark(&p, m, draw, 1.8 - 0.6 * out, 1.0);
         // the wordmark rises through a mask the size of its final line, and is covered up by the closing iris
-        let rise = motion::ease_out(((s - 0.2) / 0.35) as f32);
+        let rise = motion::ease(((s - 0.2) / 0.35) as f32);
         let g = p.layout_job(theme::job("Medusa", display_bold(32.0), TEXT, -0.02, f32::INFINITY));
         let pos = pos2(c.x - g.size().x / 2.0, big.bottom() + 18.0);
         let line = Rect::from_min_size(pos, g.size()).intersect(clip);
@@ -2440,8 +3054,8 @@ impl App {
             let size = vec2(g.size().x + 56.0, (g.size().y + 22.0).max(44.0));
             let (r, _) = ui.allocate_exact_size(size, Sense::hover());
             screens::spot("toast", r);
-            let a = motion::ease_out(k / 0.4);
-            let b = motion::ease_in_out((k - 0.3) / 0.7);
+            let a = motion::ease(k / 0.4);
+            let b = motion::ease((k - 0.3) / 0.7);
             let dot = Rect::from_center_size(r.center(), Vec2::splat(r.height() * a));
             let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(r, 22.0), b);
             let p = ui.painter();
@@ -2553,6 +3167,8 @@ enum Centre {
     Chat,
     /// Tasks: the project's mark and name.
     Project,
+    /// Tasks' search field, stretched between the buttons.
+    Search,
     /// A list page: its title, once its large title has scrolled away.
     Title,
 }
@@ -2561,6 +3177,7 @@ fn centre_kind(s: &Screen) -> Centre {
     match s {
         Screen::Home | Screen::Run(_) => Centre::Chat,
         Screen::Tasks => Centre::Project,
+        Screen::Search => Centre::Search,
         _ => Centre::Title,
     }
 }
@@ -2593,21 +3210,86 @@ fn capsule(p: &egui::Painter, r: Rect) {
     p.rect(r, r.height() / 2.0, RAISED, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
 }
 
-/// The project's own mark: its name's first letter on a dark jade disc.
+/// The project's own mark: its name's first letter on a dark disc.
 fn project_mark(p: &egui::Painter, c: Pos2, r: f32, name: &str) {
     p.circle_filled(c, r, PROJECT_GROUND);
     let letter: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "M".into());
     p.text(c, Align2::CENTER_CENTER, letter, semibold(r * 0.95), ACCENT);
 }
 
-/// The ground of the project's mark: jade at a fifth over the capsule, flat.
-const PROJECT_GROUND: Color32 = Color32::from_rgb(0x1f, 0x3a, 0x2c);
+/// The flat ground of the project's mark.
+const PROJECT_GROUND: Color32 = HIGH;
 
 fn sheet_run(s: &Sheet) -> Option<&String> {
     match s {
         Sheet::Cancel(id) | Sheet::Merge(id) => Some(id),
-        Sheet::Prompts => None,
+        Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule | Sheet::Unschedule(_) => None,
     }
+}
+
+impl App {
+    /// The + sheet's rows: kept goals while the composer is empty, keeping or scheduling the goal once one is typed.
+    fn add_rows(&self) -> Vec<Add> {
+        let goal = self.goal.trim();
+        let saved = self.snap.as_ref().map_or(&[][..], |s| &s.saved[..]);
+        let mut rows = vec![Add::Attach];
+        if self.live() {
+            rows.push(Add::Power);
+        }
+        if goal.is_empty() {
+            rows.extend(saved.iter().take(3).map(|g| Add::Saved(g.clone())));
+        } else if self.live() {
+            if !saved.iter().any(|g| g == goal) {
+                rows.push(Add::Save);
+            }
+            rows.push(Add::Schedule);
+        }
+        rows.extend((0..STARTERS.len()).map(Add::Starter));
+        rows
+    }
+}
+
+/// A kept goal in the + sheet, with an × at its end; true when the × was tapped (it is removed, not filled in).
+fn saved_row(ui: &mut Ui, goal: &str) -> (egui::Response, bool) {
+    let row = choice_row(ui, Icon::Refresh, goal, "Saved goal", TEXT, Some(Icon::Close));
+    let remove = row.interact_pointer_pos().is_some_and(|p| p.x > row.rect.right() - 52.0);
+    (row, remove)
+}
+
+/// Local midnight before `ms`.
+fn midnight(ms: f64) -> f64 {
+    ms - (ms / 1000.0).fract() * 1000.0 - usage::since_midnight(ms) * 1000.0
+}
+
+/// When a schedule starts next, in the phone's local time: "Every day at 09:00", "Today at 21:00", "Thu at 09:00".
+pub(crate) fn when(at: f64, daily: bool, now: f64) -> String {
+    let secs = usage::since_midnight(at) as u32;
+    let clock = format!("{:02}:{:02}", secs / 3600, secs / 60 % 60);
+    if daily {
+        return format!("Every day at {clock}");
+    }
+    // shortcut: a day is 24 hours here, so a clock change can put "Tomorrow" on a time 23 hours away
+    match ((midnight(at) - midnight(now)) / DAY_MS).round() as i64 {
+        0 => format!("Today at {clock}"),
+        1 => format!("Tomorrow at {clock}"),
+        _ => format!("{} at {clock}", ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][usage::weekday(at)]),
+    }
+}
+
+const DAY_MS: f64 = 86_400_000.0;
+
+/// The times the Schedule sheet offers from `now`: name, when in words, epoch ms, and whether it repeats daily.
+fn presets(now: f64) -> Vec<(&'static str, String, f64, bool)> {
+    let day = midnight(now);
+    let hour = |h: f64| day + h * 3_600_000.0;
+    let mut out = vec![("In an hour", when(now + 3_600_000.0, false, now), now + 3_600_000.0, false)];
+    if now < hour(20.0) {
+        out.push(("Tonight", when(hour(21.0), false, now), hour(21.0), false));
+    }
+    out.push(("Tomorrow morning", when(hour(33.0), false, now), hour(33.0), false));
+    let nine = if now < hour(9.0) { hour(9.0) } else { hour(33.0) };
+    out.push(("Every day", when(nine, true, now), nine, true));
+    out
 }
 
 /// Height of one row in the + sheet.
@@ -2617,6 +3299,12 @@ const STARTER_R: f32 = 16.0;
 
 /// One row of the + sheet: icon, name and the words it starts the goal with.
 fn starter_row(ui: &mut Ui, kind: Icon, title: &str, start: &str) -> egui::Response {
+    choice_row(ui, kind, title, start, TEXT, None)
+}
+
+/// A row of a list sheet: icon, name over a line of what it does, in `tone` (the caution colour for Full access),
+/// and an icon at the end: a tick on the one in force, an × on one that can be removed.
+fn choice_row(ui: &mut Ui, kind: Icon, title: &str, start: &str, tone: Color32, end: Option<Icon>) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), STARTER_H), Sense::click());
     let r = widgets::press(&resp, rect);
     let p = ui.painter();
@@ -2624,14 +3312,19 @@ fn starter_row(ui: &mut Ui, kind: Icon, title: &str, start: &str) -> egui::Respo
         p.rect_filled(r, STARTER_R, RAISED);
     }
     let ic = pos2(r.left() + 22.0, r.center().y);
-    icon(p, kind, ic, 20.0, MUTED);
-    let w = r.width() - 60.0;
-    let t = elided(ui, title, semibold(15.0), TEXT, w);
-    let g = elided(ui, start.trim_end(), caption(), MUTED, w);
+    let quiet = if tone == TEXT { MUTED } else { tone };
+    icon(p, kind, ic, 20.0, quiet);
+    let w = r.width() - if end.is_some() { 92.0 } else { 60.0 };
+    let t = elided(ui, title, semibold(15.0), tone, w);
+    let g = elided(ui, start.trim_end(), caption(), quiet, w);
     let top = r.center().y - (t.size().y + 2.0 + g.size().y) / 2.0;
     let gy = top + t.size().y + 2.0;
-    p.galley(pos2(r.left() + 50.0, top), t, TEXT);
-    p.galley(pos2(r.left() + 50.0, gy), g, MUTED);
+    p.galley(pos2(r.left() + 50.0, top), t, tone);
+    p.galley(pos2(r.left() + 50.0, gy), g, quiet);
+    if let Some(end) = end {
+        let (size, color) = if end == Icon::Check { (20.0, TEXT) } else { (16.0, FAINT) };
+        icon(p, end, pos2(r.right() - 24.0, r.center().y), size, color);
+    }
     resp
 }
 
@@ -2712,17 +3405,24 @@ fn layer(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, full: Rect, 
         None => {
             ui.scope(add);
         }
-        Some(Mask::Clip(clip)) => {
-            // whole and in place, only cut to the part a sweep has uncovered (taps outside it miss it too)
-            ui.set_clip_rect(clip.intersect(ui.clip_rect()));
-            ui.scope(add);
+        Some(Mask::Morph(m, t)) => {
+            // a tab's page in its shape: scaled to the shape's width, its first rows at the shape's top, cut to
+            // the shape (clear of its round corners). The clip is given in layout space; the visual transform
+            // moves it onto the shape.
+            let tf = m.content(t);
+            let mut clip = tf.inverse() * m.window(t).intersect(ui.clip_rect());
+            clip.min.y = clip.min.y.max(m.first_row(t));
+            ui.set_clip_rect(clip);
+            ui.with_visual_transform(tf, add);
         }
         Some(Mask::Grow(g, t, veil)) => {
             let tf = g.content(t);
             // the clip is given in layout space; the visual transform moves it onto the container. The content
             // shows through the fill's opening from the first frame (held at its top), so it is never an empty
-            // box, and never over the card it grows out of: that card shows only outside the opening.
-            let mut clip = (tf.inverse() * g.iris(t).rect).intersect(ui.clip_rect());
+            // box, and never over the card it grows out of: that card shows only outside the opening. (The clip
+            // around it is where the content lands, so it is cut before it is moved back: inside a tab's shape,
+            // that clip is in the shape's own layout.)
+            let mut clip = tf.inverse() * g.iris(t).rect.intersect(ui.clip_rect());
             if let Some(y) = g.first_row() {
                 // nothing that lies under the bar at rest (on a run: what has scrolled up) shows in the container,
                 // over its first rows or in the room kept there for the card's title
@@ -2741,7 +3441,7 @@ fn layer(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, full: Rect, 
                     // moves it onto the container), cut to the opening the content shows through
                     let inv = tf.inverse();
                     let shape: Vec<Pos2> = g.iris(t).outline().into_iter().map(|q| inv * q).collect();
-                    let k = motion::ease_in_out(t);
+                    let k = motion::ease(t);
                     paint::fill_outline(ui.painter(), &shape, |q| morph::blend(v.from, v.ground.at(v.full, tf * q), k).gamma_multiply(v.k));
                 }
             });
@@ -2784,8 +3484,8 @@ enum Mask {
     /// Inside a container growing out of a card or row, at that progress, blended this far into the container's
     /// own colour (a screen shrinking back into its card leaves before the container lands).
     Grow(morph::Grow, f32, Option<Veil>),
-    /// Whole and in place, showing only inside this rectangle (a tab sweep).
-    Clip(Rect),
+    /// A tab's page in its shape between its tab button and the whole page, at that progress.
+    Morph(morph::TabMorph, f32),
 }
 
 /// A screen's content blending into its container's colour: `k` how far (0..1), `from` the colour of the shape
@@ -2806,17 +3506,32 @@ fn sink(p: &egui::Painter, ground: &backdrop::Backdrop, full: Rect, k: f32) {
     paint::fill_outline(p, &paint::rounded_outline(full, [0.0; 4]), |q| ground.at(full, q).gamma_multiply(k));
 }
 
-/// Where a tab sweep's front is at `e` (eased): from `start` (the tab bar) up to the top of `full`.
-fn sweep_front(full: Rect, start: f32, e: f32) -> f32 {
-    start + (full.top() - start) * e.clamp(0.0, 1.0)
-}
-
 // Tests: the lowest opacity any screen was drawn at (a screen is never faded, so it stays 1), and the screens
 // whose bar titles were drawn.
 #[cfg(test)]
 thread_local! {
     static LAYER_OPACITY: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
     static BAR_TITLES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The tab bar's capsule (Chat, Tasks, Outputs) and the round Desktop button beside it, in its strip.
+fn tab_capsules(strip: Rect) -> (Rect, Rect) {
+    let side = 16.0;
+    let round = Rect::from_min_size(pos2(strip.right() - side - TAB_H, strip.top()), Vec2::splat(TAB_H));
+    (Rect::from_min_max(pos2(strip.left() + side, strip.top()), pos2(round.left() - 10.0, strip.bottom())), round)
+}
+
+/// Each tab's cell (where a tap selects it) and its button, shaped like the selected pill (where its page grows
+/// out of and shrinks back into), in [`Tab::ALL`] order.
+fn tab_cells(strip: Rect) -> [(Rect, Rect); 4] {
+    let (rect, round) = tab_capsules(strip);
+    let inner = rect.shrink(5.0);
+    let cw = inner.width() / 3.0;
+    let cell = |i: usize| {
+        let cell = Rect::from_min_size(pos2(inner.left() + cw * i as f32, inner.top()), vec2(cw, inner.height()));
+        (cell, Rect::from_center_size(cell.center(), vec2(cw - 2.0, inner.height())))
+    };
+    [cell(0), cell(1), cell(2), (round, round.shrink(5.0))]
 }
 
 /// Nobody can see the window: minimised, covered, or (on Android, and in tests) not in front. Nothing that
@@ -3078,3 +3793,16 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
 
 #[cfg(test)]
 mod tests;
+
+/// Standard base64 with padding, for files sent with a goal.
+fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            s.push(if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    s
+}
