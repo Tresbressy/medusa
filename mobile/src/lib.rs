@@ -16,6 +16,7 @@ mod scanner;
 mod screens;
 mod theme;
 mod usage;
+mod voice;
 mod widgets;
 
 use api::{Msg, Run, Snapshot};
@@ -2369,7 +2370,7 @@ impl App {
     /// The pill composer: + (goals to start from), the text, the mic and the round send button (a near-white disc
     /// with a dark arrow once there is something to send). A sent goal leaves at once (it shows as the run's first
     /// message). Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line. The mic records
-    /// (tap again to stop) and the PC's own speech model writes it into the composer, tidied and punctuated.
+    /// (tap again to stop) and the speech model in the app (or, without one, the PC's) writes it into the composer.
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
         let id = Id::unique(COMPOSER);
         self.anchor(Anchor::Composer, rect, COMPOSER_R, SURFACE, time); // a run it starts grows out of it
@@ -2426,12 +2427,13 @@ impl App {
         let mic_resp = widgets::icon_button(ui, mic, "mic", Icon::Mic, mic_color);
         if tapped(&mic_resp) && !self.writing {
             android::haptic(android::Haptic::Tap);
-            if !self.paired && !self.listening {
+            if !self.paired && !voice::ready() && !self.listening {
                 self.say("Connect to your PC to use voice typing", ERR, time, 2.5);
             } else {
                 android::listen(); // starts, or stops and hands the recording to inbox()
                 self.listening = !self.listening;
                 if self.listening {
+                    voice::warm(); // the model loads while they talk
                     self.say("Listening… tap the mic again to stop", OK, time, 60.0);
                 }
             }
@@ -2499,7 +2501,18 @@ impl App {
         if let Some(rec) = android::take_heard() {
             self.listening = false; // stopped by a tap, the one-minute limit or an error
             match rec {
+                Ok(pcm) if voice::ready() => {
+                    // on the phone itself, with the model in the APK
+                    self.writing = true;
+                    self.say("Writing it down…", OK, time, 180.0);
+                    let (tx, ctx) = (self.actions.0.clone(), ctx.clone());
+                    std::thread::spawn(move || {
+                        let _ = tx.send(Msg::Heard(voice::hear(&pcm, &["Medusa", "Claude", "Codex"])));
+                        ctx.request_repaint();
+                    });
+                }
                 Ok(pcm) if self.paired => {
+                    // this build has no model of its own: the PC writes it down
                     self.writing = true;
                     self.say("Writing it down…", OK, time, 180.0);
                     api::spawn_hear(self.base(), self.token.trim().into(), pcm, self.actions.0.clone(), ctx.clone());

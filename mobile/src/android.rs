@@ -448,6 +448,15 @@ mod jni_exports {
         });
     }
 
+    /// The speech model is out of the APK and at `path` (MedusaActivity.copyVoiceModel). Any thread.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onVoiceModel(env: *mut JNIEnv, _: jclass, path: jstring) {
+        // SAFETY: called by the JVM with a valid env and a live string.
+        if let Some(path) = unsafe { java_string(env, path) } {
+            crate::voice::set_model(path);
+        }
+    }
+
     /// The camera's state changed (MedusaActivity `CAM_*`, the same numbers as `scanner::CamState`).
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onCamera(_: *mut JNIEnv, _: jclass, state: jint) {

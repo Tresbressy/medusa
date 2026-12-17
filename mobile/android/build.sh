@@ -15,7 +15,18 @@ export CARGO_APK_RELEASE_KEYSTORE="$ks" CARGO_APK_RELEASE_KEYSTORE_PASSWORD=andr
 out="$root/target/release/apk"
 tmp="$root/target/java-release"
 cd "$root"
-cargo apk build --lib --release
+# the speech model that ships in the APK (src/voice.rs); see MEDUSA_VOICE_MODEL in mobile/README.md
+model="${MEDUSA_VOICE_MODEL:-ggml-small.en-q5_1.bin}"
+mkdir -p assets
+if [ "$(cat target/voice-model 2>/dev/null)" != "$model" ] || [ ! -s assets/voice.bin ]; then
+  curl -fL --retry 5 -o assets/voice.bin "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$model"
+  echo "$model" > target/voice-model
+fi
+# whisper.cpp builds with CMake through the NDK (android.toolchain.cmake). armv8.2 dot products make it several
+# times faster; a phone without them sends recordings to the PC instead (voice::cpu_fits).
+export CMAKE_TOOLCHAIN_FILE="$root/android/android.toolchain.cmake" WHISPER_DONT_GENERATE_BINDINGS=1 \
+  GGML_NATIVE=OFF GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16
+cargo apk build --lib --release --features voice
 rm -rf "$tmp" && mkdir -p "$tmp/classes" "$tmp/dex"
 javac --release 11 -classpath "$jar" -d "$tmp/classes" android/MedusaActivity.java
 java -cp "$bt/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$jar" --output "$tmp/dex" \
