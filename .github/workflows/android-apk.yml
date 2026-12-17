@@ -41,6 +41,6 @@ jobs:
         if: github.ref == 'refs/heads/claude/apk-fetch'
         run: |
           mkdir out && cp mobile/target/release/apk/medusa-remote.apk out/
-          cd out && git init -q -b apk && git add medusa-remote.apk
+          cd out && split -b 90m medusa-remote.apk part- && rm medusa-remote.apk && git init -q -b apk && git add part-*
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "APK from ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" apk:claude/android-apk-output
