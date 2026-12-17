@@ -733,7 +733,40 @@ dialog::backdrop {
   margin-right: 4px;
   vertical-align: -3px;
 }
-/* Dropdown menus (header More, composer +): anchored to their button, not centered over the page. */
+.plan-price strong {
+  color: var(--text);
+  font-size: 30px;
+  font-weight: 650;
+}
+.plan-price + .plan-price-note {
+  display: flex;
+  gap: var(--s2);
+  margin-top: var(--s1);
+  color: var(--muted);
+}
+.plan-features {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3) 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+.plan-features li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+.plan-features svg {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.plan-features ~ small {
+  display: block;
+}
+/* Dropdown menus anchor to their trigger. */
 .menu {
   z-index: 30;
   min-width: 240px;
@@ -773,6 +806,11 @@ dialog::backdrop {
   border-radius: var(--r1);
   background: var(--raised);
   color: var(--text);
+}
+.confirmed-attachments {
+  margin: 0;
+  padding-inline-start: var(--s4);
+  overflow-wrap: anywhere;
 }
 /* Errors read as a quiet card with an alert icon and the words, not a coloured slab. */
 .error {

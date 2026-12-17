@@ -1,3 +1,11 @@
+# Desktop integration (2026-12-17)
+
+Codex integrated [GitHub’s desktop update](https://github.com/agnsha/medusa/commit/7170c7b) into `codex/team-pool-1.1.1`. Team workspace, business budgets, syncing and phone controls remain alongside file attachments and plan previews. The app version remains 1.1.1.
+
+The integration covers `src/`, desktop smoke and verification scripts, tests and handoff notes. The full verification passed with 228 desktop tests, 3 team service tests, 160 phone tests, 12 phone contract checks and 2 website tests. Both packaged desktop smoke suites passed. Live billing, physical Android and separate-PC sync remain unverified.
+
+---
+
 # Pool usage control (2026-12-16)
 
 Codex added a Pool usage button in src/team-ui.tsx and updated smoke.mjs. Verified all three choices in the packaged demo and 45 targeted tests. No live usage was shared.

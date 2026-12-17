@@ -2,6 +2,12 @@
 
 See [AGENTS.md](AGENTS.md) for Advik's website assignments. Entries appear newest first.
 
+## 2026-12-17 · Desktop integration verified locally
+
+Codex combined the Team workspace and business budget work with [GitHub’s desktop attachments and plan previews](https://github.com/agnsha/medusa/commit/7170c7b) on `codex/team-pool-1.1.1`. The overlapping desktop files, smoke checks and verification script were reconciled. Website source remains unchanged.
+
+Full verification passed with 228 desktop tests, 3 team service tests, 160 phone tests, 12 phone contract checks and 2 website tests. Both packaged desktop smoke suites passed, including attachments, plan previews and the two-profile team handoff. Live billing, physical Android and separate-PC sync remain unverified.
+
 ## 2026-12-17 · Business accounts and company budgets
 
 Codex coordinated three Antigravity Gemini 4 Hydrogen XHigh workstreams for Advik, covering the budget engine, desktop UI and independent signed-workspace tests. Codex integrated the flows, added work email confirmation and reviewed the combined changes on `codex/team-pool-1.1.1`.

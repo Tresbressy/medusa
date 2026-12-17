@@ -44,6 +44,8 @@ Share the website source, assets, lockfile and tests with the team through GitHu
 
 Direct all future desktop work to the current `codex/team-pool-1.1.1` branch based on `pc-phone-ui`. Before making changes, check the app version in [package.json](package.json) (1.1.1) and read [HANDOFF.md](HANDOFF.md). Do not return to the `1.0.0` `main` branch by accident.
 
+**2026-12-17 · Desktop integration verified locally** — The branch combines Team workspace and business budgets with the desktop attachments and plan previews from [GitHub](https://github.com/agnsha/medusa/commit/7170c7b). See [TASKS.md](TASKS.md) for checks and remaining verification.
+
 ## Handoffs
 
 Before editing, check [TASKS.md](TASKS.md) for ownership and active assignments. Read recent entries in [AdvikRohellaChanges.md](AdvikRohellaChanges.md) for relevant fixes and open issues. Respect other contributors' assigned files and uncommitted work.

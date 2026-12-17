@@ -6,6 +6,7 @@ import {
   Sun,
   Moon,
   FolderOpen,
+  Paperclip,
   ArrowUpRight,
   RefreshCw,
   SlidersHorizontal,
@@ -22,7 +23,7 @@ import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
 import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles } from './pages'
-import { Layer, Modal, Toast, ProfileForm, RunForm } from './dialogs'
+import { Layer, Modal, Toast, ProfileForm, RunForm, PlanDetails } from './dialogs'
 import {
   desktopPages,
   destinations,
@@ -40,11 +41,12 @@ import {
   type RunOrigin,
 } from './navigation'
 import { tapped, transit } from './morph'
-import { currentPlan } from './plan'
+import { currentPlan, planOffers, type PlanOffer } from './plan'
 import type { State, Settings, Profile, Update } from './types'
 import { TeamPage } from './team-ui'
 import { refreshLabel } from './labels'
 import { Menu, type MenuItem } from './menu'
+import { attachmentCount, type Attachment } from './attachments'
 declare global {
   interface Window {
     medusa: {
@@ -101,8 +103,11 @@ function App() {
     [update, setUpdate] = useState<Update>({ version: '', status: 'idle' }),
     [page, go] = useState<Page>(location.hash === '#team-pool' && currentPlan().team ? 'Team workspace' : 'Chat'),
     [goal, write] = useState(''),
+    [attachments, setAttachments] = useState<Attachment[]>([]),
+    [pickingFiles, setPickingFiles] = useState(false),
     [settings, configure] = useState<Settings>(),
     [modal, setModal] = useState<ModalName>(''),
+    [planOffer, setPlanOffer] = useState<PlanOffer>(),
     [error, warn] = useState(''),
     [editing, edit] = useState<Profile>(),
     // The run open in Chat, by ID: broadcasts replace the Run objects.
@@ -124,24 +129,27 @@ function App() {
     [pending, setPending] = useState('')
   const moreButton = useRef<HTMLButtonElement>(null)
   const toolsButton = useRef<HTMLButtonElement>(null)
+  const planButton = useRef<HTMLButtonElement>(null)
+  const draftGeneration = useRef(0)
   const slow = useAfter(!s)
   // Dialogs, menus and the palette turn out of the button that opened them, and back into it.
   const shownLayer = useRef({ modal: '' as ModalName, menu: '' as MenuName, palette: false })
   const opener = useRef<Element>(undefined)
-  const layer = (selector: string, show: boolean, was: boolean, change: () => void) => {
+  const layer = (selector: string, show: boolean, was: boolean, change: () => void, returnTo?: HTMLElement | null) => {
     if (show && !was) opener.current = tapped()
-    const home = opener.current
+    const home = returnTo ?? opener.current
     transit(change, {
       look: 'sheet',
       from: was ? document.querySelector(selector) : home,
       to: () => (show ? document.querySelector(selector) : home),
+      then: returnTo ? () => returnTo.focus({ preventScroll: true }) : undefined,
     })
   }
   const open = (next: ModalName) => {
     const was = shownLayer.current.modal
     if (was === next) return
     shownLayer.current.modal = next
-    layer('.modal', !!next, !!was, () => setModal(next))
+    layer('.modal', !!next, !!was, () => setModal(next), was === 'plan' && !next ? planButton.current : undefined)
   }
   const openMenu = (next: MenuName) => {
     const was = shownLayer.current.menu
@@ -151,13 +159,15 @@ function App() {
   }
   const command = (show: boolean) => {
     if (shownLayer.current.palette === show) return
+    if (show && shownLayer.current.menu === 'plans') openMenu('')
     shownLayer.current.palette = show
     layer('.palette', show, !show, () => setCommanding(show))
   }
   // Settings grows out of what opened it (its row, the gear, a menu) into the panel, and shrinks back into its row.
   const setPanel = (next: PanelMode) => {
+    if (next !== 'nav' && shownLayer.current.menu === 'plans') openMenu('')
     const panel = sidebar.current
-    const row = () => sidebar.current?.querySelector<HTMLElement>('footer button')
+    const row = () => sidebar.current?.querySelector<HTMLElement>('footer button[data-settings]')
     const opening = next === 'settings'
     const from = opening ? (tapped() ?? document.querySelector('.palette, .menu')) : panel?.ariaLabel === 'Settings' ? panel : undefined
     transit(() => putPanel(next), { look: 'panel', from, to: () => (opening ? sidebar.current : row()) })
@@ -169,6 +179,7 @@ function App() {
   const sidebar = useRef<HTMLElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const closePanel = () => {
+    if (shownLayer.current.menu === 'plans') openMenu('')
     transit(
       () => {
         putPanel('')
@@ -210,6 +221,7 @@ function App() {
     if (page === 'Outputs' && reviewed) review(reviewed.id)
   }, [page, reviewed?.id, reviewId])
   const navigate = (to: Page) => {
+    if (shownLayer.current.menu === 'plans') openMenu('')
     const change = () => {
       open('')
       if (!wide.matches) putPanel('')
@@ -356,8 +368,9 @@ function App() {
     setPending('start')
     warn('')
     try {
-      const id: string = await api.send('start', { goal, settings })
+      const id: string = await api.send('start', { goal, settings, attachments: attachments.map(({ id }) => id) })
       write((now) => (now === goal ? '' : now))
+      setAttachments((now) => (now === attachments ? [] : now))
       configure(undefined)
       // The confirm dialog turns into the run it started.
       transit(
@@ -424,15 +437,19 @@ function App() {
     )
   }
   const requestRun = async () => {
-    if (current || !goal.trim()) return
+    if (current || pickingFiles || !goal.trim()) return
     if (!state.root && !(await choose())) return
     open('start')
   }
   function draft(text = '') {
+    ++draftGeneration.current
+    if (pickingFiles) void api.send('cancelAttachmentPick').catch(() => {})
+    discardAttachments(attachments)
     const change = () => {
       navigate('Chat')
       select('')
       write(text)
+      setAttachments([])
     }
     const focus = () => input.current?.focus()
     // Already home: only the words change.
@@ -453,6 +470,28 @@ function App() {
     if (next.length > 8000) return warn('That starter does not fit: a task can be up to 8,000 characters.')
     write(next)
     input.current?.focus()
+  }
+  async function addFiles() {
+    if (pickingFiles) return
+    const generation = draftGeneration.current
+    setPickingFiles(true)
+    warn('')
+    try {
+      const picked: Attachment[] = await api.send('pickAttachments', attachments.map(({ id }) => id))
+      if (generation !== draftGeneration.current) {
+        discardAttachments(picked)
+      } else if (picked.length) {
+        setAttachments((files) => [...files, ...picked])
+      }
+    } catch (error) {
+      if (generation === draftGeneration.current) warn((error as Error).message)
+    } finally {
+      setPickingFiles(false)
+      if (generation === draftGeneration.current) input.current?.focus()
+    }
+  }
+  function discardAttachments(files: Attachment[]) {
+    if (files.length) void api.send('discardAttachments', files.map(({ id }) => id)).catch(() => {})
   }
   const lead = s.profiles.find((p) => p.id === cfg.lead)?.provider ?? 'Auto'
   const ready = new Set(active.map((p) => p.provider)).size
@@ -486,7 +525,7 @@ function App() {
       run: () => openRun(r.id),
     })),
   ]
-  // Desktop dropdowns: the header's More menu and the composer's + menu.
+  // Desktop dropdowns: More, Task tools and the sidebar's plan picker.
   const menus: Record<Exclude<MenuName, ''>, MenuItem[]> = {
     more: [
       { id: 'new', label: 'New run', icon: SquarePen, run: () => draft() },
@@ -514,6 +553,14 @@ function App() {
       },
     ],
     tools: [
+      {
+        id: 'add-file',
+        label: 'Add file',
+        icon: Paperclip,
+        disabled: pickingFiles || attachments.length >= attachmentCount,
+        hint: attachments.length >= attachmentCount ? '5 files max' : undefined,
+        run: () => void addFiles(),
+      },
       ...suggestions.map(({ label, icon, prompt }) => ({ id: label, label, icon, run: () => append(prompt) })),
       {
         id: 'handoff',
@@ -524,6 +571,20 @@ function App() {
       },
       { id: 'config', label: 'Run settings', icon: SlidersHorizontal, run: () => open('config') },
     ],
+    plans: planOffers.map((offer) => ({
+      id: offer.name,
+      label: offer.name,
+      hint: `$${offer.price} / month`,
+      run: () => {
+        setPlanOffer(offer)
+        open('plan')
+      },
+    })),
+  }
+  const menuAnchors = {
+    more: { button: moreButton, label: 'More options' },
+    tools: { button: toolsButton, label: 'Task tools' },
+    plans: { button: planButton, label: 'Medusa plans' },
   }
   const pickReview = (id: string) => {
     if (id !== reviewed?.id)
@@ -584,7 +645,14 @@ function App() {
     <>
       {panelMode && !isWide && <div className="scrim" onClick={closePanel} />}
       {panelMode && (
-        <aside ref={sidebar} tabIndex={-1} aria-label={panelMode === 'nav' ? 'Navigation' : 'Settings'}>
+        <aside
+          ref={sidebar}
+          tabIndex={-1}
+          aria-label={panelMode === 'nav' ? 'Navigation' : 'Settings'}
+          onScroll={() => {
+            if (shownLayer.current.menu === 'plans') openMenu('')
+          }}
+        >
           {panelMode === 'nav' ? (
             <Sidebar
               page={page}
@@ -594,6 +662,9 @@ function App() {
               navigate={navigate}
               openRun={openRun}
               draft={draft}
+              planRef={planButton}
+              planOpen={menu === 'plans'}
+              togglePlans={() => openMenu(shownLayer.current.menu === 'plans' ? '' : 'plans')}
               settings={() => setPanel('settings')}
               close={closePanel}
               update={update}
@@ -658,6 +729,13 @@ function App() {
           <Composer
             root={s.root}
             goal={goal}
+            attachments={attachments}
+            pickingFiles={pickingFiles}
+            removeAttachment={(file) => {
+              discardAttachments([file])
+              setAttachments((files) => files.filter(({ id }) => id !== file.id))
+              input.current?.focus()
+            }}
             write={write}
             current={current}
             ready={ready}
@@ -683,6 +761,7 @@ function App() {
               state={s}
               cfg={cfg}
               goal={goal}
+              attachments={attachments}
               confirm={modal === 'start'}
               pending={pending}
               send={send}
@@ -696,6 +775,9 @@ function App() {
               <RemoteSettings />
             </Modal>
           )}
+          {modal === 'plan' && planOffer && (
+            <PlanDetails offer={planOffer} upgrade={() => void send('upgradePlan')} close={() => open('')} />
+          )}
           {toast}
         </Layer>
       ) : (
@@ -704,8 +786,8 @@ function App() {
       {menu && (
         <Menu
           key={menu}
-          anchor={menu === 'more' ? moreButton.current : toolsButton.current}
-          label={menu === 'more' ? 'More options' : 'Task tools'}
+          anchor={menuAnchors[menu].button.current}
+          label={menuAnchors[menu].label}
           items={menus[menu]}
           close={() => openMenu('')}
         />
