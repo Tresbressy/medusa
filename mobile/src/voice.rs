@@ -7,14 +7,14 @@ use std::sync::Mutex;
 /// Where the model file is, once the activity has copied it out of the APK.
 static MODEL: Mutex<Option<String>> = Mutex::new(None);
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))] // the activity is the only source
+#[cfg_attr(not(target_os = "android"), allow(dead_code))] // only the activity (and the CI test) sets it
 pub fn set_model(path: String) {
     *MODEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
 }
 
 /// Whether this phone can write a recording down itself.
 pub fn ready() -> bool {
-    cfg!(all(feature = "voice", target_os = "android")) && cpu_fits() && MODEL.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    cfg!(feature = "voice") && cpu_fits() && MODEL.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
 /// whisper.cpp is built for armv8.2 dot products and half floats (android/build.sh); an older core would crash on them.
@@ -22,12 +22,12 @@ fn cpu_fits() -> bool {
     #[cfg(target_arch = "aarch64")]
     return std::arch::is_aarch64_feature_detected!("dotprod") && std::arch::is_aarch64_feature_detected!("fp16");
     #[cfg(not(target_arch = "aarch64"))]
-    false
+    true // a desktop build (the CI test below) is built for its own processor
 }
 
 /// Loads the model in the background while the user is still talking, so the first recording is quick.
 pub fn warm() {
-    #[cfg(all(feature = "voice", target_os = "android"))]
+    #[cfg(feature = "voice")]
     if ready() {
         std::thread::spawn(|| {
             let _ = engine::with(|_| Ok(String::new()));
@@ -36,19 +36,19 @@ pub fn warm() {
 }
 
 /// What a recording (16 kHz mono 16-bit) says, tidied. `words` are spellings to prefer. Blocks: call off the UI thread.
-#[cfg_attr(not(all(feature = "voice", target_os = "android")), allow(unused_variables))]
+#[cfg_attr(not(feature = "voice"), allow(unused_variables))]
 pub fn hear(pcm: &[u8], words: &[&str]) -> Result<String, String> {
     let samples: Vec<f32> = pcm.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b) as f32 / 32768.0).collect();
     if loudness(&samples) < 0.004 {
         return Ok(String::new()); // quieter than a whisper across the whole clip: nothing was said
     }
-    #[cfg(all(feature = "voice", target_os = "android"))]
+    #[cfg(feature = "voice")]
     return engine::with(|e| e.hear(&samples, words)).map(|t| spell(&tidy(&t), words));
-    #[cfg(not(all(feature = "voice", target_os = "android")))]
+    #[cfg(not(feature = "voice"))]
     Err("This phone app was built without voice typing".into())
 }
 
-#[cfg(all(feature = "voice", target_os = "android"))]
+#[cfg(feature = "voice")]
 mod engine {
     use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -96,7 +96,7 @@ mod engine {
 }
 
 /// " Medusa, Claude, Codex." for the prompt.
-#[cfg_attr(not(all(feature = "voice", target_os = "android")), allow(dead_code))] // only the engine uses it
+#[cfg_attr(not(feature = "voice"), allow(dead_code))] // only the engine uses it
 fn hint(words: &[&str]) -> String {
     let words: Vec<&str> = words.iter().map(|w| w.trim()).filter(|w| !w.is_empty()).collect();
     if words.is_empty() { String::new() } else { format!(" {}.", words.join(", ")) }
@@ -112,7 +112,7 @@ fn loudness(pcm: &[f32]) -> f32 {
 // tidy and spell match the PC's (hear/src/lib.rs), so both apps clean up a transcript the same way.
 
 /// Drops sound tags like [BLANK_AUDIO] or (keyboard clicking) and fillers (um, uh), and starts with a capital.
-#[cfg_attr(not(all(feature = "voice", target_os = "android")), allow(dead_code))] // only the engine uses it
+#[cfg_attr(not(feature = "voice"), allow(dead_code))] // only the engine uses it
 pub fn tidy(text: &str) -> String {
     let mut out = String::new();
     let mut depth = 0;
@@ -137,7 +137,7 @@ pub fn tidy(text: &str) -> String {
 }
 
 /// The hinted words in their own spelling ("codex" becomes "Codex").
-#[cfg_attr(not(all(feature = "voice", target_os = "android")), allow(dead_code))] // only the engine uses it
+#[cfg_attr(not(feature = "voice"), allow(dead_code))] // only the engine uses it
 pub fn spell(text: &str, words: &[&str]) -> String {
     let mut out = String::with_capacity(text.len());
     for (i, token) in text.split(' ').enumerate() {
@@ -167,5 +167,20 @@ mod tests {
     #[test]
     fn silence_is_no_words_without_the_model() {
         assert_eq!(hear(&[0; 3200], &[]), Ok(String::new()));
+    }
+
+    /// The real engine on the model the APK ships, on a recording of real speech. android-apk.yml runs it after
+    /// downloading the model; elsewhere it is skipped (ignored), since it needs both files.
+    #[cfg(feature = "voice")]
+    #[test]
+    #[ignore]
+    fn the_bundled_model_writes_down_real_speech() {
+        let wav = std::fs::read(std::env::var("MEDUSA_VOICE_WAV").expect("MEDUSA_VOICE_WAV: a 16 kHz mono 16-bit wav")).unwrap();
+        set_model(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/voice.bin").into());
+        assert!(ready());
+        let start = std::time::Instant::now();
+        let text = hear(&wav[44..], &["Medusa"]).unwrap(); // after the canonical wav header
+        println!("{:.1} s of speech in {:.2} s: {text}", (wav.len() - 44) as f32 / 32000.0, start.elapsed().as_secs_f32());
+        assert!(text.to_lowercase().contains("ask not what your country can do for you"), "{text}");
     }
 }

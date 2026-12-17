@@ -28,6 +28,11 @@ jobs:
         run: cargo install cargo-apk --locked
       - name: Build
         run: ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME" bash mobile/android/build.sh
+      # the same speech engine and model as the APK, built for this machine, on a recording of real speech
+      - name: Voice typing on the bundled model
+        run: |
+          curl -fL --retry 5 -o "$RUNNER_TEMP/jfk.wav" https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav
+          cd mobile && MEDUSA_VOICE_WAV="$RUNNER_TEMP/jfk.wav" cargo test --release --features voice --lib voice:: -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         with:
           name: medusa-remote-apk
