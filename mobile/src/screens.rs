@@ -382,7 +382,7 @@ impl App {
         let events: Vec<_> = snap.events.iter().filter(|e| e.run.as_deref() == Some(id) && Some(e.message.trim()) != said).collect();
         // the chat builds itself once per visit: the goal, then Medusa's reply (SSE updates do not replay it)
         let at = self.enter_at();
-        let step = |i: usize| motion::stagger(time, at, i, 0.32);
+        let step = |i: usize| motion::stagger(time, at, i, 0.26);
         let live = self.live();
         self.live_fx |= live && working(&run.status);
         let focus = self.task_focus.clone().filter(|(r, _, at)| r == id && time - at < FOCUS_SECS);

@@ -247,11 +247,11 @@ describe('screens', () => {
 
 it('every animation uses the one calm curve', () => {
   const css = readdirSync('src').filter((f) => f.endsWith('.css')).map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
-  expect(css).toContain('--ease: cubic-bezier(0.37, 0, 0.63, 1);')
+  expect(css).toContain('--ease: cubic-bezier(0.61, 1, 0.88, 1);')
   expect(css.match(/cubic-bezier\(/g)).toHaveLength(1)
   expect(css).not.toMatch(/\d+m?s(?: \d+m?s)? (linear|ease|ease-in|ease-out|ease-in-out)\b/)
   const ts = ['motion.ts', 'morph.ts', 'shell.tsx', 'pages.tsx', 'checklist-view.tsx'].map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
-  expect(ts).not.toMatch(/ease: '(?!sine\.inOut)/)
+  expect(ts).not.toMatch(/ease: '(?!sine\.out)/)
   expect(ts).not.toMatch(/easing: '/)
 })
 

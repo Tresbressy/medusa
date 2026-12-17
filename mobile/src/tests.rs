@@ -1183,7 +1183,8 @@ fn back_mid_way_turns_the_scanner_around_from_where_it_is() {
         phone.frame(vec![]);
         let v = phone.app.scan.value();
         turned |= v < prev - 1e-4;
-        assert!((v - prev).abs() < 0.1, "smooth: {prev} -> {v}");
+        // an ease-out heads back at its top speed at once: about 0.13 a frame over 0.2 s, never a leap
+        assert!((v - prev).abs() < 0.15, "smooth: {prev} -> {v}");
         prev = v;
     }
     assert!(turned && prev < mid, "it heads back to the tile: {prev}");

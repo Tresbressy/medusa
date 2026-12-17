@@ -275,7 +275,7 @@ aside .chosen .count {
   .pages .chosen,
   .pages .chosen > svg,
   .pages .chosen .count {
-    transition-delay: 70ms;
+    transition-delay: 40ms;
   }
 }
 .nav-pill {
