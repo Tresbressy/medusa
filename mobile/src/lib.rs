@@ -113,6 +113,8 @@ enum Sheet {
     Prompts,
     /// The composer's approvals: how far agents go without asking.
     Access,
+    /// How strong the next run's models are (from the + sheet).
+    Power,
     /// When to start the goal typed in the composer.
     Schedule,
     /// Removing a scheduled goal (its id).
@@ -123,6 +125,8 @@ enum Sheet {
 #[derive(Clone, PartialEq, Debug)]
 enum Add {
     Attach,
+    /// The thinking power, with the level it is at.
+    Power,
     /// Keep the typed goal to start again later.
     Save,
     /// Start the typed goal at a time.
@@ -138,6 +142,15 @@ const ACCESS: [(&str, &str, &str); 3] = [
     ("ask", "Ask for approval", "Offline in their folder; risky work stops"),
     ("auto", "Approve for me", "Only stop what looks unsafe"),
     ("full", "Full access", "Internet and any file on your computer"),
+];
+
+/// The thinking power levels, as the desktop's composer pill names them (src/power.ts): what is sent, the name,
+/// what it means.
+const POWER: [(&str, &str, &str); 4] = [
+    ("low", "Low", "Light, cheap models that answer fast"),
+    ("medium", "Medium", "Balanced models with some thinking"),
+    ("high", "High", "Strong models that think carefully"),
+    ("max", "Max", "The strongest models, thinking the most"),
 ];
 
 /// The composer's + sheet: the start of a goal for each common kind of run. A pick puts it in the composer to be
@@ -1153,6 +1166,12 @@ impl App {
         }
     }
 
+    /// The selected repo's thinking power; an older desktop sends none, which is `high`.
+    fn power(&self) -> &'static str {
+        let now = self.snap.as_ref().map_or("", |s| s.power.as_str());
+        POWER.iter().find(|p| p.0 == now).map_or("high", |p| p.0)
+    }
+
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
         if self.link.is_some() {
             self.busy = true;
@@ -1253,7 +1272,7 @@ impl App {
                 self.act(ctx, serde_json::json!({ "op": "unschedule", "id": id }));
                 return;
             }
-            Sheet::Prompts | Sheet::Access | Sheet::Schedule => return,
+            Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule => return,
         };
         self.act(ctx, serde_json::json!({ "op": op, "run": id }));
     }
@@ -2713,6 +2732,7 @@ impl App {
         let rows = match self.sheet.as_ref().or(self.sheet_last.as_ref()) {
             Some(Sheet::Prompts) => self.add_rows().len(),
             Some(Sheet::Access) => ACCESS.len(),
+            Some(Sheet::Power) => POWER.len(),
             Some(Sheet::Schedule) => presets(now_ms()).len(),
             _ => 0,
         };
@@ -2752,6 +2772,7 @@ impl App {
         let (title, text, yes, no, yes_kind) = match sheet {
             Sheet::Prompts => ("Add", String::new(), "", "", Kind::Primary),
             Sheet::Access => ("Approvals", String::new(), "", "", Kind::Primary),
+            Sheet::Power => ("Thinking power", String::new(), "", "", Kind::Primary),
             Sheet::Schedule => ("Start it", String::new(), "", "", Kind::Primary),
             Sheet::Unschedule(ref id) => {
                 let s = self.snap.as_ref().and_then(|s| s.schedules.iter().find(|x| &x.id == id));
@@ -2842,6 +2863,26 @@ impl App {
                             }
                             return;
                         }
+                        if sheet == Sheet::Power {
+                            let now = self.power();
+                            for (i, (level, name, what)) in POWER.into_iter().enumerate() {
+                                let row = choice_row(ui, Icon::Sparkle, name, what, TEXT, (level == now).then_some(Icon::Check));
+                                screens::spot(["power-low", "power-medium", "power-high", "power-max"][i], row.rect);
+                                if tapped(&row) && self.sheet.is_some() {
+                                    android::haptic(android::Haptic::Select);
+                                    self.sheet = None;
+                                    if level != now {
+                                        // the tick moves at once; the desktop keeps the level for this repo and
+                                        // the next run, started here or there, picks its models by it
+                                        if let Some(s) = self.snap.as_mut() {
+                                            s.power = level.into();
+                                        }
+                                        self.act(ctx, serde_json::json!({ "op": "power", "level": level }));
+                                    }
+                                }
+                            }
+                            return;
+                        }
                         if sheet == Sheet::Schedule {
                             let goal = self.goal.trim().to_string();
                             for (i, (name, line, at, daily)) in presets(now_ms()).into_iter().enumerate() {
@@ -2856,9 +2897,13 @@ impl App {
                             }
                             return;
                         }
-                        for (i, add) in self.add_rows().into_iter().enumerate() {
+                        let power = POWER.iter().find(|p| p.0 == self.power()).map_or("High", |p| p.1);
+                        let rows = self.add_rows();
+                        let first_saved = rows.iter().position(|a| matches!(a, Add::Saved(_))).unwrap_or(0);
+                        for (i, add) in rows.into_iter().enumerate() {
                             let (row, remove) = match &add {
                                 Add::Attach => (starter_row(ui, Icon::Folder, "Attach a file", "A photo, PDF, text or any file, up to 10 MB"), false),
+                                Add::Power => (starter_row(ui, Icon::Sparkle, &format!("Thinking power · {power}"), "How strong the next run's models are"), false),
                                 Add::Save => (starter_row(ui, Icon::Plus, "Save this goal", "Start it again later in one tap"), false),
                                 Add::Schedule => (starter_row(ui, Icon::Clock, "Schedule this goal", "The desktop starts it when you pick"), false),
                                 Add::Saved(g) => saved_row(ui, g),
@@ -2869,9 +2914,10 @@ impl App {
                             };
                             let name = match &add {
                                 Add::Attach => "attach",
+                                Add::Power => "add-power",
                                 Add::Save => "add-save",
                                 Add::Schedule => "add-schedule",
-                                Add::Saved(_) => ["saved-0", "saved-1", "saved-2"][i.saturating_sub(1).min(2)],
+                                Add::Saved(_) => ["saved-0", "saved-1", "saved-2"][(i - first_saved).min(2)],
                                 Add::Starter(k) => ["starter-0", "starter-1", "starter-2", "starter-3", "starter-4"][*k],
                             };
                             screens::spot(name, row.rect);
@@ -2890,6 +2936,10 @@ impl App {
                                 Add::Schedule => {
                                     android::haptic(android::Haptic::Select);
                                     self.sheet = Some(Sheet::Schedule);
+                                }
+                                Add::Power => {
+                                    android::haptic(android::Haptic::Select);
+                                    self.sheet = Some(Sheet::Power);
                                 }
                                 Add::Saved(g) if remove => self.act(ctx, serde_json::json!({ "op": "unsave", "goal": g })),
                                 Add::Saved(g) => self.fill_goal(ctx, &g),
@@ -3173,7 +3223,7 @@ const PROJECT_GROUND: Color32 = HIGH;
 fn sheet_run(s: &Sheet) -> Option<&String> {
     match s {
         Sheet::Cancel(id) | Sheet::Merge(id) => Some(id),
-        Sheet::Prompts | Sheet::Access | Sheet::Schedule | Sheet::Unschedule(_) => None,
+        Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule | Sheet::Unschedule(_) => None,
     }
 }
 
@@ -3183,6 +3233,9 @@ impl App {
         let goal = self.goal.trim();
         let saved = self.snap.as_ref().map_or(&[][..], |s| &s.saved[..]);
         let mut rows = vec![Add::Attach];
+        if self.live() {
+            rows.push(Add::Power);
+        }
         if goal.is_empty() {
             rows.extend(saved.iter().take(3).map(|g| Add::Saved(g.clone())));
         } else if self.live() {

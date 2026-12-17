@@ -22,6 +22,10 @@ pub struct Snapshot {
     /// The repo's approval level, `ask`, `auto` or `full`; empty from an older desktop, read as `auto`.
     #[serde(deserialize_with = "nullable")]
     pub access: String,
+    /// The repo's thinking power, `low`, `medium`, `high` or `max`: how strong the next run's models are. Empty
+    /// from an older desktop, read as `high`.
+    #[serde(deserialize_with = "nullable")]
+    pub power: String,
     #[serde(deserialize_with = "nullable")]
     pub refreshing: bool,
     #[serde(deserialize_with = "nullable")]

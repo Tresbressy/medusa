@@ -277,6 +277,8 @@ export async function invoke(
 ) {
   const bin = cli(p.provider)
   if (!bin) throw Error('CLI unavailable')
+  const adapter = adapters[p.provider]
+  if (!adapter) throw Error('Manual handoff only')
   let result = '',
     failure = ''
   const onLine = (line: string) => {
@@ -304,16 +306,28 @@ export async function invoke(
           reset: reset(w.resetsAt),
         })
   }
-  const call = (args: string[], input = '') =>
-    command(bin.file, [...bin.args, ...args], cwd, signal, input, 1800000, onLine)
-  const adapter = adapters[p.provider]
-  if (!adapter) throw Error('Manual handoff only')
-  const { args, input } = adapter.args(p, readonly, prompt, full && !readonly)
-  const out = await call(args, input)
-  if (adapter.read) ({ result, failure } = adapter.read(out))
-  if (failure || !result) throw Error(failure || 'Agent returned no final response')
-  return String(result)
+  const once = async (q: Profile) => {
+    result = failure = ''
+    const { args, input } = adapter.args(q, readonly, prompt, full && !readonly)
+    const out = await command(bin.file, [...bin.args, ...args], cwd, signal, input, 1800000, onLine)
+    if (adapter.read) ({ result, failure } = adapter.read(out))
+    if (failure || !result) throw Error(failure || 'Agent returned no final response')
+    return String(result)
+  }
+  try {
+    return await once(p)
+  } catch (e) {
+    // The model or effort the thinking power picked can be one this CLI version or account cannot run. Then the
+    // call goes once more on the provider's own default, so a run never stops over the level alone.
+    if (!p.power || signal.aborted || !refused.test(String((e as Error)?.message))) throw e
+    progress('Using the default model of ' + p.provider)
+    return once({ ...p, model: '', effort: '', fallback: undefined, power: undefined })
+  }
 }
+// How the CLIs say they cannot take a model or a flag: an unknown option, or a model that is unknown, retired or
+// not on the account.
+export const refused =
+  /unknown (option|argument)|unrecognized|invalid (model|value|effort|choice)|model\b.{0,80}\b(not found|not available|does not exist|not supported|unsupported|no access)|do not have access to (the )?model/i
 
 const model = (p: Profile) => (p.model ? ['--model', p.model] : [])
 type Bin = NonNullable<ReturnType<typeof locate>>
@@ -393,6 +407,7 @@ const adapters: Partial<Record<Provider, Adapter>> = {
         '--permission-mode',
         readonly ? 'plan' : full ? 'bypassPermissions' : 'acceptEdits',
         ...model(p),
+        ...(p.fallback ? ['--fallback-model', p.fallback] : []),
         ...(p.effort ? ['--effort', p.effort] : []),
       ],
       input: prompt,
@@ -432,3 +447,5 @@ const adapters: Partial<Record<Provider, Adapter>> = {
     },
   },
 }
+// The command-line flags one call of `p` gets, as invoke passes them (for tests and diagnostics).
+export const flags = (p: Profile, readonly = true) => adapters[p.provider]?.args(p, readonly, '', false).args ?? []

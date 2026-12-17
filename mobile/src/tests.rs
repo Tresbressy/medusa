@@ -2692,6 +2692,30 @@ fn the_approvals_beside_plus_pick_a_level_the_desktop_keeps() {
 }
 
 #[test]
+fn thinking_power_in_the_plus_sheet_picks_a_level_the_desktop_keeps() {
+    let mut phone = Phone::paired();
+    phone.app.link = Some(channel());
+    phone.idle(0.5);
+    assert_eq!(phone.app.power(), "high", "an older desktop sends no level: High");
+    phone.tap(Phone::spot("plus").center());
+    phone.idle(1.0);
+    assert!(phone.shown().contains("Thinking power · High"), "the row says the level it is at");
+    phone.tap(Phone::spot("add-power").center());
+    assert_eq!(phone.app.sheet, Some(Sheet::Power));
+    phone.idle(1.0);
+    let text = phone.shown();
+    for name in ["Low", "Medium", "Max", "Light, cheap models", "The strongest models"] {
+        assert!(text.contains(name), "{name}:\n{text}");
+    }
+    phone.tap(Phone::spot("power-low").center());
+    assert!(phone.app.sheet.is_none(), "a pick closes the sheet");
+    assert_eq!((phone.app.power(), phone.app.last_op.as_str()), ("low", "power"), "the level changes at once and goes to the desktop");
+    // an unknown level from the desktop reads as High rather than as nothing picked
+    phone.app.snap.as_mut().unwrap().power = "ultra".into();
+    assert_eq!(phone.app.power(), "high");
+}
+
+#[test]
 fn base64_matches_the_standard() {
     assert_eq!([crate::base64(b""), crate::base64(b"M"), crate::base64(b"Ma"), crate::base64(b"Man"), crate::base64(&[255, 0, 254, 1])], ["", "TQ==", "TWE=", "TWFu", "/wD+AQ=="]);
 }
@@ -3218,12 +3242,12 @@ fn add_sheet_offers_saved_goals_when_empty_and_keeping_once_typed() {
     app.conn = Conn::Live;
     app.link = Some(channel());
     let rows = app.add_rows();
-    assert_eq!(rows[..4], [Add::Attach, Add::Saved("Ship it".into()), Add::Saved("a".into()), Add::Saved("b".into())], "three kept goals at most");
-    assert_eq!(rows.len(), 4 + STARTERS.len());
+    assert_eq!(rows[..5], [Add::Attach, Add::Power, Add::Saved("Ship it".into()), Add::Saved("a".into()), Add::Saved("b".into())], "three kept goals at most");
+    assert_eq!(rows.len(), 5 + STARTERS.len());
     app.goal = "Ship it".into();
-    assert_eq!(app.add_rows()[..2], [Add::Attach, Add::Schedule], "a goal already kept is not offered again");
+    assert_eq!(app.add_rows()[..3], [Add::Attach, Add::Power, Add::Schedule], "a goal already kept is not offered again");
     app.goal = "New thing".into();
-    assert_eq!(app.add_rows()[..3], [Add::Attach, Add::Save, Add::Schedule]);
+    assert_eq!(app.add_rows()[..4], [Add::Attach, Add::Power, Add::Save, Add::Schedule]);
 }
 
 #[test]

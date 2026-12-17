@@ -577,7 +577,7 @@ aside button.sidebar-plan {
   color: var(--on-accent);
 }
 /* The approval pill beside +: what agents may do without asking. Full access is drawn in the caution colour. */
-.composer .access {
+.composer .pill {
   flex: none;
   height: 36px;
   gap: 6px;
@@ -588,11 +588,11 @@ aside button.sidebar-plan {
   font-size: 13px;
   font-weight: 500;
 }
-.composer .access svg {
+.composer .pill svg {
   width: 16px;
   height: 16px;
 }
-.composer .access.warn {
+.composer .pill.warn {
   color: var(--caution);
 }
 .composer .submit svg {
@@ -701,7 +701,7 @@ aside button.sidebar-plan {
     scrollbar-gutter: auto;
   }
   .availability .label,
-  .composer .access .label {
+  .composer .pill .label {
     display: none;
   }
   /* The live line needs the room more than the arrow does. */
@@ -727,11 +727,11 @@ aside button.sidebar-plan {
     color: var(--text);
     background: var(--press);
   }
-  .composer .access:hover {
+  .composer .pill:hover {
     color: var(--text);
     background: var(--high);
   }
-  .composer .access.warn:hover {
+  .composer .pill.warn:hover {
     color: var(--caution);
   }
   .composer .submit:enabled:hover {

@@ -105,3 +105,13 @@ it('one unreadable row does not stop the app from opening, and old events are pr
   expect(Number(store.db.prepare('SELECT count(*) AS n FROM events').get()!.n)).toBe(5000)
   expect(existsSync(file)).toBe(true)
 })
+
+it('a store from before a provider was added gets a profile for it, and keeps the ones it had', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'medusa-old-')), 'db')
+  const old = new Store(file)
+  old.put('accounts', 'work', { id: 'work', provider: 'Codex', label: 'Work', model: '', monitor: false, allowUnknown: false })
+  old.db.close()
+  const profiles = new Store(file).load().profiles
+  expect(profiles.map((p) => p.provider).sort()).toEqual(['Antigravity', 'ChatGPT', 'Claude Code', 'Codex', 'Cursor'])
+  expect(profiles.filter((p) => p.provider === 'Codex').map((p) => p.label)).toEqual(['Work'])
+})

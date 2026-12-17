@@ -132,9 +132,9 @@ async function phone(op: string, data: any) {
   if (op === 'save' || op === 'unsave') return void engine.keep(String(data.goal ?? ''), op === 'save')
   if (op === 'schedule') return void engine.schedule(String(data.goal ?? ''), Number(data.at), data.daily === true)
   if (op === 'unschedule') return void engine.unschedule(String(data.id ?? ''))
-  if (op === 'access') {
+  if (op === 'access' || op === 'power') {
     if (!s.root) throw Error('Select a repository on the PC first')
-    return void engine.settings({ ...s.settings, access: data.level }, true)
+    return void engine.settings({ ...s.settings, [op]: data.level }, true)
   }
   const r = s.runs.find((x) => x.id === data.run && x.root === s.root)
   if (!r) throw Error('Run not found')

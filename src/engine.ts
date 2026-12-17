@@ -5,6 +5,7 @@ import { Store } from './store'
 import { AttachmentFiles } from './attachment-files'
 import type { RunAttachment } from './attachments'
 import { currentPlan } from './plan'
+import { tune } from './power'
 import { invoke, probe, promptLimit } from './providers'
 import { agentName, redact, resultLine, stepLine } from './checklist'
 import { claimed, clean, commit, dirty, git, head, inspect, integrate, parse, plan, ranked, recover, rules, RULES_BUDGET, trim, verify } from './work'
@@ -23,6 +24,7 @@ import {
   type Task,
   type Skill,
   accessLevels,
+  powers,
 } from './types'
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e).slice(-1600)
 // What the file headings of AGENTS.md and TASKS.md take in the plan prompt even when both are trimmed away.
@@ -199,13 +201,14 @@ export class Engine {
       value.parallel > currentPlan().workers ||
       ![0, 5, 10, 20].includes(value.reserve) ||
       !accessLevels.includes(value.access ?? 'auto') ||
+      !powers.includes(value.power ?? 'high') ||
       !goals(value.saved ?? [], 12, (g) => g) ||
       !goals(value.schedules ?? [], 10, (x) => x?.goal, (x) => typeof x.id === 'string' && Number.isFinite(x.at) && typeof x.daily === 'boolean')
     )
       throw Error('Invalid settings')
     // Drop deleted or unknown profiles, and the lead once it is no longer allowed.
     const enabled = value.enabled.filter((id) => this.state.profiles.some((p) => p.id === id))
-    value = { ...value, access: value.access ?? 'auto', enabled, lead: enabled.includes(value.lead) ? value.lead : '' }
+    value = { ...value, access: value.access ?? 'auto', power: value.power ?? 'high', enabled, lead: enabled.includes(value.lead) ? value.lead : '' }
     if (!enabled.length) throw Error('Choose allowed profiles including the lead')
     if (persist) {
       this.state.settings = value
@@ -231,7 +234,8 @@ export class Engine {
       base: '',
       branch: 'medusa/' + id,
       path: join(dir, 'integration'),
-      profiles: structuredClone(s.profiles),
+      // each agent as the project's thinking power sets it, fixed for the whole run
+      profiles: s.profiles.map((p) => tune(structuredClone(p), value.power!, s.probes[p.provider])),
       lead: '',
       head: '',
       created: Date.now(),
@@ -424,12 +428,7 @@ export class Engine {
         r.pending = undefined
         this.save(r, landed ? 'Recovered accepted · ' + t.title : undefined)
       }
-      // An automatic lead runs the default Codex profile as Astra Low, so rank it under that model's scores.
-      const astra = !r.settings.lead && this.state.probes.Codex?.models.includes('gpt-6.3-astra')
-      const profiles = r.profiles.map((p) =>
-        astra && p.provider === 'Codex' && !p.model ? { ...p, model: 'gpt-6.3-astra', effort: 'low' } : p,
-      )
-      const eligible = ranked(this.state, { ...r, profiles }, 'Architecture', [], true)
+      const eligible = ranked(this.state, r, 'Architecture', [], true)
       const lead = eligible.find((c) => !r.settings.lead || c.p.id === r.settings.lead)?.p
       // A run with every task accepted only has verification left, which needs no lead.
       const verifyOnly = r.tasks.length > 0 && r.tasks.every((t) => t.status === 'accepted')

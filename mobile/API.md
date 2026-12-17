@@ -16,6 +16,7 @@ Returns a `Snapshot`:
   "version": 1,
   "root": "C:/code/repo",
   "access": "auto",
+  "power": "high",
   "refreshing": false,
   "agents": [
     { "id": "codex-default", "provider": "Codex", "label": "Codex", "model": "gpt-6.3-astra",
@@ -137,6 +138,7 @@ Body `{ "op": "...", "run": "<run id>", "goal": "<text>", "files": [{ "name": "a
 | `schedule` | `goal`, `at` (epoch ms), `daily` (bool) | the desktop starts `goal` at `at` (at most 10 per repo) |
 | `unschedule` | `id` | removes a schedule |
 | `access` | `level`: `ask`, `auto` or `full` | sets how far the selected repo's agents go without asking, remembered for that repo: `ask` keeps them in their worktree, offline, and the lead fails anything risky; `auto` (the default) has the lead fail only real bugs and real risk; `full` lets them use the internet and any file, and the lead checks only that the task is done |
+| `power` | `level`: `low`, `medium`, `high` or `max` | sets the selected repo's thinking power, remembered for that repo: the next run, started from the phone or the PC, picks its models and effort by it (`low` light and cheap, `max` the strongest; `high` is the default). Claude Code runs Haiku, Sonnet, Opus and Fable at low to max, each with a second model to fall back to when its own is busy or not on the plan; Codex uses a light or strongest model only when its account lists one, else its default |
 
 Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`.
 

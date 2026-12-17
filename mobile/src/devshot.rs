@@ -293,6 +293,7 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
         version: 1,
         root: "C:/code/idea".into(),
         access: "auto".into(),
+        power: "high".into(),
         refreshing: false,
         agents: vec![
             agent("codex", "Codex", "gpt-6.3-astra", vec![window("5h", "5-hour", 64.0, 2.2), window("week", "Weekly", 81.0, 100.0)]),

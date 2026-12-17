@@ -6,7 +6,7 @@ import { progress, step } from './checklist'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
-export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'access', 'save', 'unsave', 'schedule', 'unschedule', 'again']
+export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'access', 'power', 'save', 'unsave', 'schedule', 'unschedule', 'again']
 
 // Only the selected repository is visible to the phone.
 export const projectRuns = (s: State) => s.runs.filter((r) => r.root === s.root)
@@ -69,6 +69,8 @@ export function snapshot(s: State) {
     root: s.root,
     // The project's approval level: what the phone's pill shows and the next run uses.
     access: s.settings.access ?? 'auto',
+    // The project's thinking power (power.ts): how strong and costly the next run's models are.
+    power: s.settings.power ?? 'high',
     // Goals kept to start again in one tap, and goals set to start at a time (daily ones repeat).
     saved: s.settings.saved ?? [],
     schedules: (s.settings.schedules ?? []).map(({ id, goal, at, daily }) => ({ id, goal, at, daily })),

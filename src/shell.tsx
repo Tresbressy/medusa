@@ -29,6 +29,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   Layers,
+  Gauge,
 } from 'lucide-react'
 import './shell.css' // before run-view, which brings its own sheet: shell, then run
 import { useMotion, moving, stagger, ease, ms } from './motion'
@@ -45,8 +46,9 @@ import {
 } from './navigation'
 import { currentPlan } from './plan'
 import { accessLabels, reviewCount } from './labels'
+import { powerLabels } from './power'
 import { RunMark } from './run-view'
-import type { Access, Run, Update } from './types'
+import type { Access, Power, Run, Update } from './types'
 import type { Attachment } from './attachments'
 export const suggestions = [
   { label: 'Build a feature', icon: CodeXml, prompt: 'Build a feature that ' },
@@ -459,6 +461,10 @@ export function Composer({
   accessRef,
   accessOpen,
   toggleAccess,
+  power,
+  powerRef,
+  powerOpen,
+  togglePower,
   configure,
   agents,
   requestRun,
@@ -481,6 +487,10 @@ export function Composer({
   accessRef: React.RefObject<HTMLButtonElement | null>
   accessOpen: boolean
   toggleAccess: () => void
+  power: Power
+  powerRef: React.RefObject<HTMLButtonElement | null>
+  powerOpen: boolean
+  togglePower: () => void
   configure: () => void
   agents: () => void
   requestRun: () => Promise<void>
@@ -530,7 +540,7 @@ export function Composer({
           </button>
           <button
             ref={accessRef}
-            className={'access' + (access === 'full' ? ' warn' : '')}
+            className={'pill access' + (access === 'full' ? ' warn' : '')}
             aria-label={'Approvals: ' + accessLabels[access].label}
             title={accessLabels[access].detail}
             aria-haspopup="menu"
@@ -539,6 +549,18 @@ export function Composer({
           >
             {access === 'full' ? <ShieldAlert /> : <ShieldCheck />}
             <span className="label">{accessLabels[access].label}</span>
+          </button>
+          <button
+            ref={powerRef}
+            className="pill power"
+            aria-label={'Thinking power: ' + powerLabels[power].label}
+            title={powerLabels[power].detail}
+            aria-haspopup="menu"
+            aria-expanded={powerOpen}
+            onClick={togglePower}
+          >
+            <Gauge />
+            <span className="label">{powerLabels[power].label}</span>
           </button>
           <textarea
             ref={input}

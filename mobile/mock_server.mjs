@@ -10,7 +10,7 @@ const HOUR = 3600000;
 // Usage windows as the desktop sends them (API.md, agents[].limits); `left` is the tightest window.
 const win = (window, label, left, resetIn) => ({ window, label, left, reset: resetIn == null ? null : now() + resetIn });
 const state = {
-  app: 'Medusa', version: 1, root: 'C:/code/medusa-demo', access: 'auto', refreshing: false, saved: [], schedules: [],
+  app: 'Medusa', version: 1, root: 'C:/code/medusa-demo', access: 'auto', power: 'high', refreshing: false, saved: [], schedules: [],
   agents: [
     { id: 'codex-default', provider: 'Codex', label: 'Codex', model: 'gpt-6.3-astra', ready: true, status: 'Ready', left: 64,
       limits: [win('5h', '5-hour', 64, 2 * HOUR + 10 * 60000), win('week', 'Weekly', 81, 3 * 24 * HOUR + 5 * HOUR)] },
@@ -217,6 +217,12 @@ function act({ op, run: id, goal, level, at, daily, id: scheduleId }) {
   }
   if (op === 'unschedule') {
     state.schedules = state.schedules.filter((x) => x.id !== scheduleId)
+    changed()
+    return null
+  }
+  if (op === 'power') {
+    if (!['low', 'medium', 'high', 'max'].includes(level)) return 'level is low, medium, high or max'
+    state.power = level
     changed()
     return null
   }

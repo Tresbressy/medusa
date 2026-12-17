@@ -44,9 +44,10 @@ import {
 } from './navigation'
 import { tapped, transit } from './morph'
 import { currentPlan, planOffers, type PlanOffer } from './plan'
-import { accessLevels, type State, type Settings, type Profile, type Update } from './types'
+import { accessLevels, powers, type State, type Settings, type Profile, type Update } from './types'
 import { TeamPage } from './team-ui'
 import { accessLabels, accessTitle, refreshLabel } from './labels'
+import { powerLabels, powerTitle } from './power'
 import { Menu, type MenuItem } from './menu'
 import { attachmentCount, type Attachment } from './attachments'
 declare global {
@@ -132,6 +133,7 @@ function App() {
   const moreButton = useRef<HTMLButtonElement>(null)
   const toolsButton = useRef<HTMLButtonElement>(null)
   const accessButton = useRef<HTMLButtonElement>(null)
+  const powerButton = useRef<HTMLButtonElement>(null)
   const planButton = useRef<HTMLButtonElement>(null)
   const draftGeneration = useRef(0)
   const slow = useAfter(!s)
@@ -386,10 +388,10 @@ function App() {
     setPending('start')
     warn('')
     try {
-      // The composer's approval pill is what counts, even if Run settings were opened before it changed.
+      // The composer's pills (approvals, thinking power) are what count, even if Run settings were opened before.
       const id: string = await api.send('start', {
         goal,
-        settings: { ...settings, access: s.settings.access },
+        settings: { ...settings, access: s.settings.access, power: s.settings.power },
         attachments: attachments.map(({ id }) => id),
       })
       write((now) => (now === goal ? '' : now))
@@ -616,6 +618,13 @@ function App() {
       warn: level === 'full',
       run: () => void send('settings', { ...s.settings, access: level }),
     })),
+    // Also the project's: the next run, from here or the phone, picks its models by it (power.ts).
+    power: powers.map((level) => ({
+      id: level,
+      ...powerLabels[level],
+      checked: (s.settings.power ?? 'high') === level,
+      run: () => void send('settings', { ...s.settings, power: level }),
+    })),
     plans: planOffers.map((offer) => ({
       id: offer.name,
       label: offer.name,
@@ -631,6 +640,7 @@ function App() {
     tools: { button: toolsButton, label: 'Task tools' },
     plans: { button: planButton, label: 'Medusa plans' },
     access: { button: accessButton, label: 'Approvals' },
+    power: { button: powerButton, label: 'Thinking power' },
   }
   const pickReview = (id: string) => {
     if (id !== reviewed?.id)
@@ -806,6 +816,10 @@ function App() {
             accessRef={accessButton}
             accessOpen={menu === 'access'}
             toggleAccess={() => openMenu(shownLayer.current.menu === 'access' ? '' : 'access')}
+            power={s.settings.power ?? 'high'}
+            powerRef={powerButton}
+            powerOpen={menu === 'power'}
+            togglePower={() => openMenu(shownLayer.current.menu === 'power' ? '' : 'power')}
             configure={() => open('config')}
             agents={() => navigate('Agents')}
             requestRun={requestRun}
@@ -860,7 +874,7 @@ function App() {
           key={menu}
           anchor={menuAnchors[menu].button.current}
           label={menuAnchors[menu].label}
-          title={menu === 'access' ? accessTitle : undefined}
+          title={menu === 'access' ? accessTitle : menu === 'power' ? powerTitle : undefined}
           items={menus[menu]}
           close={() => openMenu('')}
         />

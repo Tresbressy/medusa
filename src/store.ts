@@ -67,8 +67,9 @@ export class Store {
   }
   load(): State {
     const profiles = this.list<Profile>('accounts')
-    if (!profiles.length)
-      for (const provider of providers) {
+    // every provider has a profile, also in a store from before that provider was added
+    for (const provider of providers)
+      if (!profiles.some((p) => p.provider === provider)) {
         const p = {
           id: provider,
           provider,

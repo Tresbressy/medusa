@@ -163,6 +163,14 @@ test('access sets the approval level the snapshot reports', async () => {
   await fetch(base + '/api/action', json({ op: 'access', level: 'auto' }))
 })
 
+test('power sets the thinking power the snapshot reports', async () => {
+  assert.equal((await (await fetch(base + '/api/state', { headers: auth })).json()).power, 'high')
+  assert.equal((await fetch(base + '/api/action', json({ op: 'power', level: 'ultra' }))).status, 400)
+  assert.deepEqual(await (await fetch(base + '/api/action', json({ op: 'power', level: 'max' }))).json(), { ok: true })
+  assert.equal((await (await fetch(base + '/api/state', { headers: auth })).json()).power, 'max')
+  await fetch(base + '/api/action', json({ op: 'power', level: 'high' }))
+})
+
 test('the pairing landing page is public, validated and never cached', async () => {
   assert.equal((await fetch(base + '/pair?code=bad')).status, 400)
   const r = await fetch(base + '/pair?code=K7MW3P')
