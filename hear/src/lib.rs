@@ -277,7 +277,7 @@ pub fn mel_filters(n_mels: usize) -> Vec<f32> {
 
 /// 16-bit little-endian samples to -1..1.
 pub fn from_i16(bytes: &[u8]) -> Vec<f32> {
-    bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect()
+    bytes.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b) as f32 / 32768.0).collect()
 }
 
 #[cfg(test)]
