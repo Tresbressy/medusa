@@ -1,0 +1,20 @@
+# Scratch: compares Whisper sizes on real recorded speech before one goes into the phone app. Not for main.
+name: voice-eval
+on: { push: { branches: [claude/voice-eval] } }
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q datasets soundfile jiwer whisper-normalizer numpy
+      - run: git clone -q --depth 1 https://github.com/ggml-org/whisper.cpp && cmake -S whisper.cpp -B whisper.cpp/build -DCMAKE_BUILD_TYPE=Release > /dev/null && cmake --build whisper.cpp/build -j4 --target whisper-cli > /dev/null
+      - name: Models
+        run: |
+          mkdir m
+          for n in tiny.en-q5_1 base.en-q5_1 small.en-q5_1 small.en-q8_0 medium.en-q5_0 large-v3-turbo-q5_0 large-v3-turbo-q8_0; do
+            curl -sfL -o m/ggml-$n.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$n.bin || echo "missing $n"
+          done
+          ls -l m
+      - run: python tools/voice_eval.py m/*.bin
