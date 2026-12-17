@@ -158,6 +158,10 @@ small{display:block;margin-top:16px;color:#c4c5c4}</style></head>
 
 // How long GET /api/state?since=<rev> holds a request open when nothing has changed.
 export const holdFor = 25_000
+// Open event streams and long-polls together. A phone holds one; a few more cover a reconnect racing the old one.
+export const maxHeld = 16
+// An action body: room for 3 files of 10 MB as base64 plus the goal.
+export const actionLimit = 40e6
 
 export class Remote {
   server?: Server
@@ -277,6 +281,8 @@ export class Remote {
       const query = url.pathname === '/api/events' ? url.searchParams.get('token') : null
       if (!this.authorized(req.headers.authorization, query))
         return send(401, { error: 'Pair with the token shown in Medusa settings' })
+      const held = (url.pathname === '/api/events' || url.searchParams.has('since')) && this.clients.size + this.waiters.size >= maxHeld
+      if (req.method === 'GET' && held) return send(503, { error: 'Too many open connections' }, { connection: 'close' })
       if (req.method === 'GET' && url.pathname === '/api/state') {
         const json = { 'content-type': 'application/json', 'cache-control': 'no-store' }
         const body = this.body()
@@ -322,16 +328,28 @@ export class Remote {
         return
       }
       if (req.method === 'POST' && url.pathname === '/api/action') {
+        const tooLarge = () => send(413, { error: 'Request too large' }, { connection: 'close' })
+        if (Number(req.headers['content-length']) > actionLimit) return tooLarge()
         let body = ''
         req.setEncoding('utf8')
         req.on('data', (d) => {
           body += d
-          if (body.length > 40e6) req.destroy() // room for 3 files of 10 MB as base64
+          if (body.length > actionLimit) {
+            req.removeAllListeners('data').removeAllListeners('end')
+            tooLarge()
+            req.destroy()
+          }
         })
         req.on('end', async () => {
           try {
-            const data = JSON.parse(body || '{}')
-            if (!ops.includes(data.op)) throw Error('Unknown action')
+            let data: any
+            try {
+              data = JSON.parse(body || '{}')
+            } catch {
+              throw Error('Unreadable request')
+            }
+            // Only a plain object with a known op reaches the engine: null, arrays and numbers are refused here.
+            if (!data || typeof data !== 'object' || Array.isArray(data) || !ops.includes(data.op)) throw Error('Unknown action')
             await this.act(data.op, data)
             send(200, { ok: true })
           } catch (e: any) {
