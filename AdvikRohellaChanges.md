@@ -2,6 +2,43 @@
 
 See [AGENTS.md](AGENTS.md) for Advik's website assignments. Entries appear newest first.
 
+## 2026-12-17 · Business accounts and company budgets
+
+Codex coordinated three Antigravity Gemini 4 Hydrogen XHigh workstreams for Advik, covering the budget engine, desktop UI and independent signed-workspace tests. Codex integrated the flows, added work email confirmation and reviewed the combined changes on `codex/team-pool-1.1.1`.
+
+- Open Desktop → Team workspace → Business accounts in a connected project. The owner sets a company domain, monthly cap and fixed assessment and premium rates. Existing projects keep their prior daily call limits and behavior until the owner sets up a business budget.
+- In src/team.ts and src/team-ui.tsx, the owner can generate a single-use invitation for an active member and send it privately to their work address. A signed reply from the selected key confirms the code within 30 minutes. The owner can also verify addresses independently. Email confirmation alone grants no spending rights. This flow has no mail sender or external SSO. The signed key authenticates the member.
+- src/business.ts checks integer cents, domain membership, account limits, available contributions and protected balances. Members opt in each UTC month. The owner reserves before dispatch and keeps reservations on ambiguous failures. Rate changes invalidate queued approvals. Monthly provider totals remain after task archival. Use provider-side limits for real charges. Workspace readers can see addresses and budgets.
+- src/business-ui.tsx and src/business.css add member allocation, reserve, sharing and usage controls. src/labels.ts names operations. src/main.ts waits briefly when a foreground action overlaps a background sync. The first packaged run exposed lost setup edits during sync. The corrected form retains failed input. The company total includes borrowed value exactly once through the donor's lent balance.
+- Reproduction and handoff tests live in smoke-team.mjs, tests/business.test.ts, tests/business-email.test.ts and tests/business-workspace.test.ts. See README.md for setup. Use the same build on all PCs. Earlier owners do not enforce the monthly limits.
+- Verification passed all 11 stages of node verify.mjs including 222 desktop tests, 160 phone tests and 12 mock phone checks. All 19 business tests passed again after final validation changes. Packaged smoke passed 84 capture steps. Two isolated Windows profiles completed the invitation, a $30 allocation, a signed $10 pledge, an assigned task and its reply. Test amounts used no paid API. Verified all 75 package files against the installed Windows app and release/team-ready/win-unpacked. No publish or Git push.
+- Boundaries for the next developer include live provider billing reconciliation, provider-managed subscription credits, enterprise SSO, automatic email delivery and cross-machine verification. No provider passwords, subscription allowances or real funds were transferred.
+
+## 2026-12-17 · Medusa desktop and phone handoff for Advik
+
+Codex coordinated Antigravity Gemini 4 Hydrogen XHigh for Advik. Continue desktop work on `codex/team-pool-1.1.1` in the existing Medusa checkout. Confirm version 1.1.1, read HANDOFF.md and TASKS.md, and preserve local changes. This is a local build. No release was published.
+
+### New implementation and checks
+
+- In src/team.ts and src/pool.ts, a signed pause travels separately so a pending pledge cannot hold it up. New pledges reference the last pause acknowledgement to prevent delayed files from restoring sharing. A disconnected owner still needs to receive the pause. Use the updated version on all participating PCs.
+- The owner skips blocked approvals and prioritizes eligible authors by usage and request age. Direct volunteer tasks name a public key and cannot fall back to another worker. Declined offers free reservations. Acceptance consumes volunteer capacity. The app retains local inference results across delivery failures and retries without repeating inference.
+- In src/main.ts, opt-in sync watches shared-folder changes for the selected project and retains periodic fallback. Closing during an active merge or team operation is guarded. In src/team-ui.tsx and src/pool.css, Assigned to me appears first, with status, sharing guidance, section shortcuts, keyboard controls and an Assign to selector under Volunteer.
+- In src/remote.ts, src/main.ts, mobile/API.md and mobile/src, paired phones can release work and send confirmed text answers with project, revision and permission checks. A scrollable answer editor keeps validation and submission reachable. New sharing permissions still require desktop setup.
+- Regression coverage lives in tests/team-repair.test.ts, tests/pool-team.test.ts, tests/pool.test.ts, tests/remote.test.ts, mobile/src/tests.rs and smoke-team.mjs. The final package is release/team-ready/win-unpacked/Medusa.exe. Its isolated two-profile smoke passed lending, direct assignment, above-fold acceptance and delivery with no manual sync after setup. The broader packaged smoke passed 84 capture steps on the final build. All 11 stages of node verify.mjs passed including the phone release build. The final change addressed delivery of saved compute results during pause recovery.
+- Verified 203 desktop tests, 160 phone tests and 12 simulated phone contract checks. No live paid assessments, real Ollama inference, physical Android phone or second computer were tested. Next, use an authorized low-budget provider account and two networked PCs with a private synced folder. Disconnect one during pause and verify the acknowledgement and ledger on reconnect. Pair a real Android phone and check release, reply, offline recovery and keyboard behavior.
+
+### Previous changes now in this checkout
+
+- Moved the 1.0 prototype onto the updated pc-phone-ui base at 632ed35. Preserved the website and contributor notes in 2769c30. The original desktop prototype is historical.
+- 27262a2 integrated signed shared-folder requests, SQLite state, organization call lending and borrowing, daily limits, manager approvals, activity history and pause controls. The owner processes the queue. Personal subscription allowances stay with their owners. Costs are separate from call counts.
+- Added explicit routing and automatic selection of local Ollama, volunteer help or an organization assessment requiring approval. Added batches of up to eight tasks, availability windows, expiring offers, signed replies and tracked Git patches up to 48 KiB. Patch review uses an isolated worktree and requires approval to merge. Added phone monitoring, acceptance, pause and approval with project and revision checks.
+- 0c0ff36 added a dedicated desktop destination with native transitions, reduced motion, command palette, notifications and Back support. Follow-up changes renamed Team Pool to Team workspace and moved administration into Team settings. Pool usage opens organization calls, volunteering and local compute. Opening it alone shares nothing.
+- Related files include src/navigation.ts, src/pages.tsx, src/ui.tsx, src/labels.ts, src/main.ts, src/team-ui.tsx, src/pool.css, src/team.ts, src/pool.ts, src/pool-worker.ts, src/remote.ts, mobile/src, README.md, smoke.mjs and tests. Earlier records remain in [the development log](docs/Medusa-1.1.1-work-log-2026-12-17.txt).
+
+### Audit and reproduction
+
+Two isolated desktop profiles exchanged a volunteer reply but needed five sync clicks after submission. Accept was below the fold. Lending one call then immediately pausing left the owner seeing one on first sync. An exhausted approved job stopped a funded job. Releasing a volunteer offer used the only slot. Direct assignments were unavailable. See [audit](docs/Medusa-pool-audit.md) and [repair brief](docs/Medusa-pool-repair-prompt.md). The audit passed 189 desktop and 156 phone tests, 12 mock API checks and 84 packaged capture steps after fixing ambiguous Settings selection in smoke.mjs.
+
 ## 2026-12-16 · Website source handoff
 
 Codex compared the checkout with GitHub main. All existing tracked files matched. Prepared 25 files under [website](website/) and both handoff documents. Both server tests passed. From `website/`, run `npm ci` then `npm start` with Node.js 22.23 or later. Downloads remain unavailable until the local installers are staged.

@@ -30,26 +30,56 @@ pub struct Snapshot {
     pub events: Vec<Event>,
 }
 
-#[derive(Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
+pub const POOL_ANSWER_MAX_BYTES: usize = 24_576;
+
+#[derive(Deserialize, Default, Clone, Debug)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Pool {
+    #[serde(deserialize_with = "nullable")]
     pub revision: u64,
+    #[serde(deserialize_with = "nullable")]
     pub remaining: u32,
+    #[serde(deserialize_with = "nullable")]
     pub volunteers: u32,
+    #[serde(deserialize_with = "nullable")]
     pub compute: u32,
+    #[serde(deserialize_with = "nullable")]
     pub sharing: bool,
+    #[serde(deserialize_with = "nullable")]
     pub can_approve: bool,
+    #[serde(deserialize_with = "line_200")]
+    pub status: Option<String>,
+    #[serde(alias = "handoff", deserialize_with = "line_200")]
+    pub desktop_handoff: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub paused: bool,
+    #[serde(alias = "pendingPool", deserialize_with = "nullable")]
+    pub pending: bool,
+    #[serde(deserialize_with = "nullable")]
     pub jobs: Vec<PoolJob>,
 }
 
-#[derive(Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Deserialize, Default, Clone, Debug)]
+#[serde(default, rename_all = "camelCase")]
 pub struct PoolJob {
+    #[serde(deserialize_with = "nullable")]
     pub id: String,
+    #[serde(deserialize_with = "nullable")]
     pub goal: String,
+    #[serde(deserialize_with = "nullable")]
     pub stage: String,
+    #[serde(deserialize_with = "line_200")]
+    pub status: Option<String>,
+    #[serde(alias = "handoff", deserialize_with = "line_200")]
+    pub desktop_handoff: Option<String>,
+    #[serde(deserialize_with = "nullable")]
     pub can_accept: bool,
+    #[serde(deserialize_with = "nullable")]
     pub can_approve: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub can_release: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub can_answer: bool,
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
@@ -1144,5 +1174,28 @@ mod tests {
         assert_eq!(s.runs[0].tasks[0].status, "running");
         assert_eq!(s.runs[0].tasks[0].started, Some(1797240100000.0));
         assert_eq!(s.events[0].run.as_deref(), Some("r1"));
+    }
+
+    #[test]
+    fn pool_snapshot_parses_release_answer_status_and_handoff_tolerantly() {
+        let json = r#"{"pool":{
+            "revision":7,"remaining":3,"volunteers":2,"compute":1,"sharing":false,"canApprove":true,
+            "status":"Paused by owner","desktopHandoff":"Enable sharing on desktop.","paused":true,"pendingPool":true,
+            "jobs":[
+                {"id":"j1","goal":"Audit auth","stage":"Accepted","status":"Assigned to you","handoff":"Export patches on desktop.",
+                 "canAccept":false,"canApprove":false,"canRelease":true,"canAnswer":true},
+                {"id":"j2","goal":"Old shape","stage":"Offered","status":null,"desktopHandoff":null,"canRelease":null,"canAnswer":null}
+            ]
+        }}"#;
+        let s: Snapshot = serde_json::from_str(json).expect("pool fields parse");
+        let p = s.pool.expect("pool present");
+        assert_eq!((p.revision, p.remaining, p.volunteers, p.compute, p.sharing, p.can_approve, p.paused, p.pending), (7, 3, 2, 1, false, true, true, true));
+        assert_eq!(p.status.as_deref(), Some("Paused by owner"));
+        assert_eq!(p.desktop_handoff.as_deref(), Some("Enable sharing on desktop."));
+        assert_eq!(p.jobs.len(), 2);
+        assert_eq!((p.jobs[0].can_release, p.jobs[0].can_answer), (true, true));
+        assert_eq!(p.jobs[0].status.as_deref(), Some("Assigned to you"));
+        assert_eq!(p.jobs[0].desktop_handoff.as_deref(), Some("Export patches on desktop."));
+        assert_eq!((p.jobs[1].can_release, p.jobs[1].can_answer, p.jobs[1].status.as_ref(), p.jobs[1].desktop_handoff.as_ref()), (false, false, None, None));
     }
 }

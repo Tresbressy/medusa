@@ -1808,6 +1808,210 @@ fn team_pool_hides_manager_actions_from_members() {
 }
 
 #[test]
+fn team_pool_shows_status_desktop_handoff_and_keeps_sharing_off_restricted() {
+    let mut phone = agents_phone(vec![]);
+    let snap: Snapshot = serde_json::from_str(r#"{"root":"C:/code/idea","pool":{
+        "revision":5,"remaining":4,"volunteers":0,"compute":0,"sharing":false,"canApprove":false,
+        "status":"Paused by owner","paused":true,
+        "jobs":[
+            {"id":"j1","goal":"Refactor cache","stage":"Premium review","canAccept":false,"canApprove":false,"canRelease":false,"canAnswer":false},
+            {"id":"j2","goal":"Check logs","stage":"Queued","status":"Waiting for owner sync","desktopHandoff":"Owner sync assigns this task on desktop.","canAccept":false,"canApprove":false}
+        ]
+    }}"#).unwrap();
+    phone.app.snap = Some(snap);
+    phone.idle(0.5);
+    let text = phone.shown();
+    for want in [
+        "Paused by owner",
+        "4 API calls left today",
+        "Enable sharing, lend calls, or submit tasks on your desktop.",
+        "Refactor cache",
+        "Desktop required: choose Astra Low or approve a premium call on the owner's PC.",
+        "Check logs",
+        "Queued · Waiting for owner sync",
+        "Owner sync assigns this task on desktop.",
+    ] {
+        assert!(text.contains(want), "{want:?} missing from:\n{text}");
+    }
+    for forbidden in ["Pause sharing", "Enable sharing", "Resume sharing", "Volunteer", "Release task", "Send answer", "Approve API call"] {
+        assert!(!text.lines().any(|line| line == forbidden), "{forbidden:?} must not show:\n{text}");
+    }
+}
+
+/// One-shot HTTP server returning the captured POST body and responding with `status` + JSON `reply`.
+fn one_action_server(status: &str, reply: &str) -> (String, std::sync::mpsc::Receiver<serde_json::Value>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let (tx, rx) = channel();
+    let (status, reply) = (status.to_string(), reply.to_string());
+    std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().unwrap();
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 1024];
+        let head_end = loop {
+            let n = sock.read(&mut buf).unwrap();
+            if n == 0 {
+                break raw.len();
+            }
+            raw.extend_from_slice(&buf[..n]);
+            if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&raw[..head_end]);
+        let len: usize = head
+            .lines()
+            .find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse().ok()))
+            .unwrap_or(0);
+        while raw.len() < head_end + len {
+            let n = sock.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&buf[..n]);
+        }
+        let body: serde_json::Value = serde_json::from_slice(&raw[head_end..head_end + len]).unwrap();
+        let _ = tx.send(body);
+        let resp = format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len());
+        let _ = sock.write_all(resp.as_bytes());
+        let _ = sock.flush();
+    });
+    (port, rx)
+}
+
+#[test]
+fn team_pool_release_and_answer_validate_confirm_preserve_drafts_and_guard_revisions() {
+    let mut phone = agents_phone(vec![]);
+    let snap: Snapshot = serde_json::from_str(r#"{"root":"C:/code/idea","pool":{
+        "revision":4,"remaining":8,"volunteers":1,"compute":0,"sharing":true,"canApprove":false,
+        "jobs":[
+            {"id":"j1","goal":"Add metrics","stage":"Offered","canAccept":true,"canApprove":false,"canRelease":true,"canAnswer":false},
+            {"id":"j2","goal":"Review diff","stage":"Accepted","canAccept":false,"canApprove":false,"canRelease":true,"canAnswer":true}
+        ]
+    }}"#).unwrap();
+    phone.app.snap = Some(snap);
+    phone.idle(0.5);
+    let text = phone.shown();
+    for want in ["Release task", "Send answer", "Send a text answer here. Open a draft or export a Git patch on your desktop."] {
+        assert!(text.contains(want), "{want:?} missing:\n{text}");
+    }
+
+    // Blank and oversized answers keep Send answer disabled and never open the confirmation sheet.
+    let send_at = phone.placed_texts().into_iter().find(|(t, _)| t == "Send answer").unwrap().1.center();
+    phone.tap(send_at);
+    assert!(phone.app.sheet.is_none(), "empty answer cannot send");
+    phone.app.pool_answers.insert("j2".into(), "a".repeat(api::POOL_ANSWER_MAX_BYTES + 1));
+    phone.idle(0.2);
+    assert!(phone.shown().contains("Answer must be 24 KiB or less."));
+    let send_at = phone.placed_texts().into_iter().find(|(t, _)| t == "Send answer").unwrap().1.center();
+    phone.tap(send_at);
+    assert!(phone.app.sheet.is_none(), "oversized answer cannot send");
+
+    // Draft survives snapshot refreshes while editing.
+    phone.app.pool_answers.insert("j2".into(), "  Looks clean and tested.  ".into());
+    phone.app.snap.as_mut().unwrap().pool.as_mut().unwrap().remaining = 7;
+    phone.idle(0.2);
+    assert_eq!(phone.app.pool_answers.get("j2").map(String::as_str), Some("  Looks clean and tested.  "));
+
+    // Stale revision detected before sending if the workspace updated while the sheet was open.
+    let send_at = phone.placed_texts().into_iter().find(|(t, _)| t == "Send answer").unwrap().1.center();
+    phone.tap(send_at);
+    assert_eq!(
+        phone.app.sheet,
+        Some(Sheet::Pool { op: "poolAnswer", root: "C:/code/idea".into(), revision: 4, id: "j2".into(), answer: Some("Looks clean and tested.".into()) })
+    );
+    phone.idle(1.0);
+    phone.app.snap.as_mut().unwrap().pool.as_mut().unwrap().revision = 5;
+    phone.tap(Phone::spot("sheet-yes").center());
+    phone.idle(0.5);
+    assert!(!phone.app.busy && phone.app.toast.as_ref().is_some_and(|t| t.msg.contains("Team workspace changed")));
+    assert_eq!(phone.app.pool_answers.get("j2").map(String::as_str), Some("  Looks clean and tested.  "), "draft stays after stale guard");
+
+    // Failed poolAnswer preserves the draft; successful poolAnswer sends the trimmed answer and clears it.
+    let (port, rx) = one_action_server("400 Bad Request", r#"{"error":"Team action unavailable"}"#);
+    (phone.app.host, phone.app.port, phone.app.link) = ("127.0.0.1".into(), port, Some(channel()));
+    let send_at = phone.placed_texts().into_iter().find(|(t, _)| t == "Send answer").unwrap().1.center();
+    phone.tap(send_at);
+    phone.idle(1.0);
+    phone.tap(Phone::spot("sheet-yes").center());
+    let sent = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(sent, serde_json::json!({"op":"poolAnswer","root":"C:/code/idea","revision":5,"id":"j2","answer":"Looks clean and tested."}));
+    let start = std::time::Instant::now();
+    while phone.app.busy && start.elapsed() < Duration::from_secs(5) {
+        phone.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    phone.idle(0.5);
+    assert_eq!(phone.app.pool_answers.get("j2").map(String::as_str), Some("  Looks clean and tested.  "), "failed send keeps draft");
+    assert_eq!(phone.app.toast.as_ref().map(|t| t.msg.as_str()), Some("Team action unavailable"));
+
+    let (port, rx) = one_action_server("200 OK", r#"{"ok":true}"#);
+    phone.app.port = port;
+    let send_at = phone.placed_texts().into_iter().find(|(t, _)| t == "Send answer").unwrap().1.center();
+    phone.tap(send_at);
+    phone.idle(1.0);
+    phone.tap(Phone::spot("sheet-yes").center());
+    let sent = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(sent["op"], "poolAnswer");
+    let start = std::time::Instant::now();
+    while phone.app.busy && start.elapsed() < Duration::from_secs(5) {
+        phone.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    phone.idle(0.5);
+    assert!(!phone.app.pool_answers.contains_key("j2"), "succeeded send clears draft");
+    assert_eq!(phone.app.toast.as_ref().map(|t| t.msg.as_str()), Some("Answer sent"));
+
+    // poolRelease sends root, revision and job id after confirmation.
+    let (port, rx) = one_action_server("200 OK", r#"{"ok":true}"#);
+    phone.app.port = port;
+    let release_at = phone.placed_texts().into_iter().find(|(t, _)| t == "Release task").unwrap().1.center();
+    phone.tap(release_at);
+    assert_eq!(phone.app.sheet, Some(Sheet::Pool { op: "poolRelease", root: "C:/code/idea".into(), revision: 5, id: "j1".into(), answer: None }));
+    phone.idle(1.0);
+    phone.tap(Phone::spot("sheet-yes").center());
+    let sent = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(sent, serde_json::json!({"op":"poolRelease","root":"C:/code/idea","revision":5,"id":"j1"}));
+    let start = std::time::Instant::now();
+    while phone.app.busy && start.elapsed() < Duration::from_secs(5) {
+        phone.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(phone.app.toast.as_ref().map(|t| t.msg.as_str()), Some("Release sent"));
+}
+
+#[test]
+fn team_pool_answer_uses_android_ime_and_stays_in_narrow_phone_bounds() {
+    let mut phone = agents_phone(vec![]);
+    phone.size = vec2(360.0, 800.0);
+    ime::enable(&phone.ctx);
+    let snap: Snapshot = serde_json::from_str(r#"{"root":"C:/code/idea","pool":{
+        "revision":2,"remaining":5,"volunteers":1,"compute":1,"sharing":true,"canApprove":true,
+        "jobs":[{"id":"j2","goal":"Review the API contract and test boundary conditions across devices","stage":"Accepted","canRelease":true,"canAnswer":true}]
+    }}"#).unwrap();
+    phone.app.snap = Some(snap);
+    phone.idle(1.0);
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique(("pool-answer", "j2"))));
+    phone.idle(0.2);
+    let serial = ime::serial(&phone.ctx);
+    phone.keyboard(1, "Verified edge cases", 19);
+    assert_eq!(phone.app.pool_answers.get("j2").map(String::as_str), Some("Verified edge cases"));
+    ime::deliver(&phone.ctx, None, vec![(serial, ime::Action::Send)]);
+    phone.frame(vec![]);
+    phone.frame(vec![]);
+    assert_eq!(
+        phone.app.sheet,
+        Some(Sheet::Pool { op: "poolAnswer", root: "C:/code/idea".into(), revision: 2, id: "j2".into(), answer: Some("Verified edge cases".into()) })
+    );
+    phone.app.sheet = None;
+    phone.idle(0.5);
+    for (t, r) in phone.placed_texts() {
+        assert!(r.left() >= -0.5 && r.right() <= phone.size.x + 0.5 || r.top() > phone.size.y, "{t:?} runs off narrow phone: {r:?}");
+    }
+}
+
+#[test]
 fn agents_show_each_five_hour_and_weekly_window_with_when_it_resets() {
     let codex = agent("codex", "Codex", "Ready", vec![
         window("5h", "5-hour", Some(64.0), Some(2.0 * H + 10.0 * 60_000.0)),

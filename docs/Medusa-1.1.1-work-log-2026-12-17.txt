@@ -1,0 +1,95 @@
+MEDUSA 1.1.1 | APP DEVELOPMENT LOG
+Prepared 17 December 2026 | Work performed 16 December 2026
+Branch codex/team-pool-1.1.1 | Last local commit 0c0ff36
+Contributors: Codex, supporting agents and Antigravity Gemini 4 Hydrogen High/XHigh
+
+WHAT TO OPEN
+Windows build: release/workspace-usage/win-unpacked/Medusa.exe
+Keep the unpacked folder together. This build is local and unsigned.
+Desktop > Team settings: host or join a workspace, manage keys, roles and limits.
+Desktop > Team workspace > Pool usage: choose a contribution and set a limit.
+A connected workspace is required. Ctrl+K also opens Go to Team workspace.
+
+CHANGE HISTORY
+
+1. Initial implementation and migration
+The first prototype used main, which still reported 1.0.0. The installed app
+was 1.1.1. We backed up the prototype in Git and migrated the same checkout to
+pc-phone-ui at 632ed35, which includes release v1.1.1 (9d26684) and later fixes.
+2769c30 preserved the main branch website and handoff files. We resolved five
+merge conflicts and retained the 1.1.1 interface, motion, updater and phone changes.
+
+2. 27262a2 | Team resource sharing
+- Extended existing signed folder synchronization and local SQLite storage.
+  The workspace owner coordinates requests. No hosted sync server was added.
+- Added opt-in daily lending of organization API calls. Requests use the
+  requester's allocation first. Lending, borrowing and project caps bound use.
+  These are call counts. Provider-side monetary limits remain separate.
+- Added manager permissions, assessment approvals, activity history, daily
+  counters, pause controls and optional 30-second sync for the selected project.
+- Added automatic routing to local compute, then volunteers, then an organization
+  assessment requiring approval. Explicit routes prevent fallback. Users can
+  submit up to eight independent tasks by entering one per line.
+- Added availability hours, assignment slots, daily limits, expiring offers,
+  duplicate request protection and recovery after interrupted work.
+- Added local Ollama inference for installed GGUF models. The worker sends the
+  task and context to a loopback endpoint without shell or file tools.
+- Volunteers accept tasks and return text or tracked Git patches up to 48 KiB.
+  Imported patches require a matching base. Review takes place in a separate
+  worktree. Optional tests run with local permissions. Merge requires approval.
+- Added Android monitoring, volunteer acceptance, pause and approval controls.
+  Remote actions check the selected project, revision and permissions.
+- Separated the website's Node tests from the desktop Vitest suite.
+
+3. 0c0ff36 | Dedicated Desktop page
+The pooling tools were hard to find inside workspace administration.
+Added a separate Desktop row, command palette entry, notification destination,
+native page and Back transitions, reduced-motion handling and setup guidance.
+Separated administration from sharing. Added navigation and UI smoke coverage.
+
+4. Local changes after 0c0ff36 | Included in latest Windows build
+- Renamed Team Pool to Team workspace and administration to Team settings.
+- Updated navigation, notifications, Android heading, tests and README.
+- Added a mint Pool usage button above the dashboard. It opens three choices:
+  Pool organization calls, Volunteer for tasks and Share local compute.
+  Each directs the user to the corresponding controls. Opening the picker
+  alone does not share resources.
+- Demonstrated the controls in a separate test profile. No real usage was
+  contributed. The previously installed app was not replaced.
+
+VERIFICATION BY STAGE
+These results overlap. They should not be added together.
+- After migration and the dedicated page: 189 desktop tests including 11 pool
+  tests, 3 Rust service tests, 156 phone tests, 12 mock API checks and 2 website
+  tests passed. Type checks, lint, builds and full desktop smoke passed.
+- Desktop smoke exercised creation, keys, lending, volunteer replies, batch
+  routing, pause/resume, navigation, motion, reduced motion and responsive UI.
+  Temporary Git repositories exercised isolated patch review and explicit merge.
+- Rename: 52 targeted desktop tests and 156 phone tests passed. Packaged
+  startup, Team settings shortcut, Back and Desktop entry were checked.
+- Final Pool usage button: 45 targeted tests, TypeScript and packaging passed.
+  The three choices were visually confirmed in the running Windows demo.
+  The full smoke suite was not rerun after that final button change.
+- During development, fixed missing action labels, test runner overlap and
+  a navigation order assertion. Increased the Git integration test timeout.
+  Installed missing Clippy and retried a transient native build failure.
+
+LIMITS AND HANDOFF
+Personal ChatGPT and Claude subscription allowances cannot be transferred
+through this feature. Volunteers use their own tools. Automatic sharing uses
+authorized organization calls or local compute. No personal logins are pooled.
+Shared folder readers can see requests, context, offers, responses and patches.
+Do not include secrets. Pause and revocation propagate through synchronization.
+Live billing, real Ollama inference, separate-PC sync and physical Android
+testing remain unverified. No release was published or pushed during this work.
+The rename and Pool usage control remain uncommitted at the time of this log.
+Other working-tree changes are not attributed to this app work.
+
+PRIMARY FILES
+Desktop: src/navigation.ts, src/pages.tsx, src/ui.tsx, src/team-ui.tsx,
+         src/pool.css, src/labels.ts, src/main.ts, src/preload.ts
+Core:    src/team.ts, src/pool.ts, src/pool-worker.ts, src/engine.ts, src/remote.ts
+Mobile:  mobile/API.md, mobile/src/{api,lib,screens,devshot,tests}.rs
+Checks:  tests/{pool,pool-team,pool-worker,navigation,remote}.test.ts,
+         smoke.mjs, verify.mjs, package.json
+Notes:   README.md, TASKS.md, AGENTS.md

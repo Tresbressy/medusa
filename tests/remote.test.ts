@@ -140,7 +140,7 @@ const TOKEN = 'secret-token-123'
 it('guards team actions against stale snapshots, project switches and revoked permissions', async () => {
   const pool = {
     revision: 4, remaining: 8, volunteers: 2, compute: 1, sharing: true, canApprove: false,
-    jobs: [{ id: 'a', goal: 'Build search', stage: 'Submitted', canAccept: true, canApprove: true }],
+    jobs: [{ id: 'a', goal: 'Build search', stage: 'Submitted', canAccept: true, canApprove: true, canRelease: false, canAnswer: false }],
   }
   const acted: string[] = []
   const r = new Remote(state, async (op) => void acted.push(op), TOKEN, undefined, () => pool)
@@ -160,7 +160,14 @@ it('guards team actions against stale snapshots, project switches and revoked pe
     expect(await post('poolPause')).toBe(200)
     pool.canApprove = true
     expect(await post('poolApprove')).toBe(200)
-    expect(acted).toEqual(['poolAccept', 'poolPause', 'poolApprove'])
+    expect(await post('poolRelease')).toBe(400)
+    expect(await post('poolAnswer', { answer: 'done' })).toBe(400)
+    pool.jobs[0].canRelease = pool.jobs[0].canAnswer = true
+    expect(await post('poolAnswer', { answer: '  ' })).toBe(400)
+    expect(await post('poolAnswer', { answer: 'done', revision: 2 })).toBe(400)
+    expect(await post('poolAnswer', { answer: 'done' })).toBe(200)
+    expect(await post('poolRelease')).toBe(200)
+    expect(acted).toEqual(['poolAccept', 'poolPause', 'poolApprove', 'poolAnswer', 'poolRelease'])
   } finally {
     r.stop()
   }
@@ -312,4 +319,25 @@ it('the QR panel ignores results for a code it no longer shows', () => {
   expect(pairEvent(shown, { id: 1, status: 'paired' })).toBe(shown)
   expect(pairEvent(shown, { id: 2, status: 'paired' })).toEqual({ ...shown, status: 'paired' })
   expect(pairEvent(undefined, { id: 2, status: 'paired' })).toBeUndefined()
+})
+
+it('releases event streams and accepts a new pairing server on the same port', async () => {
+  const r = new Remote(state, async () => {}, TOKEN)
+  await r.start(0)
+  const port = (r.server!.address() as { port: number }).port
+  const base = 'http://127.0.0.1:' + port
+  const headers = { authorization: 'Bearer ' + TOKEN }
+  try {
+    const events = await fetch(base + '/api/events', { headers, signal: AbortSignal.timeout(5000) })
+    expect(events.status).toBe(200)
+    expect(r.clients.size).toBe(1)
+    r.push()
+    r.stop()
+    expect(r.clients.size).toBe(0)
+    await events.body?.cancel()
+    await r.start(port)
+    expect((await fetch(base + '/api/state', { headers })).status).toBe(200)
+  } finally {
+    r.stop()
+  }
 })

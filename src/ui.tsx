@@ -99,7 +99,7 @@ function Opening() {
 function App() {
   const [s, set] = useState<State>(),
     [update, setUpdate] = useState<Update>({ version: '', status: 'idle' }),
-    [page, go] = useState<Page>(location.hash === '#team-pool' && currentPlan().team ? 'Team Pool' : 'Chat'),
+    [page, go] = useState<Page>(location.hash === '#team-pool' && currentPlan().team ? 'Team workspace' : 'Chat'),
     [goal, write] = useState(''),
     [settings, configure] = useState<Settings>(),
     [modal, setModal] = useState<ModalName>(''),
@@ -566,14 +566,14 @@ function App() {
           <History state={s} open={openRun} />
         </>
       )}
-      {(below === 'Team workspace' || below === 'Team Pool') && (
+      {(below === 'Team settings' || below === 'Team workspace') && (
         <>
           <Title page={below} />
           <TeamPage
             key={below + ':' + s.root}
             root={s.root}
             usePlan={draft}
-            pool={below === 'Team Pool'}
+            pool={below === 'Team workspace'}
             navigate={navigate}
           />
         </>

@@ -2,7 +2,7 @@
 
 Install the newest `Medusa-Setup` from [Releases](https://github.com/agnsha/medusa/releases/latest) for the standard installer. The builds are unsigned. Close hides the window. Quit from the tray.
 
-For the local unpacked build in this checkout (distinct from the standard `Medusa-Setup` installer), launch [Medusa 1.1.1 with Team Pool](release/team-pool-desktop/win-unpacked/Medusa.exe) and keep its directory intact. After opening the app, go to **Desktop > Team workspace** for workspace setup (host/join, keys, members, policy, and context) and **Desktop > Team Pool** (or **Ctrl+K** > **Go to Team Pool**) for Team Pool.
+Launch [Medusa 1.1.1](release/workspace-usage/win-unpacked/Medusa.exe) from this checkout and keep its directory intact. Open **Desktop > Team workspace** for shared tasks and usage. Use **Desktop > Team settings** to set up a team.
 
 ## Updates
 
@@ -10,9 +10,9 @@ Medusa looks for a new release when it opens and every four hours. When there is
 
 To publish an update, raise `version` in `package.json`, commit and push, then run `$env:GH_TOKEN = gh auth token; npm run release` in PowerShell.
 
-## Team Pool
+## Team workspace
 
-Select a trusted Git project from the header repository selector (or **More options** / **Ctrl+K**). **Desktop > Team Pool** is separate from **Desktop > Team workspace**: open **Desktop > Team workspace** to host or join a workspace and manage keys, members, policy and shared context, then open **Desktop > Team Pool** (or press **Ctrl+K** and select **Go to Team Pool**) for task routing, lending, the queue, volunteer offers, activity and pause controls. Use the updated app on all PCs. Existing workspaces start with sharing and automatic sync off.
+Select a trusted Git project from the header repository selector (or **More options** / **Ctrl+K**). Open **Desktop > Team settings** to host or join a workspace and manage keys, members, policy and shared context, then open **Desktop > Team workspace** (or press **Ctrl+K** and select **Go to Team workspace**) for task routing, lending, the queue, volunteer offers, activity and pause controls. Use the updated app on all PCs. Existing workspaces start with sharing and automatic sync off.
 
 - **Shared organization calls** lets a member lend unused daily calls. The owner sets a separate borrowing limit for each recipient. Requests use the recipient's allocation first, then an eligible lender's allocation. The project ceiling always applies. Lending 2 of 5 leaves at least 3 for your own requests if you have not spent any. These are call counts, not transferable ChatGPT or Claude subscriptions. Lenders do not provide credentials.
 - **Save worker offer** publishes your availability, UTC hours, assignment slots and daily limit. Volunteer tasks require acceptance. Open a draft in **Chat** for your local tools, review any finished run in **Outputs**, and send a text response or a reviewed Git patch. Compute requires a running local Ollama server on loopback port 11434 and an installed GGUF model. The worker sends only the task and project context to the model. It has no shell or file tools.
@@ -22,17 +22,17 @@ Select a trusted Git project from the header repository selector (or **More opti
 - **Review in worktree** imports a volunteer patch into a separate worktree on the same base commit. Only tracked text edits up to 48 KiB are supported. Inspect the entire diff before publishing or testing. An optional integration check runs with local permissions. Use **Outputs** to review local runs, diffs and test logs, and merge separately. A changed base requires a refreshed patch.
 - **Phone remote** (open from **Desktop > Phone remote** or **Settings > Phone remote**) shows pool capacity and requests on the Desktop tab. A paired phone can pause sharing, accept volunteer offers and authorize individual assessments according to the paired desktop's role. Only enable this on a trusted network.
 
-The **Desktop > Team Pool** dashboard keeps the latest 100 activity entries. All folder readers can see shared tasks, results, patches and offers. Keep secrets out of these files. Set provider-side spending limits before enabling paid requests.
+The **Desktop > Team workspace** dashboard keeps the latest 100 activity entries. All folder readers can see shared tasks, results, patches and offers. Keep secrets out of these files. Set provider-side spending limits before enabling paid requests.
 
 ## Set up a team
 
-1. Each person selects their own trusted local Git checkout with a committed branch from the header repository selector, then opens **Desktop > Team workspace**. Each checkout has a public project key. Verify these keys with each other outside the shared folder.
+1. Each person selects their own trusted local Git checkout with a committed branch from the header repository selector, then opens **Desktop > Team settings**. Each checkout has a public project key. Verify these keys with each other outside the shared folder.
 2. The owner chooses **Create workspace** and selects a new, private folder synchronized across the team, outside every repository. Use a service with authenticated access and restrict it to approved members. Medusa does not operate a sync server.
 3. On the owner PC open **Organization keys** and save dedicated OpenAI and Anthropic API keys. Skip keys for volunteer or local-model work. OpenAI is required for organization assessment. Anthropic is used for eligible coding comparisons. The local key vault uses Electron safeStorage under your Windows profile. Keep this PC and its SQLite data private. For managed deployments MEDUSA_ORG_OPENAI_KEY and MEDUSA_ORG_ANTHROPIC_KEY are optional process-level fallbacks across projects. Clearing local keys does not remove those fallbacks.
 4. The owner saves shared project notes, a workspace daily call cap and each person's public key, display name and daily call cap. A cap of zero stops spending. Remove someone from the sync folder separately to revoke read access.
-5. Members paste the owner's public project key into **Join a workspace** in **Desktop > Team workspace** and choose their synced copy of the folder. Once added, open **Desktop > Team Pool** (or **Ctrl+K** > **Go to Team Pool**) to sync, lend calls, offer volunteer/compute capacity, or submit one task or batch at a time. The owner controls membership, borrowing limits and credentials in **Desktop > Team workspace**; managers can change project policy and context there and approve individual assessments in **Desktop > Team Pool**.
-6. In **Desktop > Team Pool**, the owner clicks **Sync workspace** to receive signed requests. For organization work, the owner can authorize an assessment directly. Manager and phone approvals run on the next owner sync. Each accepted request uses the shared context as of owner import. API responses are shared with everyone who can read the folder. Members click **Sync workspace** to see results.
-7. Still in **Desktop > Team Pool**, the owner can accept Astra's answer or approve an eligible premium comparison. Choose between randomized answers. Any member can open a completed plan as a local draft in **Chat**, inspect it, start a separate native-agent run (tracked in **Tasks**), and review the changes in **Outputs**. This step uses the local user's own account permissions.
+5. Members paste the owner's public project key into **Join a workspace** in **Desktop > Team settings** and choose their synced copy of the folder. Once added, open **Desktop > Team workspace** (or **Ctrl+K** > **Go to Team workspace**) to sync, lend calls, offer volunteer/compute capacity, or submit one task or batch at a time. The owner controls membership, borrowing limits and credentials in **Desktop > Team settings**; managers can change project policy and context there and approve individual assessments in **Desktop > Team workspace**.
+6. In **Desktop > Team workspace**, the owner clicks **Sync workspace** to receive signed requests. For organization work, the owner can authorize an assessment directly. Manager and phone approvals run on the next owner sync. Each accepted request uses the shared context as of owner import. API responses are shared with everyone who can read the folder. Members click **Sync workspace** to see results.
+7. Still in **Desktop > Team workspace**, the owner can accept Astra's answer or approve an eligible premium comparison. Choose between randomized answers. Any member can open a completed plan as a local draft in **Chat**, inspect it, start a separate native-agent run (tracked in **Tasks**), and review the changes in **Outputs**. This step uses the local user's own account permissions.
 
 ### Spending and routing
 
@@ -56,7 +56,7 @@ Medusa defaults to Astra Low for a default Codex profile when discovered. Local 
 
 ## Shortcuts, history and notifications
 
-Press **Ctrl+K** for the command palette: go to any page (such as **Go to Team Pool** or **Go to Team workspace**), start a new task, switch theme, refresh usage or open a recent run. **History** lists past runs with duration, agent calls and success rate per provider. A run's checklist has a step per planned task: who has it and what it is doing right now while it runs, a one-sentence result and the time once the lead accepts the work, and the reason in plain words when it is blocked, with a running count such as "3 of 7 done". Open a step for its files, acceptance check, assignment and diff. A run's live activity feed shows each working agent, its elapsed time and remaining quota. Windows notifies you when a run is ready to merge, is blocked or has merged while Medusa is in the background.
+Press **Ctrl+K** for the command palette: go to any page (such as **Go to Team workspace** or **Go to Team settings**), start a new task, switch theme, refresh usage or open a recent run. **History** lists past runs with duration, agent calls and success rate per provider. A run's checklist has a step per planned task: who has it and what it is doing right now while it runs, a one-sentence result and the time once the lead accepts the work, and the reason in plain words when it is blocked, with a running count such as "3 of 7 done". Open a step for its files, acceptance check, assignment and diff. A run's live activity feed shows each working agent, its elapsed time and remaining quota. Windows notifies you when a run is ready to merge, is blocked or has merged while Medusa is in the background.
 
 ## Phone remote
 
@@ -67,3 +67,22 @@ Open **Settings > Phone remote** and turn it on. Medusa listens on port 47821 of
 Use Windows x64 with Node 22.23 or newer, Git, stable Rust MSVC, Visual Studio C++ build tools and CMake. Run `npm ci`, then `node node_modules/electron/install.js` if the runtime is missing. Run `npm test`, `npm run smoke`, `npm run package` and `node smoke.mjs --packaged`. Use `npm start` for development.
 
 The Rust component signs and verifies team messages, calls organization APIs, validates assessments and gates premium eligibility. Electron and TypeScript handle the desktop, local SQLite state, Windows key protection, call reservations, approval UI, native workers and Git integration. Tests simulate paid calls. Validate access and billing with a small authorized request before deploying to a team.
+
+## Testing a team handoff
+
+Use a private synced folder and only exchange **public** keys. Folder readers can see shared tasks and responses. Remove access at the storage provider when removing a teammate. Keep local credentials and private work out of shared tasks.
+
+For automatic updates, turn on sync on each participating computer while the project is selected. This allows approved calls and opted-in local inference. Folder events trigger updates, with a 30-second fallback. If the owner's copy is offline, changes still need to reach it. Use **Sync workspace** for a manual retry. Check the shared balance and your own borrowing limit separately. Organization calls buy assessments, while a volunteer receives work for review.
+
+For an isolated Windows test, point MEDUSA_BUILD_DIR to the folder containing win-unpacked and run `node smoke-team.mjs`. It uses two disposable profiles on one PC and no organization keys. Use `node smoke.mjs --packaged` for the wider app checks.
+
+## Business accounts and shared budgets
+
+Open **Desktop → Team workspace → Business accounts** in a connected workspace. Start with a private test folder. Each participating computer should run this version, since earlier owners do not enforce the monetary budget.
+
+1. The owner sets a company domain, monthly USD cap and fixed internal reservation rates for assessments and premium calls. Confirm provider access and configure keys in Team settings on the owner PC.
+2. Add teammates by public project key. Under **Verify a teammate’s work email**, select a member, generate a one-time code and send it privately to their work inbox. Medusa does not send email. The member enters the code from the same signed project, then syncs with the owner. Codes expire after 30 minutes. Alternatively the owner can verify the address independently before allocating funds.
+3. Associate the work address with the correct member and assign a monthly allocation and borrowing limit. Email confirmation alone never grants a budget. Each member decides how much to contribute and how much to keep. The workspace folder contains addresses, amounts, jobs and answers readable by anyone with folder access.
+4. Approved organization calls must satisfy daily call limits and monthly monetary limits. Changing prices requires reapproval of queued assessments. The owner reserves funds before calling a provider. A failed call can still cost money, so failed or interrupted dispatches retain reservations. Check the provider invoice independently.
+
+These are internal USD accounting limits. They do not issue credits, reconcile provider invoices, transfer personal allowances or import subscription balances. Use provider-side controls for actual financial limits. Project signatures authenticate members. Email invitations are not corporate single sign-on. Local computing and volunteer work remain separate.

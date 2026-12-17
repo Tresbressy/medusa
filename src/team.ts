@@ -1,4 +1,5 @@
-import { randomUUID, randomInt } from 'node:crypto'
+import { chargeBudget, configureAccount, configureBusiness, rollBudget, shareBudget, type Business } from './business'
+import { randomUUID, randomInt, createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { lstat, readFile, writeFile, rename } from 'node:fs/promises'
 import { command } from './providers'
@@ -7,6 +8,8 @@ import { localModel } from './pool-worker'
 import { currentPlan } from './plan'
 import type { Store } from './store'
 export type Member = {
+  emailInviteUntil?: number
+  confirmedEmail?: string
   key: string
   name: string
   cap: number
@@ -22,15 +25,20 @@ export type Member = {
   contributionDay?: string
   ack?: string
   rejection?: string
+  pauseAck?: string
+  pauseRejection?: string
 }
 type Route = 'api' | 'auto' | 'volunteer' | 'compute'
 const routes = ['api', 'auto', 'volunteer', 'compute']
 export type Job = {
+  budgetCents?: number
   id: string
   author: string
   route?: Route
   requested?: Route
+  target?: string
   skipped?: string
+  declined?: string[]
   worker?: string
   ticket?: string
   offeredAt?: number
@@ -53,6 +61,8 @@ export type Job = {
   error?: string
 }
 export type Team = {
+  business?: Business
+  billingHistory?: { month: string; provider: 'OpenAI' | 'Anthropic'; calls: number; cents: number }[]
   paused?: boolean
   events?: { at: number; text: string }[]
   dir: string
@@ -68,13 +78,18 @@ export type Team = {
   revision: number
 }
 type Private = {
+  invites?: Record<string, { hash: string; email: string; expires: number }>
   offer?: Offer
   unpublished?: boolean
   autoSync?: boolean
+  lastSync?: number
   pausePending?: boolean
   pendingPool?: string
+  pendingPoolOp?: string
+  pendingPause?: string
   localCount?: { day: string; used: number }
   attempted?: string[]
+  computed?: Record<string, string>
   team: Team
   seen: string[]
   flip: Record<string, number>
@@ -85,6 +100,15 @@ type Private = {
 type Call = (v: any) => Promise<any>
 const valid = (s: string) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
 const day = () => new Date().toISOString().slice(0, 10)
+const pausedOffer: Offer = { volunteer: false, model: '', limit: 0, slots: 1, start: 0, end: 0 }
+function bumpContribution(m: Member) {
+  const today = day()
+  if (m.contributionDay !== today) {
+    m.contributionDay = today
+    m.contributed = 0
+  }
+  m.contributed = (m.contributed ?? 0) + 1
+}
 function checkCap(v: number) {
   if (!Number.isInteger(v) || v < 0 || v > 1000) throw Error('Daily call cap must be 0–1000')
 }
@@ -124,6 +148,11 @@ export function promoted(t: Team, category: string) {
 function applyPool(t: Team, m: Member, op: string, d: any) {
   if (!m.cap) throw Error('Membership disabled')
   const j = t.jobs.find((x) => x.id === d.id)
+  if (op === 'businessShare') {
+    shareBudget(t, m.key, d)
+    logPool(t, m.name + ' updated their monthly contribution')
+    return
+  }
   if (op === 'lend') {
     checkCap(d.lend)
     if (d.lend > m.cap) throw Error('Cannot lend more than your daily allocation')
@@ -132,7 +161,11 @@ function applyPool(t: Team, m: Member, op: string, d: any) {
     return
   }
   if (op === 'offer') {
-    if (d.pause) m.lend = 0
+    if (d.pause) {
+      m.lend = 0
+      const account = t.business?.accounts[m.key]
+      if (account) account.pledge = 0
+    }
     m.offer = validateOffer(d.offer)
     logPool(t, m.name + ' updated sharing · ' + m.offer.limit + ' tasks/day')
     return
@@ -159,14 +192,19 @@ function applyPool(t: Team, m: Member, op: string, d: any) {
       throw Error('Assignment expired')
     if (j.stage === 'Offered' && Date.now() - (j.offeredAt ?? 0) >= 3600000) throw Error('Assignment expired')
     if (op === 'release') {
-      j.skipped = m.key
+      if (!(j.declined ??= []).includes(m.key)) j.declined.push(m.key)
       j.stage = 'Queued'
       delete j.worker
       delete j.ticket
+      delete j.offeredAt
     } else if (t.paused) throw Error('Pool paused')
-    else if (op === 'accept' && j.stage === 'Offered' && j.route === 'volunteer' && m.offer?.volunteer)
+    else if (op === 'accept' && j.stage === 'Offered' && j.route === 'volunteer' && m.offer?.volunteer) {
+      const today = day()
+      const used = m.contributionDay === today ? (m.contributed ?? 0) : 0
+      if (used >= m.offer.limit) throw Error('Daily volunteer limit reached')
+      bumpContribution(m)
       j.stage = 'Accepted'
-    else if (op === 'failure' && j.route === 'compute') {
+    } else if (op === 'failure' && j.route === 'compute') {
       j.stage = 'Failed'
       j.error = 'Local inference failed or was interrupted. Check the model on the contributing PC.'
     } else if (j.stage === 'Accepted' || j.route === 'compute') {
@@ -175,9 +213,10 @@ function applyPool(t: Team, m: Member, op: string, d: any) {
         typeof d.answer === 'string' &&
         d.answer.trim() &&
         Buffer.byteLength(d.answer) <= 24576
-      )
+      ) {
+        if (j.route === 'compute' && j.stage === 'Offered') bumpContribution(m)
         j.answer = d.answer
-      else if (
+      } else if (
         op === 'patch' &&
         j.stage === 'Accepted' &&
         typeof d.patch === 'string' &&
@@ -213,12 +252,18 @@ export class Workspace {
       remaining: Math.max(0, t.cap - (t.day === day() ? t.used : 0)),
       volunteers: t.paused ? 0 : t.members.filter((x) => available(x, 'volunteer')).length,
       compute: t.paused ? 0 : t.members.filter((x) => available(x, 'compute')).length,
-      sharing: !!m.lend || !!(data.offer?.limit && (data.offer.volunteer || data.offer.model)),
+      sharing: !!t.business?.accounts[m.key]?.pledge || !!m.lend || !!(data.offer?.limit && (data.offer.volunteer || data.offer.model)),
       canApprove,
       jobs: t.jobs.map((j) => ({
         id: j.id,
         goal: j.goal,
         stage: j.stage,
+        canRelease:
+          !data.pendingPool && j.worker === m.key && j.route === 'volunteer' &&
+          (j.stage === 'Offered' || j.stage === 'Accepted'),
+        canAnswer:
+          !t.paused && !data.pendingPool && j.worker === m.key && j.route === 'volunteer' &&
+          j.stage === 'Accepted',
         canAccept:
           !t.paused &&
           !data.pendingPool &&
@@ -282,11 +327,14 @@ export class Workspace {
       save()
     }
     let message = ''
+    let invitation: { email: string; code: string } | undefined
     const view = () => ({
+      invitation,
       autoSync: !!data?.autoSync,
+      lastSync: data?.lastSync,
       message,
       offer: data?.offer,
-      pendingPool: !!data?.pendingPool,
+      pendingPool: !!(data?.pendingPool || data?.pendingPause),
       team: data?.team,
       key,
       openai: !!this.keys.openai,
@@ -362,8 +410,9 @@ export class Workspace {
         applyPool(team, self, action, fields)
         await publish()
       } else {
-        if (data!.pendingPool && action !== 'offer') throw Error('Sync the previous action first')
-        applyPool(structuredClone(team), structuredClone(self), action, fields)
+        if (data!.pendingPool || (data!.pendingPause && ['lend', 'offer', 'businessShare'].includes(action)))
+          throw Error('Sync the previous action first')
+        if (action !== 'businessVerify') applyPool(structuredClone(team), structuredClone(self), action, fields)
         const nonce = randomUUID()
         await this.write(team.dir, key + '.pool.json', {
           owner: team.owner,
@@ -371,38 +420,105 @@ export class Workspace {
           nonce,
           created: Date.now(),
           action,
+          pauseAck: self.pauseAck,
+          rate: team.business?.assessment,
           fields,
         })
         data!.pendingPool = nonce
+        data!.pendingPoolOp = action
         save()
         message = 'Signed update sent. Sync after the owner receives it.'
       }
     }
+    const sendPause = async (team: Team) => {
+      const nonce = data!.pendingPause ?? randomUUID()
+      data!.pendingPause = nonce
+      save()
+      await this.write(team.dir, key + '.pause.json', {
+        owner: team.owner,
+        author: key,
+        nonce,
+        created: Date.now(),
+        pause: true,
+      })
+      if (data!.pendingPoolOp === 'businessShare' || data!.pendingPoolOp === 'lend' || data!.pendingPoolOp === 'offer') {
+        delete data!.pendingPool
+        delete data!.pendingPoolOp
+      }
+      save()
+      message = 'Signed pause sent. Sync after the owner receives it.'
+    }
+    if (t.business) rollBudget(t)
+    if (op === 'businessInvite') {
+      if (key !== t.owner || !t.business) throw Error('Business owner only')
+      const target = t.members.find(x => x.key === d.key)
+      if (!target?.cap || target.key === key) throw Error('Choose an active teammate')
+      const email = String(d.email ?? '').trim().toLowerCase()
+      if (!/^[a-z0-9._%+-]{1,64}@[^@]+$/.test(email) || email.split('@')[1] !== t.business.domain)
+        throw Error('Enter a work email on your company domain')
+      if (t.business.accounts[target.key] && t.business.accounts[target.key].email !== email)
+        throw Error('Use the address already assigned to this project key')
+      const code = randomUUID()
+      const expires = Date.now() + 30 * 60000
+      target.emailInviteUntil = expires
+      ;(data.invites ??= {})[target.key] = { hash: createHash('sha256').update(code).digest('hex'), email, expires }
+      invitation = { code, email }
+      await publish()
+      return view()
+    }
+    if (op === 'businessVerify') {
+      if (key === t.owner || !member?.emailInviteUntil || !t.business) throw Error('No pending invitation')
+      const code = String(d.code ?? '').trim()
+      if (!/^[0-9a-f-]{36}$/.test(code)) throw Error('Paste the complete invitation code')
+      await sendPool(t, op, { code })
+      return view()
+    }
+    if (op === 'businessPolicy' || op === 'businessAccount') {
+      if (key !== t.owner) throw Error('Owner only')
+      if (op === 'businessPolicy') {
+        const changed = t.business?.assessment !== d.assessment || t.business?.premium !== d.premium
+        configureBusiness(t, d)
+        if (changed) {
+          for (const job of t.jobs) {
+            if (job.stage !== 'Approved') continue
+            job.stage = 'Submitted'
+            delete job.approvedBy
+            logPool(t, 'New budget rates require approval again · ' + job.id.slice(0, 8))
+          }
+        }
+      } else {
+        const member = t.members.find(x => x.key === d.key)
+        if (member?.confirmedEmail && member.confirmedEmail !== String(d.email).trim().toLowerCase())
+          throw Error('The verified address belongs to this key. Use a new key for a new person.')
+        if (t.members.some(x => x.key !== d.key && x.confirmedEmail === String(d.email).trim().toLowerCase()))
+          throw Error('This address was confirmed by another project key')
+        configureAccount(t, d)
+      }
+      logPool(t, op === 'businessPolicy' ? 'Owner updated business budget' : 'Owner updated a business allocation')
+      await publish()
+      return view()
+    }
+    if (op === 'businessShare') {
+      await sendPool(t, op, { pledge: d.pledge, reserve: d.reserve, month: d.month })
+      return view()
+    }
     if (op === 'offer' || op === 'poolPause') {
       if (!member?.cap) throw Error('Active membership required')
-      if (data.pendingPool && op === 'offer') throw Error('Sync the previous action first')
-      const offer = validateOffer(
-        op === 'offer'
-          ? d.offer
-          : {
-              volunteer: false,
-              model: '',
-              limit: 0,
-              slots: 1,
-              start: 0,
-              end: 0,
-            },
-      )
+      if (op === 'offer' && (data.pendingPool || data.pendingPause))
+        throw Error('Sync the previous action first')
+      const offer = validateOffer(op === 'offer' ? d.offer : pausedOffer)
       data.offer = offer
       if (op === 'poolPause') {
-        data.pausePending = !!data.pendingPool
-        save()
-        if (data.pendingPool) {
-          message = 'Sharing paused locally. Sync pending action before publishing pause.'
+        delete data.pausePending
+        if (key === t.owner) {
+          applyPool(t, member, 'offer', { offer, pause: true })
+          await publish()
           return view()
         }
+        await sendPause(t)
+        return view()
       }
-      await sendPool(t, 'offer', { offer, pause: op === 'poolPause' })
+      await sendPool(t, 'offer', { offer, pause: false })
       return view()
     }
     if (
@@ -428,46 +544,80 @@ export class Workspace {
       })
       return view()
     }
+    const pruneCompute = (team: Team) => {
+      if (data!.pendingPool) return
+      const activeTickets = new Set(team.jobs.flatMap((x) => (x.ticket ? [x.ticket] : [])))
+      if (data!.attempted?.length) data!.attempted = data!.attempted.filter((tk) => activeTickets.has(tk))
+      if (data!.computed) {
+        const offered = new Set(
+          team.jobs
+            .filter((x) => x.worker === key && x.stage === 'Offered' && x.route === 'compute' && x.ticket)
+            .map((x) => x.ticket!),
+        )
+        for (const tk of Object.keys(data!.computed)) if (!offered.has(tk)) delete data!.computed[tk]
+      }
+    }
     const compute = async (team: Team) => {
+      pruneCompute(team)
+      save()
       const self = team.members.find((x) => x.key === key)
       const offer = data!.offer
-      if (
-        team.paused ||
-        !self?.cap ||
-        !offer?.model ||
-        data!.pendingPool ||
-        !available({ ...self, offer, contributed: 0 }, 'compute')
-      )
-        return
+      if (team.paused || !self?.cap || data!.pendingPool) return
+      const nowMs = Date.now()
       const assigned = team.jobs.find(
-        (x) => x.worker === key && x.stage === 'Offered' && x.route === 'compute' && x.ticket,
+        (x) =>
+          x.worker === key &&
+          x.stage === 'Offered' &&
+          x.route === 'compute' &&
+          x.ticket &&
+          nowMs - (x.offeredAt ?? 0) < 3600000,
       )
-      if (!assigned || Date.now() - (assigned.offeredAt ?? 0) >= 3600000) return
+      if (!assigned) return
       const ticket = assigned.ticket!
       const attempts = (data!.attempted ??= [])
-      let answer = ''
+      const computed = (data!.computed ??= {})
       if (!attempts.includes(ticket)) {
+        if (!offer?.model || !available({ ...self, offer, contributed: 0 }, 'compute')) return
         if (data!.localCount?.day !== day()) data!.localCount = { day: day(), used: 0 }
         if (data!.localCount.used >= offer.limit) return
         data!.localCount.used++
         attempts.push(ticket)
         save()
         try {
-          answer = await this.infer(offer.model, assigned.goal, assigned.context)
+          const out = await this.infer(offer.model, assigned.goal, assigned.context)
+          if (typeof out === 'string' && out.trim() && Buffer.byteLength(out) <= 24576) {
+            computed[ticket] = out
+            save()
+          } else {
+            message = 'Local inference failed. Check Ollama.'
+          }
         } catch {
           message = 'Local inference failed. Check Ollama.'
         }
       }
+      const answer = Object.hasOwn(computed, ticket) ? computed[ticket] : ''
       await sendPool(team, answer ? 'answer' : 'failure', {
         ticket,
         id: assigned.id,
         answer,
       })
+      pruneCompute(team)
+      save()
     }
     if (op === 'submit') {
       if (t.paused) throw Error('Pool paused')
       const route = d.route ?? 'api'
       if (!routes.includes(route)) throw Error('Invalid route')
+      let target: string | undefined
+      if (d.target !== undefined && d.target !== null && d.target !== '') {
+        if (typeof d.target !== 'string') throw Error('Check the target public key')
+        const trimmed = d.target.trim()
+        if (trimmed) {
+          if (!valid(trimmed)) throw Error('Check the target public key')
+          if (route !== 'volunteer') throw Error('Targeted tasks require the volunteer route')
+          target = trimmed
+        }
+      }
       if (data.pending && !t.jobs.some((j) => j.id === data!.pending))
         throw Error('A task is awaiting sync. Ask the owner to sync first, then sync here.')
       const goal = String(d.goal || '').trim()
@@ -482,6 +632,7 @@ export class Workspace {
         id: randomUUID(),
         goal,
         route,
+        ...(target ? { target } : {}),
         created: Date.now(),
       }
       await this.write(t.dir, key + '.json', request)
@@ -501,6 +652,7 @@ export class Workspace {
       )
         throw Error('Stale or unrelated project')
       data.team = { ...remote, key, dir: t.dir }
+      if (op === 'sync') data.lastSync = Date.now()
       if (
         remote.members.some((m: Member) => m.key === key && m.received === data!.pending) ||
         remote.jobs.some((j: Job) => j.id === data!.pending)
@@ -509,13 +661,23 @@ export class Workspace {
       const self = data.team.members.find((x) => x.key === key)
       if (data.pendingPool && self?.ack === data.pendingPool) {
         delete data.pendingPool
+        delete data.pendingPoolOp
         message = self.rejection || 'Sharing update received.'
       }
+      if (data.pendingPause && self?.pauseAck === data.pendingPause) {
+        delete data.pendingPause
+        message =
+          self.pauseRejection ||
+          (message && message !== 'Sharing update received.' ? message : 'Sharing pause confirmed by owner.')
+      }
       save()
-      if (data.pausePending && !data.pendingPool) {
+      if (data.pendingPause) await sendPause(data.team)
+      else if (data.pausePending && !data.pendingPool) {
         data.pausePending = false
-        await sendPool(data.team, 'offer', { offer: data.offer, pause: true })
-      } else if (op === 'sync') await compute(data.team)
+        data.offer = validateOffer(pausedOffer)
+        await sendPause(data.team)
+      }
+      if (op === 'sync') await compute(data.team)
       return view()
     }
     if (op === 'pauseAll') {
@@ -524,12 +686,10 @@ export class Workspace {
     }
     if (op === 'sync') {
       for (const m of t.members.filter((x) => x.cap && x.key !== key)) {
-        let cmd
+        let cmd: any
         try {
           cmd = await this.read(t.dir, m.key + '.pool.json', m.key)
-        } catch {
-          continue
-        }
+        } catch {}
         if (
           cmd?.author !== m.key ||
           cmd.owner !== key ||
@@ -537,16 +697,68 @@ export class Workspace {
           !/^[a-f0-9-]{36}$/.test(cmd.nonce) ||
           seen.includes(cmd.nonce)
         )
-          continue
-        seen.push(cmd.nonce)
-        m.ack = cmd.nonce
-        delete m.rejection
+          cmd = undefined
+
+        let pause: any
         try {
-          if (!Number.isSafeInteger(cmd.created) || Math.abs(Date.now() - cmd.created) > 86400000)
-            throw Error('Expired action')
-          applyPool(t, m, cmd.action, cmd.fields)
-        } catch (e) {
-          m.rejection = String(e).slice(0, 150)
+          pause = await this.read(t.dir, m.key + '.pause.json', m.key)
+        } catch {}
+        if (
+          pause?.author !== m.key ||
+          pause.owner !== key ||
+          pause.pause !== true ||
+          typeof pause.nonce !== 'string' ||
+          !/^[a-f0-9-]{36}$/.test(pause.nonce) ||
+          seen.includes(pause.nonce)
+        )
+          pause = undefined
+
+        const freshPause =
+          pause && Number.isSafeInteger(pause.created)
+        if (cmd) {
+          seen.push(cmd.nonce)
+          m.ack = cmd.nonce
+          delete m.rejection
+          if (
+            ['lend', 'offer', 'businessShare'].includes(cmd.action) &&
+            (freshPause || (m.pauseAck && cmd.pauseAck !== m.pauseAck))
+          ) {
+            // Urgent signed pause supersedes pending lend/offer.
+          } else {
+            try {
+              if (!Number.isSafeInteger(cmd.created) || Math.abs(Date.now() - cmd.created) > 86400000)
+                throw Error('Expired action')
+              if (cmd.action === 'approve' && cmd.rate !== t.business?.assessment)
+                throw Error('Budget rates changed. Sync and approve again.')
+              if (cmd.action === 'businessVerify') {
+                const invite = data.invites?.[m.key]
+                if (!invite || invite.expires < Date.now() || !t.business ||
+                    invite.email.split('@')[1] !== t.business.domain ||
+                    createHash('sha256').update(String(cmd.fields?.code)).digest('hex') !== invite.hash ||
+                    (t.business.accounts[m.key] && t.business.accounts[m.key].email !== invite.email) ||
+                    t.members.some(x => x.key !== m.key && (x.confirmedEmail === invite.email ||
+                      t.business?.accounts[x.key]?.email === invite.email)))
+                  throw Error('Invalid or expired invitation. Ask the owner for a new code.')
+                m.confirmedEmail = invite.email
+                delete m.emailInviteUntil
+                delete data.invites![m.key]
+                logPool(t, m.name + ' confirmed their work email')
+              } else applyPool(t, m, cmd.action, cmd.fields)
+            } catch (e) {
+              m.rejection = String(e).slice(0, 150)
+            }
+          }
+        }
+        if (pause) {
+          seen.push(pause.nonce)
+          m.pauseAck = pause.nonce
+          delete m.pauseRejection
+          try {
+            if (!freshPause) throw Error('Expired action')
+            applyPool(t, m, 'offer', { offer: pausedOffer, pause: true })
+          } catch (e) {
+            m.pauseRejection = String(e).slice(0, 150)
+          }
         }
       }
       for (const m of t.members.filter((m) => m.cap)) {
@@ -583,6 +795,26 @@ export class Workspace {
                 .filter(Boolean)
             : [req.goal]
         if (goals.length > 8) continue
+        const jobRoute: Route = routes.includes(req.route) ? req.route : 'api'
+        let target: string | undefined
+        if (req.target !== undefined && req.target !== null && req.target !== '') {
+          if (typeof req.target !== 'string' || !valid(req.target)) continue
+          const targetMember = t.members.find((x) => x.key === req.target)
+          if (
+            jobRoute !== 'volunteer' ||
+            !targetMember?.cap ||
+            !targetMember.offer?.volunteer ||
+            targetMember.offer.limit <= 0 ||
+            targetMember.offer.slots <= 0
+          ) {
+            seen.push(req.id)
+            m.received = req.id
+            if (req.id === data.pending) delete data.pending
+            logPool(t, 'Rejected targeted task · ' + m.name + ' · target volunteer unavailable')
+            continue
+          }
+          target = req.target
+        }
         if (t.jobs.length + goals.length > currentPlan().teamTasks) {
           message = 'Archive completed tasks to free queue space.'
           continue
@@ -594,9 +826,10 @@ export class Workspace {
             author: m.key,
             goal,
             created: req.created,
-            route: routes.includes(req.route) ? req.route : 'api',
-            requested: routes.includes(req.route) ? req.route : 'api',
-            stage: routes.includes(req.route) && req.route !== 'api' ? 'Queued' : 'Submitted',
+            route: jobRoute,
+            requested: jobRoute,
+            ...(target ? { target } : {}),
+            stage: jobRoute !== 'api' ? 'Queued' : 'Submitted',
             context: t.context,
           })
         m.received = req.id
@@ -607,23 +840,67 @@ export class Workspace {
       schedule(t)
       const previous = this.store.get<Private>('projects', id)
       if (data.unpublished || JSON.stringify(previous?.team) !== JSON.stringify(t)) await publish()
-      else save()
+      data.lastSync = Date.now()
+      save()
       if (!t.paused) {
-        const ready = t.jobs.find((x) => x.stage === 'Approved')
-        if (ready) {
-          const approver = t.members.find((m) => m.key === ready.approvedBy)
-          if (
-            !t.members.find((m) => m.key === ready.author)?.cap ||
-            !approver?.cap ||
-            (!approver.manager && approver.key !== key)
-          ) {
-            ready.stage = 'Submitted'
-            delete ready.approvedBy
-            await publish()
-          } else {
-            op = 'assess'
-            d = { id: ready.id }
+        const today = day()
+        const activeDay = t.day === today
+        const memberUsed = (m: Member) => (activeDay ? m.used : 0)
+        const memberLent = (m: Member) => (activeDay ? (m.lent ?? 0) : 0)
+        const memberBorrowed = (m: Member) => (activeDay ? (m.borrowed ?? 0) : 0)
+        const canReserve = (authorKey: string) => {
+          const m = t.members.find((x) => x.key === authorKey)
+          const teamUsed = activeDay ? t.used : 0
+          if (!m?.cap || teamUsed >= t.cap) return false
+          if (memberUsed(m) < m.cap) return true
+          if (memberBorrowed(m) >= (m.borrowLimit ?? 0)) return false
+          return t.members.some((x) => x !== m && x.cap > memberUsed(x) && (x.lend ?? 0) > memberLent(x))
+        }
+        const eligible: Job[] = []
+        let demoted = false
+        let blockedReason = ''
+        for (const candidate of t.jobs.filter((x) => x.stage === 'Approved')) {
+          const author = t.members.find((m) => m.key === candidate.author)
+          const approver = t.members.find((m) => m.key === candidate.approvedBy)
+          if (!author?.cap || !approver?.cap || (!approver.manager && approver.key !== key)) {
+            candidate.stage = 'Submitted'
+            delete candidate.approvedBy
+            demoted = true
+            continue
           }
+          if (!this.keys.openai) {
+            blockedReason ||= 'Owner must configure the organization API key first'
+            continue
+          }
+          if (Buffer.byteLength(JSON.stringify({ project: candidate.context, task: candidate.goal })) > 16000) {
+            blockedReason ||= 'Shorten project context or objective'
+            continue
+          }
+          if (t.business) {
+            try {
+              chargeBudget({ ...t, business: structuredClone(t.business) }, candidate.author, false)
+            } catch (error) {
+              blockedReason ||= String(error)
+              continue
+            }
+          }
+          if (!canReserve(candidate.author)) {
+            blockedReason ||= 'Approved task waiting on daily budget'
+            continue
+          }
+          eligible.push(candidate)
+        }
+        if (demoted) await publish()
+        if (eligible.length) {
+          const consumed = (authorKey: string) => {
+            const m = t.members.find((x) => x.key === authorKey)
+            return m ? memberUsed(m) + memberBorrowed(m) : 0
+          }
+          eligible.sort((a, b) => consumed(a.author) - consumed(b.author) || a.created - b.created)
+          op = 'assess'
+          d = { id: eligible[0].id }
+        } else if (blockedReason && !message) {
+          message = blockedReason
         }
       }
       if (op === 'sync') {
@@ -647,7 +924,12 @@ export class Workspace {
       if (old) {
         old.borrowLimit = d.borrowLimit ?? 0
         old.lend = Math.min(old.lend ?? 0, d.cap)
-        if (!d.cap) delete old.offer
+        if (!d.cap) {
+          delete old.offer
+          delete old.emailInviteUntil
+          if (data.invites) delete data.invites[old.key]
+          if (t.business?.accounts[old.key]) t.business.accounts[old.key].pledge = 0
+        }
         old.manager = !!d.manager
         old.cap = d.cap
         old.name = d.name.trim()
@@ -711,7 +993,25 @@ export class Workspace {
         // Same check as the Rust service, made before a call is reserved.
         if (Buffer.byteLength(JSON.stringify({ project: j.context, task: j.goal })) > 16000)
           throw Error('Shorten project context or objective')
+        // Save both reservations together before dispatch. An interrupted call may have been billed.
         reserve(t, j.author)
+        if (t.business) {
+          chargeBudget(t, j.author, premium)
+          const amount = premium ? t.business.premium : t.business.assessment
+          j.budgetCents = (j.budgetCents ?? 0) + amount
+          const provider = premium && j.category === 'coding' ? 'Anthropic' : 'OpenAI'
+          const month = t.business.month
+          const history = (t.billingHistory ??= [])
+          let row = history.find(entry => entry.provider === provider && entry.month === month)
+          if (!row) {
+            row = { month, provider, calls: 0, cents: 0 }
+            history.unshift(row)
+            history.splice(24)
+          }
+          row.calls++
+          row.cents += amount
+          logPool(t, 'Business reservation $' + (amount / 100).toFixed(2) + ' · ' + j.id.slice(0, 8))
+        }
         logPool(t, 'Reserved 1 call · ' + (premium ? j.candidate : 'Astra Low') + ' · ' + j.goal.slice(0, 64))
         j.stage = 'Processing'
         save()

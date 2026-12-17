@@ -109,3 +109,79 @@ it('lends only within opt-in, borrower and workspace caps, with pause revocation
   expect(team.members[1].borrowed).toBe(1)
   expect(team.used).toBe(2)
 }, 30000)
+
+it('keeps a direct offer private to its assignee for actions and restores a declined slot', async () => {
+  const { h, w, account, worker } = await setup()
+  const host = await h('get')
+  const other = new Workspace(new Store(':memory:'), resolve('team/target/release/medusa-team.exe'),
+    host.team!.dir, () => '33'.repeat(32), {})
+  const third = (op: string, fields?: object) => other.act('third', op, fields)
+  const { key } = await third('join', { dir: host.team!.dir, owner: host.key })
+  await h('member', { key, cap: 2, name: 'Lee' })
+  await third('sync')
+  await third('offer', { offer })
+  await w('offer', { offer: { ...offer, limit: 1 } })
+  await h('sync')
+  await w('sync')
+  await third('sync')
+  const request = { goal: 'Check empty cart', route: 'volunteer', target: account.key }
+  await h('submit', request)
+  const job = (await h('sync')).team!.jobs[0]
+  expect(job.worker).toBe(account.key)
+  await third('sync')
+  expect(other.snapshot('third')?.jobs[0].canAccept).toBe(false)
+  await expect(third('accept', { id: job.id })).rejects.toThrow()
+  await w('sync')
+  expect(worker.snapshot('local')?.jobs[0].canRelease).toBe(true)
+  await w('release', { id: job.id })
+  await h('sync')
+  await w('sync')
+  await h('submit', { ...request, goal: 'Check full cart' })
+  const next = (await h('sync')).team!
+  expect(next.jobs[0].worker).toBe(account.key)
+  expect(next.jobs[1].worker).not.toBe(key)
+  await w('sync')
+  await w('accept', { id: next.jobs[0].id })
+  await h('sync')
+  await w('sync')
+  expect(worker.snapshot('local')?.jobs[0].canAnswer).toBe(true)
+}, 30000)
+
+it('blocks borrowing with no permission and charges only once after permission is granted', async () => {
+  const { owner, h, w, account } = await setup()
+  const rpc = owner.rpc
+  const assess = vi.fn(async () => ({ answer: 'ok', tokens: 1 }))
+  owner.rpc = async d => d.op === 'assess' ? assess() : rpc(d)
+  await h('lend', { lend: 2 })
+  await h('member', { ...account, cap: 1 })
+  for (const goal of ['own', 'borrow']) {
+    await w('sync')
+    await w('submit', { goal })
+    const { id } = (await h('sync')).team!.jobs[0]
+    if (goal === 'borrow') {
+      await expect(h('assess', { id })).rejects.toThrow('budget')
+      expect(assess).toHaveBeenCalledTimes(1)
+      await h('member', { ...account, cap: 1, borrowLimit: 1 })
+    }
+    await h('approve', { id })
+    await h('sync')
+    await h('sync')
+  }
+  expect(assess).toHaveBeenCalledTimes(2)
+  expect((await h('get')).team!.members[1].borrowed).toBe(1)
+}, 30000)
+
+it('a delayed pledge cannot undo a newer pause, and new consent can restore lending', async () => {
+  const { h, w, account } = await setup()
+  const { rename } = await import('node:fs/promises')
+  const path = join((await h('get')).team!.dir, account.key + '.pool.json')
+  await w('lend', { lend: 2 })
+  await rename(path, path + '.delayed')
+  await w('poolPause')
+  expect((await h('sync')).team!.members[1].lend).toBe(0)
+  await rename(path + '.delayed', path)
+  expect((await h('sync')).team!.members[1].lend).toBe(0)
+  await w('sync')
+  await w('lend', { lend: 1 })
+  expect((await h('sync')).team!.members[1].lend).toBe(1)
+}, 30000)

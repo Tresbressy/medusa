@@ -6,7 +6,20 @@ import { progress, step } from './checklist'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
-export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'poolPause', 'poolAccept', 'poolApprove']
+export const ops = [
+  'start',
+  'pause',
+  'resume',
+  'cancel',
+  'merge',
+  'refresh',
+  'poolPause',
+  'poolAccept',
+  'poolApprove',
+  'poolRelease',
+  'poolAnswer',
+]
+export const poolAnswerMaxBytes = 24576
 export type PoolSnapshot = {
   revision: number
   remaining: number
@@ -14,7 +27,21 @@ export type PoolSnapshot = {
   compute: number
   sharing: boolean
   canApprove: boolean
-  jobs: { id: string; goal: string; stage: string; canAccept: boolean; canApprove: boolean }[]
+  status?: string
+  paused?: boolean
+  pending?: boolean
+  desktopHandoff?: string
+  jobs: {
+    id: string
+    goal: string
+    stage: string
+    status?: string
+    desktopHandoff?: string
+    canAccept: boolean
+    canApprove: boolean
+    canRelease?: boolean
+    canAnswer?: boolean
+  }[]
 }
 
 // Only the selected repository is visible to the phone.
@@ -340,17 +367,32 @@ export class Remote {
         req.on('end', async () => {
           try {
             const data = JSON.parse(body || '{}')
-            if (!ops.includes(data.op)) throw Error('Unknown action')
+            if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.op !== 'string' || !ops.includes(data.op))
+              throw Error('Unknown action')
             if (data.op.startsWith('pool')) {
               const pool = this.pool?.()
-              if (!pool || data.root !== this.state().root || data.revision !== pool.revision)
+              if (
+                !pool ||
+                typeof data.root !== 'string' ||
+                data.root !== this.state().root ||
+                !Number.isSafeInteger(data.revision) ||
+                data.revision !== pool.revision
+              )
                 throw Error('Team workspace changed. Review the latest pool first.')
-              const job = pool.jobs.find((j) => j.id === data.id)
+              const job = typeof data.id === 'string' && data.id ? pool.jobs.find((j) => j.id === data.id) : undefined
               if (
                 (data.op === 'poolPause' && !pool.sharing) ||
                 (data.op === 'poolAccept' && !job?.canAccept) ||
-                (data.op === 'poolApprove' && !(pool.canApprove && job?.canApprove))
-              ) throw Error('Team action unavailable')
+                (data.op === 'poolApprove' && !(pool.canApprove && job?.canApprove)) ||
+                (data.op === 'poolRelease' && !job?.canRelease) ||
+                (data.op === 'poolAnswer' && !job?.canAnswer)
+              )
+                throw Error('Team action unavailable')
+              if (
+                data.op === 'poolAnswer' &&
+                (typeof data.answer !== 'string' || !data.answer.trim() || Buffer.byteLength(data.answer) > poolAnswerMaxBytes)
+              )
+                throw Error('Enter a non-empty answer up to 24 KiB.')
             }
             await this.act(data.op, data)
             send(200, { ok: true })

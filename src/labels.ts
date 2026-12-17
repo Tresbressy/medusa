@@ -24,9 +24,14 @@ export const refreshLabel = (refreshing: boolean) => (refreshing ? 'Refreshing u
 
 // What the team workspace is doing while an operation runs, instead of a bare "Working".
 const teamLines: Record<string, string> = {
+  businessPolicy: 'Saving company budget',
+  businessAccount: 'Updating monthly allocation',
+  businessShare: 'Signing your budget contribution',
+  businessInvite: 'Preparing work email invitation',
+  businessVerify: 'Submitting email confirmation',
   offer: 'Saving worker offer',
   poolPause: 'Pausing worker offer',
-  pauseAll: 'Updating team pool status',
+  pauseAll: 'Updating team workspace status',
   approve: 'Approving organization assessment',
   accept: 'Accepting pool task',
   release: 'Releasing pool task',

@@ -129,13 +129,16 @@ Body `{ "op": "...", "run": "<run id>", "goal": "<text>" }`.
 | `refresh` | - | refreshes agent quotas |
 | `poolPause` | `root`, `revision` | pauses this member's contributions |
 | `poolAccept` | `root`, `revision`, `id` | volunteers for a task without starting a native run |
+| `poolRelease` | `root`, `revision`, `id` | declines or returns an assigned volunteer task |
+| `poolAnswer` | `root`, `revision`, `id`, `answer` | returns text for an accepted volunteer task |
 | `poolApprove` | `root`, `revision`, `id` | authorizes one paid organization assessment at owner sync |
 
 Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`.
 
 The authenticated snapshot can include `pool` for the selected project. It contains numeric
 `revision`, `remaining` (daily calls), `volunteers` and `compute`, booleans `sharing` and `canApprove`,
-and `jobs` with `id`, `goal`, `stage`, `canAccept` and `canApprove`. The phone shows these under Desktop.
+and `jobs` with `id`, `goal`, `stage`, `canAccept`, `canApprove`, `canRelease` and `canAnswer`.
+Treat missing permissions as false. The phone shows these under Desktop.
 Confirm each action before sending. Use the snapshot's `root` and `pool.revision`, distinct from the
 stream's `rev`. Stale projects, revisions and unavailable actions are rejected. Success acknowledges
 the request. Changes may still need workspace sync.
