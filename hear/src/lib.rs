@@ -63,7 +63,7 @@ impl Ear {
                 out.push(' ');
             }
         }
-        Ok(tidy(&out))
+        Ok(spell(&tidy(&out), words))
     }
 
     /// Greedy decoding of one 30 s window, or None when the model hears no speech in it.
@@ -122,6 +122,22 @@ fn loudness(pcm: &[f32]) -> f32 {
 
 /// Light clean-up of what the model wrote: no sound tags ([BLANK_AUDIO], (music)), no fillers (um, uh), one space
 /// between words, a capital to start.
+/// The hinted words in their own spelling ("codex" becomes "Codex"), wherever the model wrote them in another case.
+pub fn spell(text: &str, words: &[String]) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, token) in text.split(' ').enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        let core = token.trim_end_matches(|c: char| c.is_ascii_punctuation());
+        match words.iter().find(|w| w.eq_ignore_ascii_case(core)) {
+            Some(w) => out.extend([w.as_str(), &token[core.len()..]]),
+            None => out.push_str(token),
+        }
+    }
+    out
+}
+
 pub fn tidy(text: &str) -> String {
     let mut out = String::new();
     let mut depth = 0;
@@ -299,6 +315,12 @@ mod tests {
     #[test]
     fn sixteen_bit_samples_scale_to_one() {
         assert_eq!(from_i16(&[0, 0x80, 0xff, 0x7f, 0, 0]), vec![-1.0, 32767.0 / 32768.0, 0.0]);
+    }
+
+    #[test]
+    fn hinted_words_keep_their_spelling() {
+        let words = ["Codex".to_string(), "Medusa".into()];
+        assert_eq!(spell("Ask, codex to fix MEDUSA's medusa. Codexes stay.", &words), "Ask, Codex to fix MEDUSA's Medusa. Codexes stay.");
     }
 
     #[test]
