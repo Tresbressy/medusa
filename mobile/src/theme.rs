@@ -114,9 +114,9 @@ pub fn medium(size: f32) -> FontId {
 pub fn body() -> FontId {
     FontId::proportional(15.0)
 }
-/// Caption 12.5 / 500.
+/// Caption 12 / 500.
 pub fn caption() -> FontId {
-    FontId::new(12.5, family(MEDIUM))
+    FontId::new(12.0, family(MEDIUM))
 }
 pub fn mono(size: f32) -> FontId {
     FontId::monospace(size)

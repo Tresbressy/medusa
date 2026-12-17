@@ -265,7 +265,7 @@ pub fn segmented(ui: &mut Ui, id: Id, options: &[&str], selected: usize, time: f
         // the label lights up as the thumb arrives under it
         let on = (1.0 - (x - i as f32).abs()).clamp(0.0, 1.0);
         let color = MUTED.lerp_to_gamma(TEXT, on);
-        let g = elided(ui, label, semibold(14.5), color, (seg - 16.0).max(1.0));
+        let g = elided(ui, label, semibold(14.0), color, (seg - 16.0).max(1.0));
         p.galley(r.center() - g.size() / 2.0, g, color);
         if resp.clicked() && i != selected {
             android::haptic(android::Haptic::Select);

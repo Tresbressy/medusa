@@ -2130,7 +2130,7 @@ impl App {
         let titles = crossfade(ui.ctx(), "bar-title", &title, time);
         let subs = crossfade(ui.ctx(), "bar-sub", &sub, time);
         let g = fit(&title, semibold(17.0), TEXT);
-        let sh = fit("Ag", medium(13.5), color).size().y;
+        let sh = fit("Ag", medium(13.0), color).size().y;
         let c = c.clamp(0.0, 1.0);
         let y = text.center().y - (g.size().y + sh * c) / 2.0;
         let under = y + g.size().y;
@@ -2142,7 +2142,7 @@ impl App {
             tp.galley(pos2(text.left(), y), g, TEXT);
         }
         for (t, o) in subs.into_iter().filter(|(t, _)| !t.is_empty()) {
-            let sg = fit(&t, medium(13.5), color);
+            let sg = fit(&t, medium(13.0), color);
             let mut sp = p.clone();
             sp.multiply_opacity(o);
             sp.galley(pos2(text.left(), sub_y), sg, color);
@@ -2329,7 +2329,7 @@ impl App {
         }
         // the hint stays on one line: the long one where it fits, a shorter one on a narrow phone
         let hints: &[&str] = if self.run.is_some() && self.tab == Tab::Chat { &["Start another run", "New run"] } else { &["Ask Medusa to build something", "What should Medusa build?", "Build something"] };
-        let fits = |h: &str| ui.painter().layout_no_wrap(h.into(), egui::FontId::proportional(16.5), FAINT).size().x <= text_rect.width() - 12.0;
+        let fits = |h: &str| ui.painter().layout_no_wrap(h.into(), egui::FontId::proportional(16.0), FAINT).size().x <= text_rect.width() - 12.0;
         let hint = hints.iter().copied().find(|h| fits(h)).unwrap_or(hints[hints.len() - 1]);
         let mut text_h = 20.0;
         let mut ime_action = None;
@@ -2340,7 +2340,7 @@ impl App {
                     // a custom frame replaces the theme's, so the padding lives on the frame
                     .frame(Frame::NONE.inner_margin(Margin { left: 0, right: 4, top: 15, bottom: 13 }))
                     .hint_text(RichText::new(hint).color(FAINT))
-                    .font(egui::FontId::proportional(16.5))
+                    .font(egui::FontId::proportional(16.0))
                     .desired_rows(1)
                     .desired_width(text_rect.width() - 4.0)
                     .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
@@ -2395,7 +2395,7 @@ impl App {
         let mut x = composer.left();
         let mut gone = None;
         for (i, (name, _)) in self.files.iter().enumerate() {
-            let g = elided(ui, name, medium(13.5), TEXT, 150.0);
+            let g = elided(ui, name, medium(13.0), TEXT, 150.0);
             let r = Rect::from_min_size(pos2(x, composer.top() - 44.0), vec2(g.size().x + 74.0, 36.0));
             x = r.right() + 8.0;
             capsule(ui.painter(), r);

@@ -1205,7 +1205,7 @@ fn agent_row(ui: &mut Ui, a: &Agent, now: f64, last: bool) {
             Some(col) => {
                 paint::ring_gauge(p, c, 29.0, 5.0, shown, RAISED, |f| col.lerp_to_gamma(TEXT, 0.12 * (1.0 - f)));
                 widgets::text_at(p, c + vec2(0.0, -1.0), Align2::CENTER_CENTER, &format!("{:.0}", a.left.unwrap_or(0.0)), display(19.0), TEXT, -0.01);
-                p.text(c + vec2(0.0, 13.0), Align2::CENTER_CENTER, "% left", egui::FontId::new(9.5, theme::family("medium")), MUTED);
+                p.text(c + vec2(0.0, 13.0), Align2::CENTER_CENTER, "% left", egui::FontId::new(10.0, theme::family("medium")), MUTED);
             }
             None => {
                 p.circle_stroke(c, 29.0, Stroke::new(5.0, RAISED));
@@ -1217,7 +1217,7 @@ fn agent_row(ui: &mut Ui, a: &Agent, now: f64, last: bool) {
         let name = elided(ui, &a.provider, semibold(17.0), TEXT, tw);
         let nh = name.size().y;
         p.galley(pos2(x, r.top() + 4.0), name, TEXT);
-        let model = elided(ui, &a.model, mono(12.5), MUTED, tw);
+        let model = elided(ui, &a.model, mono(12.0), MUTED, tw);
         p.galley(pos2(x, r.top() + 8.0 + nh), model, MUTED);
         ui.scope_builder(UiBuilder::new().max_rect(Rect::from_min_max(pos2(x - 2.0, r.bottom() - 24.0), r.max)), |ui| {
             let color = if a.ready { OK } else { WARN };
@@ -1578,7 +1578,7 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
         }
         _ => (None, FAINT, None),
     };
-    let rw = right.as_ref().map_or(0.0, |r| ui.painter().layout_no_wrap(r.clone(), mono(12.5), MUTED).size().x + 8.0);
+    let rw = right.as_ref().map_or(0.0, |r| ui.painter().layout_no_wrap(r.clone(), mono(12.0), MUTED).size().x + 8.0);
     let sub = line.as_ref().map(|l| widgets::wrapped(ui, l, caption(), line_color, w - x - rw, 2));
     let h = 14.0 + title.size().y + sub.as_ref().map_or(0.0, |g| g.size().y + 3.0) + 10.0;
     let (r, _) = ui.allocate_exact_size(vec2(w, h.max(46.0)), Sense::hover());
@@ -1645,7 +1645,7 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
         let y = r.top() + 14.0 + title_h + 3.0;
         p.galley(pos2(r.left() + x, y), g, line_color);
         if let Some(right) = &right {
-            widgets::text_at(p, pos2(r.right(), y), Align2::RIGHT_TOP, right, mono(12.5), MUTED, 0.0);
+            widgets::text_at(p, pos2(r.right(), y), Align2::RIGHT_TOP, right, mono(12.0), MUTED, 0.0);
         }
     }
     if !last {

@@ -164,7 +164,10 @@ Inter (bundled on the phone, system stack first on desktop: `-apple-system, "SF 
 | Title | 20 / 600 | −0.01 em |
 | Headline | 16 / 600 | 0 |
 | Body | 15 / 400, line 1.45 | 0 |
-| Caption | 12.5 / 500 | +0.01 em |
+| Caption | 12 / 500 | +0.01 em |
+
+Between these, only whole sizes: 13 (secondary rows, sidebar), 14 (list rows, buttons), 17 (sheet titles). No half
+points, on either app, so a size in one reads the same in the other.
 
 ## Shape and space
 

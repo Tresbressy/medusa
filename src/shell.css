@@ -323,7 +323,7 @@ aside .chosen .count {
 }
 .recent button {
   min-height: 32px;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 /* Inside the row: the list clips what lies outside it. */
 .recent button:focus-visible {
@@ -350,7 +350,7 @@ footer {
 }
 footer .row {
   padding: var(--s2) 10px 0;
-  font-size: 13.5px;
+  font-size: 13px;
   gap: 10px;
 }
 footer .row > div:last-child {

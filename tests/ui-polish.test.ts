@@ -254,3 +254,10 @@ it('every animation uses the one calm curve', () => {
   expect(ts).not.toMatch(/ease: '(?!sine\.inOut)/)
   expect(ts).not.toMatch(/easing: '/)
 })
+
+it('both apps share one type scale in whole points, so a size reads the same on PC and phone', () => {
+  const css = readdirSync('src').filter((f) => f.endsWith('.css')).map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
+  expect(css.match(/font(?:-size)?:[^;]*\b\d+\.\d+px/g) ?? []).toEqual([])
+  const rs = readdirSync('mobile/src').filter((f) => f.endsWith('.rs') && f !== 'tests.rs').map((f) => readFileSync(join('mobile/src', f), 'utf8')).join('\n')
+  expect(rs.match(/(?:semibold|medium|display|display_bold|mono|proportional)\(\d+\.[1-9]\)|FontId::new\(\d+\.[1-9],/g) ?? []).toEqual([])
+})

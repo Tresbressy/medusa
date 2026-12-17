@@ -241,7 +241,7 @@
 }
 .checklist-head span {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .steps {
@@ -361,7 +361,7 @@
   overflow: hidden;
   border-radius: var(--pill);
   background: var(--raised);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;

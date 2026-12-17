@@ -217,7 +217,7 @@ p,
 small,
 em {
   display: block;
-  font-size: 12.5px;
+  font-size: 12px;
   letter-spacing: 0.01em;
 }
 code {
@@ -610,7 +610,7 @@ pre {
   border: 1px solid var(--line);
   border-radius: var(--r1);
   background: var(--raised);
-  font: 12.5px/1.6 var(--mono);
+  font: 12px/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -639,7 +639,7 @@ pre {
 }
 .empty small {
   max-width: 36ch;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 /* Sheets and toasts */
@@ -816,7 +816,7 @@ dialog::backdrop {
   margin: 0;
   padding: 0;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .menu .tick {
   margin-inline-start: auto;
