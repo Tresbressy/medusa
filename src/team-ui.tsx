@@ -327,8 +327,8 @@ function PoolPillars() {
           <ListChecks /> Auto-routed & targeted tasks
         </strong>
         <small>
-          Default Auto routing schedules team compute first, then volunteers, then organization API calls with
-          approval. Volunteer mode can also target one teammate directly.
+          Tasks default to review by the owner or a manager. Choose Auto to try compute and volunteers first,
+          or choose Volunteer to assign a teammate directly.
         </small>
       </div>
       <div className="pool-pillar">
@@ -872,7 +872,7 @@ export function TeamPage({
   const [owner, pin] = useState(''),
     [context, write] = useState(''),
     [goal, type] = useState(''),
-    [route, setRoute] = useState<Route>('auto'),
+    [route, setRoute] = useState<Route>('api'),
     [target, setTarget] = useState(''),
     [cap, budget] = useState(10),
     [policyDirty, setPolicyDirty] = useState(false)
@@ -943,6 +943,7 @@ export function TeamPage({
     }
     if (op === 'submit') {
       type('')
+      setRoute('api')
       setTarget('')
       if (nextTeam && nextTeam.owner !== next.key && submittedGoal) {
         setPendingSubmit({ line: submittedGoal.trim().split(/\r?\n/)[0]?.trim() || 'Task', at: Date.now() })
@@ -1972,7 +1973,7 @@ export function TeamPage({
               <label>
                 Task objective
                 <textarea
-                  placeholder="Describe the engineering problem. Auto uses team compute, then volunteers, then org calls with approval."
+                  placeholder="Describe the engineering problem. Leave out secrets."
                   value={goal}
                   onChange={(e) => type(e.target.value)}
                 />

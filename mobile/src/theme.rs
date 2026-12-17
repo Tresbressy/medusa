@@ -20,10 +20,10 @@ pub const MUTED: Color32 = Color32::from_rgb(0xc4, 0xc5, 0xc4);
 pub const FAINT: Color32 = Color32::from_rgb(0xae, 0xb0, 0xaf);
 // The toast renderer uses equality with ERR and OK to choose icons.
 pub const OK: Color32 = ACCENT;
-pub const WARN: Color32 = MUTED;
-pub const ERR: Color32 = Color32::WHITE;
+pub const WARN: Color32 = Color32::from_rgb(0xe9, 0xb2, 0x5e);
+pub const ERR: Color32 = Color32::from_rgb(0xef, 0x7a, 0x6b);
 /// The connection-lost banner fill.
-pub const ERR_SURFACE: Color32 = SURFACE;
+pub const ERR_SURFACE: Color32 = Color32::from_rgb(0x2b, 0x1e, 0x1c);
 
 /// All three stops in the Medusa sweep use the same mint.
 pub const LIME: Color32 = JADE;
@@ -245,9 +245,12 @@ mod tests {
         assert_eq!(LINE_STRONG, Color32::from_rgba_premultiplied(51, 51, 51, 51));
         assert_eq!([ACCENT, JADE, LIME, TEAL, OK], [Color32::from_rgb(0xb2, 0xf0, 0xcb); 5]);
         assert_eq!(ACCENT_DOWN, Color32::from_rgb(0x95, 0xc9, 0xaa));
-        assert_eq!([SKY, WARN], [MUTED; 2]);
-        assert_eq!([TEXT, ERR, MARK, PAPER, SHEEN], [Color32::WHITE; 5]);
-        assert_eq!(ERR_SURFACE, SURFACE);
+        assert_eq!(SKY, MUTED);
+        assert_eq!([TEXT, MARK, PAPER, SHEEN], [Color32::WHITE; 4]);
+        assert_ne!(WARN, MUTED);
+        assert_ne!(ERR, TEXT);
+        assert_ne!(ERR_SURFACE, SURFACE);
+        assert!(contrast(TEXT, ERR_SURFACE) >= 4.5 && contrast(MUTED, ERR_SURFACE) >= 4.5);
         assert_eq!([ON_ACCENT, INK, SCRIM], [BG; 3]);
         assert_eq!(MARK_GROUND, Color32::BLACK);
         assert_eq!(INK_MUTED, Color32::from_rgb(0x53, 0x57, 0x55));

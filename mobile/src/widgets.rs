@@ -33,7 +33,7 @@ pub enum Kind {
     Primary,
     /// Surface with a hairline.
     Secondary,
-    /// Destructive: a white fill (Medusa colours have no red).
+    /// Destructive action with an error-red fill.
     Danger,
     /// Text only, for the quiet second choice.
     Quiet,

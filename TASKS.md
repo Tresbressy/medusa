@@ -1,3 +1,9 @@
+# Review defaults and phone alerts (2026-12-17)
+
+Codex restored the review default in `src/team-ui.tsx` for [PR #9](https://github.com/agnsha/medusa/pull/9). Org API requires owner or manager approval. Auto remains optional and the form returns to review after a successful submission. The phone uses amber warnings, red errors and destructive controls, and a dark red connection-lost banner in `mobile/src/theme.rs` and `mobile/src/widgets.rs`.
+
+TypeScript, desktop build, 55 targeted desktop tests, the Team workspace flow in `smoke.mjs`, mobile Clippy and 160 mobile tests passed. Physical phone checks remain open.
+
 # Desktop integration (2026-12-17)
 
 Codex integrated [GitHub’s desktop update](https://github.com/agnsha/medusa/commit/7170c7b) into `codex/team-pool-1.1.1`. Team workspace, business budgets, syncing and phone controls remain alongside file attachments and plan previews. The app version remains 1.1.1.

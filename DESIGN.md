@@ -1,6 +1,6 @@
 # Medusa design language
 
-One look for the desktop app and the phone app: black, white and mint, nothing else. Calm, dark-first, generous
+The desktop and phone apps share a black, white and mint palette with phone alert colors. Calm, dark-first, generous
 spacing, quiet motion. Original to Medusa; it borrows no other product's logo, colours or layout.
 
 ## Colour
@@ -36,7 +36,8 @@ tokens from `src/ui.css` to keep it so.
   flat mint with `on-accent` ink. Other primary buttons are `text` on `bg`.
 - On white, mint is never text, a thin line or a focus ring: those use `#080E0B`. A mint fill on white gets a dark
   boundary (ticks, selected tabs, pills, switches), and progress fills are dark in light mode.
-- No coral, red, amber or blue, and no signature gradient. The only gradients left are the select chevron and the
+- Reserve amber and red for phone warnings, errors and destructive actions. Use a dark red background for the
+  phone's connection-lost banner. Keep other surfaces neutral. The only gradients left are the select chevron and the
   neutral hatch that marks unknown usage.
 - State is never carried by colour alone. Done is a filled mint tick. Paused is a pause icon and the word. Blocked and
   failed are an alert icon and the word in full-strength text. Low quota keeps the normal progress fill and says
@@ -97,8 +98,10 @@ and motion stay.
 | `accent` | `#B2F0CB` | primary buttons, focus ring, single-colour marks, progress, pull arc |
 | `accent-down` | `#95C9AA` | pressed accent |
 | `on-accent` | `#080E0B` | ink on mint |
-| `err` | `#FFFFFF` | blocked and failed, shown with a mark and the word |
-| `warn`, `sky` | `#C4C5C4` | paused, secondary marks |
+| `err` | `#EF7A6B` | errors and destructive actions |
+| `err_surface` | `#2B1E1C` | connection-lost banner |
+| `warn` | `#E9B25E` | warnings and paused states |
+| `sky` | `#C4C5C4` | secondary marks |
 | `mark` | `#FFFFFF` | the Medusa mark; white on a black ground |
 
 Every old gradient stop points at the same mint, so the tab sweep, the scanner's wavefront and the pair screen's dash
