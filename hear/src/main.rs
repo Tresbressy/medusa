@@ -78,7 +78,7 @@ fn serve(dir: &Path) -> Result<()> {
         let n = ask["samples"].as_u64().ok_or("no sample count")? as usize;
         let mut bytes = vec![0u8; n * 4];
         input.read_exact(&mut bytes)?;
-        let pcm: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let pcm: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b)).collect();
         let words: Vec<String> = serde_json::from_value(ask["words"].clone()).unwrap_or_default();
         let at = Instant::now();
         match ear.hear(&pcm, &words) {
