@@ -1,15 +1,18 @@
 # Accuracy and speed of Whisper sizes on real recorded speech (LibriSpeech), clean and with noise, via whisper.cpp.
 import glob, os, subprocess, sys, time, json
 import numpy as np, soundfile as sf, jiwer
-from datasets import load_dataset
+import io
+from datasets import load_dataset, Audio
 from whisper_normalizer.english import EnglishTextNormalizer
 norm = EnglishTextNormalizer()
-ds = load_dataset("hf-internal-testing/librispeech_asr_dummy", "clean", split="validation")
+ds = load_dataset("hf-internal-testing/librispeech_asr_dummy", "clean", split="validation").cast_column("audio", Audio(decode=False))
 os.makedirs("clips/clean", exist_ok=True); os.makedirs("clips/noisy", exist_ok=True)
 rng = np.random.default_rng(7)
 refs = {}
 for i, row in enumerate(ds.select(range(40))):
-    a = np.asarray(row["audio"]["array"], dtype=np.float32)
+    au = row["audio"]
+    a, sr = sf.read(io.BytesIO(au["bytes"]) if au.get("bytes") else au["path"], dtype="float32")
+    assert sr == 16000, sr
     sf.write(f"clips/clean/{i:02}.wav", a, 16000, subtype="PCM_16")
     p = np.mean(a**2); noise = rng.normal(0, np.sqrt(p / 10**(5/10)), a.shape).astype(np.float32)  # 5 dB SNR
     sf.write(f"clips/noisy/{i:02}.wav", np.clip(a + noise, -1, 1), 16000, subtype="PCM_16")
