@@ -208,7 +208,8 @@ function Reply({ run, show }: { run: Run; show: (task: string) => void }) {
   const note = !over && run.status !== 'planning' && !echo.test(run.note) && run.note
   const facts = [
     ['Branch', run.branch],
-    ['Agents', agents.join(', ')],
+    ['Lead', run.leadAgent],
+    ['Workers', agents.join(', ')],
     ['Integration check', run.settings.test],
   ].filter(([, value]) => value)
   return (

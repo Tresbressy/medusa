@@ -159,6 +159,10 @@ pub struct Run {
     pub created: f64,
     #[serde(deserialize_with = "nullable")]
     pub branch: String,
+    /// The lead that plans and reviews, with its model and effort ("Claude Code · opus · low"); empty from an older
+    /// desktop or before planning.
+    #[serde(deserialize_with = "nullable")]
+    pub lead: String,
     #[serde(deserialize_with = "nullable")]
     pub tasks: Vec<Task>,
     /// How far the plan is, when the desktop counts it itself (`runs[].progress`, newer desktops). Missing, null

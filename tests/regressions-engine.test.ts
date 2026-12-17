@@ -238,7 +238,7 @@ it('B06: the same limits on another account are a new usage reading', async () =
   expect(e.state.history.filter((h) => h.provider === 'Codex').map((h) => h.identity)).toEqual(['b', 'a'])
 })
 
-it('B07: at Low power Codex runs as Astra low, and a lead is ranked by that model\'s own scores', async () => {
+it('B07: a lead is ranked by the model and effort it runs at the run\'s thinking power', async () => {
   const planners: string[] = []
   await setup(
     () => async (p, path, prompt, read) => {
@@ -247,11 +247,12 @@ it('B07: at Low power Codex runs as Astra low, and a lead is ranked by that mode
     },
     { lead: '', power: 'low' },
     (e) => {
-      e.state.scores['Codex · gpt-6.3-astra · low / Architecture'] = { passed: 0, total: 10, minutes: 10 }
+      e.state.scores['Codex · Default · low / Architecture'] = { passed: 0, total: 10, minutes: 10 }
     },
     async (name, cwd, old) => ({ ...(await fake(name, cwd, old)), models: ['gpt-6.3-astra'] }),
   )
-  expect(planners).toEqual(['Claude Code haiku'])
+  // at Low the Codex lead keeps its default model (never the light Astra) at low effort, which scored badly
+  expect(planners).toEqual(['Claude Code opus'])
 }, 30000)
 
 it('B02: a cherry-pick whose save was lost in a crash is accepted on resume', async () => {

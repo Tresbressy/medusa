@@ -145,7 +145,7 @@ describe('the orchestrator keeps the checklist', () => {
     })
     expect(run.status, run.note).toBe('ready')
     expect(seen[0].step).toBe('Running npm test')
-    expect(seen[0].snap).toMatchObject({ status: 'running', step: 'Running npm test', agent: 'Codex', result: null, finished: null, reason: null })
+    expect(seen[0].snap).toMatchObject({ status: 'running', step: 'Running npm test', agent: 'Codex · high', result: null, finished: null, reason: null })
     expect(seen[1].reviewing).toMatch(/is reviewing the change$/)
     for (const t of run.tasks) {
       expect(t.status).toBe('accepted')

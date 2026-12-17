@@ -1,23 +1,35 @@
 // Thinking power: one setting per project that picks how strong, and how costly, the models of a run are.
-// Low runs cheap, light models with little thinking; each level up runs stronger ones; Max runs the strongest.
-// A run takes the level when it starts (Engine.start), so every agent in it, the lead included, follows it.
+// Low gives workers light, cheap models and everyone little thinking; each level up gives more; Max runs the
+// strongest models with the most thinking. The lead (the orchestrator) always stays on a strong model.
+// A run keeps the level it started with (Run.settings), and the engine tunes each call by role (Engine.as).
 import type { Power, Probe, Profile } from './types'
 
 export const powerTitle = 'How hard should agents think?'
 export const powerLabels: Record<Power, { label: string; detail: string }> = {
-  low: { label: 'Low', detail: 'Light, cheap models that answer fast' },
-  medium: { label: 'Medium', detail: 'Balanced models with some thinking' },
+  low: { label: 'Low', detail: 'A strong lead with light, cheap workers' },
+  medium: { label: 'Medium', detail: 'A strong lead with balanced workers' },
   high: { label: 'High', detail: 'Strong models that think carefully' },
   max: { label: 'Max', detail: 'The strongest models, thinking the most' },
 }
 
 // Claude Code takes these aliases for the newest model of each family, so the ladder never names a retired model.
-// Each level also names the model to fall back to when its own is busy or not on the account's plan.
-const claude: Record<Power, { model: string; fallback: string; effort?: string }> = {
-  low: { model: 'haiku', fallback: 'sonnet' }, // no effort: the light model answers without extended thinking
-  medium: { model: 'sonnet', fallback: 'haiku', effort: 'medium' },
-  high: { model: 'opus', fallback: 'sonnet', effort: 'high' },
-  max: { model: 'fable', fallback: 'opus', effort: 'max' },
+// Each pick also names the model to fall back to when its own is busy or not on the account's plan.
+type Pick = { model: string; fallback: string; effort?: string }
+// The lead plans the work and reviews every patch, so it stays on a strong model at every level and only thinks
+// less as the level goes down. Workers do the tasks themselves: lower levels give them lighter models too.
+const claude: Record<Role, Record<Power, Pick>> = {
+  lead: {
+    low: { model: 'opus', fallback: 'sonnet', effort: 'low' },
+    medium: { model: 'opus', fallback: 'sonnet', effort: 'medium' },
+    high: { model: 'opus', fallback: 'sonnet', effort: 'high' },
+    max: { model: 'fable', fallback: 'opus', effort: 'max' },
+  },
+  worker: {
+    low: { model: 'haiku', fallback: 'sonnet' }, // no effort: the light model answers without extended thinking
+    medium: { model: 'sonnet', fallback: 'haiku', effort: 'medium' },
+    high: { model: 'opus', fallback: 'sonnet', effort: 'high' },
+    max: { model: 'fable', fallback: 'opus', effort: 'max' },
+  },
 }
 // Codex reports the models the account can run (Probe.models), so its ladder only picks from that list and
 // otherwise keeps the native default. Codex's highest effort is not on every model, so Max stops at high.
@@ -26,18 +38,23 @@ const codexEffort: Record<Power, string> = { low: 'low', medium: 'medium', high:
 const light = /astra|mini|nano|lite/i
 const strong = /max|pro\b/i
 
-// The profile a run uses at `power`. A model or effort chosen on the profile itself is kept: the level only fills
-// what the profile leaves to the provider. Providers without a known ladder (Antigravity, Cursor) are unchanged.
-// If the CLI then refuses what was picked, invoke (providers.ts) runs the call once more on the provider's default.
-export function tune(p: Profile, power: Power, probe?: Probe): Profile {
+// Who a profile is in a run: the lead (plans and reviews) or a worker (does a task).
+export type Role = 'lead' | 'worker'
+
+// The profile a run uses at `power` for `role`. A model or effort chosen on the profile itself is kept: the level
+// only fills what the profile leaves to the provider. Providers without a known ladder (Antigravity, Cursor) are
+// unchanged. If the CLI then refuses what was picked, invoke (providers.ts) runs the call once more on the
+// provider's default.
+export function tune(p: Profile, power: Power, probe: Probe | undefined, role: Role): Profile {
   if (p.provider === 'Claude Code') {
-    const pick = claude[power]
+    const pick = claude[role][power]
     if (p.model) return { ...p, effort: p.effort || pick.effort, power }
     return { ...p, model: pick.model, fallback: pick.fallback, effort: p.effort || pick.effort, power }
   }
   if (p.provider === 'Codex') {
     const models = probe?.models ?? []
-    const want = power === 'low' ? light : power === 'max' ? strong : null
+    // the lead never gets a light model, only less effort
+    const want = power === 'max' ? strong : power === 'low' && role === 'worker' ? light : null
     const model = p.model || (want && models.find((m) => want.test(m))) || ''
     return { ...p, model, effort: p.effort || codexEffort[power], power }
   }

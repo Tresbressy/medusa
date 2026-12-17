@@ -147,8 +147,8 @@ const ACCESS: [(&str, &str, &str); 3] = [
 /// The thinking power levels, as the desktop's composer pill names them (src/power.ts): what is sent, the name,
 /// what it means.
 const POWER: [(&str, &str, &str); 4] = [
-    ("low", "Low", "Light, cheap models that answer fast"),
-    ("medium", "Medium", "Balanced models with some thinking"),
+    ("low", "Low", "A strong lead with light, cheap workers"),
+    ("medium", "Medium", "A strong lead with balanced workers"),
     ("high", "High", "Strong models that think carefully"),
     ("max", "Max", "The strongest models, thinking the most"),
 ];

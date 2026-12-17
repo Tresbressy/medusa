@@ -460,7 +460,7 @@ impl App {
                     }
                     // the facts as a short list with bold labels
                     let agents = run_agents(&run);
-                    let facts: Vec<(&str, String)> = [("Branch", run.branch.clone()), ("Agents", agents)].into_iter().filter(|(_, v)| !v.is_empty()).collect();
+                    let facts: Vec<(&str, String)> = [("Branch", run.branch.clone()), ("Lead", run.lead.clone()), ("Workers", agents)].into_iter().filter(|(_, v)| !v.is_empty()).collect();
                     if !facts.is_empty() {
                         ui.add_space(8.0);
                         for (label, value) in facts {

@@ -101,6 +101,8 @@ export function snapshot(s: State) {
       created: r.created,
       branch: r.branch,
       progress: progress(r),
+      // the lead that plans and reviews, with its model and effort, apart from the workers on each step
+      lead: r.leadAgent ?? null,
       // Set after planning when the plan takes paths TASKS.md assigns to someone else; a warning, not a block.
       warning: r.warning ?? null,
       // The run's checklist: one entry per planned task, ticked off as the lead accepts each (checklist.ts).

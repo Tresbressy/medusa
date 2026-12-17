@@ -16,13 +16,13 @@ export function clip(s: string, max: number) {
 }
 const capital = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)
 
-// Who has a step, as people say it: the provider, the profile's own name when it has one, and the model when the
-// run chose one ("Codex · Work", "Claude Code · opus").
-export function agentName(p: (Pick<Profile, 'provider' | 'label'> & { model?: string }) | undefined) {
+// Who has a step, as people say it: the provider, the profile's own name when it has one, and the model and effort
+// when the run chose them ("Codex · Work", "Claude Code · opus · high").
+export function agentName(p: (Pick<Profile, 'provider' | 'label'> & { model?: string; effort?: string }) | undefined) {
   if (!p) return undefined
   const label = p.label?.trim()
   const named = label && !/^native$/i.test(label) && label !== p.provider ? [p.provider, label] : [p.provider]
-  return [...named, p.model].filter(Boolean).join(' · ')
+  return [...named, p.model, p.effort].filter(Boolean).join(' · ')
 }
 
 // Progress lines from the agent CLIs (providers.ts `activity`) that say nothing about the work itself.

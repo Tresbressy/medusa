@@ -5,7 +5,7 @@ import { Store } from './store'
 import { AttachmentFiles } from './attachment-files'
 import type { RunAttachment } from './attachments'
 import { currentPlan } from './plan'
-import { tune } from './power'
+import { tune, type Role } from './power'
 import { invoke, probe, promptLimit } from './providers'
 import { agentName, redact, resultLine, stepLine } from './checklist'
 import { claimed, clean, commit, dirty, git, head, inspect, integrate, parse, plan, ranked, recover, rules, RULES_BUDGET, trim, verify } from './work'
@@ -217,6 +217,11 @@ export class Engine {
     }
     return value
   }
+  // The run's agents as `role` runs them at the run's thinking power (power.ts): the lead stays on a strong model,
+  // workers get lighter ones at lower levels. Ranking reads these, so each is scored by the model it really ran.
+  as(r: Run, role: Role): Run {
+    return { ...r, profiles: r.profiles.map((p) => tune(p, r.settings.power ?? 'high', this.state.probes[p.provider], role)) }
+  }
   start(goal: string, settings: Settings, files: unknown = []) {
     const s = this.state
     if (this.controller || this.merging || !s.root || !goal.trim() || goal.length > 8000)
@@ -234,8 +239,7 @@ export class Engine {
       base: '',
       branch: 'medusa/' + id,
       path: join(dir, 'integration'),
-      // each agent as the project's thinking power sets it, fixed for the whole run
-      profiles: s.profiles.map((p) => tune(structuredClone(p), value.power!, s.probes[p.provider])),
+      profiles: structuredClone(s.profiles),
       lead: '',
       head: '',
       created: Date.now(),
@@ -428,13 +432,13 @@ export class Engine {
         r.pending = undefined
         this.save(r, landed ? 'Recovered accepted · ' + t.title : undefined)
       }
-      const eligible = ranked(this.state, r, 'Architecture', [], true)
+      const eligible = ranked(this.state, this.as(r, 'lead'), 'Architecture', [], true)
       const lead = eligible.find((c) => !r.settings.lead || c.p.id === r.settings.lead)?.p
       // A run with every task accepted only has verification left, which needs no lead.
       const verifyOnly = r.tasks.length > 0 && r.tasks.every((t) => t.status === 'accepted')
       if (!lead && !verifyOnly)
         throw Error('No eligible lead. Check account links, usage and run settings.')
-      if (lead) r.lead = lead.id
+      if (lead) [r.lead, r.leadAgent] = [lead.id, agentName(lead)]
       if (!r.base) {
         // The run works in its own worktree from the last commit, so uncommitted changes in the project never block
         // it and are never touched: no commit, stash or checkout of them.
@@ -513,7 +517,7 @@ export class Engine {
           if (batch.length >= r.settings.parallel) break
           const candidates = ranked(
             this.state,
-            r,
+            this.as(r, 'worker'),
             t.skill,
             batch.map((c) => c.p.provider),
           ).filter((c) => !t.pin || c.p.id === t.pin)

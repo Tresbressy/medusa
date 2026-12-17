@@ -93,6 +93,7 @@ export type Run = {
   settings: Settings
   profiles: Profile[]
   lead: string
+  leadAgent?: string // the lead as people read it, with its model and effort ("Claude Code · opus · low")
   tasks: Task[]
   created: number
   status: 'planning' | 'active' | 'paused' | 'blocked' | 'testing' | 'ready' | 'cancelled' | 'merged'

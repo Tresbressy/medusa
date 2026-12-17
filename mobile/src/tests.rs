@@ -2413,6 +2413,7 @@ fn project() -> Snapshot {
         goal: "Add a dark theme".into(),
         status: "active".into(),
         branch: "medusa/dark-theme".into(),
+        lead: "Claude Code · opus · low".into(),
         created: 3_000.0,
         tasks: vec![s1, s2, s3, s4, s5, step("t6", "Screenshot tests", "queued"), step("t7", "Document the tokens", "queued")],
         ..Default::default()
@@ -2555,6 +2556,7 @@ fn the_checklist_marks_every_step_and_sums_up_the_progress() {
         assert!(text.contains(want), "{want:?} in the run's chat:\n{text}");
     }
     assert!(text.contains("Branch: ") && text.contains("medusa/dark-theme"), "the reply lists the branch with a bold label");
+    assert!(text.contains("Lead: ") && text.contains("Claude Code · opus · low") && text.contains("Workers: "), "the lead apart from the workers");
     // a blocked step says why, in the desktop's words
     phone.app.open_run("r3");
     phone.idle(1.5);
@@ -2704,7 +2706,7 @@ fn thinking_power_in_the_plus_sheet_picks_a_level_the_desktop_keeps() {
     assert_eq!(phone.app.sheet, Some(Sheet::Power));
     phone.idle(1.0);
     let text = phone.shown();
-    for name in ["Low", "Medium", "Max", "Light, cheap models", "The strongest models"] {
+    for name in ["Low", "Medium", "Max", "light, cheap workers", "The strongest models"] {
         assert!(text.contains(name), "{name}:\n{text}");
     }
     phone.tap(Phone::spot("power-low").center());
