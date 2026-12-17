@@ -76,6 +76,12 @@ mod engine {
             p.set_language(Some("en"));
             p.set_no_timestamps(true);
             p.set_single_segment(false);
+            // the encoder reads 30 s windows; a shorter clip only needs its own length (50 positions a second) plus
+            // a second of margin, like the PC's trimmed encoder (hear/src/lib.rs). Longer clips keep the full window.
+            let secs = samples.len() as f32 / 16000.0;
+            if secs <= 29.0 {
+                p.set_audio_ctx((secs * 50.0).ceil() as i32 + 50);
+            }
             p.set_print_progress(false);
             p.set_print_realtime(false);
             p.set_print_special(false);
@@ -178,9 +184,12 @@ mod tests {
         let wav = std::fs::read(std::env::var("MEDUSA_VOICE_WAV").expect("MEDUSA_VOICE_WAV: a 16 kHz mono 16-bit wav")).unwrap();
         set_model(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/voice.bin").into());
         assert!(ready());
-        let start = std::time::Instant::now();
-        let text = hear(&wav[44..], &["Medusa"]).unwrap(); // after the canonical wav header
-        println!("{:.1} s of speech in {:.2} s: {text}", (wav.len() - 44) as f32 / 32000.0, start.elapsed().as_secs_f32());
+        let mut text = String::new();
+        for round in ["first (loads the model)", "again"] {
+            let start = std::time::Instant::now();
+            text = hear(&wav[44..], &["Medusa"]).unwrap(); // after the canonical wav header
+            println!("{round}: {:.1} s of speech in {:.2} s: {text}", (wav.len() - 44) as f32 / 32000.0, start.elapsed().as_secs_f32());
+        }
         assert!(text.to_lowercase().contains("ask not what your country can do for you"), "{text}");
     }
 }
