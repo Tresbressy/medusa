@@ -2421,8 +2421,20 @@ impl App {
         p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { MUTED } else { TEXT }, ke));
         icon(&p, Icon::Send, send.center(), 18.0, FAINT.lerp_to_gamma(ON_ACCENT, ke));
         let mic_color = if self.listening { ACCENT } else if self.writing { FAINT } else { MUTED };
-        if self.listening {
-            p.circle_filled(mic.center(), 17.0, ACCENT.gamma_multiply(0.18));
+        // listening: a glow that grows with the voice (speech sits around 0.02 to 0.2 loudness, so the root spreads it)
+        let loud = motion::follow(ctx, id.with("loud"), if self.listening { (android::level() * 8.0).sqrt().min(1.0) } else { 0.0 }, time);
+        let on = ctx.animate_bool_with_time_and_easing(id.with("listening"), self.listening, 0.2, motion::ease);
+        if on > 0.0 {
+            p.circle_filled(mic.center(), 15.0 + 2.0 * on + 7.0 * loud, ACCENT.gamma_multiply(0.14 * on));
+            p.circle_filled(mic.center(), 15.0 * on + 2.0 * loud, ACCENT.gamma_multiply(0.22 * on));
+        }
+        // writing it down: an arc turning round the mic until the words arrive
+        if self.writing {
+            let turn = if motion::reduced() { 0.0 } else { time as f32 * 5.0 };
+            paint::round_line(&p, &paint::arc_points(mic.center(), 15.0, turn, std::f32::consts::TAU * 0.3), Stroke::new(2.0, ACCENT));
+            if !motion::reduced() {
+                ctx.request_repaint();
+            }
         }
         let mic_resp = widgets::icon_button(ui, mic, "mic", Icon::Mic, mic_color);
         if tapped(&mic_resp) && !self.writing {

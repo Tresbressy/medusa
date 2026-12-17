@@ -146,6 +146,19 @@ pub fn listen() {
     jni_exports::call_activity(c"listen", c"()V", &[]);
 }
 
+/// How loud the recording is right now (0 to 1), for the mic's glow; 0 when not recording.
+static LEVEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn level() -> f32 {
+    f32::from_bits(LEVEL.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))] // the activity is the only source
+pub fn set_level(level: f32) {
+    LEVEL.store(level.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    wake();
+}
+
 pub fn take_picked() -> Vec<Picked> {
     inbox(|b| std::mem::take(&mut b.0))
 }
@@ -423,6 +436,12 @@ mod jni_exports {
             (_, e) => Err(e.unwrap_or_else(|| "could not be read".into())),
         };
         super::picked(super::Picked { name, data });
+    }
+
+    /// The recording's loudness, ten times a second. Any thread.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onLevel(_: *mut JNIEnv, _: jclass, level: f32) {
+        super::set_level(level);
     }
 
     /// A finished recording (16 kHz mono 16-bit), or why there is none (`pcm` null). Any thread.

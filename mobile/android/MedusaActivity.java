@@ -92,6 +92,8 @@ public class MedusaActivity extends NativeActivity {
 
     /** A finished voice recording (16 kHz mono 16-bit), or `error` (then `pcm` is null) saying why there is none. */
     private static native void onHeard(byte[] pcm, String error);
+    /** How loud the last 100 ms of the recording was (0 to 1), for the mic's glow. */
+    private static native void onLevel(float level);
     /** The speech model is copied out of the APK and ready at {@code path} (src/voice.rs). */
     private static native void onVoiceModel(String path);
 
@@ -854,8 +856,15 @@ public class MedusaActivity extends NativeActivity {
                 int n = rec.read(buf, 0, buf.length);
                 if (n < 0) break;
                 out.write(buf, 0, n);
+                long sum = 0;
+                for (int i = 0; i + 1 < n; i += 2) {
+                    int v = (short) ((buf[i] & 0xff) | (buf[i + 1] << 8));
+                    sum += (long) v * v;
+                }
+                onLevel(n < 2 ? 0f : (float) Math.sqrt(sum / (double) (n / 2)) / 32768f);
             }
             recording = false;
+            onLevel(0f);
             rec.stop();
             rec.release();
             onHeard(out.toByteArray(), null);
