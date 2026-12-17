@@ -49,6 +49,10 @@ target_sdk_version = 34
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
 
+# alerts when a run is ready, blocked or merged (asked for at runtime on Android 13+)
+[[package.metadata.android.uses_permission]]
+name = "android.permission.POST_NOTIFICATIONS"
+
 # the in-app QR scanner (asked for at runtime, the first time the scanner opens)
 [[package.metadata.android.uses_permission]]
 name = "android.permission.CAMERA"

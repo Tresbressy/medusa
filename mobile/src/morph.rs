@@ -217,6 +217,9 @@ pub struct TabMorph {
     pub page: Rect,
     /// How far down the page its first row sits (just under the header): it is held at the shape's top.
     pub lead: f32,
+    /// 0: the page grows out of `tab` (a page opened from the header). ±1: a switch between tab buttons, where the
+    /// page slides in whole from that side (+1 the right) and the page left slides out the other way, side by side.
+    pub slide: f32,
 }
 
 /// The corner radius a tab's shape passes through on its way between its button and the page: a card's.
@@ -228,6 +231,9 @@ impl TabMorph {
     /// ends to a card's and square off onto the page's edges over the last stretch.
     pub fn at(&self, t: f32) -> Shape {
         let t = t.clamp(0.0, 1.0);
+        if self.slide != 0.0 {
+            return Shape::new(self.page.translate(vec2(self.slide * (1.0 - t) * self.page.width(), 0.0)), 0.0);
+        }
         let (a, b) = (self.tab.rect, self.page);
         let lead = t + 0.5 * t * (1.0 - t); // the top leads a little, without a jump
         let mix = |p: f32, q: f32, k: f32| p + (q - p) * k;
@@ -262,6 +268,9 @@ impl TabMorph {
     /// The top of what shows of the content, in its own layout: its first row while it is small (what lies under
     /// the header at rest never rides in the shape), the very top once it is the page.
     pub fn first_row(&self, t: f32) -> f32 {
+        if self.slide != 0.0 {
+            return self.page.top();
+        }
         self.page.top() + self.lead * (1.0 - t.clamp(0.0, 1.0))
     }
 
@@ -269,6 +278,9 @@ impl TabMorph {
     /// becomes the page (opaque all the way). It keeps the button's colour longer than an even blend would, so
     /// the shape reads as a shape over the page under it while it moves, and is the background when it lands.
     pub fn fill(&self, t: f32, button: Color32, ground: Color32) -> Color32 {
+        if self.slide != 0.0 {
+            return ground;
+        }
         blend(button, ground, t.clamp(0.0, 1.0).powi(2))
     }
 
@@ -280,7 +292,7 @@ impl TabMorph {
             return;
         }
         let lift = 4.0 * t * (1.0 - t);
-        if lift > 0.01 {
+        if lift > 0.01 && self.slide == 0.0 {
             paint::shadow(p, s.rect, s.radius, 24.0, 0.5 * lift);
         }
         paint::fill_outline(p, &s.outline(), |q| self.fill(t, button, ground(q)));
@@ -874,7 +886,7 @@ mod tests {
 
     fn tab_morph() -> TabMorph {
         let button = Rect::from_center_size(pos2(140.0, 860.0), vec2(80.0, 46.0));
-        TabMorph { tab: Shape::new(button, 23.0), page: Rect::from_min_size(Pos2::ZERO, vec2(412.0, 915.0)), lead: 70.0 }
+        TabMorph { tab: Shape::new(button, 23.0), page: Rect::from_min_size(Pos2::ZERO, vec2(412.0, 915.0)), lead: 70.0, slide: 0.0 }
     }
 
     #[test]

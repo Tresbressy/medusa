@@ -130,8 +130,8 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
         return;
     }
     ACTED.store(n + 1, Ordering::SeqCst);
+    // as a tap on the tab bar: no hint, so the pages slide
     let tab = |app: &mut crate::App, tab: Tab| {
-        app.nav_hint = Some(Anchor::Tab(tab));
         (app.tab, app.page, app.run) = (tab, None, None);
     };
     match what {
@@ -179,6 +179,19 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
             }
         }
         "prompts" => app.open_sheet(crate::Sheet::Prompts),
+        "drawer" => app.drawer = true,
+        "schedule" => {
+            app.goal = "Update the dependencies and fix what breaks".into();
+            app.open_sheet(crate::Sheet::Schedule);
+        }
+        "changes" => {
+            // the demo's first finished step, opened with a made-up diff
+            if let Some((r, t)) = app.snap.as_ref().and_then(|s| s.runs.first()).and_then(|r| r.tasks.iter().find(|t| t.status == "accepted").map(|t| (r.id.clone(), t.id.clone()))) {
+                let diff = "diff --git a/src/theme.ts b/src/theme.ts\n@@ -12,7 +12,9 @@ export const theme = {\n-  mode: 'light',\n+  mode: prefers('dark') ? 'dark' : 'light',\n+  follow: true,\n   accent: '#2f6b4f',\n";
+                app.task_focus = Some((r.clone(), t.clone(), ctx.input(|i| i.time))); // scrolled to it
+                app.changes = Some((r, t, Some(Ok((diff.into(), false)))));
+            }
+        }
         "merge" => app.open_sheet(crate::Sheet::Merge("r2".into())),
         "toast" => app.say("Can't reach the desktop at 192.168.1.20:47821. Check that Medusa is open.", crate::theme::ERR, ctx.input(|i| i.time), 30.0),
         "done" => app.say("Paused", crate::theme::OK, ctx.input(|i| i.time), 30.0),
@@ -291,6 +304,8 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
             Event { at: now - 6.0 * M, message: "Codex started Switch themes without a reload".into(), run: Some("r1".into()) },
             Event { at: now - 3.0 * M, message: "Claude Code is reviewing contrast".into(), run: Some("r1".into()) },
         ],
+        saved: vec!["Review the latest changes and fix anything that looks wrong".into(), "Update the dependencies and fix what breaks".into()],
+        schedules: vec![crate::api::Schedule { id: "s1".into(), goal: "Update the dependencies and fix what breaks".into(), at: now + 9.0 * 3_600_000.0, daily: true }],
     };
     if std::env::var("MEDUSA_DEMO").as_deref() == Ok("long") { long(snap, now) } else { snap }
 }

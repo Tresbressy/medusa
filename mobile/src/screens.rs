@@ -501,6 +501,22 @@ impl App {
                             let lit = focus.as_ref().filter(|(_, task, _)| *task == t.id).map(|(_, _, at)| *at);
                             let (row, ticking) = checklist_row(ui, &run, t, i + 1 == n, now, time, live, lit);
                             timer |= ticking;
+                            // a finished step opens its changes under it, fetched from the desktop on the tap
+                            if t.status == "accepted" {
+                                let open = self.changes.as_ref().is_some_and(|(r, k, _)| *r == run.id && *k == t.id);
+                                let hit = ui.interact(row, Id::unique(("changes", &run.id, &t.id)), Sense::click());
+                                if tapped(&hit) && self.live() {
+                                    android::haptic(android::Haptic::Select);
+                                    self.changes = (!open).then(|| (run.id.clone(), t.id.clone(), None));
+                                    if !open {
+                                        api::spawn_diff(self.base(), self.token.trim().into(), run.id.clone(), t.id.clone(), self.actions.0.clone(), ctx.clone());
+                                    }
+                                }
+                                if open {
+                                    let got = self.changes.as_ref().and_then(|c| c.2.clone());
+                                    changes_block(ui, got.as_ref(), time);
+                                }
+                            }
                             if let Some(at) = lit {
                                 let flag = Id::unique(("focus-scrolled", at.to_bits()));
                                 if !ui.ctx().data(|d| d.get_temp::<bool>(flag).unwrap_or(false)) {
@@ -547,8 +563,13 @@ impl App {
                     let bw = ((ui.available_width() - 8.0) / 2.0).min(220.0);
                     ui.horizontal(|ui| {
                         if finished(st) {
-                            ui.add_space(6.0);
-                            ui.label(RichText::new(if st == "merged" { "This run is merged." } else { "This run was cancelled." }).font(body()).color(MUTED));
+                            // the same goal as a new run, from the latest code
+                            if tapped(&pill(ui, doing("again", "Run again"), Some(Icon::Refresh), Kind::Primary, bw)) {
+                                self.await_new = Some(snap.runs.first().map(|r| r.id.clone()).unwrap_or_default());
+                                self.act(ctx, op("again"));
+                            }
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(if st == "merged" { "Merged." } else { "Cancelled." }).font(body()).color(MUTED));
                             return;
                         }
                         if st == "ready" {
@@ -649,6 +670,22 @@ impl App {
             self.anchor(Anchor::Page(Page::Runs), all.rect, 14.0, SURFACE, time);
             if tapped(&all) {
                 self.page = Some(Page::Runs);
+            }
+            // goals the desktop starts by itself; a tap asks before removing one
+            if !snap.schedules.is_empty() {
+                ui.add_space(10.0);
+                group_head(ui, &format!("Scheduled · {}", snap.schedules.len()));
+                card_with(ui, Margin::same(4), |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (i, x) in snap.schedules.iter().enumerate() {
+                        let row = crate::choice_row(ui, if x.daily { Icon::Refresh } else { Icon::Clock }, &x.goal, &crate::when(x.at, x.daily, now), TEXT, None);
+                        spot(["schedule-0", "schedule-1", "schedule-2"][i.min(2)], row.rect);
+                        if tapped(&row) {
+                            self.hint(Anchor::Sheet, row.rect, 16.0, RAISED, time);
+                            self.open_sheet(Sheet::Unschedule(x.id.clone()));
+                        }
+                    }
+                });
             }
             // what the runs made, a row of result cards that runs off the edge
             if !made.is_empty() {
@@ -1554,6 +1591,48 @@ thread_local! {
 /// reviewed, a tick once accepted, a clear stop mark when blocked), the title with the agent working it, and a line
 /// under it (the live step while it runs, the result once done, why it stopped). A step the desktop ticks off while
 /// it shows draws its tick in (at once with reduced motion). Returns the row and whether a timer shows.
+/// A finished step's changes, as the desktop sent them: added lines green, removed ones red, in mono.
+fn changes_block(ui: &mut Ui, got: Option<&api::Diff>, time: f64) {
+    ui.add_space(4.0);
+    let w = ui.available_width();
+    let (text, cut) = match got {
+        None => {
+            let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
+            paint::typing_dots(ui.painter(), pos2(r.left() + 38.0, r.center().y), time, MUTED);
+            return;
+        }
+        Some(Err(e)) => (format!("Could not load the changes: {e}"), false),
+        Some(Ok((d, _))) if d.trim().is_empty() => ("This step changed no files.".to_string(), false),
+        Some(Ok((d, cut))) => (d.clone(), *cut),
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = w - 24.0;
+    // shortcut: the first 300 lines are drawn; the desktop shows the rest
+    let lines: Vec<&str> = text.lines().collect();
+    for line in lines.iter().take(300) {
+        let color = if line.starts_with('+') && !line.starts_with("+++") {
+            OK
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            ERR
+        } else if line.starts_with("@@") || line.starts_with("diff ") {
+            FAINT
+        } else {
+            MUTED
+        };
+        job.append(line, 0.0, egui::TextFormat { font_id: mono(12.0), color, line_height: Some(16.0), ..Default::default() });
+        job.append("\n", 0.0, egui::TextFormat { font_id: mono(12.0), line_height: Some(16.0), ..Default::default() });
+    }
+    if cut || lines.len() > 300 {
+        job.append("Longer than this. The desktop shows all of it.", 0.0, egui::TextFormat { font_id: caption(), color: FAINT, ..Default::default() });
+    }
+    let g = ui.painter().layout_job(job);
+    let (r, _) = ui.allocate_exact_size(vec2(w, g.size().y + 20.0), Sense::hover());
+    spot("changes", r);
+    ui.painter().rect_filled(r, 12.0, BG);
+    ui.painter().galley(r.min + vec2(12.0, 10.0), g, MUTED);
+    ui.add_space(6.0);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f64, live: bool, lit: Option<f64>) -> (Rect, bool) {
     let w = ui.available_width();

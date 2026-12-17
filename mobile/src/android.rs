@@ -44,6 +44,24 @@ pub fn haptic(kind: Haptic) {
     let _ = kind;
 }
 
+/// Asks once, the first time the app is connected, to show alerts (Android 13+; earlier ones allow them).
+pub fn ask_alerts() {
+    #[cfg(target_os = "android")]
+    jni_exports::call_activity(c"askAlerts", c"()V", &[]);
+}
+
+/// A system notification for run `id` while the app is not in front (MedusaActivity checks): tapping it opens
+/// the run. Called on the stream thread, which keeps running while the app is in the background.
+pub fn alert(id: &str, title: &str, text: &str) {
+    #[cfg(target_os = "android")]
+    {
+        let msg = format!("{id}\u{1f}{}\u{1f}{}", title.replace('\u{1f}', " "), text.replace('\u{1f}', " "));
+        jni_exports::call_activity_text(c"alert", c"([B)V", &msg, |a| vec![a]);
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (id, title, text);
+}
+
 /// Starts (asking for the camera permission first if needed) or stops MedusaActivity's Camera2 capture.
 #[cfg(target_os = "android")]
 pub fn camera(on: bool) {

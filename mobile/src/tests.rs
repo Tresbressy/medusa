@@ -162,6 +162,10 @@ fn connection_lost_shows_wherever_no_offline_screen_does() {
     assert!(app.shows_banner(), "the empty Home greeting must say the desktop is offline");
     app.tab = Tab::Desktop;
     assert!(!app.shows_banner(), "Agents shows its own offline screen");
+    app.tab = Tab::Tasks;
+    assert!(!app.shows_banner(), "Tasks shows its own offline screen, so the banner would say it twice");
+    app.tab = Tab::Outputs;
+    assert!(!app.shows_banner(), "so does Outputs");
     app.tab = Tab::Chat;
     app.run = Some("r1".into());
     assert!(!app.shows_banner(), "a run with nothing loaded shows the offline screen");
@@ -1457,10 +1461,9 @@ fn rect_gap(a: Rect, b: Rect) -> f32 {
 }
 
 #[test]
-fn switching_tabs_morphs_the_old_page_into_its_button_and_the_new_one_out_of_its_own() {
-    // the owner: "the tab you switch from gets smaller and the one you switch to gets bigger, like a shape
-    // morphing", with the page's real content inside it the whole way (an empty box growing out of the tab was
-    // turned down before) and no fade
+fn switching_tabs_slides_the_pages_side_by_side_in_the_tab_bars_order() {
+    // the owner's recording: the tapped tab's page slides in whole from its side while the page left slides out
+    // the other way, both with their real content, nothing faded and no gap between them
     let mut phone = with_project();
     let home = phone.texts();
     phone.app.go_tab(Tab::Desktop);
@@ -1471,17 +1474,14 @@ fn switching_tabs_morphs_the_old_page_into_its_button_and_the_new_one_out_of_its
     phone.idle(1.5);
     phone.app.last_grow = None;
     LAYER_OPACITY.with(|o| o.set(1.0));
-    let chat_button = phone.app.anchors[&Anchor::Tab(Tab::Chat)].shape;
-    let desk_button = phone.app.anchors[&Anchor::Tab(Tab::Desktop)].shape;
     let full = Rect::from_min_size(Pos2::ZERO, phone.size);
     phone.tap(Phone::spot("tab-desktop").center());
     assert_eq!(phone.app.tab, Tab::Desktop);
-    let (mut frames, mut last_out, mut last_in): (usize, Option<morph::Shape>, Option<morph::Shape>) = (0, None, None);
-    let mut first = true;
+    let (mut frames, mut last_x) = (0, f32::INFINITY);
     while phone.app.switching() {
         frames += 1;
         assert!(frames < 40, "the switch lands");
-        assert!(phone.app.nav.is_none() && phone.app.last_grow.is_none(), "no card-style container: the pages are the shapes");
+        assert!(phone.app.nav.is_none() && phone.app.last_grow.is_none(), "no card-style container");
         let painted = phone.painted();
         let morphs = phone.morphs();
         if phone.app.tabs.is_empty() {
@@ -1489,44 +1489,30 @@ fn switching_tabs_morphs_the_old_page_into_its_button_and_the_new_one_out_of_its
         }
         let incoming = morphs.iter().find(|m| m.0 == Screen::Desktop).expect("the page heading in is drawn every frame").1;
         let outgoing = morphs.iter().find(|m| m.0 == Screen::Home).map(|m| m.1);
-        if first {
-            // it starts in its button: no part of it far from the Desktop button
-            assert!(rect_gap(incoming.rect, desk_button.rect) < 90.0, "the new page starts at its button: {:?} vs {:?}", incoming.rect, desk_button.rect);
-            assert!(incoming.radius > desk_button.radius * 0.8, "with the button's round corners: {}", incoming.radius);
-            let out = outgoing.expect("the old page is still there on the first frame");
-            assert!(rect_gap(out.rect, full) < 60.0, "the old page starts as the whole screen: {:?}", out.rect);
-            first = false;
+        // whole pages, the new one coming from the right (Desktop is right of Chat) and only ever moving left
+        assert!((incoming.rect.size() - full.size()).length() < 0.5 && incoming.rect.top() == full.top(), "a whole page: {:?}", incoming.rect);
+        assert!(incoming.rect.left() >= -0.5 && incoming.rect.left() <= last_x + 0.01, "it comes in from the right: {} then {}", last_x, incoming.rect.left());
+        last_x = incoming.rect.left();
+        if let Some(out) = outgoing {
+            // the old page leaves to the left, edge to edge with the new one
+            assert!((out.rect.right() - incoming.rect.left()).abs() < 2.0, "side by side: {:?} and {:?}", out.rect, incoming.rect);
         }
-        if let Some(prev) = last_in {
-            assert!(incoming.rect.width() >= prev.rect.width() - 0.01 && incoming.rect.height() >= prev.rect.height() - 0.01, "the new page only grows");
-        }
-        if let (Some(prev), Some(out)) = (last_out, outgoing) {
-            assert!(out.rect.width() <= prev.rect.width() + 0.01 && out.rect.height() <= prev.rect.height() + 0.01, "the old page only shrinks");
-            // towards its own button
-            assert!(rect_gap(out.rect, chat_button.rect) <= rect_gap(prev.rect, chat_button.rect) + 0.01, "the old page heads for the Chat button");
-        }
-        // the new page's own words show inside its shape from the first frame it is out of the tab bar (never an
-        // empty box), and nowhere outside it
-        let tabs_top = Phone::spot("tab-chat").top() - 5.0;
+        // the new page's own words show inside it, and nowhere outside it
         let mut inside = 0;
         for p in &painted {
             if let Painted::Text(s, r, clip) = p
                 && desk.contains_key(s)
                 && clip.intersects(*r)
             {
-                assert!(incoming.rect.expand(1.0).contains_rect(clip.intersect(*r)), "{s:?} shows only inside its page's shape");
+                assert!(incoming.rect.expand(1.0).contains_rect(clip.intersect(*r)), "{s:?} shows only inside its page");
                 inside += 1;
             }
         }
-        if incoming.rect.top() < tabs_top - 60.0 {
-            assert!(inside > 0, "frame {frames}: the new page's shape shows its content, not an empty box ({:?})", incoming.rect);
+        if incoming.rect.left() < full.right() - 60.0 {
+            assert!(inside > 0, "frame {frames}: the new page shows its content, not an empty box ({:?})", incoming.rect);
         }
-        last_in = Some(incoming);
-        last_out = outgoing.or(last_out);
     }
     assert!((8..=30).contains(&frames), "about a third of a second at 60 fps, not {frames} frames");
-    let out = last_out.expect("the old page was drawn");
-    assert!(rect_gap(out.rect, chat_button.rect) < 120.0, "the old page ends in the Chat button: {:?}", out.rect);
     assert_eq!(LAYER_OPACITY.with(|o| o.get()), 1.0, "no page was faded");
     assert_eq!(phone.app.shown, Screen::Desktop);
     // landed: the page is drawn as it rests, every word where it rests
@@ -1536,6 +1522,12 @@ fn switching_tabs_morphs_the_old_page_into_its_button_and_the_new_one_out_of_its
             assert!((now.min - r.min).length() < 0.75, "{s:?} rests where it did before");
         }
     }
+    // and back: Chat is left of Desktop, so it comes in from the left
+    phone.tap(Phone::spot("tab-chat").center());
+    phone.frame(vec![]);
+    phone.frame(vec![]);
+    let back = phone.morphs().into_iter().find(|m| m.0 == Screen::Home).expect("Home slides back in").1;
+    assert!(back.rect.left() < 0.0, "from the left: {:?}", back.rect);
 }
 
 #[test]
@@ -1560,7 +1552,7 @@ fn a_tap_mid_switch_carries_every_page_on_from_where_it_is() {
         assert!(rect_gap(now.1.rect, was.1.rect) < 300.0, "{name} carries on from where it was: {:?} then {:?}", was.1.rect, now.1.rect);
     }
     let tasks = after.iter().find(|m| m.0 == Screen::Tasks).expect("Tasks comes out of its button");
-    assert!(tasks.2 < 0.15, "and starts small: {}", tasks.2);
+    assert!(tasks.2 < 0.15, "and starts at the side: {}", tasks.2);
     // back to the first tab: Home, still on its way into its button, turns round and grows back
     phone.frame(vec![]);
     let home_now = phone.app.tabs.iter().find(|a| a.screen == Screen::Home).map(|a| a.open.value());
@@ -3201,4 +3193,95 @@ fn icon_strokes_turn_smoothly_with_no_beads_on_arcs_or_corners() {
     // An open line keeps its ends exactly where they were
     let tick = paint::round_corners(&[pos2(0.0, 0.0), pos2(3.0, 3.0), pos2(9.0, -3.0)], 1.4, false);
     assert_eq!((tick[0], *tick.last().unwrap()), (pos2(0.0, 0.0), pos2(9.0, -3.0)));
+}
+
+#[test]
+fn schedule_times_read_in_local_words() {
+    let now = midnight(1_797_249_600_000.0) + 10.0 * 3_600_000.0; // 10:00 local
+    assert_eq!(when(now + 3_600_000.0, false, now), "Today at 11:00");
+    assert_eq!(when(midnight(now) + 33.0 * 3_600_000.0, false, now), "Tomorrow at 09:00");
+    assert_eq!(when(midnight(now) + 9.0 * 3_600_000.0, true, now), "Every day at 09:00");
+    let names: Vec<_> = presets(now).iter().map(|p| p.0).collect();
+    assert_eq!(names, ["In an hour", "Tonight", "Tomorrow morning", "Every day"]);
+    assert!(presets(now).iter().all(|p| p.2 > now), "every preset is ahead");
+    // late in the evening "Tonight" has gone; before nine, every day starts today
+    let late = midnight(now) + 22.0 * 3_600_000.0;
+    assert!(!presets(late).iter().any(|p| p.0 == "Tonight"));
+    let early = midnight(now) + 7.0 * 3_600_000.0;
+    assert_eq!(presets(early).last().unwrap().2, midnight(now) + 9.0 * 3_600_000.0);
+}
+
+#[test]
+fn add_sheet_offers_saved_goals_when_empty_and_keeping_once_typed() {
+    let mut app = App::blank();
+    app.snap = Some(Snapshot { saved: vec!["Ship it".into(), "a".into(), "b".into(), "c".into()], ..Default::default() });
+    app.conn = Conn::Live;
+    app.link = Some(channel());
+    let rows = app.add_rows();
+    assert_eq!(rows[..4], [Add::Attach, Add::Saved("Ship it".into()), Add::Saved("a".into()), Add::Saved("b".into())], "three kept goals at most");
+    assert_eq!(rows.len(), 4 + STARTERS.len());
+    app.goal = "Ship it".into();
+    assert_eq!(app.add_rows()[..2], [Add::Attach, Add::Schedule], "a goal already kept is not offered again");
+    app.goal = "New thing".into();
+    assert_eq!(app.add_rows()[..3], [Add::Attach, Add::Save, Add::Schedule]);
+}
+
+#[test]
+fn changes_answer_only_the_row_still_open() {
+    let mut app = App::blank();
+    app.changes = Some(("r1".into(), "t2".into(), None));
+    let tx = app.actions.0.clone();
+    tx.send(Msg::Diff("r1".into(), "t1".into(), Ok(("old".into(), false)))).unwrap();
+    tx.send(Msg::Diff("r1".into(), "t2".into(), Ok(("+new".into(), true)))).unwrap();
+    app.drain(0.0);
+    assert_eq!(app.changes.unwrap().2, Some(Ok(("+new".to_string(), true))));
+}
+
+#[test]
+fn saved_goals_and_schedules_work_from_the_plus_sheet_and_tasks() {
+    let mut phone = Phone::paired();
+    phone.app.snap = Some(Snapshot {
+        saved: vec!["Update the dependencies".into()],
+        schedules: vec![api::Schedule { id: "s1".into(), goal: "Nightly checks".into(), at: now_ms() + 3_600_000.0, daily: true }],
+        ..Default::default()
+    });
+    phone.idle(0.5);
+    phone.tap(Phone::spot("plus").center());
+    phone.idle(1.0);
+    phone.tap(Phone::spot("saved-0").center());
+    assert_eq!(phone.app.goal, "Update the dependencies", "a kept goal fills the empty composer");
+    phone.idle(0.6);
+    phone.tap(Phone::spot("plus").center());
+    phone.idle(1.0);
+    phone.tap(Phone::spot("add-schedule").center());
+    assert_eq!(phone.app.sheet, Some(Sheet::Schedule), "the typed goal asks when");
+    phone.idle(1.0);
+    phone.tap(Phone::spot("when-0").center());
+    assert!(phone.app.sheet.is_none() && phone.app.goal.is_empty(), "picking a time sends it and clears the composer");
+    phone.idle(0.6);
+    phone.app.go_tab(Tab::Tasks);
+    phone.idle(1.0);
+    phone.tap(Phone::spot("schedule-0").center());
+    assert_eq!(phone.app.sheet, Some(Sheet::Unschedule("s1".into())), "a schedule asks before it goes");
+}
+
+#[test]
+fn the_app_moves_aside_with_the_drawer_and_settles_back_under_a_sheet() {
+    let mut phone = Phone::paired();
+    phone.idle(0.5);
+    let moved = |p: &Phone| p.ctx.layer_transform_to_global(egui::LayerId::background()).unwrap_or_default();
+    assert_eq!(moved(&phone), Default::default(), "at rest the app is where it is");
+    phone.app.drawer = true;
+    phone.idle(1.0);
+    let w = drawer_width(phone.ctx.content_rect());
+    assert!((moved(&phone).translation.x - w).abs() < 2.0, "pushed aside by the drawer's width: {:?}", moved(&phone));
+    phone.app.drawer = false;
+    phone.idle(1.5);
+    assert_eq!(moved(&phone), Default::default());
+    phone.app.open_sheet(Sheet::Prompts);
+    phone.idle(1.0);
+    assert!((moved(&phone).scaling - 0.96).abs() < 0.005, "a little smaller under a sheet: {:?}", moved(&phone));
+    phone.app.sheet = None;
+    phone.idle(1.5);
+    assert_eq!(moved(&phone), Default::default());
 }

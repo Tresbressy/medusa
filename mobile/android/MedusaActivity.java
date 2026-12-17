@@ -3,6 +3,10 @@ package dev.medusa.remote;
 import android.Manifest;
 import android.animation.ValueAnimator;
 import android.app.NativeActivity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -719,6 +723,46 @@ public class MedusaActivity extends NativeActivity {
         if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return; // reopened from recents
         String uri = intent.getDataString();
         if (uri != null) onLink(uri);
+    }
+
+    private static final String ALERTS = "android.permission.POST_NOTIFICATIONS"; // Android 13+
+    private static final int REQUEST_ALERTS = 48;
+
+    /** Asks once (Android 13+) to show alerts, the first time the app is connected to the desktop. */
+    public void askAlerts() {
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(ALERTS) == PackageManager.PERMISSION_GRANTED) return;
+            android.content.SharedPreferences prefs = getSharedPreferences("medusa", MODE_PRIVATE);
+            if (prefs.getBoolean("askedAlerts", false) || asking) return;
+            prefs.edit().putBoolean("askedAlerts", true).apply();
+            requestPermissions(new String[] {ALERTS}, REQUEST_ALERTS);
+        });
+    }
+
+    /**
+     * Called from Rust (src/android.rs) on the stream thread when a run needs the user or is done: "run id, title,
+     * text" joined by U+001F as UTF-8. Shown only while the app is not in front; a tap opens that run.
+     */
+    public void alert(final byte[] utf8) {
+        final String[] part = new String(utf8, StandardCharsets.UTF_8).split("\u001f", 3);
+        if (part.length != 3) return;
+        runOnUiThread(() -> {
+            if (resumed) return; // the app on screen already shows it
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null || (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(ALERTS) != PackageManager.PERMISSION_GRANTED)) return;
+            nm.createNotificationChannel(new NotificationChannel("runs", "Runs", NotificationManager.IMPORTANCE_DEFAULT));
+            Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse("medusa://run?id=" + Uri.encode(part[0])), this, MedusaActivity.class);
+            PendingIntent tap = PendingIntent.getActivity(this, part[0].hashCode(), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            int icon = getResources().getIdentifier("ic_launcher_monochrome", "drawable", getPackageName());
+            Notification n = new Notification.Builder(this, "runs")
+                    .setSmallIcon(icon != 0 ? icon : android.R.drawable.stat_notify_more)
+                    .setContentTitle(part[1])
+                    .setContentText(part[2])
+                    .setContentIntent(tap)
+                    .setAutoCancel(true)
+                    .build();
+            nm.notify(part[0].hashCode(), n); // one alert per run: a newer state replaces the older
+        });
     }
 
     /** Android's own file picker (photos, PDFs, text, any file). The pick comes back in onActivityResult. */

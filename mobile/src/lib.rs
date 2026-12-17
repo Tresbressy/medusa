@@ -113,6 +113,23 @@ enum Sheet {
     Prompts,
     /// The composer's approvals: how far agents go without asking.
     Access,
+    /// When to start the goal typed in the composer.
+    Schedule,
+    /// Removing a scheduled goal (its id).
+    Unschedule(String),
+}
+
+/// A row of the + sheet.
+#[derive(Clone, PartialEq, Debug)]
+enum Add {
+    Attach,
+    /// Keep the typed goal to start again later.
+    Save,
+    /// Start the typed goal at a time.
+    Schedule,
+    /// A kept goal, shown while the composer is empty.
+    Saved(String),
+    Starter(usize),
 }
 
 /// The approval levels, as the desktop's composer pill names them (src/labels.ts): what is sent, the name, what
@@ -278,6 +295,10 @@ struct App {
     tabs: Vec<TabArea>,
     /// The tab pages' shapes drawn last, and their progress (tests read them).
     last_tabs: Vec<(Screen, morph::TabMorph, f32)>,
+    /// The alerts permission is asked once a launch, on the first live snapshot.
+    asked_alerts: bool,
+    /// The task whose changes are open under its row on the run screen (run, task), and what the desktop sent.
+    changes: Option<(String, String, Option<api::Diff>)>,
     /// The same one level up: the pair screen or the paired app.
     root_shown: Root,
     root_nav: Option<Nav<Root>>,
@@ -686,6 +707,8 @@ impl App {
             nav: None,
             tabs: Vec::new(),
             last_tabs: Vec::new(),
+            asked_alerts: false,
+            changes: None,
             root_shown: Root::Pair,
             root_nav: None,
             anchors: Default::default(),
@@ -782,6 +805,13 @@ impl App {
 
     /// A `medusa://pair` link from the browser: pair right away, or ask first when it would replace a paired desktop.
     fn on_link(&mut self, ctx: &egui::Context, uri: &str, now: f64) {
+        // a tapped alert: its run opens (an id it no longer has shows the run's own "not found")
+        if let Some(id) = run_link(uri) {
+            if self.paired {
+                self.open_run(&id);
+            }
+            return;
+        }
         let Some(t) = api::parse_link(uri) else {
             self.say("That pairing link is not valid. Scan the QR code again.", ERR, now, 5.0);
             return;
@@ -1219,7 +1249,11 @@ impl App {
         let (op, id) = match &sheet {
             Sheet::Cancel(id) => ("cancel", id),
             Sheet::Merge(id) => ("merge", id),
-            Sheet::Prompts | Sheet::Access => return,
+            Sheet::Unschedule(id) => {
+                self.act(ctx, serde_json::json!({ "op": "unschedule", "id": id }));
+                return;
+            }
+            Sheet::Prompts | Sheet::Access | Sheet::Schedule => return,
         };
         self.act(ctx, serde_json::json!({ "op": op, "run": id }));
     }
@@ -1259,7 +1293,8 @@ impl App {
 
     /// The connection-lost banner, everywhere except screens that show the offline state themselves.
     fn shows_banner(&self) -> bool {
-        let offline_screen = self.snap.is_none() && (self.tab == Tab::Desktop && self.page.is_none() || (self.tab == Tab::Chat && self.run.is_some()));
+        // Tasks, Outputs and Desktop at their top, and an open run, show "Can't reach the desktop" in place.
+        let offline_screen = self.snap.is_none() && if self.tab == Tab::Chat { self.run.is_some() } else { self.page.is_none() };
         self.down().is_some() && !offline_screen
     }
 
@@ -1295,9 +1330,21 @@ impl App {
                     }
                     self.snap = Some(*s);
                     self.conn = Conn::Live;
+                    if !self.asked_alerts {
+                        self.asked_alerts = true; // once a launch; Android itself never asks twice
+                        android::ask_alerts();
+                    }
                 }
                 Msg::Down(why) => self.conn = Conn::Down(why),
                 Msg::Ping => {}
+                Msg::Diff(run, task, r) => {
+                    // only the row still open takes it; a closed or since-changed one drops a late answer
+                    if let Some((open_run, open_task, got)) = self.changes.as_mut()
+                        && *open_run == run && *open_task == task
+                    {
+                        *got = Some(r);
+                    }
+                }
                 Msg::Done(op, r) => {
                     // each result is its own action's: a cancel confirmed while a start is on its way neither
                     // speaks for the start nor sends its goal back
@@ -1357,6 +1404,12 @@ impl App {
     }
 }
 
+/// The run a tapped alert opens: `medusa://run?id=<id>`, an id of letters, digits and dashes.
+fn run_link(uri: &str) -> Option<String> {
+    let id = uri.strip_prefix("medusa://run?id=")?;
+    (!id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| id.to_string())
+}
+
 /// `text` cut to `max` characters with an ellipsis, on one line.
 fn clip(text: &str, max: usize) -> String {
     let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1376,6 +1429,11 @@ fn done_message(op: &str) -> &'static str {
         "cancel" => "Run cancelled",
         "merge" => "Merged",
         "refresh" => "Refreshing usage",
+        "save" => "Goal saved",
+        "unsave" => "Saved goal removed",
+        "schedule" => "Scheduled",
+        "unschedule" => "Schedule removed",
+        "again" => "Starting again",
         _ => "Done",
     }
 }
@@ -1476,10 +1534,16 @@ impl eframe::App for App {
                 timer = self.roots(ui, &ctx, top, bottom, now, time, pairing, &ground);
             }
         });
+        let (mut push, mut recede) = (0.0, 0.0);
         if !covered && !pairing {
-            self.drawer_ui(&ctx, top, bottom, time);
-            self.sheet_ui(&ctx, bottom, time);
+            push = self.drawer_ui(&ctx, top, bottom, time);
+            recede = self.sheet_ui(&ctx, bottom, time);
         }
+        // the app moves aside with the drawer (pushed, not covered) and settles back a little under a sheet
+        let screen = ctx.content_rect();
+        let scale = 1.0 - 0.04 * recede.clamp(0.0, 1.0);
+        let shift = vec2(push * drawer_width(screen), 0.0) + screen.center().to_vec2() * (1.0 - scale);
+        ctx.set_transform_layer(egui::LayerId::background(), egui::emath::TSTransform::new(shift, scale));
         let scan_wake = self.scanner_ui(&ctx, top, bottom, time);
         if !motion::reduced() && time < splash + SPLASH {
             self.splash_ui(&ctx, time - splash, &ground);
@@ -1667,13 +1731,19 @@ impl App {
             // comes out of it
             let cells = tab_cells(lay.tabs);
             let mut open: Vec<(f32, Screen)> = Vec::new();
+            let target = tab_index(cur.tab());
+            // the page coming in enters from the side of the tab it is to the one most on screen; the others leave
+            // towards their own side, so a switch reads as the pages lying side by side in the tab bar's order
+            let was = tabs.iter().rev().skip(1).max_by(|a, b| a.open.value().total_cmp(&b.open.value())).map_or(target, |a| a.index());
             for (k, a) in tabs.iter().enumerate() {
-                // a page is wholly in its button (under the tab bar) for the last few percent of its way there:
+                let side = if k + 1 == tabs.len() { target - was } else { a.index() - target };
+                let slide = if a.from.is_some() { 0.0 } else if side < 0.0 { -1.0 } else { 1.0 };
+                // a page growing out of its button is wholly in it for the last few percent of its way there:
                 // the spring's long, slow end is never shown as a sliver lingering over the bar
-                let t = ((a.open.value() - TAB_TUCK) / (1.0 - TAB_TUCK)).clamp(0.0, 1.0);
+                let t = if slide != 0.0 { a.open.value() } else { ((a.open.value() - TAB_TUCK) / (1.0 - TAB_TUCK)).clamp(0.0, 1.0) };
                 let at = cells[a.tab() as usize].1;
                 let (button, fill) = a.from.map_or((morph::Shape::new(at, at.height() / 2.0), RAISED), |s| (s.shape, s.fill));
-                let m = morph::TabMorph { tab: button, page: full, lead: self.layout(a.heading(), full, top, bottom, banner).pad.top };
+                let m = morph::TabMorph { tab: button, page: full, lead: self.layout(a.heading(), full, top, bottom, banner).pad.top, slide };
                 self.last_tabs.push((a.heading().clone(), m, t));
                 open.push((a.open.value(), a.heading().clone()));
                 m.paint(ui.painter(), t, fill, |q| ground.at(full, q));
@@ -2531,12 +2601,13 @@ impl App {
         }
     }
 
-    fn drawer_ui(&mut self, ctx: &egui::Context, top: f32, bottom: f32, time: f64) {
+    /// The drawer, and how far it is open (0..1, a little past 1 as its spring settles).
+    fn drawer_ui(&mut self, ctx: &egui::Context, top: f32, bottom: f32, time: f64) -> f32 {
         // a spring, so a tap mid-way reverses smoothly; the scrim follows the same value
         let t = motion::follow(ctx, Id::unique("drawer"), if self.drawer { 1.0 } else { 0.0 }, time);
         if self.swipe.is_none() && t <= 0.001 {
             self.drawer_at = time; // rows stagger in from the next opening
-            return;
+            return 0.0;
         }
         let t = t.max(0.0);
         let screen = ctx.content_rect();
@@ -2630,16 +2701,19 @@ impl App {
                 (self.tab, self.page, self.drawer) = (Tab::Desktop, Some(Page::Settings), false);
             }
         });
+        t
     }
 
     /// Bottom sheet: grows out of the button that opened it (its outline, corners and fill morph into the sheet's,
     /// its content revealed through it) over a dimming scrim, and shrinks back into the button when it closes.
     /// It follows a finger pulling it down; let go past a third of its height or with a flick, it goes.
-    fn sheet_ui(&mut self, ctx: &egui::Context, bottom: f32, time: f64) {
+    /// The open sheet, and how far it is open (0..1).
+    fn sheet_ui(&mut self, ctx: &egui::Context, bottom: f32, time: f64) -> f32 {
         // a list sheet (+ or the approvals) is as tall as its rows; a question is CONFIRM_H
         let rows = match self.sheet.as_ref().or(self.sheet_last.as_ref()) {
-            Some(Sheet::Prompts) => STARTERS.len() + 1,
+            Some(Sheet::Prompts) => self.add_rows().len(),
             Some(Sheet::Access) => ACCESS.len(),
+            Some(Sheet::Schedule) => presets(now_ms()).len(),
             _ => 0,
         };
         let prompts = rows > 0;
@@ -2661,9 +2735,9 @@ impl App {
         }
         if m <= 0.0 && !self.sheet_m.moving() {
             motion::follow_set(ctx, off_id, 0.0, time);
-            return;
+            return 0.0;
         }
-        let Some(sheet) = self.sheet_last.clone() else { return };
+        let Some(sheet) = self.sheet_last.clone() else { return 0.0 };
         let screen = ctx.content_rect();
         egui::Area::new(Id::unique("sheet-scrim")).fade_in(false).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
@@ -2678,6 +2752,12 @@ impl App {
         let (title, text, yes, no, yes_kind) = match sheet {
             Sheet::Prompts => ("Add", String::new(), "", "", Kind::Primary),
             Sheet::Access => ("Approvals", String::new(), "", "", Kind::Primary),
+            Sheet::Schedule => ("Start it", String::new(), "", "", Kind::Primary),
+            Sheet::Unschedule(ref id) => {
+                let s = self.snap.as_ref().and_then(|s| s.schedules.iter().find(|x| &x.id == id));
+                let what = s.map_or("This goal".to_string(), |x| format!("“{}”", clip(&x.goal, 60)));
+                ("Remove this schedule?", format!("{what} no longer starts by itself. Runs it already started carry on."), "Remove", "Keep it", Kind::Danger)
+            }
             Sheet::Cancel(_) => (
                 "Cancel this run?",
                 format!("{goal} stops now. Finished work stays on {branch}; nothing is merged."),
@@ -2746,7 +2826,7 @@ impl App {
                             for (i, (level, name, what)) in ACCESS.into_iter().enumerate() {
                                 let full = level == "full";
                                 let kind = [Icon::Lock, Icon::Sparkle, Icon::Alert][i];
-                                let row = choice_row(ui, kind, name, what, if full { CAUTION } else { TEXT }, level == now.as_str());
+                                let row = choice_row(ui, kind, name, what, if full { CAUTION } else { TEXT }, (level == now.as_str()).then_some(Icon::Check));
                                 screens::spot(["access-ask", "access-auto", "access-full"][i], row.rect);
                                 if tapped(&row) && self.sheet.is_some() {
                                     android::haptic(android::Haptic::Select);
@@ -2762,17 +2842,58 @@ impl App {
                             }
                             return;
                         }
-                        let attach = starter_row(ui, Icon::Folder, "Attach a file", "A photo, PDF, text or any file, up to 10 MB");
-                        screens::spot("attach", attach.rect);
-                        if tapped(&attach) && self.sheet.is_some() {
-                            self.sheet = None;
-                            android::pick_file();
+                        if sheet == Sheet::Schedule {
+                            let goal = self.goal.trim().to_string();
+                            for (i, (name, line, at, daily)) in presets(now_ms()).into_iter().enumerate() {
+                                let row = choice_row(ui, if daily { Icon::Refresh } else { Icon::Clock }, name, &line, TEXT, None);
+                                screens::spot(["when-0", "when-1", "when-2", "when-3"][i], row.rect);
+                                if tapped(&row) && self.sheet.is_some() {
+                                    android::haptic(android::Haptic::Select);
+                                    self.sheet = None;
+                                    self.goal.clear();
+                                    self.act(ctx, serde_json::json!({ "op": "schedule", "goal": goal, "at": at, "daily": daily }));
+                                }
+                            }
+                            return;
                         }
-                        for (i, (kind, name, start)) in STARTERS.into_iter().enumerate() {
-                            let row = starter_row(ui, kind, name, start);
-                            screens::spot(["starter-0", "starter-1", "starter-2", "starter-3", "starter-4"][i], row.rect);
-                            if tapped(&row) && self.sheet.is_some() {
-                                self.fill_goal(ctx, start);
+                        for (i, add) in self.add_rows().into_iter().enumerate() {
+                            let (row, remove) = match &add {
+                                Add::Attach => (starter_row(ui, Icon::Folder, "Attach a file", "A photo, PDF, text or any file, up to 10 MB"), false),
+                                Add::Save => (starter_row(ui, Icon::Plus, "Save this goal", "Start it again later in one tap"), false),
+                                Add::Schedule => (starter_row(ui, Icon::Clock, "Schedule this goal", "The desktop starts it when you pick"), false),
+                                Add::Saved(g) => saved_row(ui, g),
+                                Add::Starter(k) => {
+                                    let (kind, name, start) = STARTERS[*k];
+                                    (starter_row(ui, kind, name, start), false)
+                                }
+                            };
+                            let name = match &add {
+                                Add::Attach => "attach",
+                                Add::Save => "add-save",
+                                Add::Schedule => "add-schedule",
+                                Add::Saved(_) => ["saved-0", "saved-1", "saved-2"][i.saturating_sub(1).min(2)],
+                                Add::Starter(k) => ["starter-0", "starter-1", "starter-2", "starter-3", "starter-4"][*k],
+                            };
+                            screens::spot(name, row.rect);
+                            if !tapped(&row) || self.sheet.is_none() {
+                                continue;
+                            }
+                            match add {
+                                Add::Attach => {
+                                    self.sheet = None;
+                                    android::pick_file();
+                                }
+                                Add::Save => {
+                                    self.sheet = None;
+                                    self.act(ctx, serde_json::json!({ "op": "save", "goal": self.goal.trim() }));
+                                }
+                                Add::Schedule => {
+                                    android::haptic(android::Haptic::Select);
+                                    self.sheet = Some(Sheet::Schedule);
+                                }
+                                Add::Saved(g) if remove => self.act(ctx, serde_json::json!({ "op": "unsave", "goal": g })),
+                                Add::Saved(g) => self.fill_goal(ctx, &g),
+                                Add::Starter(k) => self.fill_goal(ctx, STARTERS[k].2),
                             }
                         }
                     });
@@ -2808,6 +2929,7 @@ impl App {
                 ui.interact(rest, Id::unique("sheet-moving"), Sense::click_and_drag());
             }
         });
+        m
     }
 
     /// The first 0.95 s: the Medusa mark traces itself over a cover painted in the backdrop, the wordmark rises,
@@ -3051,8 +3173,70 @@ const PROJECT_GROUND: Color32 = HIGH;
 fn sheet_run(s: &Sheet) -> Option<&String> {
     match s {
         Sheet::Cancel(id) | Sheet::Merge(id) => Some(id),
-        Sheet::Prompts | Sheet::Access => None,
+        Sheet::Prompts | Sheet::Access | Sheet::Schedule | Sheet::Unschedule(_) => None,
     }
+}
+
+impl App {
+    /// The + sheet's rows: kept goals while the composer is empty, keeping or scheduling the goal once one is typed.
+    fn add_rows(&self) -> Vec<Add> {
+        let goal = self.goal.trim();
+        let saved = self.snap.as_ref().map_or(&[][..], |s| &s.saved[..]);
+        let mut rows = vec![Add::Attach];
+        if goal.is_empty() {
+            rows.extend(saved.iter().take(3).map(|g| Add::Saved(g.clone())));
+        } else if self.live() {
+            if !saved.iter().any(|g| g == goal) {
+                rows.push(Add::Save);
+            }
+            rows.push(Add::Schedule);
+        }
+        rows.extend((0..STARTERS.len()).map(Add::Starter));
+        rows
+    }
+}
+
+/// A kept goal in the + sheet, with an × at its end; true when the × was tapped (it is removed, not filled in).
+fn saved_row(ui: &mut Ui, goal: &str) -> (egui::Response, bool) {
+    let row = choice_row(ui, Icon::Refresh, goal, "Saved goal", TEXT, Some(Icon::Close));
+    let remove = row.interact_pointer_pos().is_some_and(|p| p.x > row.rect.right() - 52.0);
+    (row, remove)
+}
+
+/// Local midnight before `ms`.
+fn midnight(ms: f64) -> f64 {
+    ms - (ms / 1000.0).fract() * 1000.0 - usage::since_midnight(ms) * 1000.0
+}
+
+/// When a schedule starts next, in the phone's local time: "Every day at 09:00", "Today at 21:00", "Thu at 09:00".
+pub(crate) fn when(at: f64, daily: bool, now: f64) -> String {
+    let secs = usage::since_midnight(at) as u32;
+    let clock = format!("{:02}:{:02}", secs / 3600, secs / 60 % 60);
+    if daily {
+        return format!("Every day at {clock}");
+    }
+    // shortcut: a day is 24 hours here, so a clock change can put "Tomorrow" on a time 23 hours away
+    match ((midnight(at) - midnight(now)) / DAY_MS).round() as i64 {
+        0 => format!("Today at {clock}"),
+        1 => format!("Tomorrow at {clock}"),
+        _ => format!("{} at {clock}", ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][usage::weekday(at)]),
+    }
+}
+
+const DAY_MS: f64 = 86_400_000.0;
+
+/// The times the Schedule sheet offers from `now`: name, when in words, epoch ms, and whether it repeats daily.
+fn presets(now: f64) -> Vec<(&'static str, String, f64, bool)> {
+    let day = midnight(now);
+    let hour = |h: f64| day + h * 3_600_000.0;
+    let mut out = vec![("In an hour", when(now + 3_600_000.0, false, now), now + 3_600_000.0, false)];
+    if now < hour(20.0) {
+        out.push(("Tonight", when(hour(21.0), false, now), hour(21.0), false));
+    }
+    out.push(("Tomorrow morning", when(hour(33.0), false, now), hour(33.0), false));
+    let nine = if now < hour(9.0) { hour(9.0) } else { hour(33.0) };
+    out.push(("Every day", when(nine, true, now), nine, true));
+    out
 }
 
 /// Height of one row in the + sheet.
@@ -3062,12 +3246,12 @@ const STARTER_R: f32 = 16.0;
 
 /// One row of the + sheet: icon, name and the words it starts the goal with.
 fn starter_row(ui: &mut Ui, kind: Icon, title: &str, start: &str) -> egui::Response {
-    choice_row(ui, kind, title, start, TEXT, false)
+    choice_row(ui, kind, title, start, TEXT, None)
 }
 
 /// A row of a list sheet: icon, name over a line of what it does, in `tone` (the caution colour for Full access),
-/// and a tick at the end on the one in force.
-fn choice_row(ui: &mut Ui, kind: Icon, title: &str, start: &str, tone: Color32, ticked: bool) -> egui::Response {
+/// and an icon at the end: a tick on the one in force, an × on one that can be removed.
+fn choice_row(ui: &mut Ui, kind: Icon, title: &str, start: &str, tone: Color32, end: Option<Icon>) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), STARTER_H), Sense::click());
     let r = widgets::press(&resp, rect);
     let p = ui.painter();
@@ -3077,15 +3261,16 @@ fn choice_row(ui: &mut Ui, kind: Icon, title: &str, start: &str, tone: Color32, 
     let ic = pos2(r.left() + 22.0, r.center().y);
     let quiet = if tone == TEXT { MUTED } else { tone };
     icon(p, kind, ic, 20.0, quiet);
-    let w = r.width() - if ticked { 92.0 } else { 60.0 };
+    let w = r.width() - if end.is_some() { 92.0 } else { 60.0 };
     let t = elided(ui, title, semibold(15.0), tone, w);
     let g = elided(ui, start.trim_end(), caption(), quiet, w);
     let top = r.center().y - (t.size().y + 2.0 + g.size().y) / 2.0;
     let gy = top + t.size().y + 2.0;
     p.galley(pos2(r.left() + 50.0, top), t, tone);
     p.galley(pos2(r.left() + 50.0, gy), g, quiet);
-    if ticked {
-        icon(p, Icon::Check, pos2(r.right() - 24.0, r.center().y), 20.0, TEXT);
+    if let Some(end) = end {
+        let (size, color) = if end == Icon::Check { (20.0, TEXT) } else { (16.0, FAINT) };
+        icon(p, end, pos2(r.right() - 24.0, r.center().y), size, color);
     }
     resp
 }

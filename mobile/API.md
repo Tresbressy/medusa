@@ -69,6 +69,10 @@ Returns a `Snapshot`:
 - `events` are the run's milestones (planned, a step started, review requested, accepted, blocked …), never the
   agents' individual tool calls: those only move a step's live `step` line. Obvious credentials are redacted from
   events, `step`, `result` and `reason`.
+- `saved` is the selected repository's kept goals, newest first, at most 12 strings. `schedules` is its goals
+  the desktop starts by itself, soonest first, at most 10: `{ "id", "goal", "at": <epoch ms of the next start>,
+  "daily": <bool> }`. A schedule starts only while the desktop app is open and nothing else is running there; a
+  `daily` one then moves on a day. Desktops before these fields send none: read a missing one as empty.
 - `runs` newest first, at most 20. `events` newest last, at most 40.
 - Run `status`: `planning | active | paused | blocked | testing | ready | cancelled | merged`.
 - Task `status`: `queued | running | reviewing | accepted | blocked`.
@@ -128,9 +132,19 @@ Body `{ "op": "...", "run": "<run id>", "goal": "<text>", "files": [{ "name": "a
 | `pause` / `resume` / `cancel` | `run` | same as the desktop buttons |
 | `merge` | `run` (status `ready`) | fast-forward merges the run |
 | `refresh` | - | refreshes agent quotas |
+| `again` | `run` (status `merged` or `cancelled`) | starts a new run with the same goal and the saved settings |
+| `save` / `unsave` | `goal` | keeps a goal for the selected repo (newest first, at most 12) or forgets it |
+| `schedule` | `goal`, `at` (epoch ms), `daily` (bool) | the desktop starts `goal` at `at` (at most 10 per repo) |
+| `unschedule` | `id` | removes a schedule |
 | `access` | `level`: `ask`, `auto` or `full` | sets how far the selected repo's agents go without asking, remembered for that repo: `ask` keeps them in their worktree, offline, and the lead fails anything risky; `auto` (the default) has the lead fail only real bugs and real risk; `full` lets them use the internet and any file, and the lead checks only that the task is done |
 
 Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`.
+
+## GET /api/diff?run=<run id>&task=<task id>
+
+One step's changes, which the snapshot leaves out to stay small: `{ "diff": "<unified diff>", "cut": <bool> }`,
+the first 60 000 characters, `cut` when there was more. `404` with `{ "error": "Task not found" }` for a run or
+step the desktop no longer lists. Needs the bearer token like every other route.
 
 ## Pairing
 

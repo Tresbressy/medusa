@@ -105,9 +105,9 @@ impl Drive {
         Drive::with(x, 0.24)
     }
 
-    /// A tab switch's pages morphing between their buttons and the page: 0.28 s.
+    /// A tab switch's pages sliding side by side (or growing out of the header): 0.32 s.
     pub const fn morph(x: f32) -> Self {
-        Drive::with(x, 0.28)
+        Drive::with(x, 0.32)
     }
 
     /// Heads for `target`, from wherever it is now.

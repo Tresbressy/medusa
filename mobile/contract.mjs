@@ -110,6 +110,27 @@ test('a long-poll wakes on the next change, and the checklist advances over time
   assert.notEqual(JSON.stringify(live(next)?.tasks.map((t) => [t.status, t.step])), before, 'a step moved')
 })
 
+test('saved goals, schedules and a step\'s changes', async () => {
+  const state = async () => (await fetch(base + '/api/state', { headers: auth })).json()
+  const ok = async (body) => assert.deepEqual(await (await fetch(base + '/api/action', json(body))).json(), { ok: true })
+  await ok({ op: 'save', goal: ' Ship it ' })
+  assert.deepEqual((await state()).saved, ['Ship it'])
+  await ok({ op: 'unsave', goal: 'Ship it' })
+  assert.deepEqual((await state()).saved, [])
+  await ok({ op: 'schedule', goal: 'Nightly', at: Date.now() + 3600000, daily: true })
+  const [x] = (await state()).schedules
+  assert.equal(x.goal, 'Nightly')
+  assert.equal(x.daily, true)
+  await ok({ op: 'unschedule', id: x.id })
+  assert.deepEqual((await state()).schedules, [])
+  const run = (await state()).runs.find((r) => r.tasks.length)
+  const diff = await fetch(`${base}/api/diff?run=${run.id}&task=${run.tasks[0].id}`, { headers: auth })
+  assert.equal(diff.status, 200)
+  assert.equal(typeof (await diff.json()).diff, 'string')
+  assert.equal((await fetch(`${base}/api/diff?run=${run.id}&task=nope`, { headers: auth })).status, 404)
+  assert.equal((await fetch(`${base}/api/diff?run=${run.id}&task=${run.tasks[0].id}`)).status, 401)
+})
+
 test('events stream a snapshot right away, also with ?token=', async () => {
   const ctl = new AbortController()
   const res = await fetch(`${base}/api/events?token=${token}`, { signal: ctl.signal })

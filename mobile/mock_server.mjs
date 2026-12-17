@@ -10,7 +10,7 @@ const HOUR = 3600000;
 // Usage windows as the desktop sends them (API.md, agents[].limits); `left` is the tightest window.
 const win = (window, label, left, resetIn) => ({ window, label, left, reset: resetIn == null ? null : now() + resetIn });
 const state = {
-  app: 'Medusa', version: 1, root: 'C:/code/medusa-demo', access: 'auto', refreshing: false,
+  app: 'Medusa', version: 1, root: 'C:/code/medusa-demo', access: 'auto', refreshing: false, saved: [], schedules: [],
   agents: [
     { id: 'codex-default', provider: 'Codex', label: 'Codex', model: 'gpt-6.3-astra', ready: true, status: 'Ready', left: 64,
       limits: [win('5h', '5-hour', 64, 2 * HOUR + 10 * 60000), win('week', 'Weekly', 81, 3 * 24 * HOUR + 5 * HOUR)] },
@@ -200,7 +200,26 @@ function exchange(req, res) {
   });
 }
 
-function act({ op, run: id, goal, level }) {
+function act({ op, run: id, goal, level, at, daily, id: scheduleId }) {
+  const text = typeof goal === 'string' ? goal.trim() : ''
+  if (op === 'save' || op === 'unsave') {
+    if (!text) return 'Write the goal first'
+    state.saved = state.saved.filter((g) => g !== text)
+    if (op === 'save') state.saved = [text, ...state.saved].slice(0, 12)
+    changed()
+    return null
+  }
+  if (op === 'schedule') {
+    if (!text || !Number.isFinite(at) || typeof daily !== 'boolean') return 'goal, at and daily are required'
+    state.schedules = [...state.schedules, { id: Math.random().toString(36).slice(2, 10), goal: text, at, daily }].sort((a, b) => a.at - b.at).slice(0, 10)
+    changed()
+    return null
+  }
+  if (op === 'unschedule') {
+    state.schedules = state.schedules.filter((x) => x.id !== scheduleId)
+    changed()
+    return null
+  }
   if (op === 'access') {
     if (!['ask', 'auto', 'full'].includes(level)) return 'level is ask, auto or full';
     state.access = level;
@@ -230,6 +249,10 @@ function act({ op, run: id, goal, level }) {
   }
   const run = state.runs.find((r) => r.id === id);
   if (!run) return 'unknown run';
+  if (op === 'again') {
+    if (!['merged', 'cancelled'].includes(run.status)) return `cannot run a ${run.status} run again`;
+    return act({ op: 'start', goal: run.goal });
+  }
   const next = { pause: ['paused', ['planning', 'active', 'testing']], resume: ['active', ['paused', 'blocked']],
     cancel: ['cancelled', ['planning', 'active', 'paused', 'blocked', 'testing', 'ready']], merge: ['merged', ['ready']] }[op];
   if (!next) return `unknown op ${op}`;
@@ -260,6 +283,11 @@ http.createServer((req, res) => {
     waiters.add(wake);
     req.on('close', () => { clearTimeout(timer); waiters.delete(wake); });
     return;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/diff') {
+    const task = state.runs.find((r) => r.id === url.searchParams.get('run'))?.tasks.find((t) => t.id === url.searchParams.get('task'));
+    if (!task) return send(res, 404, { error: 'Task not found' }, noStore);
+    return send(res, 200, { diff: `diff --git a/README.md b/README.md\n@@ -1 +1,2 @@\n # Demo\n+${task.title}\n`, cut: false }, noStore);
   }
   if (req.method === 'GET' && url.pathname === '/api/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });

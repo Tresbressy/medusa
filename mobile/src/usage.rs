@@ -33,9 +33,26 @@ pub fn resets(reset: f64, now: f64) -> String {
 /// The local weekday (0 = Sunday) at epoch ms `ms`, from the C runtime so no time-zone crate is needed; UTC if
 /// the runtime cannot say.
 pub fn weekday(ms: f64) -> usize {
+    match local(ms) {
+        Some(tm) if (0..7).contains(&tm[6]) => tm[6] as usize,
+        // 1 January 1970 was a Thursday
+        _ => (((ms / 1000.0).floor() as i64).div_euclid(86_400) + 4).rem_euclid(7) as usize,
+    }
+}
+
+/// Seconds since local midnight at `ms` (UTC's when the time zone cannot be read).
+pub fn since_midnight(ms: f64) -> f64 {
+    match local(ms) {
+        Some(tm) if (0..24).contains(&tm[2]) => f64::from(tm[2] * 3600 + tm[1] * 60 + tm[0]),
+        _ => (ms / 1000.0).rem_euclid(86_400.0).floor(),
+    }
+}
+
+/// The C library's broken-down local time: sec, min, hour, mday, mon, year, wday, ...
+fn local(ms: f64) -> Option<[i32; 16]> {
     let t = (ms / 1000.0).floor() as i64;
     #[repr(C, align(8))]
-    struct Tm([i32; 16]); // bigger than every libc `struct tm`; tm_wday is the seventh int
+    struct Tm([i32; 16]); // bigger than every libc `struct tm`
     let mut tm = Tm([0; 16]);
     #[cfg(unix)]
     let ok = {
@@ -53,12 +70,7 @@ pub fn weekday(ms: f64) -> usize {
     };
     #[cfg(not(any(unix, windows)))]
     let ok = false;
-    if ok && (0..7).contains(&tm.0[6]) {
-        tm.0[6] as usize
-    } else {
-        // 1 January 1970 was a Thursday
-        (t.div_euclid(86_400) + 4).rem_euclid(7) as usize
-    }
+    ok.then_some(tm.0)
 }
 
 /// Green above half, amber above a fifth, red below: the same steps as the ring.
