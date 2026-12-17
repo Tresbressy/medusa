@@ -139,8 +139,8 @@ pub fn pick_file() {
     jni_exports::call_activity(c"pickFile", c"()V", &[]);
 }
 
-/// Starts recording for voice typing, or stops it; the recording arrives through `take_heard`. The PC writes it
-/// down (POST /api/hear), so what is said never goes to Google.
+/// Starts recording for voice typing, or stops it; the recording arrives through `take_heard`. The phone writes it
+/// down itself (voice.rs), or the paired PC does (POST /api/hear), so what is said never goes to Google.
 pub fn listen() {
     #[cfg(target_os = "android")]
     jni_exports::call_activity(c"listen", c"()V", &[]);

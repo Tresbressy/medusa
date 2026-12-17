@@ -16,7 +16,7 @@ out="$root/target/release/apk"
 tmp="$root/target/java-release"
 cd "$root"
 # the speech model that ships in the APK (src/voice.rs); see MEDUSA_VOICE_MODEL in mobile/README.md
-model="${MEDUSA_VOICE_MODEL:-ggml-small.en-q5_1.bin}"
+model="${MEDUSA_VOICE_MODEL:-ggml-small.en-q8_0.bin}"
 mkdir -p assets
 if [ "$(cat target/voice-model 2>/dev/null)" != "$model" ] || [ ! -s assets/voice.bin ]; then
   curl -fL --retry 5 -o assets/voice.bin "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$model"
