@@ -97,8 +97,12 @@ fn file(dir: &Path, wav: &Path) -> Result<()> {
     // the samples follow the "data" chunk header; this reads plain PCM WAVs only
     let start = data.windows(4).position(|w| w == b"data").ok_or("not a WAV")? + 8;
     let pcm = from_i16(&data[start..]);
-    let at = Instant::now();
-    let text = ear.hear(&pcm, &["Medusa".into(), "Codex".into()])?;
-    say(json!({ "text": text, "ms": at.elapsed().as_millis() as u64, "load_ms": loaded, "audio_ms": pcm.len() / 16 }));
+    for trim in [true, false] {
+        ear.trim = trim;
+        let at = Instant::now();
+        let text = ear.hear(&pcm, &["Medusa".into(), "Codex".into()])?;
+        let ms = at.elapsed().as_millis() as u64;
+        say(json!({ "text": text, "ms": ms, "trim": trim, "load_ms": loaded, "audio_ms": pcm.len() / 16 }));
+    }
     Ok(())
 }

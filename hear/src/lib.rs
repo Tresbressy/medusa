@@ -19,6 +19,8 @@ pub struct Ear {
     filters: Vec<f32>,
     vocab: Vocab,
     device: Device,
+    /// Encode a short clip at its own length (the default) instead of a full 30 s window. `file` compares both.
+    pub trim: bool,
 }
 
 impl Ear {
@@ -30,7 +32,7 @@ impl Ear {
         let vb = quantized_model::VarBuilder::from_gguf(dir.join(FILES[2]), &device)?;
         let model = quantized_model::Whisper::load(&vb, config.clone())?;
         let filters = mel_filters(config.num_mel_bins);
-        Ok(Ear { model, config, filters, vocab, device })
+        Ok(Ear { model, config, filters, vocab, device, trim: true })
     }
 
     /// What was said in `pcm` (16 kHz mono, -1..1), tidied. `words` are spellings to prefer (names, the repo).
@@ -50,7 +52,10 @@ impl Ear {
         let mut seek = 0;
         while seek < content {
             let size = (content - seek).min(w::N_FRAMES);
-            let segment = mel.narrow(2, seek, w::N_FRAMES.min(frames - seek))?;
+            // A short clip is encoded at its own length plus a second of quiet, not padded to 30 s: the encoder's
+            // cost grows with its input, and the model still sees the clip end in silence as it was trained to.
+            let len = if self.trim { (size + 100).min(w::N_FRAMES) } else { w::N_FRAMES };
+            let segment = mel.narrow(2, seek, len.min(frames - seek))?;
             seek += size;
             let audio = self.model.encoder.forward(&segment, true)?;
             if let Some(text) = self.decode(&audio, &hint)? {
