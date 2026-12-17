@@ -275,7 +275,7 @@ aside .chosen .count {
   .pages .chosen,
   .pages .chosen > svg,
   .pages .chosen .count {
-    transition-delay: 70ms;
+    transition-delay: 40ms;
   }
 }
 .nav-pill {
@@ -574,6 +574,11 @@ aside button.sidebar-plan {
   color: var(--muted);
 }
 .composer .submit {
+  color: var(--on-accent);
+}
+/* Voice typing: the microphone fills while it listens, so a second press clearly stops it. */
+.composer .round.listening {
+  background: var(--accent);
   color: var(--on-accent);
 }
 /* The approval pill beside +: what agents may do without asking. Full access is drawn in the caution colour. */

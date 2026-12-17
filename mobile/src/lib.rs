@@ -260,6 +260,9 @@ struct App {
     busy: bool,
     /// Actions sent and not yet answered; `busy` while any is.
     in_flight: u32,
+    /// Voice typing: recording (the mic was tapped once), or the PC is writing a recording down.
+    listening: bool,
+    writing: bool,
     last_op: String,
     /// The run the last action was for (its button says what is happening while it runs).
     last_run: String,
@@ -692,6 +695,8 @@ impl App {
             sheet_drag: 0.0,
             busy: false,
             in_flight: 0,
+            listening: false,
+            writing: false,
             last_op: String::new(),
             last_run: String::new(),
             conn_at: 0.0,
@@ -1356,6 +1361,19 @@ impl App {
                 }
                 Msg::Down(why) => self.conn = Conn::Down(why),
                 Msg::Ping => {}
+                Msg::Heard(r) => {
+                    self.writing = false;
+                    match r {
+                        Ok(words) if !words.trim().is_empty() => {
+                            let sep = if self.goal.is_empty() || self.goal.ends_with(char::is_whitespace) { "" } else { " " };
+                            self.goal = format!("{}{sep}{}", self.goal, words.trim());
+                            self.focus = true;
+                            self.toast = None; // clears "Writing it down…"
+                        }
+                        Ok(_) => toast = Some(("I didn't catch any words. Try again a little closer".into(), ERR, 2.5)),
+                        Err(e) => toast = Some((e, ERR, 3.0)),
+                    }
+                }
                 Msg::Diff(run, task, r) => {
                     // only the row still open takes it; a closed or since-changed one drops a late answer
                     if let Some((open_run, open_task, got)) = self.changes.as_mut()
@@ -2350,13 +2368,12 @@ impl App {
 
     /// The pill composer: + (goals to start from), the text, the mic and the round send button (a near-white disc
     /// with a dark arrow once there is something to send). A sent goal leaves at once (it shows as the run's first
-    /// message). Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line. The mic brings up
-    /// the keyboard for the composer, whose own mic is then one tap away (voice typing goes through the same
-    /// Android text field as typing, see ime.rs).
+    /// message). Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line. The mic records
+    /// (tap again to stop) and the PC's own speech model writes it into the composer, tidied and punctuated.
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
         let id = Id::unique(COMPOSER);
         self.anchor(Anchor::Composer, rect, COMPOSER_R, SURFACE, time); // a run it starts grows out of it
-        self.inbox(time);
+        self.inbox(ctx, time);
         self.attachments(ui, rect);
         let focused = ctx.memory(|m| m.has_focus(id));
         let p = ui.painter().clone();
@@ -2402,11 +2419,22 @@ impl App {
         let r = 18.0 * if down { 0.92 } else { 1.0 };
         p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { MUTED } else { TEXT }, ke));
         icon(&p, Icon::Send, send.center(), 18.0, FAINT.lerp_to_gamma(ON_ACCENT, ke));
-        let mic_resp = widgets::icon_button(ui, mic, "mic", Icon::Mic, MUTED);
-        if tapped(&mic_resp) {
-            // the system's voice input; what it hears is typed into the composer
+        let mic_color = if self.listening { ACCENT } else if self.writing { FAINT } else { MUTED };
+        if self.listening {
+            p.circle_filled(mic.center(), 17.0, ACCENT.gamma_multiply(0.18));
+        }
+        let mic_resp = widgets::icon_button(ui, mic, "mic", Icon::Mic, mic_color);
+        if tapped(&mic_resp) && !self.writing {
             android::haptic(android::Haptic::Tap);
-            android::listen();
+            if !self.paired && !self.listening {
+                self.say("Connect to your PC to use voice typing", ERR, time, 2.5);
+            } else {
+                android::listen(); // starts, or stops and hands the recording to inbox()
+                self.listening = !self.listening;
+                if self.listening {
+                    self.say("Listening… tap the mic again to stop", OK, time, 60.0);
+                }
+            }
         }
 
         // the text: grows to five lines, then scrolls
@@ -2459,8 +2487,8 @@ impl App {
         }
     }
 
-    /// Picks and voice input that came back from Android since the last frame.
-    fn inbox(&mut self, time: f64) {
+    /// Picks and voice recordings that came back from Android since the last frame.
+    fn inbox(&mut self, ctx: &egui::Context, time: f64) {
         for p in android::take_picked() {
             match p.data {
                 Ok(_) if self.files.len() >= 3 => self.say("Attach up to 3 files", ERR, time, 2.5),
@@ -2468,14 +2496,17 @@ impl App {
                 Err(why) => self.say(format!("{} {why}", p.name).trim(), ERR, time, 3.0),
             }
         }
-        match android::take_heard() {
-            Some(Ok(words)) if !words.trim().is_empty() => {
-                let sep = if self.goal.is_empty() || self.goal.ends_with(char::is_whitespace) { "" } else { " " };
-                self.goal = format!("{}{sep}{}", self.goal, words.trim());
-                self.focus = true;
+        if let Some(rec) = android::take_heard() {
+            self.listening = false; // stopped by a tap, the one-minute limit or an error
+            match rec {
+                Ok(pcm) if self.paired => {
+                    self.writing = true;
+                    self.say("Writing it down…", OK, time, 180.0);
+                    api::spawn_hear(self.base(), self.token.trim().into(), pcm, self.actions.0.clone(), ctx.clone());
+                }
+                Ok(_) => self.say("Connect to your PC to use voice typing", ERR, time, 2.5),
+                Err(why) => self.say(&why, ERR, time, 3.0),
             }
-            Some(Err(())) => self.say("This phone has no voice input", ERR, time, 2.5),
-            _ => {}
         }
     }
 

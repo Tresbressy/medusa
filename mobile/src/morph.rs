@@ -156,10 +156,10 @@ impl Grow {
     }
 
     /// Where the incoming content shows at `t` (a mask, not a fade): a window opening from the container's
-    /// middle, from 12 % of the way to 62 %.
+    /// middle, from 5 % of the way to 55 %.
     pub fn reveal(&self, t: f32) -> Rect {
         let s = self.at(t);
-        let k = motion::ease((t - 0.12) / 0.5);
+        let k = motion::ease((t - 0.05) / 0.5);
         Rect::from_center_size(s.rect.center(), s.rect.size() * k)
     }
 
@@ -467,9 +467,9 @@ pub struct ScanMorph {
 }
 
 /// The two halves of the mark's morph: `a` the mark becoming the finder squares, `b` the squares being absorbed
-/// into the brackets. They overlap a little so the motion never stops.
+/// into the brackets. The second starts at full speed as the first lands, so the motion never stops.
 pub fn phases(t: f32) -> (f32, f32) {
-    (motion::ease(t / 0.55), motion::ease((t - 0.45) / 0.55))
+    (motion::ease(t / 0.52), motion::ease((t - 0.5) / 0.5))
 }
 
 impl ScanMorph {

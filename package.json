@@ -6,8 +6,8 @@
   "description": "Local multi-agent workspace manager",
   "main": "dist/main.cjs",
   "scripts": {
-    "test": "cargo build --locked --release --manifest-path team/Cargo.toml && cargo test --locked --release --manifest-path team/Cargo.toml && vitest run tests",
-    "build": "cargo build --locked --release --manifest-path team/Cargo.toml && tsc && node build.mjs",
+    "test": "cargo build --locked --release --manifest-path team/Cargo.toml && cargo build --locked --release --manifest-path hear/Cargo.toml && cargo test --locked --release --manifest-path hear/Cargo.toml && cargo test --locked --release --manifest-path team/Cargo.toml && vitest run tests",
+    "build": "cargo build --locked --release --manifest-path team/Cargo.toml && cargo build --locked --release --manifest-path hear/Cargo.toml && tsc && node build.mjs",
     "start": "npm run build && electron .",
     "smoke": "npm run build && node smoke.mjs",
     "package": "npm run build && electron-builder --win nsis --x64",
@@ -34,6 +34,10 @@
       {
         "from": "team/target/release/medusa-team.exe",
         "to": "medusa-team.exe"
+      },
+      {
+        "from": "hear/target/release/medusa-hear.exe",
+        "to": "medusa-hear.exe"
       }
     ],
     "publish": {

@@ -57,9 +57,17 @@ name = "android.permission.POST_NOTIFICATIONS"
 [[package.metadata.android.uses_permission]]
 name = "android.permission.CAMERA"
 
-# a phone without a camera can still install the app and pair by typing the code
+# voice typing (asked for at runtime, the first time the mic is tapped); the desktop writes the recording down
+[[package.metadata.android.uses_permission]]
+name = "android.permission.RECORD_AUDIO"
+
+# a phone without a microphone or camera can still install the app and pair by typing the code
 [[package.metadata.android.uses_feature]]
 name = "android.hardware.camera"
+required = false
+
+[[package.metadata.android.uses_feature]]
+name = "android.hardware.microphone"
 required = false
 
 [package.metadata.android.application]

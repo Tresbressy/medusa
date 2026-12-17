@@ -302,6 +302,17 @@ http.createServer((req, res) => {
     req.on('close', () => clients.delete(res));
     return;
   }
+  if (req.method === 'POST' && url.pathname === '/api/hear') {
+    // stands in for the desktop's speech model: any sound is the same sentence, no sound is nothing
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const pcm = Buffer.concat(chunks);
+      if (pcm.length > 120 * 16000 * 2) return send(res, 413, { error: 'Recording too long' });
+      send(res, 200, { text: pcm.some((b) => b) ? 'Add a dark mode toggle to the settings page.' : '' });
+    });
+    return;
+  }
   if (req.method === 'POST' && url.pathname === '/api/action') {
     let body = '';
     req.on('data', (c) => { body += c; });

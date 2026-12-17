@@ -35,10 +35,11 @@ pub fn take_busy() -> bool {
     BUSY.replace(false)
 }
 
-/// The one easing curve for every animation in the app (the owner's ask): sine ease-in-out, the PC's
-/// `cubic-bezier(0.37, 0, 0.63, 1)`. A gentle start and landing, half a cubic's top speed, never past the end.
+/// The one easing curve for every animation in the app (the owner's ask: eased out, never jumpy): sine ease-out,
+/// the PC's `cubic-bezier(0.61, 1, 0.88, 1)`. It moves from the first frame, so a tap answers at once (an
+/// ease-in-out showed nothing for the first ~60 ms and read as lag), and lands softly, never past the end.
 pub fn ease(t: f32) -> f32 {
-    (1.0 - (std::f32::consts::PI * t.clamp(0.0, 1.0)).cos()) / 2.0
+    (std::f32::consts::FRAC_PI_2 * t.clamp(0.0, 1.0)).sin()
 }
 
 /// Raw 0..1 progress of an animation that started at `start` and lasts `dur` seconds. 1 when motion is reduced.
@@ -58,16 +59,16 @@ pub fn tween(now: f64, start: f64, dur: f32) -> f32 {
     ease(linear(now, start, dur))
 }
 
-/// Item `i` of a list entering together: same tween, 35 ms later per item, capped at 8 items.
+/// Item `i` of a list entering together: same tween, 20 ms later per item, capped at 8 items.
 pub fn stagger(now: f64, start: f64, i: usize, dur: f32) -> f32 {
-    tween(now, start + i.min(8) as f64 * 0.035, dur)
+    tween(now, start + i.min(8) as f64 * 0.02, dur)
 }
 
-/// A value kept in egui memory under `id` that eases to `target` over 0.24 s on the one curve. A new target
+/// A value kept in egui memory under `id` that eases to `target` over 0.2 s on the one curve. A new target
 /// mid-way starts a new ease from where it is, so nothing jumps.
 pub fn follow(ctx: &Context, id: Id, target: f32, now: f64) -> f32 {
     let (from, to, start) = ctx.data(|d| d.get_temp::<(f32, f32, f64)>(id)).unwrap_or((target, target, now));
-    let x = if reduced() { to } else { from + (to - from) * ease(((now - start) as f32 / 0.24).clamp(0.0, 1.0)) };
+    let x = if reduced() { to } else { from + (to - from) * ease(((now - start) as f32 / 0.2).clamp(0.0, 1.0)) };
     // (a value that has landed keeps its end as its start, so memory's first field always reads where it is at rest)
     let (from, to, start) = if to != target { (x, target, now) } else if x == to { (to, to, start) } else { (from, to, start) };
     if x != to {
@@ -95,19 +96,19 @@ impl Drive {
         Drive { x, from: x, target: x, dur, start: None }
     }
 
-    /// Resting at `x`, 0.34 s to move.
+    /// Resting at `x`, 0.28 s to move.
     pub const fn at(x: f32) -> Self {
-        Drive::with(x, 0.34)
+        Drive::with(x, 0.28)
     }
 
-    /// For screen changes: 0.24 s.
+    /// For screen changes: 0.2 s.
     pub const fn brisk(x: f32) -> Self {
-        Drive::with(x, 0.24)
+        Drive::with(x, 0.2)
     }
 
-    /// A tab switch's pages sliding side by side (or growing out of the header): 0.32 s.
+    /// A tab switch's pages sliding side by side (or growing out of the header): 0.26 s.
     pub const fn morph(x: f32) -> Self {
-        Drive::with(x, 0.32)
+        Drive::with(x, 0.26)
     }
 
     /// Heads for `target`, from wherever it is now.
@@ -291,8 +292,8 @@ mod tests {
 
     #[test]
     fn easing_endpoints() {
-        assert_eq!((ease(0.0), ease(1.0), ease(-1.0), ease(2.0), ease(0.5)), (0.0, 1.0, 0.0, 1.0, 0.5));
-        assert!(ease(0.1) < 0.1 && ease(0.9) > 0.9, "slow start and slow landing");
+        assert_eq!((ease(0.0), ease(1.0), ease(-1.0), ease(2.0)), (0.0, 1.0, 0.0, 1.0));
+        assert!(ease(0.1) > 0.15 && ease(0.9) > 0.98, "moves at once and lands softly");
         assert_eq!(linear(10.0, 9.0, 0.5), 1.0);
         assert_eq!(linear(9.0, 9.0, 0.5), 0.0);
         assert!(stagger(1.0, 1.0, 20, 0.3) == stagger(1.0, 1.0, 8, 0.3), "stagger caps at 8 items");
@@ -305,8 +306,8 @@ mod tests {
         follow(&ctx, id, 0.0, 0.0);
         follow(&ctx, id, 1.0, 0.0);
         let x = follow(&ctx, id, 1.0, 0.1);
-        assert!((x - ease(0.1 / 0.24)).abs() < 1e-5, "{x}");
-        assert_eq!(follow(&ctx, id, 1.0, 0.25), 1.0, "there in 0.24 s, no overshoot");
+        assert!((x - ease(0.1 / 0.2)).abs() < 1e-5, "{x}");
+        assert_eq!(follow(&ctx, id, 1.0, 0.21), 1.0, "there in 0.2 s, no overshoot");
         // turned round mid-way: starts again from where it is, no jump
         follow(&ctx, id, 0.0, 1.0);
         let y = follow(&ctx, id, 1.0, 1.1);

@@ -19,7 +19,7 @@ type Move = {
 // When several join in one click, the later one here decides: a menu that closes into a page is a page change.
 const rank: Look[] = ['sheet', 'page', 'panel', 'theme']
 const root = () => document.documentElement
-export const duration = { page: 320, panel: 280, sheet: 300, theme: 400 }
+export const duration = { page: 260, panel: 240, sheet: 240, theme: 340 }
 
 // The control behind the change: the button just pressed, or the menu or palette it was picked from.
 let tap: { el: Element; at: number } | undefined

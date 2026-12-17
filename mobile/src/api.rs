@@ -284,6 +284,8 @@ pub enum Msg {
     Done(String, Result<(), String>),
     /// One task's changes (run id, task id): the diff and whether the desktop cut it short.
     Diff(String, String, Diff),
+    /// What a voice recording says, written down by the desktop, or why it couldn't be.
+    Heard(Result<String, String>),
 }
 
 // Every request goes straight to a LAN address. ureq would otherwise take HTTP_PROXY, HTTPS_PROXY or ALL_PROXY
@@ -490,6 +492,38 @@ fn read_sse(mut reader: impl BufRead, mut on: impl FnMut(Option<Box<Snapshot>>) 
             on(None)?;
         }
     }
+}
+
+/// POST /api/hear with a recording (16 kHz mono 16-bit) on a short-lived thread; the words come back as Msg::Heard.
+/// The desktop may first get its speech model (about 42 MB, once), so this waits up to three minutes.
+pub fn spawn_hear(base: String, token: String, pcm: Vec<u8>, tx: Sender<Msg>, ctx: Context) {
+    std::thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .timeout_global(Some(Duration::from_secs(180)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let res = agent
+            .post(format!("{base}/api/hear"))
+            .header("Authorization", format!("Bearer {token}"))
+            .content_type("application/octet-stream")
+            .send(&pcm[..]);
+        let out = match res {
+            Ok(mut r) => {
+                let v: serde_json::Value =
+                    serde_json::from_str(&r.body_mut().read_to_string().unwrap_or_default()).unwrap_or_default();
+                match v["text"].as_str() {
+                    Some(t) if r.status() == 200 => Ok(t.to_string()),
+                    _ if r.status() == 404 => Err("Update Medusa on your PC to use voice typing".into()),
+                    _ => Err(v["error"].as_str().map(String::from).unwrap_or_else(|| format!("HTTP {}", r.status()))),
+                }
+            }
+            Err(e) => Err(reason(&e)),
+        };
+        let _ = tx.send(Msg::Heard(out));
+        ctx.request_repaint();
+    });
 }
 
 /// POST /api/action on a short-lived thread; the result comes back as Msg::Done.
@@ -1036,7 +1070,7 @@ mod tests {
                 Msg::Ping => pings += 1,
                 Msg::Live(_) => panic!("the stream sends snapshots through its slot"),
                 Msg::Down(why) => panic!("stream ended: {why}"),
-                Msg::Done(..) | Msg::Diff(..) => panic!("no action was sent"),
+                Msg::Done(..) | Msg::Diff(..) | Msg::Heard(..) => panic!("no action was sent"),
             }
         }
         assert!(notices <= 2, "two snapshots, so at most two notices; the three pings carried none ({notices})");

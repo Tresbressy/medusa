@@ -4,3 +4,4 @@ release/
 *.log
 .test-*/
 team/target/
+hear/target/

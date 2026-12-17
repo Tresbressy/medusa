@@ -70,12 +70,13 @@
   animation: from-below var(--move) var(--ease) both;
 }
 
-/* Page to page: the old one leaves first, the new one follows from the side of the sidebar it was picked on. */
+/* Page to page: the old one fades as the new one comes in at once (no gap, which read as lag), from the side of the
+   sidebar it was picked on. */
 [data-look='page']::view-transition-old(page) {
   animation: fade-out 110ms var(--ease) both;
 }
 [data-look='page']::view-transition-new(page) {
-  animation: fade-in 240ms 90ms var(--ease) both;
+  animation: fade-in 180ms 20ms var(--ease) both;
 }
 [data-look='page'][data-way='down']::view-transition-old(page) {
   animation:
@@ -84,7 +85,7 @@
 }
 [data-look='page'][data-way='down']::view-transition-new(page) {
   animation:
-    fade-in 240ms 90ms var(--ease) both,
+    fade-in 180ms 20ms var(--ease) both,
     from-below var(--move) var(--ease) both;
 }
 [data-look='page'][data-way='up']::view-transition-old(page) {
@@ -94,7 +95,7 @@
 }
 [data-look='page'][data-way='up']::view-transition-new(page) {
   animation:
-    fade-in 240ms 90ms var(--ease) both,
+    fade-in 180ms 20ms var(--ease) both,
     from-above var(--move) var(--ease) both;
 }
 /* Under a growing or shrinking shape the page steps back, or comes forward again. */
@@ -110,7 +111,7 @@
 }
 [data-look='panel']::view-transition-new(side) {
   animation:
-    fade-in 220ms 80ms var(--ease) both,
+    fade-in 180ms 20ms var(--ease) both,
     from-right var(--move) var(--ease) both;
 }
 /* Settings turning out of its row: the menu under it lets go in place instead of sliding off. */
@@ -118,7 +119,7 @@
   animation: fade-out 160ms var(--ease) both;
 }
 [data-look='panel'][data-grow]::view-transition-new(side):only-child {
-  animation: fade-in 180ms 40ms var(--ease) both;
+  animation: fade-in 160ms 20ms var(--ease) both;
 }
 ::view-transition-group(side) {
   overflow: clip;
@@ -145,7 +146,7 @@
   animation: fade-out 150ms var(--ease) both;
 }
 ::view-transition-new(morph) {
-  animation: fade-in 240ms 110ms var(--ease) both;
+  animation: fade-in 180ms 50ms var(--ease) both;
 }
 /* The small face keeps its size; the big one is scaled to the shape's width, so it zooms with it. */
 [data-grow='out']::view-transition-old(morph),
@@ -155,7 +156,7 @@
 }
 /* Nothing to turn from or into (a shortcut, a row that went away): it swells or sinks in place. */
 ::view-transition-new(morph):only-child {
-  animation: swell 320ms var(--ease) both;
+  animation: swell 260ms var(--ease) both;
 }
 ::view-transition-old(morph):only-child {
   animation: sink 200ms var(--ease) both;

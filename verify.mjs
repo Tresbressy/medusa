@@ -1,5 +1,5 @@
 // One command that checks everything: `npm run verify` (or `node verify.mjs`).
-// Desktop: typecheck, Rust lint and tests for the team service, every vitest suite, the production bundle.
+// Desktop: typecheck, Rust lint and tests for the team service and voice typing, every vitest suite, the production bundle.
 // Phone: Rust lint, unit tests, release build, and the mock server's API contract.
 // Exits non-zero when any step fails and prints a summary. `--only desktop` or `--only phone` runs one app.
 import { spawnSync } from 'node:child_process'
@@ -28,6 +28,7 @@ const step = (app, name, cmd, args, cwd = root, after) => steps.push({ app, name
 const npx = (...args) => [win ? 'npx.cmd' : 'npx', args]
 const team = join(root, 'team', 'Cargo.toml')
 const phone = join(root, 'mobile', 'Cargo.toml')
+const hear = join(root, 'hear', 'Cargo.toml')
 
 step('desktop', 'Typecheck (tsc --strict)', ...npx('tsc'))
 step('desktop', 'Team service lint (clippy)', 'cargo', ['clippy', '--locked', '--manifest-path', team, '--all-targets', '--', '-D', 'warnings'])
@@ -36,6 +37,9 @@ step('desktop', 'Team service build', 'cargo', ['build', '--locked', '--release'
   if (!win && existsSync(built)) copyFileSync(built, built + '.exe')
 })
 step('desktop', 'Team service tests', 'cargo', ['test', '--locked', '--release', '--manifest-path', team])
+step('desktop', 'Voice typing lint (clippy)', 'cargo', ['clippy', '--locked', '--manifest-path', hear, '--all-targets', '--', '-D', 'warnings'])
+step('desktop', 'Voice typing tests', 'cargo', ['test', '--locked', '--release', '--manifest-path', hear])
+step('desktop', 'Voice typing build', 'cargo', ['build', '--locked', '--release', '--manifest-path', hear])
 step('desktop', 'Desktop tests (vitest)', ...npx('vitest', 'run', 'tests', '--testTimeout=30000'))
 step('desktop', 'Desktop bundle (build.mjs)', process.execPath, ['build.mjs'])
 step('phone', 'Phone lint (clippy)', 'cargo', ['clippy', '--locked', '--manifest-path', phone, '--all-targets', '--', '-D', 'warnings'])

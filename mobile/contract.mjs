@@ -26,12 +26,21 @@ const test = (name, fn) => cases.push({ name, fn })
 test('every private route needs the token', async () => {
   for (const path of ['/api/state', '/api/events']) assert.equal((await fetch(base + path)).status, 401)
   assert.equal((await fetch(base + '/api/action', { method: 'POST', body: '{}' })).status, 401)
+  assert.equal((await fetch(base + '/api/hear', { method: 'POST', body: 'xx' })).status, 401)
   assert.equal((await fetch(base + '/api/state', { headers: { Authorization: 'Bearer wrong' } })).status, 401)
 })
 
 test('only the events stream takes ?token=, like the desktop', async () => {
   assert.equal((await fetch(`${base}/api/state?token=${token}`)).status, 401)
   assert.equal((await fetch(`${base}/api/action?token=${token}`, { method: 'POST', body: '{"op":"refresh"}' })).status, 401)
+})
+
+test('voice typing: a recording in, what was said out', async () => {
+  const hear = (body) => fetch(base + '/api/hear', { method: 'POST', headers: { ...auth, 'Content-Type': 'application/octet-stream' }, body })
+  const said = await (await hear(Buffer.from(new Int16Array([0, 900, -900, 0]).buffer))).json()
+  assert.equal(typeof said.text, 'string')
+  assert.ok(said.text.length > 0)
+  assert.deepEqual(await (await hear(Buffer.alloc(8))).json(), { text: '' }, 'silence is no words, not an error')
 })
 
 test('the snapshot has the documented shape', async () => {

@@ -2,12 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type DependencyList, type
 import { gsap } from 'gsap'
 
 const calm = '(prefers-reduced-motion: no-preference)'
-// One calm curve for every animation (the owner's ask): sine ease-in-out, the gentlest symmetric ease (half the
-// top speed of a cubic, so nothing lurches mid-way). GSAP's sine.inOut, the same curve as --ease in ui.css and
-// `curve` for the Web Animations in morph.ts. 140 ms for presses, 200 ms for enters, 260 ms for sheets.
-export const ease = 'sine.inOut'
-export const curve = 'cubic-bezier(0.37, 0, 0.63, 1)'
-export const ms = { press: 0.14, enter: 0.2, sheet: 0.26 }
+// One calm curve for every animation (the owner's ask: eased out, never jumpy): sine ease-out, the gentlest
+// ease-out. It moves from the first frame, so a click answers at once (an ease-in-out showed nothing for the
+// first ~60 ms and read as lag), and it lands softly. GSAP's sine.out, the same curve as --ease in ui.css and
+// `curve` for the Web Animations in morph.ts. 120 ms for presses, 180 ms for enters, 220 ms for sheets.
+export const ease = 'sine.out'
+export const curve = 'cubic-bezier(0.61, 1, 0.88, 1)'
+export const ms = { press: 0.12, enter: 0.18, sheet: 0.22 }
 gsap.defaults({ ease, duration: ms.press })
 export const moving = () => matchMedia(calm).matches
 

@@ -23,13 +23,15 @@ import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
 import android.net.Uri;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
-import android.speech.RecognizerIntent;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -50,7 +52,6 @@ import android.widget.FrameLayout;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -89,15 +90,19 @@ public class MedusaActivity extends NativeActivity {
     /** A file picked with + : its name and bytes, or `error` (then `data` is null) saying why it can't be sent. */
     private static native void onPicked(String name, byte[] data, String error);
 
-    /** What the user said to the voice input, or `failed` when this phone has no speech recognizer. */
-    private static native void onHeard(String text, boolean failed);
+    /** A finished voice recording (16 kHz mono 16-bit), or `error` (then `pcm` is null) saying why there is none. */
+    private static native void onHeard(byte[] pcm, String error);
 
     private static final int IME_SEND = 1, IME_DONE = 2;
-    private static final int PICK = 41, LISTEN = 42, MAX_FILE = 10 * 1024 * 1024;
+    private static final int PICK = 41, MAX_FILE = 10 * 1024 * 1024;
 
     private static final int CAM_OFF = 0, CAM_STARTING = 1, CAM_RUNNING = 2, CAM_DENIED = 3, CAM_DENIED_FOREVER = 4,
             CAM_NONE = 5, CAM_FAILED = 6;
-    private static final int REQUEST_CAMERA = 47;
+    private static final int REQUEST_CAMERA = 47, REQUEST_MIC = 48;
+    private static final int RATE = 16000, MAX_RECORDING = 60 * RATE * 2; // one minute of 16-bit samples
+
+    // Voice typing: the recording in progress, if any. Started and stopped on the UI thread; read on its own thread.
+    private volatile boolean recording;
 
     // Camera state, touched only on the UI thread. Camera callbacks run on cameraThread and hop over with
     // runOnUiThread; a callback from an older open (cameraGen moved on) closes what it was given and stops.
@@ -496,6 +501,11 @@ public class MedusaActivity extends NativeActivity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == REQUEST_MIC) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) record();
+            else onHeard(null, "Allow the microphone for Medusa in Settings to use voice typing");
+            return;
+        }
         if (code != REQUEST_CAMERA) return;
         asking = false;
         if (!cameraWanted) return;
@@ -779,28 +789,55 @@ public class MedusaActivity extends NativeActivity {
         });
     }
 
-    /** The system's voice input (Google's speech recognizer); it asks for the microphone itself. */
+    /**
+     * Voice typing: the first call starts recording (asking for the microphone the first time), the next stops it
+     * and hands the recording to Rust, which has the desktop's own speech model write it down. A minute at most.
+     */
     public void listen() {
         runOnUiThread(() -> {
-            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            i.putExtra(RecognizerIntent.EXTRA_PROMPT, "What should Medusa build?");
-            try {
-                startActivityForResult(i, LISTEN);
-            } catch (Exception e) {
-                onHeard("", true);
+            if (recording) {
+                recording = false; // the recording thread sees this, stops and hands over what it has
+            } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                record();
+            } else {
+                requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQUEST_MIC);
             }
         });
+    }
+
+    private void record() {
+        int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        final AudioRecord rec;
+        try {
+            rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, Math.max(min, RATE));
+            if (rec.getState() != AudioRecord.STATE_INITIALIZED) throw new IllegalStateException();
+            rec.startRecording();
+        } catch (Exception e) {
+            onHeard(null, "This phone's microphone couldn't start");
+            return;
+        }
+        recording = true;
+        new Thread(() -> {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[3200]; // 100 ms
+            while (recording && out.size() < MAX_RECORDING) {
+                int n = rec.read(buf, 0, buf.length);
+                if (n < 0) break;
+                out.write(buf, 0, n);
+            }
+            recording = false;
+            rec.stop();
+            rec.release();
+            onHeard(out.toByteArray(), null);
+        }).start();
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null) return; // cancelled: nothing to do
-        if (request == LISTEN) {
-            ArrayList<String> said = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-            if (said != null && !said.isEmpty()) onHeard(said.get(0), false);
-        } else if (request == PICK && data.getData() != null) {
+        if (request == PICK && data.getData() != null) {
             final Uri uri = data.getData();
             new Thread(() -> read(uri)).start(); // off the UI thread: a file can be large or on the network
         }

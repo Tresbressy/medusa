@@ -3,6 +3,7 @@ import { networkInterfaces } from 'node:os'
 import { randomInt, timingSafeEqual } from 'node:crypto'
 import { reasonUnavailable, type Limit, type State } from './types'
 import { progress, step } from './checklist'
+import { fromInt16, hearLimit } from './hear'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
@@ -169,6 +170,7 @@ export const holdFor = 25_000
 export const maxHeld = 16
 // An action body: room for 3 files of 10 MB as base64 plus the goal.
 export const actionLimit = 40e6
+const hearBytes = hearLimit * 2
 // What a phone shows of one task's diff.
 export const diffLimit = 60_000
 
@@ -191,6 +193,9 @@ export class Remote {
     public act: (op: string, data: any) => Promise<unknown>,
     public token: string,
     public onPair: (e: PairEvent) => void = () => {},
+    public hear: (pcm: Float32Array) => Promise<string> = async () => {
+      throw Error('Voice typing is not set up on this PC')
+    },
   ) {}
   // A new code replaces the previous one at once.
   issuePair() {
@@ -341,6 +346,28 @@ export class Remote {
         req.on('close', () => {
           clearInterval(ping)
           this.clients.delete(res)
+        })
+        return
+      }
+      // Voice typing: the phone's recording (16 kHz mono 16-bit, raw) in, what was said out.
+      if (req.method === 'POST' && url.pathname === '/api/hear') {
+        const tooLong = () => send(413, { error: 'Recording too long' }, { connection: 'close' })
+        if (Number(req.headers['content-length']) > hearBytes) return tooLong()
+        const chunks: Buffer[] = []
+        let size = 0
+        req.on('data', (d: Buffer) => {
+          size += d.length
+          if (size <= hearBytes) return void chunks.push(d)
+          req.removeAllListeners('data').removeAllListeners('end')
+          tooLong()
+          req.destroy()
+        })
+        req.on('end', async () => {
+          try {
+            send(200, { text: await this.hear(fromInt16(Buffer.concat(chunks))) })
+          } catch (e: any) {
+            send(500, { error: e?.message || String(e) })
+          }
         })
         return
       }

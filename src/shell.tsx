@@ -30,6 +30,7 @@ import {
   ShieldAlert,
   Layers,
   Gauge,
+  Mic,
 } from 'lucide-react'
 import './shell.css' // before run-view, which brings its own sheet: shell, then run
 import { useMotion, moving, stagger, ease, ms } from './motion'
@@ -50,6 +51,7 @@ import { powerLabels } from './power'
 import { RunMark } from './run-view'
 import type { Access, Power, Run, Update } from './types'
 import type { Attachment } from './attachments'
+import { useVoice } from './voice'
 export const suggestions = [
   { label: 'Build a feature', icon: CodeXml, prompt: 'Build a feature that ' },
   { label: 'Fix a bug', icon: Bug, prompt: 'Fix this bug: ' },
@@ -495,6 +497,7 @@ export function Composer({
   agents: () => void
   requestRun: () => Promise<void>
 }) {
+  const voice = useVoice(goal, write)
   return (
     <div className="dock">
       <button className="availability" title="Go to Agents" onClick={agents}>
@@ -503,7 +506,7 @@ export function Composer({
         <span className="label"> agent{ready === 1 ? '' : 's'}</span> ready
       </button>
       <div className="composer">
-        {(attachments.length > 0 || pickingFiles) && (
+        {(attachments.length > 0 || pickingFiles || voice.note) && (
           <div className="composer-files">
             {!!attachments.length && (
               <ul className="composer-attachments" aria-label="Attached files">
@@ -521,6 +524,11 @@ export function Composer({
               </ul>
             )}
             {pickingFiles && <span className="attachment-progress" aria-hidden>Adding files…</span>}
+            {voice.note && (
+              <span className="attachment-progress" role="status">
+                {voice.note}
+              </span>
+            )}
           </div>
         )}
         <span role="status" className="sr-only">
@@ -582,6 +590,16 @@ export function Composer({
               }
             }}
           />
+          <button
+            className={'round' + (voice.listening ? ' listening' : '')}
+            aria-label={voice.listening ? 'Stop and write it down' : 'Voice typing'}
+            title={voice.listening ? 'Stop and write it down' : 'Voice typing'}
+            aria-pressed={voice.listening}
+            disabled={voice.busy}
+            onClick={voice.press}
+          >
+            <Mic />
+          </button>
           <button
             className="round"
             aria-label="Run settings"

@@ -124,6 +124,14 @@ remote off answers held requests with `503`. Responses use `Cache-Control: no-st
 Server-Sent Events. Sends `data: <Snapshot JSON>` right away and after every change
 (at most every 250 ms, and never twice for the same `rev`). A `: ping` comment every 15 s keeps the connection open.
 
+## POST /api/hear
+
+Voice typing. Body: the recording, raw 16 kHz mono 16-bit little-endian samples (`Content-Type: application/octet-stream`),
+two minutes at most (`413` beyond that). The desktop's own speech model (Whisper tiny.en, about 42 MB, downloaded once
+on first use) writes it down, punctuated and with fillers like "um" taken out, and answers `{ "text": "..." }`;
+silence gives `""`. The first request after the desktop starts may take longer while the model loads or downloads.
+Errors are `{ "error": "..." }` with `500`. An older desktop answers `404`.
+
 ## POST /api/action
 
 Body `{ "op": "...", "run": "<run id>", "goal": "<text>", "files": [{ "name": "a.pdf", "data": "<base64>" }] }`.
