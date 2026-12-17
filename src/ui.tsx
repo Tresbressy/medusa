@@ -181,6 +181,12 @@ function App() {
   const toggle = useRef<HTMLButtonElement>(null)
   const closePanel = () => {
     if (shownLayer.current.menu === 'plans') openMenu('')
+    // Wide: the panel narrows to its rail in one CSS movement (shell.css), and the page widens with it.
+    if (wide.matches && panelMode === 'nav') {
+      putPanel('')
+      setPinned('closed')
+      return toggle.current?.focus()
+    }
     transit(
       () => {
         putPanel('')
@@ -653,17 +659,19 @@ function App() {
   return (
     <>
       {panelMode && !isWide && <div className="scrim" onClick={closePanel} />}
-      {panelMode && (
+      {(panelMode || isWide) && (
         <aside
           ref={sidebar}
           tabIndex={-1}
-          aria-label={panelMode === 'nav' ? 'Navigation' : 'Settings'}
+          className={panelMode ? undefined : 'rail'}
+          aria-label={panelMode === 'settings' ? 'Settings' : 'Navigation'}
           onScroll={() => {
             if (shownLayer.current.menu === 'plans') openMenu('')
           }}
         >
-          {panelMode === 'nav' ? (
+          {panelMode !== 'settings' ? (
             <Sidebar
+              rail={!panelMode}
               page={page}
               runs={all}
               recent={recent}
@@ -705,10 +713,12 @@ function App() {
           root={s.root}
           status={projectStatus(all, shown)}
           panel={panelMode}
+          rail={isWide && !panelMode}
           toggle={() => {
             if (panelMode) return closePanel()
-            if (wide.matches) setPinned('open')
-            setPanel('nav')
+            if (!wide.matches) return setPanel('nav')
+            setPinned('open')
+            putPanel('nav')
           }}
           toggleRef={toggle}
           choose={choose}

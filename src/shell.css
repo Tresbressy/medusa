@@ -114,6 +114,67 @@ aside {
   padding: 0 var(--s2);
   outline: none;
   z-index: 1;
+  overflow-x: hidden;
+}
+/* Closed on a wide window the panel narrows to a rail of its icons (56 px centres the 18 px icons), and the page
+   widens with it in the same movement. The words fade as they are covered and come back as it opens. */
+@media (prefers-reduced-motion: no-preference) {
+  aside,
+  aside .brand {
+    transition:
+      width 280ms var(--ease),
+      padding 280ms var(--ease);
+  }
+  aside .label,
+  aside .wordmark,
+  aside button > svg:last-child:not(:first-child),
+  aside .count,
+  .sidebar-recent > *,
+  footer .row {
+    transition: opacity 160ms 120ms var(--ease);
+  }
+  .rail .label,
+  .rail .wordmark,
+  .rail button > svg:last-child:not(:first-child),
+  .rail .sidebar-recent > *,
+  .rail footer .row {
+    transition-delay: 0ms;
+  }
+}
+/* Nothing wraps while the panel narrows, or the footer would grow taller and scroll. */
+aside .label,
+aside .wordmark,
+aside .navtitle,
+aside .recent > small,
+footer .row {
+  white-space: nowrap;
+}
+.sidebar-recent {
+  display: contents;
+}
+.rail {
+  width: 56px;
+}
+.rail .brand {
+  padding-left: 6px;
+}
+.rail .label,
+.rail .wordmark,
+.rail button > svg:last-child:not(:first-child),
+.rail .sidebar-recent > *,
+.rail footer .row {
+  opacity: 0;
+  pointer-events: none;
+}
+/* What waits for review stays visible on the rail, as a dot on its icon. */
+.rail .pages .count {
+  position: absolute;
+  top: 5px;
+  left: 22px;
+  min-width: 8px;
+  height: 8px;
+  padding: 0;
+  font-size: 0;
 }
 .brand {
   flex: none;

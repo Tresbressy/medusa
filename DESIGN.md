@@ -55,7 +55,7 @@ The desktop takes the phone's floating shell and shapes it for a wide window. It
 bottom tab bar and no hidden drawer on a wide window.
 
 - **Sidebar**: a floating rounded panel (248 px, inset 12 px, 22 px radius, `panel` with a hairline): the mark, New run,
-  Chat, Tasks, Outputs, Desktop, then recent runs. It can be hidden, and in a window narrower than 760 px it opens as an
+  Chat, Tasks, Outputs, Desktop, then recent runs. Hidden, it narrows (280 ms, `--ease`) to a 56 px rail of its icons; in a window narrower than 760 px it opens as an
   overlay with a scrim. The selected place gets a mint pill that slides.
 - **Project capsule** on top: the repository's initial, its name and a live status line ("2 of 6 done", "Idle", "1 run
   working"). Clicking it changes the repository.
