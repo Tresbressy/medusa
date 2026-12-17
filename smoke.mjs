@@ -1279,6 +1279,8 @@ try {
 
   assert.deepEqual(errors, [])
   console.log('42 captures written to dist/medusa-<mode>-<width>-<screen>.png')
+  console.log('Encrypted project key, signed task submission and owner queue passed')
+  console.log('Desktop navigation, popup, four worker cards, run overrides, tray and renderer fixtures passed')
 } finally {
   await app.close()
 }

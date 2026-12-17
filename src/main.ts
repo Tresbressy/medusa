@@ -135,11 +135,7 @@ function broadcast() {
     const was = seen.get(r.id)
     seen.set(r.id, r.status)
     if (was && was !== r.status && alerts[r.status] && Notification.isSupported() && !main?.isFocused())
-      new Notification({
-        title: r.goal.slice(0, 80),
-        body: alerts[r.status],
-        icon,
-      })
+      new Notification({ title: r.goal.slice(0, 80), body: alerts[r.status], icon })
         .on('click', () => show())
         .show()
   }
@@ -150,21 +146,13 @@ function remoteSaved(): { on: boolean; token: string } | undefined {
   const saved = engine.store.get<RemoteSaved>('projects', 'remote')
   if (!saved?.token) return
   try {
-    return {
-      on: saved.on,
-      token: safeStorage.decryptString(Buffer.from(saved.token, 'base64')),
-    }
+    return { on: saved.on, token: safeStorage.decryptString(Buffer.from(saved.token, 'base64')) }
   } catch {
     return
   }
 }
 function remoteInfo() {
-  return {
-    on: !!remote?.server,
-    token: remoteSaved()?.token || '',
-    addresses: addresses(),
-    port,
-  }
+  return { on: !!remote?.server, token: remoteSaved()?.token || '', addresses: addresses(), port }
 }
 async function setRemote(on: boolean, reset = false) {
   let token = remoteSaved()?.token
@@ -189,10 +177,7 @@ async function setRemote(on: boolean, reset = false) {
     try {
       await next.start()
     } catch (e: any) {
-      engine.store.put('projects', 'remote', {
-        on: false,
-        token: safeStorage.encryptString(token).toString('base64'),
-      })
+      engine.store.put('projects', 'remote', { on: false, token: safeStorage.encryptString(token).toString('base64') })
       throw Error(e?.code === 'EADDRINUSE' ? 'Port ' + port + ' is in use by another program' : e?.message)
     }
     remote = next
@@ -241,10 +226,7 @@ function openIDE(dir: string, provider?: Provider) {
     }).split(/\r?\n/)[0]
     const exe = join(dirname(shim), '..', name + '.exe')
     if (existsSync(exe)) {
-      spawn(exe, ['--new-window', dir], {
-        detached: true,
-        stdio: 'ignore',
-      }).unref()
+      spawn(exe, ['--new-window', dir], { detached: true, stdio: 'ignore' }).unref()
       return
     }
   } catch {}
@@ -289,10 +271,7 @@ async function action(op: string, data: any) {
         credentials[vendor]
           ? safeStorage.decryptString(Buffer.from(credentials[vendor], 'base64'))
           : organization[vendor]
-      workspace.keys = {
-        openai: secret('openai'),
-        anthropic: secret('anthropic'),
-      }
+      workspace.keys = { openai: secret('openai'), anthropic: secret('anthropic') }
       if (['create', 'join'].includes(data.op)) {
         const result = await dialog.showOpenDialog(main, {
           title: 'Choose a private synced folder outside your repository',
@@ -560,7 +539,10 @@ app.whenReady().then(() => {
     organization,
   )
   ipcMain.handle('medusa', async (e, op, data) => {
-    if (![main.webContents, popup.webContents].includes(e.sender) || e.senderFrame !== e.sender.mainFrame)
+    if (
+      ![main.webContents, popup.webContents].includes(e.sender) ||
+      e.senderFrame !== e.sender.mainFrame
+    )
       throw Error('Invalid sender')
     try {
       return { value: await action(op, data) }
@@ -595,7 +577,8 @@ app.whenReady().then(() => {
     popup.focus()
     if (!smoke) void engine.refresh()
   })
-  if (remoteSaved()?.on) setRemote(true).catch((e) => console.error('Phone remote:', e.message))
+  if (remoteSaved()?.on)
+    setRemote(true).catch((e) => console.error('Phone remote:', e.message))
   if (!smoke) {
     observeWorkspace(true)
     setInterval(() => {
