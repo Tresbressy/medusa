@@ -13,6 +13,7 @@ import {
   Moon,
   ChevronDown,
   Plus,
+  File,
   X,
   SlidersHorizontal,
   ArrowUp,
@@ -27,6 +28,7 @@ import {
   RefreshCw,
   ShieldCheck,
   ShieldAlert,
+  Layers,
 } from 'lucide-react'
 import './shell.css' // before run-view, which brings its own sheet: shell, then run
 import { useMotion, moving, stagger, ease, ms } from './motion'
@@ -45,6 +47,7 @@ import { currentPlan } from './plan'
 import { accessLabels, reviewCount } from './labels'
 import { RunMark } from './run-view'
 import type { Access, Run, Update } from './types'
+import type { Attachment } from './attachments'
 export const suggestions = [
   { label: 'Build a feature', icon: CodeXml, prompt: 'Build a feature that ' },
   { label: 'Fix a bug', icon: Bug, prompt: 'Fix this bug: ' },
@@ -94,6 +97,9 @@ export function Sidebar({
   navigate,
   openRun,
   draft,
+  planRef,
+  planOpen,
+  togglePlans,
   settings,
   close,
   update,
@@ -106,6 +112,9 @@ export function Sidebar({
   navigate: Navigate
   openRun: OpenRun
   draft: DraftGoal
+  planRef: React.Ref<HTMLButtonElement>
+  planOpen: boolean
+  togglePlans: () => void
   settings: () => void
   close: () => void
   update: Update
@@ -191,7 +200,21 @@ export function Sidebar({
       )}
       <footer>
         {['available', 'downloading', 'ready'].includes(update.status) && <UpdateButton update={update} act={act} />}
-        <button onClick={settings}>
+        <button
+          ref={planRef}
+          className="sidebar-plan"
+          aria-haspopup="menu"
+          aria-expanded={planOpen}
+          onClick={togglePlans}
+        >
+          <Layers aria-hidden />
+          <span>
+            Your plan
+            <small>{currentPlan().name}</small>
+          </span>
+          <ChevronDown aria-hidden />
+        </button>
+        <button data-settings="" onClick={settings}>
           <Gear />
           Settings
           <ChevronRight />
@@ -202,7 +225,7 @@ export function Sidebar({
           </div>
           <div>
             <b>Local workspace</b>
-            <small>Windows · v{update.version} · {currentPlan().name}</small>
+            <small>Windows · v{update.version}</small>
           </div>
         </div>
       </footer>
@@ -411,6 +434,9 @@ export function Header({
 export function Composer({
   root,
   goal,
+  attachments,
+  pickingFiles,
+  removeAttachment,
   write,
   current,
   ready,
@@ -430,6 +456,9 @@ export function Composer({
 }: {
   root: string
   goal: string
+  attachments: Attachment[]
+  pickingFiles: boolean
+  removeAttachment: (file: Attachment) => void
   write: (goal: string) => void
   current?: Run
   ready: number
@@ -455,73 +484,98 @@ export function Composer({
         <span className="label"> agent{ready === 1 ? '' : 's'}</span> ready
       </button>
       <div className="composer">
-        <button
-          ref={toolsRef}
-          className="round"
-          aria-label="Task tools"
-          title="Task tools"
-          aria-haspopup="menu"
-          aria-expanded={toolsOpen}
-          onClick={toggleTools}
-        >
-          <Plus />
-        </button>
-        <button
-          ref={accessRef}
-          className={'access' + (access === 'full' ? ' warn' : '')}
-          aria-label={'Approvals: ' + accessLabels[access].label}
-          title={accessLabels[access].detail}
-          aria-haspopup="menu"
-          aria-expanded={accessOpen}
-          onClick={toggleAccess}
-        >
-          {access === 'full' ? <ShieldAlert /> : <ShieldCheck />}
-          <span className="label">{accessLabels[access].label}</span>
-        </button>
-        <textarea
-          ref={input}
-          rows={1}
-          aria-label="Task for your agents"
-          placeholder={current ? 'Draft your next task' : 'Describe a task'}
-          maxLength={8000}
-          value={goal}
-          onChange={(e) => write(e.target.value)}
-          onKeyDown={(e) => {
-            if (
-              e.key === 'Enter' &&
-              (submitKey === 'Enter' || e.ctrlKey) &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault()
-              void requestRun()
+        {(attachments.length > 0 || pickingFiles) && (
+          <div className="composer-files">
+            {!!attachments.length && (
+              <ul className="composer-attachments" aria-label="Attached files">
+                {attachments.map((file) => (
+                  <li key={file.id} className="composer-attachment">
+                    <div className="attachment-preview" aria-hidden>
+                      {file.preview ? <pre>{file.preview}</pre> : <File />}
+                    </div>
+                    <span title={file.name}>{file.name}</span>
+                    <button type="button" aria-label={`Remove ${file.name}`} onClick={() => removeAttachment(file)}>
+                      <X aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {pickingFiles && <span className="attachment-progress" aria-hidden>Adding files…</span>}
+          </div>
+        )}
+        <span role="status" className="sr-only">
+          {pickingFiles ? 'Adding files' : attachments.length === 1 ? '1 file attached' : `${attachments.length} files attached`}
+        </span>
+        <div className="composer-controls">
+          <button
+            ref={toolsRef}
+            className="round"
+            aria-label="Task tools"
+            title="Task tools"
+            aria-haspopup="menu"
+            aria-expanded={toolsOpen}
+            onClick={toggleTools}
+          >
+            <Plus />
+          </button>
+          <button
+            ref={accessRef}
+            className={'access' + (access === 'full' ? ' warn' : '')}
+            aria-label={'Approvals: ' + accessLabels[access].label}
+            title={accessLabels[access].detail}
+            aria-haspopup="menu"
+            aria-expanded={accessOpen}
+            onClick={toggleAccess}
+          >
+            {access === 'full' ? <ShieldAlert /> : <ShieldCheck />}
+            <span className="label">{accessLabels[access].label}</span>
+          </button>
+          <textarea
+            ref={input}
+            rows={1}
+            aria-label="Task for your agents"
+            placeholder={current ? 'Draft your next task' : 'Describe a task'}
+            maxLength={8000}
+            value={goal}
+            onChange={(e) => write(e.target.value)}
+            onKeyDown={(e) => {
+              if (
+                e.key === 'Enter' &&
+                (submitKey === 'Enter' || e.ctrlKey) &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault()
+                void requestRun()
+              }
+            }}
+          />
+          <button
+            className="round"
+            aria-label="Run settings"
+            aria-description={'Lead: ' + lead}
+            title={'Run settings · Lead: ' + lead}
+            onClick={configure}
+          >
+            <SlidersHorizontal />
+          </button>
+          <button
+            className="round submit"
+            aria-label="Review and start run"
+            title={
+              current
+                ? 'Wait for the current run to finish'
+                : root
+                  ? 'Review and start run'
+                  : 'Select a repository and review the run'
             }
-          }}
-        />
-        <button
-          className="round"
-          aria-label="Run settings"
-          aria-description={'Lead: ' + lead}
-          title={'Run settings · Lead: ' + lead}
-          onClick={configure}
-        >
-          <SlidersHorizontal />
-        </button>
-        <button
-          className="round submit"
-          aria-label="Review and start run"
-          title={
-            current
-              ? 'Wait for the current run to finish'
-              : root
-                ? 'Review and start run'
-                : 'Select a repository and review the run'
-          }
-          disabled={!!current || !goal.trim()}
-          onClick={requestRun}
-        >
-          <ArrowUp />
-        </button>
+            disabled={!!current || pickingFiles || !goal.trim()}
+            onClick={requestRun}
+          >
+            <ArrowUp />
+          </button>
+        </div>
       </div>
     </div>
   )

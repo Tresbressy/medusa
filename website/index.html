@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Run coding agents on Windows and steer them from Android with Medusa.">
+  <meta name="theme-color" content="#080e0b">
+  <title>Medusa — Your coding agents, everywhere.</title>
+  <link rel="icon" href="assets/medusa.svg">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="phone.css">
+  <link rel="stylesheet" href="desktop.css">
+  <link rel="stylesheet" href="remote.css">
+  <script src="/anime.js" defer></script>
+  <script src="site.js" defer></script>
+  <script src="phone.js" defer></script>
+  <script src="desktop.js" defer></script>
+  <script src="motion.js" defer></script>
+  <script src="remote.js" defer></script>
+  <script src="downloads.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#overview">Skip to content</a>
+  <svg width="0" height="0" class="symbols" aria-hidden="true">
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="m8 5 11 7-11 7z"/></symbol>
+    <symbol id="icon-win" viewBox="0 0 24 24"><path fill="currentColor" d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></symbol>
+  </svg>
+  <header class="site-head wrap">
+    <a class="brand" href="#overview"><img src="assets/medusa.svg" width="36" height="36" alt="">Medusa</a>
+    <nav aria-label="Main navigation"><a href="#overview">Overview</a><a href="#features">Features</a><a href="#mobile">Mobile</a><a href="#faq">FAQ</a></nav>
+    <details class="mobile-nav"><summary>Menu</summary><nav aria-label="Mobile navigation"><a href="#overview">Overview</a><a href="#features">Features</a><a href="#mobile">Mobile</a><a href="#faq">FAQ</a><a href="downloads/Medusa.apk" data-apk download>Android APK</a></nav></details>
+    <a class="pill primary head-download" href="#download">Download <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+  </header>
+  <main id="overview">
+    <section class="hero">
+      <div class="hero-inner wrap">
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="signal"></span> Windows desktop + Android remote</div>
+          <h1>Your coding<br class="hero-break"> agents,<br class="hero-break"> <em>everywhere.</em></h1>
+          <p>Run coding agents on your PC. Track their progress, review changes and merge from your phone.</p>
+          <div class="actions">
+            <a class="pill primary" href="downloads/Medusa-Setup.exe" download><svg aria-hidden="true"><use href="#icon-win"/></svg> Download for Windows</a>
+            <button class="pill outline" type="button" id="open-guide"><svg aria-hidden="true"><use href="#icon-play"/></svg> See how it works</button>
+          </div>
+          <p class="platforms">Windows x64 <span aria-hidden="true">·</span> <a href="#remote-demo">Try the phone remote ↘</a></p>
+        </div>
+        <div class="hero-art">
+          <canvas id="orbit" aria-hidden="true"></canvas>
+          <div class="phone-stage">
+            <div class="phone-angle"><div id="phone"></div></div>
+          </div>
+          <p class="demo-label"><span class="signal"></span> Simulated preview</p>
+        </div>
+      </div>
+    </section>
+    <section class="section wrap" id="features">
+      <div class="section-intro"><p class="eyebrow">THE DESKTOP APP</p><h2>From objective to reviewed code.</h2><p>Open a local Git checkout, give Medusa a goal, and follow the work from the first plan to the final diff.</p></div>
+      <div id="desktop"></div>
+      <p class="preview-note">Interactive desktop preview with simulated runs.</p>
+      <nav class="feature-links" aria-label="Feature groups"><a href="#plan">Plan and run</a><a href="#review">Review and merge</a><a href="#activity">Activity and usage</a><a href="#team">Team workspace</a></nav>
+      <div class="feature-grid">
+        <article id="plan"><span class="feature-icon" aria-hidden="true">↳</span><h3>Plan and run</h3><p>Turn a goal into a checklist with agent assignments and acceptance checks. Medusa runs tasks in separate Git worktrees.</p><details><summary>Agents and profiles</summary><p>Use signed-in native Codex, Claude Code, Antigravity and Cursor profiles. Check account identities in Accounts and enable trusted profiles in Run settings. Assign work manually or use the plan’s assignments. ChatGPT handoff copies your goal and opens ChatGPT in the browser.</p></details></article>
+        <article id="review"><span class="feature-icon" aria-hidden="true">✓</span><h3>Review and merge</h3><p>Open a step to see its files, check and diff. Review the finished branch, then choose when to fast-forward merge.</p><details><summary>Checks and run controls</summary><p>Choose an integration test command or review manually. Worktrees isolate run changes from your checkout. Pause at a batch boundary and resume when you’re ready.</p></details></article>
+        <article id="activity"><span class="feature-icon" aria-hidden="true">⌁</span><h3>Activity and usage</h3><p>See live agent activity and remaining quota. History tracks run times, agent calls and results. Windows can notify you when work is blocked, ready or merged.</p><details><summary>Intelligence and shortcuts</summary><p>Open Intelligence to see performance measured from local runs. Use Ctrl+K to open recent runs, jump to Settings, change themes or refresh usage. You can set whether profiles with unknown quotas may run.</p></details></article>
+        <article id="team"><span class="feature-icon" aria-hidden="true">⊞</span><h3>Team workspace</h3><p>Share planning requests and project notes through a private synced folder. Teammates can review a completed plan and run it on their own PC.</p><details><summary>Budgets and comparisons</summary><p>The owner reviews requests, sets daily workspace and member call caps, and can approve a premium comparison for eligible work. Compare the randomized answers before picking the plan.</p></details></article>
+      </div>
+    </section>
+    <section class="mobile-section" id="mobile">
+      <div class="section wrap mobile-grid">
+        <div class="section-intro"><p class="eyebrow">THE ANDROID COMPANION</p><h2>Pick up the run from your phone.</h2><p>Follow the same checklist as your desktop. Start, pause, resume or cancel runs, and merge completed work when you’re ready.</p><p>Chat follows the current run. Tasks shows the project overview, and Outputs lists work ready to merge. Open Desktop for agents, usage, activity and settings.</p><a class="pill primary" href="downloads/Medusa.apk" data-apk download><svg aria-hidden="true"><use href="#icon-download"/></svg> Download Android APK</a></div>
+        <div class="pair-panel">
+          <p class="eyebrow">PAIR YOUR PHONE</p>
+          <details open><summary>1. Turn on Phone remote</summary><p>On your PC, open <strong>Settings › Phone remote</strong> and turn it on. Connect both devices to the same trusted Wi-Fi network.</p></details>
+          <details><summary>2. Scan the desktop QR code</summary><p>In the Android app, choose <strong>Scan QR</strong>, grant camera access, and point your phone at the QR code on the PC.</p></details>
+          <details><summary>Pair manually with a code or token</summary><p>Choose <strong>Enter code</strong> and enter the desktop address, port, and six-character code under the QR. If you have a token, choose <strong>Use a token instead</strong>.</p></details>
+          <p class="pair-note">Phone remote uses HTTP. Use it only on a trusted local network.</p>
+        </div>
+      </div>
+    </section>
+    <div id="remote-demo" class="wrap"></div>
+    <section class="section wrap questions" id="faq">
+      <div class="section-intro"><p class="eyebrow">FAQ</p><h2>Good to know.</h2></div>
+      <div class="faq-list">
+        <details><summary>What do I need to run Medusa?</summary><p>A Windows x64 PC, a trusted local Git checkout with a clean committed branch, and official agent tools signed in to the accounts you want to use.</p></details>
+        <details><summary>Does the Android app run agents?</summary><p>Your Windows PC runs the agents. The Android companion controls the selected repository’s runs while it can reach the Medusa desktop app on your local network.</p></details>
+        <details><summary>Can I connect from outside my local network?</summary><p>Phone remote is designed for a trusted local network. Keep your PC and phone on that network while using the remote.</p></details>
+        <details><summary>Where do my code and changes go?</summary><p>Agents work in Git worktrees on your PC. Medusa keeps the changes on a run branch for review and merges them only when you ask. Agent requests use the provider accounts you’ve enabled.</p></details>
+        <details><summary>How do I disconnect a paired phone?</summary><p>Choose <strong>Unpair</strong> in the Android app. You can also rotate the token in desktop Phone remote settings to disconnect paired phones.</p></details>
+      </div>
+    </section>
+    <section class="download-section wrap" id="download">
+      <img src="assets/mark.svg" width="74" height="74" alt="">
+      <h2>Get Medusa.</h2>
+      <p>Install the desktop app, then pair your Android phone.</p>
+      <div class="actions">
+        <a class="pill primary" href="downloads/Medusa-Setup.exe" download><svg aria-hidden="true"><use href="#icon-win"/></svg> Download for Windows</a>
+        <a class="pill outline" href="downloads/Medusa.apk" data-apk download><svg aria-hidden="true"><use href="#icon-download"/></svg> Download Android APK</a>
+      </div>
+      <p class="download-note">Windows x64 installer is unsigned. Android 8+ ARM64 test APK is signed per build. Future builds may require reinstalling the app.</p>
+    </section>
+  </main>
+  <footer class="site-foot wrap"><a class="brand" href="#overview"><img src="assets/medusa.svg" width="30" height="30" alt="">Medusa</a><nav aria-label="Footer navigation"><a href="#features">Features</a><a href="#mobile">Mobile</a><a href="#faq">FAQ</a></nav></footer>
+  <dialog id="guide" aria-labelledby="guide-title">
+    <form method="dialog"><button class="guide-close" aria-label="Close walkthrough">×</button></form>
+    <p class="eyebrow">WALKTHROUGH <span id="guide-count"></span></p>
+    <h2 id="guide-title">How Medusa works</h2>
+    <div class="guide-step">
+      <h3>Start an agent run on your PC</h3>
+      <p>Select a clean Git checkout in Medusa and enable your signed-in profiles. Enter a goal, review the plan and start the run.</p>
+    </div>
+    <div class="guide-step" hidden>
+      <h3>Connect your Android phone</h3>
+      <p>Turn on <strong>Settings › Phone remote</strong> on Windows. On the same trusted network, use <strong>Scan QR</strong> in the Android companion to scan the desktop code.</p>
+    </div>
+    <div class="guide-step" hidden>
+      <h3>Follow the checklist and review the result</h3>
+      <p>Open the run on your phone to see each step as it happens. When the run is ready, inspect its changes and merge when you’re satisfied.</p>
+    </div>
+    <div class="actions"><button id="guide-prev" class="pill outline" type="button">Back</button><button id="guide-next" class="pill primary" type="button">Next</button></div>
+  </dialog>
+</body>
+</html>
