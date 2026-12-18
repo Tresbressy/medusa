@@ -1,31 +1,15 @@
-import { execFile } from 'node:child_process'
 import { autoUpdater } from 'electron-updater'
 import type { Update } from './types'
 
-// The repository is private, so a download needs a GitHub sign-in that can read it. The app carries no key of its
-// own: it borrows the sign-in Git keeps on this PC, holds it in memory, and never shows or stores it.
-const site = 'protocol=https\nhost=github.com\n'
-const credential = (op: 'fill' | 'approve', input: string, ask: boolean) =>
-  new Promise<string>((resolve) => {
-    const child = execFile(
-      'git.exe',
-      ['credential', op],
-      {
-        windowsHide: true,
-        timeout: ask ? 300000 : 20000,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: ask ? 'auto' : 'never' },
-      },
-      (err, out) => resolve(err ? '' : out),
-    )
-    child.stdin?.on('error', () => {})
-    child.stdin?.end(input + '\n')
-  })
+// Installers are published to a public repository of their own, apart from the private source, so any copy of
+// Medusa can update with no GitHub sign-in. package.json's build.publish lists the same one first, and a test
+// checks that both agree.
+export const feed = { provider: 'github', owner: 'agnsha', repo: 'medusa-releases' } as const
 // Plain words for the user. The library's own text can carry request details, so it is never passed on.
 function reason(err: any) {
   const code = err?.statusCode
-  if (code === 401 || code === 403) return 'GitHub refused the sign-in saved on this PC'
-  if (code === 404 || err?.code === 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND')
-    return 'No release found. Check that your GitHub account can open the Medusa repository'
+  if (code === 403 || code === 429) return 'GitHub is busy. Try again in a few minutes'
+  if (code === 404 || err?.code === 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND') return 'No release found yet'
   if (err?.code === 'ERR_CHECKSUM_MISMATCH') return 'The download was damaged. Try again'
   return 'Could not reach GitHub. Check your connection and try again'
 }
@@ -39,9 +23,7 @@ export class Updater {
     this.state = { version, status: 'idle' }
     if (!packaged) return
     autoUpdater.autoDownload = false
-    // Fetching only the changed parts does not work on a private repository: it downloads the whole installer twice
-    // to look for its block map, then starts over.
-    autoUpdater.disableDifferentialDownload = true
+    autoUpdater.setFeedURL(feed)
     autoUpdater.on('error', () => {}) // every call below reports its own failure
     autoUpdater.on('download-progress', (p) => {
       const percent = Math.floor(p.percent)
@@ -52,7 +34,7 @@ export class Updater {
     this.state = { ...this.state, ...next }
     this.changed()
   }
-  // `ask` is a click: it may open GitHub's sign-in window and reports failures. The timed check stays silent.
+  // `ask` is a click and reports failures. The timed check stays silent.
   async check(ask: boolean) {
     if (!this.packaged) {
       if (ask) throw Error('Updates work in the installed app')
@@ -62,14 +44,9 @@ export class Updater {
     if (!['idle', 'latest', 'available'].includes(before)) return
     this.set({ status: 'checking' })
     try {
-      const login = await credential('fill', site, ask)
-      const token = /^password=(.+)$/m.exec(login)?.[1].trim()
-      if (!token) throw Error('Sign in to GitHub in Git on this PC to get updates')
-      autoUpdater.setFeedURL({ provider: 'github', owner: 'agnsha', repo: 'medusa', private: true, token })
       const found = await autoUpdater.checkForUpdates().catch((e) => {
         throw Error(reason(e))
       })
-      if (ask) await credential('approve', login, false) // Git remembers a sign-in made just now
       this.set(
         found?.isUpdateAvailable
           ? { status: 'available', next: found.updateInfo.version }

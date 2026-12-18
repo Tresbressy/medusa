@@ -40,13 +40,21 @@
         "to": "medusa-hear.exe"
       }
     ],
-    "publish": {
-      "provider": "github",
-      "owner": "agnsha",
-      "repo": "medusa",
-      "private": true,
-      "releaseType": "release"
-    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "agnsha",
+        "repo": "medusa-releases",
+        "releaseType": "release"
+      },
+      {
+        "provider": "github",
+        "owner": "agnsha",
+        "repo": "medusa",
+        "private": true,
+        "releaseType": "release"
+      }
+    ],
     "electronDist": "node_modules/electron/dist",
     "win": {
       "signExecutable": false,

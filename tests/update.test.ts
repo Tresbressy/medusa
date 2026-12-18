@@ -1,14 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
-const login = { out: 'protocol=https\nhost=github.com\nusername=a\npassword=secret-token\n' }
-const asked: string[] = []
-vi.mock('node:child_process', () => ({
-  execFile: (_: string, args: string[], o: any, done: (e: unknown, out: string) => void) => {
-    asked.push(args[1] + ' ' + o.env.GCM_INTERACTIVE)
-    queueMicrotask(() => done(login.out ? null : Error('no login'), login.out))
-    return { stdin: { on() {}, end() {} } }
-  },
-}))
 const lib = vi.hoisted(() => ({
   on: vi.fn(),
   setFeedURL: vi.fn(),
@@ -17,12 +8,11 @@ const lib = vi.hoisted(() => ({
   quitAndInstall: vi.fn(),
 }))
 vi.mock('electron-updater', () => ({ autoUpdater: lib }))
-const { Updater } = await import('../src/update')
+const { Updater, feed } = await import('../src/update')
+import { readFileSync } from 'node:fs'
 const found = { isUpdateAvailable: true, updateInfo: { version: '1.2.0' } }
 beforeEach(() => {
   vi.clearAllMocks()
-  asked.length = 0
-  login.out = 'username=a\npassword=secret-token\n'
   lib.checkForUpdates.mockResolvedValue(found)
   lib.downloadUpdate.mockResolvedValue([])
 })
@@ -36,28 +26,33 @@ it('checks, downloads, then restarts, and only in that order', async () => {
   expect(lib.quitAndInstall).not.toHaveBeenCalled()
   await u.check(true)
   expect(u.state).toMatchObject({ status: 'available', next: '1.2.0' })
-  expect(lib.setFeedURL.mock.calls[0][0].token).toBe('secret-token')
+  // The public releases repository, with no token: any copy updates without a GitHub sign-in.
+  expect(lib.setFeedURL).toHaveBeenCalledWith({ provider: 'github', owner: 'agnsha', repo: 'medusa-releases' })
   await u.download()
   await u.check(false) // the timed check leaves a finished download alone
   u.restart()
   expect(lib.quitAndInstall).toHaveBeenCalledWith(true, true)
   expect(seen).toEqual(['checking', 'available', 'downloading', 'ready'])
-  expect(JSON.stringify(u.state)).not.toContain('secret-token')
 })
-it('the timed check never asks for a sign-in and never reports', async () => {
-  login.out = ''
+it('the timed check never reports a failure; a click does', async () => {
+  lib.checkForUpdates.mockRejectedValue(Object.assign(Error('HttpError: 404'), { statusCode: 404 }))
   const u = new Updater('1.1.0', true, () => {})
   await u.check(false)
-  expect(asked).toEqual(['fill never'])
   expect(u.state.status).toBe('idle')
-  await expect(u.check(true)).rejects.toThrow('Sign in to GitHub')
+  await expect(u.check(true)).rejects.toThrow(/^No release found yet$/)
+})
+it('the installer publishes first to the same public repository the app updates from', () => {
+  const publish = JSON.parse(readFileSync('package.json', 'utf8')).build.publish
+  expect(publish[0]).toEqual({ ...feed, releaseType: 'release' })
+  // Copies from before the move check the private repository, so releases still go there too for now.
+  expect(publish[1]).toMatchObject({ owner: 'agnsha', repo: 'medusa', private: true })
 })
 it('a failure gives plain words, never the request, and the button works again', async () => {
   const u = new Updater('1.1.0', true, () => {})
-  lib.checkForUpdates.mockRejectedValueOnce(Object.assign(Error('authorization: token secret-token'), { statusCode: 401 }))
-  await expect(u.check(true)).rejects.toThrow(/^GitHub refused the sign-in saved on this PC$/)
+  lib.checkForUpdates.mockRejectedValueOnce(Object.assign(Error('rate limit https://api.github.com/x'), { statusCode: 403 }))
+  await expect(u.check(true)).rejects.toThrow(/^GitHub is busy/)
   await u.check(true)
-  lib.downloadUpdate.mockRejectedValueOnce(Error('ECONNRESET secret-token'))
+  lib.downloadUpdate.mockRejectedValueOnce(Error('ECONNRESET https://github.com/x'))
   await expect(u.download()).rejects.toThrow(/^Could not reach GitHub/)
   expect(u.state.status).toBe('available')
   await u.download()

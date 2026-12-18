@@ -5,3 +5,5 @@ release/
 .test-*/
 team/target/
 hear/target/
+update-check/update.cjs
+update-check/dev-app-update.yml
