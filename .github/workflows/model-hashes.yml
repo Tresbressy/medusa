@@ -1,0 +1,23 @@
+name: model-hashes
+on:
+  push:
+    branches: [claude/model-hashes-2]
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked --release --manifest-path hear/Cargo.toml
+      - name: First start downloads the pinned files and they pass their checksums
+        run: |
+          d=$(mktemp -d); hear/target/release/medusa-hear serve "$d" </dev/null | grep -v getting
+          ls -l "$d"; test ! -e "$d"/*.part
+          echo "DIR=$d" >> "$GITHUB_ENV"
+      - name: A changed file is thrown away and fetched again
+        run: |
+          echo '{}' > "$DIR/config-tiny-en.json"
+          hear/target/release/medusa-hear serve "$DIR" </dev/null | grep -v getting
+          sha256sum "$DIR/config-tiny-en.json" | grep -q b5366317df280f79e6cc366f259f379674f81a8721d458acf2e00680ccb10b1d
