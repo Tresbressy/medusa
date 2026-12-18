@@ -334,82 +334,10 @@ try {
     assert.equal(await tray.locator('.account').count(), 5)
     await tray.screenshot({ path: 'dist/tray-preview.png', animations: 'disabled' }).catch(() => {})
   })
-  await step('sidebar shows the current plan above Settings and previews all four offers', async () => {
-    await app.evaluate(({ shell }) => {
-      globalThis.planUpgradeSmoke = { openExternal: shell.openExternal, urls: [] }
-      shell.openExternal = async (url) => {
-        globalThis.planUpgradeSmoke.urls.push(url)
-      }
-    })
-    const originalTheme = await theme(main)
-    const originalSize = main.viewportSize()
-    const plan = main.getByRole('complementary', { name: 'Navigation' }).getByRole('button', {
-      name: 'Your plan Free beta',
-      exact: true,
-    })
-    const menu = main.getByRole('menu', { name: 'Medusa plans' })
-    const offers = [
-      ['Free', '$0', '10 new runs a month', 'No card required'],
-      ['Pro', '$9', 'Up to four workers at once', 'Save $10'],
-      ['Max', '$19', 'Reuse run templates', 'Proposed features'],
-      ['Team', '$49', 'Up to 5 seats · $9.80 each at five', 'Save $5'],
-    ]
-    await main.setViewportSize({ width: 860, height: 690 })
-    if (await theme(main) !== 'dark') await more('Switch to dark mode')
-    assert.equal(await plan.evaluate((el) => el.nextElementSibling.textContent.trim()), 'Settings')
-    await plan.focus()
-    await main.keyboard.press('Enter')
-    assert.equal(await plan.getAttribute('aria-expanded'), 'true')
-    assert.equal(await menu.getByRole('menuitem').count(), 4)
-    for (const [i, [name, price]] of offers.entries()) {
-      assert.equal((await menu.getByRole('menuitem').nth(i).innerText()).replace(/\s+/g, ' '), `${name} ${price} / month`)
-    }
-    await snap('sidebar-plans')
-    await main.keyboard.press('Escape')
-    assert.equal(await plan.evaluate((el) => el === document.activeElement), true)
-
-    const url = main.url()
-    for (const [i, [name, price, feature, note]] of offers.entries()) {
-      await plan.focus()
-      await main.keyboard.press('Space')
-      for (let j = 0; j < i; j++) await main.keyboard.press('ArrowDown')
-      await main.keyboard.press('Enter')
-      const details = main.getByRole('dialog', { name: name + ' plan', exact: true })
-      await details.getByText(feature, { exact: true }).waitFor()
-      await details.getByText(price, { exact: true }).waitFor()
-      await details.getByText(note, { exact: true }).waitFor()
-      assert.equal(await details.getByRole('listitem').count(), 4)
-      const upgrade = details.getByRole('button', { name: 'Upgrade plan', exact: true })
-      if (name === 'Free') assert.equal(await upgrade.count(), 0)
-      else await upgrade.click()
-      assert.equal(main.url(), url)
-      if (name === 'Max') await snap('sidebar-plan-max')
-      await main.keyboard.press('Escape')
-      await details.waitFor({ state: 'detached' })
-      assert.equal(await plan.evaluate((el) => el === document.activeElement), true)
-    }
-
-    await main.setViewportSize({ width: 320, height: 540 })
-    await more('Switch to light mode')
-    await button('Show sidebar').click()
-    await plan.click()
-    await menu.getByRole('menuitem', { name: /Team/ }).click()
-    const team = main.getByRole('dialog', { name: 'Team plan', exact: true })
-    await team.getByText('Owner approvals and per-member usage controls', { exact: true }).waitFor()
-    await fits()
-    await snap('sidebar-plan-team-light')
-    await team.getByRole('button', { name: 'Close' }).click()
-    assert.equal(await plan.evaluate((el) => el === document.activeElement), true)
-    await main.getByRole('complementary', { name: 'Navigation' }).getByRole('button', { name: 'Hide sidebar' }).click()
-    if (await theme(main) !== originalTheme) await more('Switch to ' + originalTheme + ' mode')
-    await main.setViewportSize(originalSize)
-    const upgradeUrls = await app.evaluate(({ shell }) => {
-      const { openExternal, urls } = globalThis.planUpgradeSmoke
-      shell.openExternal = openExternal
-      delete globalThis.planUpgradeSmoke
-      return urls
-    })
-    assert.deepEqual(upgradeUrls, Array(3).fill('https://usemedusa.pages.dev/'))
+  await step('sidebar shows no plan or prices until payments exist', async () => {
+    const nav = main.getByRole('complementary', { name: 'Navigation' })
+    assert.equal(await nav.getByRole('button', { name: /Your plan/ }).count(), 0)
+    assert.doesNotMatch(await nav.innerText(), /\$\d|\/ month/)
   })
   await step('1280: Desktop opens Agents by its grouped row', async () => {
     await app.evaluate(

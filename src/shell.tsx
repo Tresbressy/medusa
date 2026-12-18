@@ -28,7 +28,6 @@ import {
   RefreshCw,
   ShieldCheck,
   ShieldAlert,
-  Layers,
   Gauge,
   Mic,
 } from 'lucide-react'
@@ -45,7 +44,6 @@ import {
   type Page,
   type PanelMode,
 } from './navigation'
-import { currentPlan } from './plan'
 import { accessLabels, reviewCount } from './labels'
 import { powerLabels } from './power'
 import { RunMark } from './run-view'
@@ -105,9 +103,6 @@ export function Sidebar({
   navigate,
   openRun,
   draft,
-  planRef,
-  planOpen,
-  togglePlans,
   settings,
   close,
   update,
@@ -121,9 +116,6 @@ export function Sidebar({
   navigate: Navigate
   openRun: OpenRun
   draft: DraftGoal
-  planRef: React.Ref<HTMLButtonElement>
-  planOpen: boolean
-  togglePlans: () => void
   settings: () => void
   close: () => void
   update: Update
@@ -210,21 +202,6 @@ export function Sidebar({
       )}
       <footer>
         {['available', 'downloading', 'ready'].includes(update.status) && <UpdateButton update={update} act={act} />}
-        <button
-          ref={planRef}
-          className="sidebar-plan"
-          aria-haspopup="menu"
-          aria-expanded={planOpen}
-          title={rail ? 'Your plan' : undefined}
-          onClick={togglePlans}
-        >
-          <Layers aria-hidden />
-          <span className="label">
-            Your plan
-            <small>{currentPlan().name}</small>
-          </span>
-          <ChevronDown aria-hidden />
-        </button>
         <button data-settings="" title={rail ? 'Settings' : undefined} onClick={settings}>
           <Gear />
           <span className="label">Settings</span>
