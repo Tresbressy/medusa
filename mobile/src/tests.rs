@@ -3025,7 +3025,7 @@ fn every_list_scrolls_clear_of_the_composer_and_the_tab_bar_and_no_text_runs_off
             crate::screens::SPOTS.with(|s| s.borrow_mut().clear());
             let mut phone = Phone::paired();
             phone.size = size;
-            phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+            phone.app.snap = Some(devshot::long(crate::demo::demo(now_ms()), now_ms()));
             set(&mut phone.app);
             phone.idle(1.5);
             phone.scroll_to_end();
@@ -3089,7 +3089,7 @@ fn rows_under_the_bottom_chrome_never_show_between_the_composer_and_the_tab_bar(
     for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
         let mut phone = Phone::paired();
         phone.size = size;
-        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.snap = Some(devshot::long(crate::demo::demo(now_ms()), now_ms()));
         phone.app.tab = Tab::Tasks;
         phone.idle(1.5);
         let (composer, tab) = (Phone::spot("composer"), Phone::spot("tab-chat"));
@@ -3125,7 +3125,7 @@ fn rows_scrolled_under_the_header_never_peek_out_between_its_capsules() {
     for size in [vec2(360.0, 800.0), vec2(412.0, 915.0)] {
         let mut phone = Phone::paired();
         phone.size = size;
-        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.snap = Some(devshot::long(crate::demo::demo(now_ms()), now_ms()));
         phone.app.run = Some("r1".into());
         phone.idle(1.5); // a run opens at its newest, so its checklist has scrolled up under the header
         let row = 30.0; // the capsules' middle
@@ -3198,7 +3198,7 @@ fn no_hairline_runs_over_a_cards_rounded_corner() {
     let mut screens = resting_screens();
     for (name, set) in [("long desktop", Tab::Desktop), ("long tasks", Tab::Tasks), ("long outputs", Tab::Outputs)] {
         let mut phone = Phone::paired();
-        phone.app.snap = Some(devshot::long(devshot::demo(now_ms()), now_ms()));
+        phone.app.snap = Some(devshot::long(crate::demo::demo(now_ms()), now_ms()));
         phone.app.tab = set;
         phone.idle(1.5);
         screens.push((name, phone));

@@ -516,7 +516,7 @@ impl App {
                                     android::haptic(android::Haptic::Select);
                                     self.changes = (!open).then(|| (run.id.clone(), t.id.clone(), None));
                                     if !open && self.demo {
-                                        self.changes = Some((run.id.clone(), t.id.clone(), Some(Ok((crate::devshot::DIFF.into(), false)))));
+                                        self.changes = Some((run.id.clone(), t.id.clone(), Some(Ok((crate::demo::DIFF.into(), false)))));
                                     } else if !open {
                                         api::spawn_diff(self.base(), self.token.trim().into(), run.id.clone(), t.id.clone(), self.actions.0.clone(), ctx.clone());
                                     }
