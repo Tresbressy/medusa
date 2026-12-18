@@ -1,0 +1,16 @@
+name: model-hashes
+on:
+  push:
+    branches: [claude/model-hashes]
+permissions:
+  contents: read
+jobs:
+  hashes:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sf https://huggingface.co/api/models/lmz/candle-whisper | jq -r '"commit " + .sha'
+          for f in config-tiny-en.json tokenizer-tiny-en.json model-tiny-en-q80.gguf; do
+            curl -sfL -o "$f" "https://huggingface.co/lmz/candle-whisper/resolve/main/$f"
+            echo "$f $(sha256sum "$f" | cut -d' ' -f1) $(stat -c %s "$f")"
+          done
