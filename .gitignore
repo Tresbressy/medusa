@@ -5,3 +5,5 @@ release/
 .test-*/
 team/target/
 hear/target/
+mobile/assets/*
+!mobile/assets/.gitkeep

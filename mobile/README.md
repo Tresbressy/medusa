@@ -89,7 +89,7 @@ and the pulses, dots, the halo and its drops stop.
 | Scanner | the pairing tile morphs into the viewfinder: its outline grows and splits into four brackets, the mark undraws while the three QR finder squares draw in along their own outlines (no bent in-between shapes), the camera opens through an iris, and the dimmed camera around it is uncovered behind a gradient wavefront that sweeps the halo's dashes away; the title, steps and buttons are uncovered by the same front and sit on dark scrims over the camera. Close, Back, "Enter the code instead" and a good scan run it backwards from where it is (a good scan drops the last camera frame first) |
 | Home | the white mark traces itself once as Home enters, then holds still; the greeting and question are simply there; open runs and suggestion cards rise in (the bottom fade sits under the cards, never over them). Nothing else moves |
 | Run (chat) | the goal rises in as your message, then Medusa's reply; while agents work, three dots bounce beside the current step and the running task's arc turns (live status, nothing else); the progress bar is a flat lime fill (green once ready) |
-| Composer | grows with the text up to five lines; a flat accent focus ring fades in; the round send button turns from grey to near-white (dark arrow) once there is something to send; the mic focuses the composer and brings the keyboard up, so its voice key is one tap away. A sent goal leaves the composer at once and shows as your message, with "Starting the run on your desktop…" under it; when the run arrives Home simply becomes it (no transition), and a refused start puts the goal back in the composer |
+| Composer | grows with the text up to five lines; a flat accent focus ring fades in; the round send button turns from grey to near-white (dark arrow) once there is something to send; the mic records while it glows with your voice (tap again to stop), then a ring turns round it while the words are written down. A sent goal leaves the composer at once and shows as your message, with "Starting the run on your desktop…" under it; when the run arrives Home simply becomes it (no transition), and a refused start puts the goal back in the composer |
 | Checklist | a step's mark turns only while it runs or is reviewed; when the desktop accepts it, its tick draws in with a short pop (at once with reduced motion), the bar under "3 of 7 done" eases to the new count and the header's status line cross-fades |
 | Tab bar | a floating capsule of Chat, Tasks and Outputs with the Desktop's round button at its end; the pages morph between the tabs as shapes: the page left shrinks into its own tab button while the tapped tab's page grows out of its button (rising out of the bar, its corners going from the pill's round ends to a card's and squaring off onto the screen), each with its real content scaled inside it, never an empty box and never a fade or a slide. The selected pill moves in step with the pages (onto the round button too), and the header's pieces morph between the two pages' (capsules change width, icons shrink away and grow back, the project capsule stretches into the chat's). A page opened from the header (the avatar opens Desktop, the project capsule Tasks) grows out of that instead. Tapping another tab mid-way turns every page round from where it is, three at once if need be; a page is wholly in its button for the last few percent, so nothing lingers over the bar |
 | Drawer | follows a swipe from the left edge (just inside Android's back-gesture strip, see below; or the menu button) and settles by flick speed, else by halfway; swipe left or tap the scrim to close |
@@ -174,7 +174,8 @@ settings are in `Cargo.toml` under `[package.metadata.android]` (package `dev.me
 cleartext HTTP allowed, portrait, min SDK 26, arm64).
 
 1. Install a JDK 17 and the Android SDK (Android Studio, or the command-line tools). In the SDK Manager install
-   **Platform 34**, **Build-Tools 34**, **Platform-Tools** and **NDK (Side by side)** 26 or newer. Accept the licences.
+   **Platform 34**, **Build-Tools 34**, **Platform-Tools**, **NDK (Side by side)** 26 or newer and **CMake** (it builds
+   the speech engine, whisper.cpp). Accept the licences.
 2. Set the paths (PowerShell, adjust the versions to what you installed):
    ```
    $env:ANDROID_HOME = "D:\Android\Sdk"
@@ -197,6 +198,12 @@ cleartext HTTP allowed, portrait, min SDK 26, arm64).
    adds `classes.dex` to the APK, zipaligns and signs it again, then prints the certificate.
    The APK lands in `target/release/apk/medusa-remote.apk` (or `target/debug/apk/`).
    `cargo apk run` alone would install an APK without the activity class, which crashes on start.
+
+Voice typing runs on the phone itself: the scripts download a Whisper model from
+[ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) into `assets/voice.bin` (git-ignored) and build
+with `--features voice`. `MEDUSA_VOICE_MODEL` picks another file from there; the default, `ggml-small.en-q8_0.bin`
+(264 MB), made the fewest mistakes per second of work among the sizes compared on recorded speech (PR description).
+A phone whose processor lacks armv8.2 dot products, or a build without the model, sends recordings to the PC instead.
 
 Release builds are signed with `D:\Android\medusa-release.jks` (alias and password in
 `D:\Android\medusa-release.txt`, kept out of the repo). The script reads that file into environment variables for
