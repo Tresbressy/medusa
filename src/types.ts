@@ -1,6 +1,8 @@
 export const providers = ['Codex', 'Claude Code', 'Antigravity', 'Cursor', 'ChatGPT'] as const
 export type Provider = (typeof providers)[number]
 export type Limit = { name: string; left: number | null; reset?: number; detail?: string }
+// What agent calls cost: dollars as the CLI reports them (Claude Code does; Codex reports tokens only) and tokens.
+export type Spent = { usd: number; tokens: number }
 export type Probe = {
   installed: boolean
   identity?: string
@@ -103,6 +105,7 @@ export type Run = {
   review?: string
   pending?: { task: string; sha: string; base: string } // saved before each cherry-pick
   warning?: string // set after planning when the plan takes paths TASKS.md assigns to someone else; never a block
+  spent?: Spent // what every agent call of the run cost, added up as the calls finish
 }
 export type State = {
   root: string
@@ -114,6 +117,7 @@ export type State = {
   scores: Record<string, Score>
   history: { provider: Provider; at: number; limits: Limit[]; identity?: string }[]
   refreshing: boolean
+  bench?: import('./savings').Bench // the last benchmark (bench.ts), or the one running
 }
 export const defaults = (profiles: Profile[]): Settings => ({
   access: 'auto',

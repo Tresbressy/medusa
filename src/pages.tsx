@@ -28,6 +28,7 @@ import { leftLabel } from './history'
 import { suggestions } from './shell'
 import { RunMark } from './run-view'
 import { currentPlan } from './plan'
+import { lines } from './savings'
 import { progress, progressLabel } from './checklist'
 import {
   destinations,
@@ -653,11 +654,52 @@ export function Accounts({
     </>
   )
 }
-export function Intelligence({ state }: { state: State }) {
+// How Medusa compares with one plain agent call on the same tasks: measured, never estimated (bench.ts).
+function Benchmark({ bench, start }: { bench?: State['bench']; start: () => void }) {
+  const rows = bench ? lines(bench) : []
+  const done = bench?.cases.filter((c) => c.plain && c.medusa).length ?? 0
+  return (
+    <section className="panel card">
+      <h2 className="row">
+        Benchmark
+        <button className="primary" disabled={bench?.running} onClick={start}>
+          {bench?.running ? 'Running…' : bench ? 'Run again' : 'Run benchmark'}
+        </button>
+      </h2>
+      <p>
+        Three small coding tasks, each done once by one plain agent call and once by a full Medusa run, then scored
+        by hidden checks. Cost and time are what your agents report and the clock measures.
+      </p>
+      {rows.length ? (
+        <>
+          {rows.map((r) => (
+            <div key={r.label} className="line runtime">
+              <b>{r.label}</b>
+              <span>{r.value}</span>
+              <span>{r.detail}</span>
+            </div>
+          ))}
+          <small>
+            {done} of {bench!.cases.length} tasks · {bench!.agent} · {bench!.power} power · {date(bench!.at)}
+            {bench!.error && ' · ' + bench!.error}
+          </small>
+        </>
+      ) : (
+        <div className="empty">
+          <Activity />
+          <b>{bench?.running ? 'Measuring the first task' : 'No benchmark yet'}</b>
+          <small>{bench?.error ?? 'It uses your agents\u2019 usage, and asks before it starts.'}</small>
+        </div>
+      )}
+    </section>
+  )
+}
+export function Intelligence({ state, send }: { state: State; send: (op: string) => void }) {
   return (
     <>
       <Title page="Intelligence" />
-      <section className="panel card">
+      <Benchmark bench={state.bench} start={() => send('bench')} />
+      <section className="panel card section">
         <h2>Model outcomes</h2>
         <p>
           Worker results reflect accepted patches. Architecture and review count valid structured

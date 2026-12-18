@@ -689,7 +689,7 @@ function App() {
         <Agents state={s} cfg={cfg} current={current} editProfile={editProfile} refresh={refresh} panel={panel} />
       )}
       {below === 'Accounts' && <Accounts state={s} send={send} editProfile={editProfile} refresh={refresh} />}
-      {below === 'Intelligence' && <Intelligence state={s} />}
+      {below === 'Intelligence' && <Intelligence state={s} send={(op) => void send(op)} />}
       {below === 'History' && (
         <>
           <Title page="History" />

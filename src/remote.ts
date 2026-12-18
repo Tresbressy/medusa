@@ -4,6 +4,7 @@ import { randomInt, timingSafeEqual } from 'node:crypto'
 import { reasonUnavailable, type Limit, type State } from './types'
 import { progress, step } from './checklist'
 import { fromInt16, hearLimit } from './hear'
+import { lines } from './savings'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
@@ -76,6 +77,19 @@ export function snapshot(s: State) {
     saved: s.settings.saved ?? [],
     schedules: (s.settings.schedules ?? []).map(({ id, goal, at, daily }) => ({ id, goal, at, daily })),
     refreshing: s.refreshing,
+    // The last benchmark (bench.ts): Medusa against one plain agent call, measured on the PC.
+    bench: s.bench
+      ? {
+          running: s.bench.running,
+          at: s.bench.at,
+          power: s.bench.power,
+          agent: s.bench.agent || null,
+          error: s.bench.error ?? null,
+          done: s.bench.cases.filter((c) => c.plain && c.medusa).length,
+          tasks: s.bench.cases.length,
+          lines: lines(s.bench),
+        }
+      : null,
     agents: s.profiles
       .filter((p) => s.settings.enabled.includes(p.id))
       .map((p) => {
@@ -106,6 +120,8 @@ export function snapshot(s: State) {
       lead: r.leadAgent ?? null,
       // Set after planning when the plan takes paths TASKS.md assigns to someone else; a warning, not a block.
       warning: r.warning ?? null,
+      // What the run's agent calls cost so far: dollars as Claude Code reports them, and tokens.
+      spent: r.spent ?? null,
       // The run's checklist: one entry per planned task, ticked off as the lead accepts each (checklist.ts).
       tasks: r.tasks.map((t) => {
         const c = step(r, t)

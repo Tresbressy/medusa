@@ -28,7 +28,8 @@ writeFileSync(
   `const w = (utilization, resetsAt) => ({ utilization, resetsAt, status: 'allowed' })
 console.log(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: 1797376800,
   rateLimitType: 'five_hour', unifiedWindows: { five_hour: w(0.23, 1797376800), seven_day: w(0.03, 1797645600) } } }))
-console.log(JSON.stringify({ type: 'result', is_error: false, result: 'ready' }))`,
+console.log(JSON.stringify({ type: 'result', is_error: false, result: 'ready', total_cost_usd: 0.0123,
+  usage: { input_tokens: 10, output_tokens: 20, cache_creation_input_tokens: 30, cache_read_input_tokens: 40 } }))`,
 )
 writeFileSync(join(bin, 'claude.cmd'), `"%_prog%"  "%dp0%\\claude.js" %*\r\n`)
 where.claude = join(bin, 'claude.cmd')
@@ -86,9 +87,15 @@ it('Cursor gets the prompt as an argument and its JSON result is read', async ()
 })
 it('Claude Code usage is read from every window it reports', async () => {
   const limits: unknown[] = []
+  const spent: unknown[] = []
   const p = { id: '', provider: 'Claude Code' as const, label: '', model: '', monitor: false, allowUnknown: false }
-  const said = await invoke(p, bin, 'hi', true, new AbortController().signal, (_, l) => void (l && limits.push(l)))
+  const said = await invoke(p, bin, 'hi', true, new AbortController().signal, (_, l, s) => {
+    if (l) limits.push(l)
+    if (s) spent.push(s)
+  })
   expect(said).toBe('ready')
+  // The call's own price and tokens, for the run's cost and the benchmark.
+  expect(spent).toEqual([{ usd: 0.0123, tokens: 100 }])
   expect(limits).toEqual([
     { name: 'five_hour', left: 77, reset: 1797376800000 },
     { name: 'seven_day', left: 97, reset: 1797645600000 },

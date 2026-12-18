@@ -76,6 +76,16 @@ Returns a `Snapshot`:
   "daily": <bool> }`. A schedule starts only while the desktop app is open and nothing else is running there; a
   `daily` one then moves on a day. Desktops before these fields send none: read a missing one as empty.
 - `runs` newest first, at most 20. `events` newest last, at most 40.
+- `runs[].spent` is `{ "usd", "tokens" }` or `null`: what the run's agent calls cost so far, as the CLIs report it
+  (Claude Code prices each call in dollars, Codex reports tokens only, so `usd` can be `0`). Desktops before this
+  field send none.
+- `bench` is the desktop's last benchmark (started on the PC's Intelligence page), or `null` before the first and
+  from older desktops: `{ "running", "at", "power", "agent", "error", "done", "tasks", "lines" }`. Three small coding
+  tasks are each done by one plain agent call (`agent`, on its CLI's default model) and by a whole Medusa run at
+  `power`, then scored by hidden checks. `done` of `tasks` have both sides measured; `error` is why it stopped, or
+  `null`. `lines` are the results as the desktop words them, measured and never estimated, at most three and empty
+  until the first task is done: `{ "label": "Cost" | "Time" | "Checks passed", "value": "40% more", "detail":
+  "Medusa $0.42, plain call $0.30" }`.
 - Run `status`: `planning | active | paused | blocked | testing | ready | cancelled | merged`.
 - Task `status`: `queued | running | reviewing | accepted | blocked`.
 - `rev` is a whole number that goes up by one each time the snapshot's content changes. It starts from the desktop's

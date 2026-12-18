@@ -15,6 +15,7 @@ import { join, dirname } from 'node:path'
 import { existsSync } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { Engine } from './engine'
+import { bench } from './bench'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
@@ -234,6 +235,19 @@ async function action(op: string, data: any) {
     }
     case 'state':
       return s
+    // Benchmark (bench.ts): real agent calls on the person's accounts, so it asks first.
+    case 'bench': {
+      const choice = await dialog.showMessageBox(main, {
+        buttons: ['Cancel', 'Run benchmark'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Benchmark Medusa?',
+        detail:
+          'Medusa does three small coding tasks twice in temporary folders: once as one plain agent call and once as a full Medusa run at your thinking power. It uses your agents\u2019 usage and can take a while.',
+      })
+      if (choice.response === 1) void bench(engine).catch((e) => console.error('Benchmark:', e.message))
+      return
+    }
     // Voice typing: {warm} as recording starts (loads the model meanwhile), then {pcm} with what was said.
     case 'hear':
       if (data?.warm) return void hear.warm()
