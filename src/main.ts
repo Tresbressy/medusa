@@ -43,6 +43,7 @@ const alerts: Record<string, string> = {
   blocked: 'Blocked and waiting for you',
   merged: 'Merged',
 }
+import { freshPath } from './providers'
 import { Store } from './store'
 import type { Provider } from './types'
 const smoke = !app.isPackaged && process.env.MEDUSA_SMOKE
@@ -262,6 +263,7 @@ async function action(op: string, data: any) {
       show(data)
       return
     case 'refresh':
+      freshPath()
       return engine.refresh()
     case 'update':
       if (data === 'check') await updater.check(true)
