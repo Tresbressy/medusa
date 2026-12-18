@@ -211,6 +211,8 @@ function Reply({ run, show }: { run: Run; show: (task: string) => void }) {
     ['Lead', run.leadAgent],
     ['Workers', agents.join(', ')],
     ['Integration check', run.settings.test],
+    // What the agents reported this run cost: dollars from Claude Code, tokens from every agent.
+    ['Cost', run.spent && [run.spent.usd > 0 && '$' + run.spent.usd.toFixed(2), run.spent.tokens.toLocaleString('en-US') + ' tokens'].filter(Boolean).join(' · ')],
   ].filter(([, value]) => value)
   return (
     <div className="run-reply">

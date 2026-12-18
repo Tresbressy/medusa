@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 import { createHash } from 'node:crypto'
 import { join, dirname, isAbsolute } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
-import type { Provider, Profile, Limit, Probe } from './types'
+import type { Provider, Profile, Limit, Probe, Spent } from './types'
 
 export function locate(name: string): { file: string; args: string[] } | undefined {
   try {
@@ -272,7 +272,7 @@ export async function invoke(
   prompt: string,
   readonly: boolean,
   signal: AbortSignal,
-  progress: (s: string, limit?: Limit) => void,
+  progress: (s: string, limit?: Limit, spent?: Spent) => void,
   full = false, // Full access: the worker may use the internet and any file, with no prompts
 ) {
   const bin = cli(p.provider)
@@ -295,6 +295,13 @@ export async function invoke(
       result = m.result || ''
       if (m.is_error) failure = result || 'Agent failed'
     }
+    // Claude Code's result line prices the call; Codex's turn.completed only counts tokens.
+    const u = m.type === 'result' || m.type === 'turn.completed' ? m.usage : undefined
+    if (u || m.total_cost_usd)
+      progress('', undefined, {
+        usd: Number(m.total_cost_usd) || 0,
+        tokens: ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].reduce((n, k) => n + (Number(u?.[k]) || 0), 0),
+      })
     if (m.type === 'turn.failed') failure = m.error?.message || 'Turn failed'
     // Newer Claude versions list every window; older ones put a single one at the top.
     const rate = m.rate_limit_info

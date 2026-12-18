@@ -925,6 +925,10 @@ impl App {
                 }
                 Page::Activity => {
                     big_title(ui, "Activity", Some((&format!("{} events", snap.events.len()), MUTED)));
+                    if let Some(b) = &snap.bench {
+                        bench_card(ui, b);
+                        ui.add_space(8.0);
+                    }
                     if snap.events.is_empty() {
                         empty_state(ui, Icon::Activity, "Quiet so far", "What your agents do shows up here.");
                     } else {
@@ -1971,4 +1975,35 @@ fn output_card(ui: &mut Ui, run: &Run, snap: &Snapshot, now: f64, w: f32, previe
     }
     p.galley(pos2(r.left() + 2.0, r.bottom() - meta.size().y), meta, MUTED);
     resp
+}
+
+/// The PC's benchmark of Medusa against one plain agent call: one row per measured line, the numbers under it.
+fn bench_card(ui: &mut Ui, b: &crate::api::Bench) {
+    section(ui, "Benchmark");
+    card_with(ui, Margin::ZERO, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if b.lines.is_empty() {
+            let what = if b.running { "Measuring the first task" } else { "Nothing measured" };
+            let _ = list_row(ui, Icon::Flask, MUTED, what, "", false, true, true);
+        }
+        let n = b.lines.len();
+        for (i, l) in b.lines.iter().enumerate() {
+            let kind = match l.label.as_str() {
+                "Cost" => Icon::Sparkle,
+                "Time" => Icon::Clock,
+                _ => Icon::Check,
+            };
+            let _ = list_row(ui, kind, MUTED, &l.label, &l.value, false, i == 0, i + 1 == n);
+        }
+    });
+    let mut about: Vec<String> = b.lines.iter().map(|l| l.detail.clone()).collect();
+    about.push(format!("{} of {} tasks{}{}", b.done, b.tasks, if b.agent.is_empty() { String::new() } else { format!(" · {}", b.agent) }, if b.power.is_empty() { String::new() } else { format!(" · {} power", b.power) }));
+    if !b.error.is_empty() {
+        about.push(b.error.clone());
+    }
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(4.0);
+        ui.label(RichText::new(about.join(" · ")).font(caption()).color(FAINT));
+    });
 }

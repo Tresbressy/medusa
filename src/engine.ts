@@ -383,7 +383,8 @@ export class Engine {
     const reason = reasonUnavailable(p, q, r.settings.reserve)
     if (reason) throw Error(p.provider + ' · ' + reason)
     try {
-      const result = await this.call(p, path, prompt, read, signal, (text, limit) => {
+      const result = await this.call(p, path, prompt, read, signal, (text, limit, spent) => {
+        if (spent) r.spent = { usd: (r.spent?.usd ?? 0) + spent.usd, tokens: (r.spent?.tokens ?? 0) + spent.tokens }
         const live = this.state.probes[p.provider]
         if (limit && live)
           this.usage(p.provider, {
@@ -395,7 +396,7 @@ export class Engine {
         // review requested, accepted …) are the events.
         const line = task?.status === 'running' ? stepLine(text) : undefined
         if (line) task!.step = line
-        if (line || limit) this.tick()
+        if (line || limit || spent) this.tick()
       }, r.settings.access === 'full')
       signal.throwIfAborted()
       return result

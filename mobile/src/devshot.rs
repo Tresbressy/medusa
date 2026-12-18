@@ -308,6 +308,20 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
         ],
         saved: vec!["Review the latest changes and fix anything that looks wrong".into(), "Update the dependencies and fix what breaks".into()],
         schedules: vec![crate::api::Schedule { id: "s1".into(), goal: "Update the dependencies and fix what breaks".into(), at: now + 9.0 * 3_600_000.0, daily: true }],
+        // screenshot sample only, not a measurement
+        bench: Some(crate::api::Bench {
+            running: false,
+            power: "high".into(),
+            agent: "Claude Code".into(),
+            error: String::new(),
+            done: 3,
+            tasks: 3,
+            lines: vec![
+                crate::api::BenchLine { label: "Cost".into(), value: "40% more".into(), detail: "Medusa $0.42, plain call $0.30".into() },
+                crate::api::BenchLine { label: "Time".into(), value: "25% slower".into(), detail: "Medusa 250 s, plain call 200 s".into() },
+                crate::api::BenchLine { label: "Checks passed".into(), value: "15 of 15".into(), detail: "Medusa 15 of 15, plain call 11".into() },
+            ],
+        }),
     };
     if std::env::var("MEDUSA_DEMO").as_deref() == Ok("long") { long(snap, now) } else { snap }
 }

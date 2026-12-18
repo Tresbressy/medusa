@@ -40,6 +40,41 @@ pub struct Snapshot {
     /// Goals the desktop starts by itself at a time, soonest first.
     #[serde(deserialize_with = "nullable")]
     pub schedules: Vec<Schedule>,
+    /// The PC's last benchmark of Medusa against one plain agent call; None before the first or from an older
+    /// desktop.
+    #[serde(deserialize_with = "nullable")]
+    pub bench: Option<Bench>,
+}
+
+/// A benchmark as the desktop words it: its lines are measured on the PC, never estimated (API.md).
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Bench {
+    #[serde(deserialize_with = "nullable")]
+    pub running: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub power: String,
+    #[serde(deserialize_with = "nullable")]
+    pub agent: String,
+    #[serde(deserialize_with = "nullable")]
+    pub error: String,
+    #[serde(deserialize_with = "nullable")]
+    pub done: u32,
+    #[serde(deserialize_with = "nullable")]
+    pub tasks: u32,
+    #[serde(deserialize_with = "nullable")]
+    pub lines: Vec<BenchLine>,
+}
+
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct BenchLine {
+    #[serde(deserialize_with = "nullable")]
+    pub label: String,
+    #[serde(deserialize_with = "nullable")]
+    pub value: String,
+    #[serde(deserialize_with = "nullable")]
+    pub detail: String,
 }
 
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]
@@ -863,6 +898,19 @@ mod tests {
         assert_eq!(s.events[0].message, "");
         let empty: Snapshot = serde_json::from_str("{}").unwrap();
         assert!(empty.runs.is_empty());
+    }
+
+    #[test]
+    fn the_benchmark_reads_as_sent_and_is_none_when_missing() {
+        let json = r#"{"bench":{"running":false,"at":1797240000000,"power":"high","agent":"Claude Code","error":null,"done":3,"tasks":3,
+            "lines":[{"label":"Cost","value":"40% more","detail":"$0.42 vs $0.30"},{"label":"Checks passed","value":"15 of 15","detail":null}]}}"#;
+        let s: Snapshot = serde_json::from_str(json).unwrap();
+        let b = s.bench.expect("a benchmark");
+        assert_eq!((b.done, b.tasks, b.error.as_str()), (3, 3, ""));
+        assert_eq!(b.lines[0], BenchLine { label: "Cost".into(), value: "40% more".into(), detail: "$0.42 vs $0.30".into() });
+        assert_eq!(b.lines[1].detail, "");
+        assert!(serde_json::from_str::<Snapshot>(r#"{"bench":null}"#).unwrap().bench.is_none());
+        assert!(serde_json::from_str::<Snapshot>("{}").unwrap().bench.is_none());
     }
 
     #[test]
