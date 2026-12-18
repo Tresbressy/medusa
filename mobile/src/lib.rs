@@ -139,7 +139,7 @@ enum Add {
 /// The approval levels, as the desktop's composer pill names them (src/labels.ts): what is sent, the name, what
 /// it means.
 const ACCESS: [(&str, &str, &str); 3] = [
-    ("ask", "Ask for approval", "Offline in their folder; risky work stops"),
+    ("ask", "Ask for approval", "You approve the plan first; risky work stops"),
     ("auto", "Approve for me", "Only stop what looks unsafe"),
     ("full", "Full access", "Internet and any file on your computer"),
 ];
@@ -3685,6 +3685,7 @@ fn run_status(run: &Run) -> String {
         "active" if total == 0 => "Starting…".into(),
         "active" => done_line(run),
         "testing" => "Running the tests…".into(),
+        "paused" if run.awaiting == "plan" => "Plan ready for your approval".into(),
         "paused" if total == 0 => "Paused".into(),
         "paused" => format!("Paused · {}", done_line(run)),
         "blocked" => "Blocked".into(),
@@ -3712,6 +3713,7 @@ fn status_line(run: &Run) -> String {
     match run.status.as_str() {
         "planning" => "Planning the tasks.".into(),
         "active" => format!("Working on it.{count}"),
+        "paused" if run.awaiting == "plan" => format!("The plan has {total} {}. Approve it to start.", if total == 1 { "task" } else { "tasks" }),
         "paused" if total == 0 => "Paused.".into(),
         "paused" => format!("Paused with {done} of {total} tasks accepted."),
         "blocked" => "Blocked. Check the desktop app.".into(),

@@ -582,7 +582,8 @@ impl App {
                         if working(st) && tapped(&pill(ui, doing("pause", "Pause run"), Some(Icon::Pause), Kind::Secondary, bw)) {
                             self.act(ctx, op("pause"));
                         }
-                        if matches!(st, "paused" | "blocked") && tapped(&pill(ui, doing("resume", "Resume run"), Some(Icon::Play), Kind::Primary, bw)) {
+                        let resume = if run.awaiting == "plan" { "Approve plan" } else { "Resume run" };
+                        if matches!(st, "paused" | "blocked") && tapped(&pill(ui, doing("resume", resume), Some(Icon::Play), Kind::Primary, bw)) {
                             self.act(ctx, op("resume"));
                         }
                         let b = pill(ui, doing("cancel", "Cancel run"), Some(Icon::Close), Kind::Secondary, bw);
