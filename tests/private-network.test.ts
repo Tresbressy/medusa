@@ -41,4 +41,8 @@ it.runIf(process.platform === 'win32')('asks Windows for its real network profil
   const found = await refreshNetworks()
   expect(found).toBeInstanceOf(Set)
   console.log('Public networks on this runner:', [...found])
+  // A second look within the minute answers at once instead of starting PowerShell again.
+  const at = Date.now()
+  expect(await refreshNetworks()).toEqual(found)
+  expect(Date.now() - at).toBeLessThan(200)
 })

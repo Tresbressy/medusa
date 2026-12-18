@@ -172,8 +172,15 @@ export function publicFrom(json: string) {
   const list = [JSON.parse(json || '[]')].flat()
   return new Set<string>(list.filter((p) => p && (p.NetworkCategory === 0 || p.NetworkCategory === 'Public')).map((p) => String(p.InterfaceAlias)))
 }
+// PowerShell takes a second or more to start, so an answer under a minute old is used as is, and refreshed behind it.
+let checked = 0
+let reading: Promise<Set<string>> | undefined
 export function refreshNetworks() {
   if (process.platform !== 'win32') return Promise.resolve(publicNets)
+  reading ??= readNetworks().finally(() => ((checked = Date.now()), (reading = undefined)))
+  return Date.now() - checked < 60_000 ? Promise.resolve(publicNets) : reading
+}
+function readNetworks() {
   const command = 'Get-NetConnectionProfile | Select-Object InterfaceAlias,NetworkCategory | ConvertTo-Json -Compress'
   return new Promise<Set<string>>((done) =>
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true, timeout: 10_000 }, (err, out) => {
