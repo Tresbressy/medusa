@@ -165,7 +165,9 @@ it('exchanges a valid code for the token exactly once; concurrent exchanges yiel
     expect([a.status, b.status].sort()).toEqual([200, 410])
     const ok = a.status === 200 ? a : b
     expect(ok.headers.get('cache-control')).toBe('no-store')
-    expect(await ok.json()).toEqual({ token: TOKEN })
+    const { token } = await ok.json()
+    expect(token).toMatch(/^[0-9a-f]{48}$/)
+    expect(token).not.toBe(TOKEN) // each phone gets its own token
     expect((await pair({ code })).status).toBe(410)
     expect(onPair).toHaveBeenCalledOnce()
     expect(onPair).toHaveBeenCalledWith({ id, status: 'paired' })

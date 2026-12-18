@@ -455,11 +455,14 @@ fn read_stream(
     })
 }
 
+/// A 401: a wrong manual token, or a paired phone that was signed out on the PC or passed its 30 days.
+pub const UNPAIRED: &str = "This phone isn't paired. Pair it again from Medusa settings on your PC";
+
 /// What to tell the user about a request that failed, in their words rather than the HTTP library's.
 fn reason(e: &ureq::Error) -> String {
     use ureq::Error::*;
     match e {
-        StatusCode(401) => "Wrong token".into(),
+        StatusCode(401) => UNPAIRED.into(),
         StatusCode(404) => "This desktop has no phone remote. Update Medusa".into(),
         StatusCode(s) => format!("The desktop answered HTTP {s}"),
         Io(io) => lost(io),
@@ -577,7 +580,7 @@ pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Se
                 if v["ok"] == true {
                     Ok(())
                 } else if r.status() == 401 {
-                    Err("Wrong token".into())
+                    Err(UNPAIRED.into())
                 } else {
                     Err(v["error"].as_str().map(String::from).unwrap_or_else(|| format!("HTTP {}", r.status())))
                 }
@@ -606,7 +609,7 @@ pub fn spawn_diff(base: String, token: String, run: String, task: String, tx: Se
                 let v: serde_json::Value = serde_json::from_str(&r.body_mut().read_to_string().unwrap_or_default()).unwrap_or_default();
                 match v["diff"].as_str() {
                     Some(d) => Ok((d.to_string(), v["cut"] == true)),
-                    None if r.status() == 401 => Err("Wrong token".into()),
+                    None if r.status() == 401 => Err(UNPAIRED.into()),
                     None => Err(v["error"].as_str().map_or_else(|| format!("HTTP {}", r.status()), String::from)),
                 }
             }
