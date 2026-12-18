@@ -4,7 +4,7 @@ import { toCanvas } from 'qrcode'
 import { useAfter, useMotion, enter } from './motion'
 import './remote.css'
 
-type Info = { on: boolean; token: string; addresses: string[]; port: number }
+type Info = { on: boolean; token: string; addresses: string[]; port: number; publicNets?: string[] }
 type Pair = { id: number; code: string; expires: number; status?: 'paired' | 'locked' }
 
 // A result for an older code (regenerated meanwhile) must not flip the QR panel.
@@ -99,6 +99,7 @@ export function RemoteSettings() {
       </p>
     ) : null
   const pairing = (info.addresses[0] || '') + ' ' + info.token
+  const none = info.publicNets?.length ? 'No private network found' : 'No network found'
   return (
     <section className="remote">
       <div className="remote-head">
@@ -121,6 +122,12 @@ export function RemoteSettings() {
           <span />
         </span>
       </div>
+      {!!info.publicNets?.length && (
+        <p className="remote-error" role="note">
+          Windows marks {info.publicNets.join(' and ')} as a public network, so your phone can't connect there. If you
+          trust it, set it to Private in Settings, Network and internet.
+        </p>
+      )}
       {info.on && (
         <div className="remote-body">
           {!pair && coding && (
@@ -164,7 +171,7 @@ export function RemoteSettings() {
                         ))}
                       </select>
                     ) : (
-                      <code className="pair-host">{target || 'No network found'}</code>
+                      <code className="pair-host">{target || none}</code>
                     )}
                   </>
                 )}
@@ -188,7 +195,7 @@ export function RemoteSettings() {
             <summary>Manual token</summary>
             <div className="remote-row">
               <span>Address</span>
-              <code>{info.addresses.join('  ·  ') || 'No network found'}</code>
+              <code>{info.addresses.join('  ·  ') || none}</code>
             </div>
             <div className="remote-row">
               <span>Token</span>
