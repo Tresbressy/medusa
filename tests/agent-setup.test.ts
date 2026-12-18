@@ -49,6 +49,9 @@ it('adds folders Windows saved since Medusa started, once each, keeping the curr
 it.runIf(process.platform === 'win32')('reads the saved Windows PATH without losing the current one', () => {
   const before = process.env.PATH!
   freshPath()
-  for (const d of before.split(';').filter(Boolean)) expect(process.env.PATH!.split(';')).toContain(d)
+  // same folder rule as mergePath: case and a last backslash don't make a new folder
+  const key = (d: string) => d.trim().toLowerCase().replace(/\\+$/, '')
+  const after = new Set(process.env.PATH!.split(';').map(key))
+  for (const d of before.split(';').filter((d) => d.trim())) expect(after).toContain(key(d))
   expect(process.env.PATH!.toLowerCase()).toContain('system32')
 })
