@@ -3345,3 +3345,40 @@ fn the_app_moves_aside_with_the_drawer_and_settles_back_under_a_sheet() {
     phone.idle(1.5);
     assert_eq!(moved(&phone), Default::default());
 }
+
+#[test]
+fn try_the_demo_shows_a_made_up_desktop_that_never_reaches_a_pc() {
+    let mut phone = Phone::unpaired();
+    phone.idle(2.5); // past the splash and the pair screen's entrance
+    phone.tap(Phone::spot("demo").center());
+    assert!(phone.app.demo && phone.app.paired, "the pair screen's Try the demo opens the app");
+    assert!(phone.app.link.is_none(), "no connection is opened");
+    assert!(phone.app.host.is_empty() && phone.app.token.is_empty(), "nothing is saved, so the next launch pairs again");
+    let runs = phone.app.snap.as_ref().map_or(0, |s| s.runs.len());
+    assert!(runs > 0, "the made-up desktop has runs to look at");
+    assert_eq!(phone.app.header_status(&Screen::Home).0, "Demo · made-up desktop");
+
+    // a tap that would reach the PC only says that it needs one
+    let ctx = phone.ctx.clone();
+    phone.app.act(&ctx, serde_json::json!({ "op": "pause", "run": "r1" }));
+    assert!(!phone.app.busy && phone.app.in_flight == 0 && phone.app.last_op.is_empty(), "nothing was sent");
+    assert_eq!(phone.app.toast.as_ref().map(|t| t.msg.as_str()), Some(DEMO_ONLY));
+
+    // leaving goes back to the pair screen, and a real pairing ends the demo too
+    phone.app.unpair();
+    assert!(!phone.app.demo && !phone.app.paired);
+    phone.app.start_demo(phone.time);
+    (phone.app.host, phone.app.token) = ("127.0.0.1".into(), "t".into());
+    phone.app.connect(&ctx);
+    assert!(!phone.app.demo && phone.app.link.is_some(), "a real desktop replaces the demo");
+}
+
+#[test]
+fn a_paired_phone_offers_no_demo() {
+    let mut phone = Phone::paired();
+    phone.app.pair_open = true; // Settings › Pair again
+    crate::screens::SPOTS.with(|s| s.borrow_mut().clear());
+    phone.idle(2.0);
+    assert!(crate::screens::SPOTS.with(|s| s.borrow().contains_key("scan")), "the pair screen is drawn");
+    assert!(!crate::screens::SPOTS.with(|s| s.borrow().contains_key("demo")), "only an unpaired phone is offered the demo");
+}

@@ -29,6 +29,8 @@ use std::time::Duration;
 use theme::*;
 use widgets::{Kind, elided, pill, tapped};
 
+/// What the demo says when a tap would reach the PC.
+const DEMO_ONLY: &str = "This is the demo. Pair your PC to do this for real";
 const COMPOSER: &str = "composer";
 /// How long the splash lasts: the mark draws itself, then its cover shrinks into the first screen's tile.
 const SPLASH: f64 = 0.95;
@@ -219,6 +221,8 @@ struct App {
     port: String,
     token: String,
     paired: bool,
+    /// Showing the made-up desktop from the pair screen's Try the demo (checklist #16): nothing is sent anywhere.
+    demo: bool,
     tab: Tab,
     run: Option<String>,
     page: Option<Page>,
@@ -670,6 +674,7 @@ impl App {
             port: "47821".into(),
             token: String::new(),
             paired: false,
+            demo: false,
             tab: Tab::Chat,
             run: None,
             page: None,
@@ -875,6 +880,7 @@ impl App {
     /// saved state (written on the next save, at the latest when Android suspends the app) no longer
     /// reconnects on launch. The host stays typed into the pair screen for an easy re-pair; the token does not.
     fn unpair(&mut self) {
+        self.demo = false;
         (self.link, self.paired, self.page, self.run, self.tab, self.search) = (None, false, None, None, Tab::Chat, None);
         (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
         (self.await_new, self.pending, self.starting, self.in_flight) = (None, None, None, 0); // a run started before unpairing must not open later
@@ -1132,6 +1138,7 @@ impl App {
     }
 
     fn connect(&mut self, ctx: &egui::Context) {
+        self.demo = false; // a real desktop replaces the demo
         let (tx, rx) = channel();
         api::spawn_stream(self.base(), self.token.trim().into(), tx.clone(), ctx.clone());
         self.link = Some((tx, rx)); // dropping the old receiver stops the old stream thread
@@ -1177,7 +1184,19 @@ impl App {
         POWER.iter().find(|p| p.0 == now).map_or("high", |p| p.0)
     }
 
+    /// Try the demo: the app as it looks paired, on a made-up desktop. Nothing is saved, so the next launch opens
+    /// the pair screen again, and every action only says that it needs a real PC.
+    fn start_demo(&mut self, time: f64) {
+        (self.link, self.paired, self.demo, self.conn) = (None, true, true, Conn::Live);
+        (self.snap, self.tab, self.page, self.run) = (Some(devshot::demo(now_ms())), Tab::Chat, None, None);
+        self.say("A made-up desktop. Nothing you tap reaches a PC", OK, time, 3.5);
+    }
+
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
+        if self.demo {
+            self.say(DEMO_ONLY, WARN, ctx.input(|i| i.time), 3.5);
+            return;
+        }
         if self.link.is_some() {
             self.busy = true;
             self.in_flight += 1;
@@ -2204,6 +2223,9 @@ impl App {
     /// The chat header's live line and its colour: what the open run is doing ("Planning the tasks…", "3 of 7
     /// done", "Ready to merge"), on Home how many runs work ("Idle" when none), and the link while it is not live.
     fn header_status(&self, s: &Screen) -> (String, Color32) {
+        if self.demo {
+            return ("Demo · made-up desktop".into(), WARN);
+        }
         match self.conn {
             Conn::Connecting => return ("Connecting…".into(), WARN),
             Conn::Down(_) => return ("Offline".into(), ERR),
@@ -2499,6 +2521,7 @@ impl App {
         if let Some(rec) = android::take_heard() {
             self.listening = false; // stopped by a tap, the one-minute limit or an error
             match rec {
+                Ok(_) if self.demo => self.say(DEMO_ONLY, WARN, time, 3.5),
                 Ok(pcm) if self.paired => {
                     self.writing = true;
                     self.say("Writing it down…", OK, time, 180.0);

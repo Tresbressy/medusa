@@ -161,6 +161,13 @@ impl App {
             if self.paired && tapped(&pill(ui, "Keep the current desktop", None, Kind::Quiet, ui.available_width())) {
                 self.cancel_pair();
             }
+            if !self.paired {
+                let demo = pill(ui, "Try the demo", None, Kind::Quiet, ui.available_width());
+                spot("demo", demo.rect);
+                if tapped(&demo) {
+                    self.start_demo(time);
+                }
+            }
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
@@ -508,7 +515,9 @@ impl App {
                                 if tapped(&hit) && self.live() {
                                     android::haptic(android::Haptic::Select);
                                     self.changes = (!open).then(|| (run.id.clone(), t.id.clone(), None));
-                                    if !open {
+                                    if !open && self.demo {
+                                        self.changes = Some((run.id.clone(), t.id.clone(), Some(Ok((crate::devshot::DIFF.into(), false)))));
+                                    } else if !open {
                                         api::spawn_diff(self.base(), self.token.trim().into(), run.id.clone(), t.id.clone(), self.actions.0.clone(), ctx.clone());
                                     }
                                 }
@@ -966,7 +975,7 @@ impl App {
                         if tapped(&row) {
                             (self.pair_host, self.pair_port, self.pair_open, self.pair) = (self.host.clone(), self.port.clone(), true, PairState::Idle);
                         }
-                        let unpair = list_row(ui, Icon::Close, ERR, "Unpair this phone", "", false, false, true);
+                        let unpair = list_row(ui, Icon::Close, ERR, if self.demo { "Leave the demo" } else { "Unpair this phone" }, "", false, false, true);
                         spot("unpair", unpair.rect);
                         if tapped(&unpair) {
                             self.hint(Anchor::PairRow, unpair.rect, 0.0, SURFACE, time); // the pair screen grows out of it

@@ -187,9 +187,8 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
         "changes" => {
             // the demo's first finished step, opened with a made-up diff
             if let Some((r, t)) = app.snap.as_ref().and_then(|s| s.runs.first()).and_then(|r| r.tasks.iter().find(|t| t.status == "accepted").map(|t| (r.id.clone(), t.id.clone()))) {
-                let diff = "diff --git a/src/theme.ts b/src/theme.ts\n@@ -12,7 +12,9 @@ export const theme = {\n-  mode: 'light',\n+  mode: prefers('dark') ? 'dark' : 'light',\n+  follow: true,\n   accent: '#2f6b4f',\n";
                 app.task_focus = Some((r.clone(), t.clone(), ctx.input(|i| i.time))); // scrolled to it
-                app.changes = Some((r, t, Some(Ok((diff.into(), false)))));
+                app.changes = Some((r, t, Some(Ok((DIFF.into(), false)))));
             }
         }
         "merge" => app.open_sheet(crate::Sheet::Merge("r2".into())),
@@ -207,7 +206,10 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
     }
 }
 
-/// A made-up desktop for screenshots (`MEDUSA_DEMO=1`): a working run with a checklist in every state, a ready
+/// The changes every finished step of the demo opens.
+pub(crate) const DIFF: &str = "diff --git a/src/theme.ts b/src/theme.ts\n@@ -12,7 +12,9 @@ export const theme = {\n-  mode: 'light',\n+  mode: prefers('dark') ? 'dark' : 'light',\n+  follow: true,\n   accent: '#2f6b4f',\n";
+
+/// A made-up desktop for screenshots (`MEDUSA_DEMO=1`) and for Try the demo on the pair screen: a working run with a checklist in every state, a ready
 /// run and a merged one with results, a blocked one, agents with usage, and some activity.
 pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
     use crate::api::{Agent, Event, Progress, Run, Snapshot, Task, Window};
