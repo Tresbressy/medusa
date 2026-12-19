@@ -5,7 +5,7 @@
 //!                                  samples (16 kHz mono). Each answer is one JSON line on stdout: {"text", "ms"} or
 //!                                  {"error"}. While it downloads it writes {"getting", "of"} lines, then {"ready"}.
 //!   medusa-hear file <dir> <wav>   prints what a 16 kHz mono 16-bit WAV says, and how long that took.
-use medusa_hear::{Ear, FILES, Result, SOURCE, from_i16};
+use medusa_hear::{Ear, FILES, Result, SOURCE, from_i16, sha256};
 use serde_json::json;
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
@@ -30,12 +30,13 @@ fn say(v: serde_json::Value) {
     let _ = out.flush();
 }
 
-/// Downloads whichever model files are missing, each to a temporary name first so a cut download never counts.
+/// Downloads whichever model files are missing or do not match their SHA-256, each to a temporary name first so a
+/// cut or changed download never counts.
 fn fetch(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir)?;
-    for name in FILES {
+    for (name, sum) in FILES {
         let path = dir.join(name);
-        if path.exists() {
+        if std::fs::read(&path).is_ok_and(|b| sha256(&b) == sum) {
             continue;
         }
         let res = ureq::get(format!("{SOURCE}{name}")).call()?;
@@ -58,6 +59,10 @@ fn fetch(dir: &Path) -> Result<()> {
         }
         out.sync_all()?;
         drop(out);
+        if sha256(&std::fs::read(&part)?) != sum {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("The speech model file {name} did not match its checksum. Try again").into());
+        }
         std::fs::rename(part, path)?;
     }
     Ok(())

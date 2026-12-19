@@ -623,7 +623,7 @@ fn the_keyboard_types_into_the_composer_through_androids_text_field_and_send_cle
     assert!(!phone.ctx.memory(|m| m.has_focus(Id::unique(COMPOSER))));
     assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { .. })), "{:?}", phone.ime().last());
     // once the desktop says yes, the composer is still empty for the next goal, and a new focus opens the keyboard on it
-    phone.app.actions.0.send(Msg::Done("start".into(), Ok(()))).unwrap();
+    phone.app.actions.0.send(Msg::Done("start".into(), Ok(None))).unwrap();
     phone.idle(0.2);
     assert_eq!(phone.app.goal, "");
     phone.app.focus = true;
@@ -2659,7 +2659,7 @@ fn plus_attaches_files_and_the_mic_types_what_the_desktop_hears() {
     phone.tap(Phone::spot("send").center());
     assert_eq!(phone.app.pending.as_deref(), Some("Look at the attached files."));
     assert!(phone.app.files.is_empty(), "the files went with it");
-    phone.app.actions.0.send(Msg::Done("start".into(), Ok(()))).unwrap();
+    phone.app.actions.0.send(Msg::Done("start".into(), Ok(None))).unwrap();
     phone.idle(0.5);
     // the mic records until tapped again; the desktop writes it down and the words follow what is there
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2718,9 +2718,17 @@ fn the_approvals_beside_plus_pick_a_level_the_desktop_keeps() {
     for name in ["Approvals", "Ask for approval", "Approve for me", "Full access", "Internet and any file"] {
         assert!(text.contains(name), "{name}:\n{text}");
     }
+    // Full access is only turned on at the PC: the phone says so and sends nothing
     phone.tap(Phone::spot("access-full").center());
     assert!(phone.app.sheet.is_none(), "a pick closes the sheet");
-    assert_eq!(phone.app.access(), "full", "the button changes at once");
+    assert_eq!(phone.app.access(), "auto");
+    phone.idle(0.3);
+    assert!(phone.shown().contains("Turn on Full access on your PC"), "{}", phone.shown());
+    assert_eq!(phone.app.in_flight, 0, "nothing was sent");
+    phone.tap(Phone::spot("access").center());
+    phone.idle(1.0);
+    phone.tap(Phone::spot("access-ask").center());
+    assert_eq!(phone.app.access(), "ask", "the button changes at once");
     phone.idle(0.5);
     // the composer still takes taps right of the button: it is not over the text
     phone.tap(Phone::spot("access").right_center() + vec2(12.0, 0.0));
@@ -2892,7 +2900,7 @@ fn each_actions_result_is_its_own_actions() {
     assert!(phone.app.await_new.is_some() && phone.app.goal.is_empty(), "its goal stays sent: {:?}", phone.app.goal);
     assert!(phone.app.busy, "the start is still in flight");
     assert!(phone.app.last_run.is_empty(), "the cancelled run's button no longer says Cancelling");
-    phone.app.actions.0.send(Msg::Done("start".into(), Ok(()))).unwrap();
+    phone.app.actions.0.send(Msg::Done("start".into(), Ok(None))).unwrap();
     phone.idle(0.2);
     assert!(!phone.app.busy);
     assert_eq!(phone.app.toast.as_ref().map(|t| t.msg.as_str()), Some("Already finished"), "no 'Cancelled' toast for the start");
@@ -3381,4 +3389,14 @@ fn a_paired_phone_offers_no_demo() {
     phone.idle(2.0);
     assert!(crate::screens::SPOTS.with(|s| s.borrow().contains_key("scan")), "the pair screen is drawn");
     assert!(!crate::screens::SPOTS.with(|s| s.borrow().contains_key("demo")), "only an unpaired phone is offered the demo");
+}
+
+#[test]
+fn a_merge_the_pc_must_confirm_says_so_instead_of_merged() {
+    let mut phone = Phone::paired();
+    phone.idle(0.5);
+    phone.app.actions.0.send(Msg::Done("merge".into(), Ok(Some("Confirm on your PC".into())))).unwrap();
+    phone.idle(0.3);
+    let text = phone.shown();
+    assert!(text.contains("Confirm on your PC") && !text.contains("Merged"), "{text}");
 }

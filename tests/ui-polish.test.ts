@@ -261,3 +261,28 @@ it('both apps share one type scale in whole points, so a size reads the same on 
   const rs = readdirSync('mobile/src').filter((f) => f.endsWith('.rs') && f !== 'tests.rs').map((f) => readFileSync(join('mobile/src', f), 'utf8')).join('\n')
   expect(rs.match(/(?:semibold|medium|display|display_bold|mono|proportional)\(\d+\.[1-9]\)|FontId::new\(\d+\.[1-9],/g) ?? []).toEqual([])
 })
+
+// Checklist #26 and #37: no prices, and no struck-out "regular" price, until payments exist.
+it('the app shows no prices or plan offers until payments exist', async () => {
+  const { Sidebar } = await import('../src/shell')
+  const noop = () => {}
+  const html = renderToStaticMarkup(
+    createElement(Sidebar, {
+      page: 'home',
+      runs: [],
+      recent: false,
+      readyCount: 0,
+      navigate: noop,
+      openRun: noop,
+      draft: noop,
+      settings: noop,
+      close: noop,
+      update: { version: '1.1.1', status: 'idle' },
+      act: noop,
+    } as any),
+  )
+  expect(html).toContain('Settings')
+  expect(html).not.toMatch(/Your plan|\$\d|\/ month/)
+  const renderer = ['ui.tsx', 'shell.tsx', 'dialogs.tsx', 'pages.tsx'].map(read).join('\n')
+  expect(renderer).not.toMatch(/<del\b|regularPrice|Upgrade plan|\/ month/)
+})

@@ -144,7 +144,7 @@ enum Add {
 const ACCESS: [(&str, &str, &str); 3] = [
     ("ask", "Ask for approval", "Offline in their folder; risky work stops"),
     ("auto", "Approve for me", "Only stop what looks unsafe"),
-    ("full", "Full access", "Internet and any file on your computer"),
+    ("full", "Full access", "Internet and any file; turned on at your PC"),
 ];
 
 /// The thinking power levels, as the desktop's composer pill names them (src/power.ts): what is sent, the name,
@@ -1414,13 +1414,14 @@ impl App {
                     }
                     let start = op == "start";
                     match r {
-                        Ok(()) => {
+                        Ok(note) => {
                             android::haptic(android::Haptic::Confirm);
-                            // a started run says so by opening; the others say what was done
+                            // a started run says so by opening; the others say what was done, or what the desktop
+                            // says is left (a merge or schedule waits for a yes at the PC)
                             if start {
                                 self.starting = None;
                             } else {
-                                toast = Some((done_message(&op).to_string(), OK, 2.5));
+                                toast = Some((note.unwrap_or_else(|| done_message(&op).to_string()), OK, 3.5));
                             }
                         }
                         Err(e) if start => {
@@ -2909,7 +2910,10 @@ impl App {
                                 if tapped(&row) && self.sheet.is_some() {
                                     android::haptic(android::Haptic::Select);
                                     self.sheet = None;
-                                    if level != now.as_str() {
+                                    if full && now != "full" {
+                                        // the desktop refuses it from here: say where instead of asking
+                                        self.say("Turn on Full access on your PC", WARN, time, 3.5);
+                                    } else if level != now.as_str() {
                                         // the tick and the button move at once; the desktop keeps it for this repo
                                         if let Some(s) = self.snap.as_mut() {
                                             s.access = level.into();

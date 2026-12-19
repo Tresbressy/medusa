@@ -4,8 +4,6 @@ import {
   ArrowUp,
   ShieldCheck,
   CircleAlert,
-  Check,
-  ArrowUpRight,
 } from 'lucide-react'
 import { useMotion, enter, leave } from './motion'
 import {
@@ -18,7 +16,7 @@ import {
   type Profile,
   type Provider,
 } from './types'
-import { currentPlan, type PlanOffer } from './plan'
+import { currentPlan } from './plan'
 import type { Send } from './navigation'
 import type { Attachment } from './attachments'
 export function Layer({ children, close }: { children: React.ReactNode; close: () => void }) {
@@ -75,40 +73,6 @@ export function Modal({
         {children}
       </section>
     </div>
-  )
-}
-export function PlanDetails({ offer, upgrade, close }: { offer: PlanOffer; upgrade: () => void; close: () => void }) {
-  return (
-    <Modal title={offer.name + ' plan'} close={close}>
-      <p className="plan-price">
-        <strong>${offer.price}</strong> / month
-      </p>
-      <p className="plan-price-note">
-        {offer.regularPrice === undefined ? 'No card required' : (
-          <>
-            <del aria-label={`Regular price $${offer.regularPrice} per month`}>${offer.regularPrice}</del>
-            <span>Save ${offer.regularPrice - offer.price}</span>
-          </>
-        )}
-      </p>
-      <p>{offer.summary}</p>
-      <ul className="plan-features">
-        {offer.features.map((feature) => (
-          <li key={feature}>
-            <Check aria-hidden />
-            {feature}
-          </li>
-        ))}
-      </ul>
-      {offer.name === 'Max' && <small>Proposed features</small>}
-      <small>Provider charges are separate.</small>
-      {offer.price > 0 && (
-        <button className="primary" onClick={upgrade}>
-          Upgrade plan
-          <ArrowUpRight aria-hidden />
-        </button>
-      )}
-    </Modal>
   )
 }
 // A local datetime-local value, an hour from now on the hour: the input works in the PC's own time.

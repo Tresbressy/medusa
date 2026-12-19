@@ -150,16 +150,18 @@ Body `{ "op": "...", "run": "<run id>", "goal": "<text>", "files": [{ "name": "a
 |---|---|---|
 | `start` | `goal` and/or `files` | starts a run in the selected repo with the saved settings; up to 3 `files` of 10 MB each are saved on the desktop, outside the repo, and named in the goal |
 | `pause` / `resume` / `cancel` | `run` | same as the desktop buttons |
-| `merge` | `run` (status `ready`) | fast-forward merges the run |
+| `merge` | `run` (status `ready`) | asks at the PC, then fast-forward merges the run; answers at once with `note` (below) |
 | `refresh` | - | refreshes agent quotas |
 | `again` | `run` (status `merged` or `cancelled`) | starts a new run with the same goal and the saved settings |
 | `save` / `unsave` | `goal` | keeps a goal for the selected repo (newest first, at most 12) or forgets it |
-| `schedule` | `goal`, `at` (epoch ms), `daily` (bool) | the desktop starts `goal` at `at` (at most 10 per repo) |
+| `schedule` | `goal`, `at` (epoch ms), `daily` (bool) | asks at the PC, then the desktop starts `goal` at `at` (at most 10 per repo); answers at once with `note` |
 | `unschedule` | `id` | removes a schedule |
-| `access` | `level`: `ask`, `auto` or `full` | sets how far the selected repo's agents go without asking, remembered for that repo: `ask` keeps them in their worktree, offline, and the lead fails anything risky; `auto` (the default) has the lead fail only real bugs and real risk; `full` lets them use the internet and any file, and the lead checks only that the task is done |
+| `access` | `level`: `ask` or `auto` (`full` is refused: `Turn on Full access on your PC`) | sets how far the selected repo's agents go without asking, remembered for that repo: `ask` keeps them in their worktree, offline, and the lead fails anything risky; `auto` (the default) has the lead fail only real bugs and real risk; `full` lets them use the internet and any file, and the lead checks only that the task is done |
 | `power` | `level`: `low`, `medium`, `high` or `max` | sets the selected repo's thinking power, remembered for that repo: the next run, started from the phone or the PC, picks its models and effort by it (`high` is the default). The lead stays on a strong model at every level (Claude Code: Opus, Fable at `max`) and only thinks less lower down; workers get lighter models too (Claude Code: Haiku, Sonnet, Opus, Fable from `low` to `max`). Each Claude Code pick has a second model to fall back to; Codex uses a light (workers only) or strongest model only when its account lists one, else its default |
 
-Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`.
+Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`. `merge` and `schedule` return
+`{ "ok": true, "note": "Confirm on your PC" }`: the PC shows a question, and the change shows in a later snapshot
+only if it is confirmed there. A phone shows `note` instead of its own "done" line.
 
 ## GET /api/diff?run=<run id>&task=<task id>
 
