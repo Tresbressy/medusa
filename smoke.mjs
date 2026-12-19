@@ -91,7 +91,7 @@ try {
   const palette = async (label, exact = true) => {
     await main.keyboard.press('Control+k')
     await main.locator('.palette-input').fill(label)
-    await main.getByRole('option', { name: exact ? label : new RegExp('^' + label) }).first().click()
+    await main.getByRole('option', { exact, name: exact ? label : new RegExp('^' + label) }).first().click()
   }
   const focusIs = () =>
     main.evaluate(
@@ -270,10 +270,13 @@ try {
       ['Account usage', 'Accounts'],
       ['History', 'History'],
       ['Desktop', 'Desktop'],
+      ['Team settings', 'Team settings'],
+      ['Team workspace', 'Team workspace'],
       ['Tasks', 'Tasks'],
     ]) {
       await more(item)
       await main.getByRole('heading', { level: 1, name: heading, exact: true }).waitFor()
+      await rest()
       if (item === 'Agents') {
         assert.equal(await main.locator('.worker').count(), 4)
         assert.deepEqual(await running(), [])
@@ -350,6 +353,10 @@ try {
     await main.locator('aside').waitFor()
     await place('Desktop')
     await main.getByRole('heading', { level: 1, name: 'Desktop', exact: true }).waitFor()
+    const poolRow = main.locator('[data-go="Team workspace"]')
+    await poolRow.waitFor()
+    const poolBox = await poolRow.boundingBox()
+    assert.ok(poolBox && poolBox.y >= 0 && poolBox.y + poolBox.height <= 800, 'Team workspace visible on Desktop')
     await snap('desktop-preview')
     await row('Agents').click()
     await main.locator('.worker').first().waitFor()
@@ -444,11 +451,13 @@ try {
     await task.fill('')
     await fits()
   })
-  await step('Team workspace: keys, signing and owner queue', async () => {
+  await step('Team settings and Team workspace: keys, lending, offers, signing and owner queue', async () => {
     await main.setViewportSize({ width: 390, height: 810 })
     await main.locator('aside').waitFor({ state: 'detached' })
     await place('Desktop')
-    await row('Team workspace').click()
+    await main.getByRole('heading', { level: 1, name: 'Desktop', exact: true }).waitFor()
+    await row('Team settings').click()
+    await main.getByRole('heading', { level: 1, name: 'Team settings', exact: true }).waitFor()
     await main.locator('.team code').first().waitFor()
     await main.getByText('Choose folder and create').click()
     await main
@@ -465,12 +474,61 @@ try {
     await main.getByText('Clear local keys').click()
     await main.getByText(/OpenAI missing/).waitFor()
     await main.getByText(/Organization keys/).click()
-    await main.locator('.team textarea').last().fill('Add a test')
-    await main.getByText('Sign and send to owner').click()
-    await main.getByText('Sync workspace').click()
+    await button('Open Team workspace').waitFor()
+    await fits()
+    await main.locator('.body').first().evaluate((el) => el.scrollTo(0, 0))
+    await snap('team-preview')
+    await place('Desktop')
+    await rest()
+    await main.getByRole('heading', { level: 1, name: 'Desktop', exact: true }).waitFor()
+    await row('Team workspace').click()
+    await rest()
+    await main.getByRole('heading', { level: 1, name: 'Team workspace', exact: true }).waitFor()
+    await main.getByPlaceholder(/Describe the engineering/).waitFor()
+    await button('Team settings').waitFor()
+    const routes = main.getByRole('radiogroup', { name: 'Task route' })
+    const review = routes.getByRole('radio', { name: 'Org API', checked: true })
+    await review.waitFor()
+    await main.getByPlaceholder(/Describe the engineering/).fill('Add a test')
+    await button('Sign and send to owner').click()
+    await button('Sync workspace').click()
     await main.getByText('Assess with Astra Low').waitFor()
     await fits()
-    await snap('team-preview')
+    await main.setViewportSize({ width: 1080, height: 830 })
+    await main.locator('aside').waitFor()
+    await button('Pool usage').click()
+    await button('Pool organization calls').click()
+    await main.getByLabel('Calls to lend per day').fill('2')
+    await button('Share organization calls').click()
+    await main.getByText(/Shared organization calls.*2 available/).waitFor()
+    await button('Save worker offer').click()
+    await button('Quick pause').waitFor()
+    await routes.getByRole('radio', { name: 'Auto', exact: true }).click()
+    await main.getByLabel(/Queue each line/).check()
+    await main.getByPlaceholder(/Describe the engineering/).fill('Volunteer task one\nVolunteer task two')
+    await button('Sign and send to owner').click()
+    await review.waitFor()
+    await button('Sync workspace').click()
+    await button('Accept task').click()
+    await main.getByPlaceholder(/Write your findings/).fill('Volunteer result')
+    await button('Send answer').click()
+    await main.getByText('Owner response').waitFor()
+    await button('Quick pause').click()
+    await main.getByText(/Shared organization calls.*0 available/).waitFor()
+    await button('Pause team workspace').click()
+    await button('Resume team workspace').click()
+    await button('Pause team workspace').waitFor()
+    await fits()
+    await main.locator('.body').first().evaluate((el) => el.scrollTo(0, 0))
+    await snap('pool-preview')
+    await button('Team settings').click()
+    await rest()
+    await main.getByRole('heading', { level: 1, name: 'Team settings', exact: true }).waitFor()
+    await main.getByText('Workspace owner').waitFor()
+    await button('Open Team workspace').click()
+    await rest()
+    await main.getByRole('heading', { level: 1, name: 'Team workspace', exact: true }).waitFor()
+    await main.getByPlaceholder(/Describe the engineering/).waitFor()
   })
 
   // ---- Preference migration (real state, no runs) ----
@@ -693,6 +751,11 @@ try {
     await turns('and the next one', () => side('Desktop').click(), true)
     await turns('a Desktop row into its page', () => main.locator('[data-go="Agents"]').click())
     await turns('the page back into its row', () => button('Back').click())
+    await turns('Desktop Team workspace row into its page', () => main.locator('[data-go="Team workspace"]').click())
+    await main.getByRole('heading', { level: 1, name: 'Team workspace', exact: true }).waitFor()
+    await main.getByPlaceholder(/Describe the engineering/).waitFor()
+    await turns('Team workspace back into its row', () => button('Back').click())
+    await main.getByRole('heading', { level: 1, name: 'Desktop', exact: true }).waitFor()
     await button('More options').click()
     await turns('a menu into the page picked', () => main.getByRole('menuitem', { name: 'Tasks', exact: true }).click(), true)
     await main.keyboard.press('Control+k')
@@ -877,7 +940,7 @@ try {
     await push(fixture)
   })
   await step('Ctrl+K reaches every destination, settings, phone and run commands', async () => {
-    for (const d of ['Chat', 'Tasks', 'Outputs', 'Desktop', 'Agents', 'Accounts', 'History', 'Intelligence', 'Team workspace']) {
+    for (const d of ['Chat', 'Tasks', 'Outputs', 'Desktop', 'Agents', 'Accounts', 'History', 'Intelligence', 'Team settings', 'Team workspace']) {
       await palette('Go to ' + d)
       await rest()
       if (d === 'Chat') assert.match(await main.locator('h1').first().innerText(), greetingRe)
@@ -976,7 +1039,7 @@ try {
     await rest()
     await button('More options').focus()
     await main.keyboard.press('Enter')
-    for (let i = 0; i < 11; i++) await main.keyboard.press('ArrowDown')
+    for (let i = 0; i < 12; i++) await main.keyboard.press('ArrowDown')
     assert.match(await label(), /^Run settings/)
     await main.keyboard.press('Space')
     await main.getByRole('dialog').getByText('Max workers').waitFor()
@@ -1063,6 +1126,19 @@ try {
     c = await rested()
     assert.deepEqual([c.layers, c.bodies, c.styled, c.leftover], [0, 1, '', ''])
     assert.deepEqual(await running(), [])
+    await main.locator('[data-go="Team workspace"]').click()
+    await main.getByRole('heading', { level: 1, name: 'Team workspace', exact: true }).waitFor()
+    await main.getByPlaceholder(/Describe the engineering/).waitFor()
+    c = await rested()
+    assert.deepEqual([c.layers, c.bodies, c.styled, c.leftover], [0, 1, '', ''])
+    assert.deepEqual(await running(), [])
+    await fits()
+    await button('Back').click()
+    await main.getByRole('heading', { level: 1, name: 'Desktop', exact: true }).waitFor()
+    c = await rested()
+    assert.deepEqual([c.layers, c.bodies, c.styled, c.leftover], [0, 1, '', ''])
+    assert.deepEqual(await running(), [])
+    await fits()
     await main.emulateMedia({ reducedMotion: 'no-preference' })
   })
   await step('320 px stress: long text, expanded steps and a tall draft stay inside the window', async () => {
@@ -1083,6 +1159,14 @@ try {
     await palette('Go to Outputs')
     await fits()
     await main.getByRole('group', { name: 'Results' }).getByRole('button', { name: /Refactor|Second ready/ }).first().click()
+    await fits()
+    await palette('Go to Team settings')
+    await rest()
+    await main.getByRole('button', { name: 'Open Team workspace', exact: true }).waitFor()
+    await fits()
+    await palette('Go to Team workspace')
+    await rest()
+    await main.getByPlaceholder(/Describe the engineering/).waitFor()
     await fits()
     // Sending is off while a run works, so the review dialog needs the fixture without it.
     await push({ ...fixture, runs: fixture.runs.filter((r) => r.id !== 'r1') })
@@ -1117,6 +1201,8 @@ try {
     ['sub-accounts', () => navigate('Go to Accounts')],
     ['sub-history', () => navigate('Go to History')],
     ['sub-intelligence', () => navigate('Go to Intelligence')],
+    ['sub-team', () => navigate('Go to Team settings')],
+    ['sub-pool', () => navigate('Go to Team workspace')],
     ['sub-phone', () => navigate('Phone remote')],
   ]
   let captured = 0
@@ -1130,6 +1216,8 @@ try {
         await step(`capture ${mode} ${w} ${name}`, async () => {
           await go()
           if (name === 'sub-phone') await main.getByRole('dialog').getByRole('heading', { name: 'Phone remote' }).waitFor()
+          if (name === 'sub-team') await main.getByRole('button', { name: 'Open Team workspace', exact: true }).waitFor()
+          if (name === 'sub-pool') await main.getByPlaceholder(/Describe the engineering/).waitFor()
           if (name === 'chat-working') await main.locator('.run-view').waitFor()
           await snap(`medusa-${mode}-${w}-${name}`)
           await fits()

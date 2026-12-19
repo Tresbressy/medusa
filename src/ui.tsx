@@ -104,7 +104,7 @@ function Opening() {
 function App() {
   const [s, set] = useState<State>(),
     [update, setUpdate] = useState<Update>({ version: '', status: 'idle' }),
-    [page, go] = useState<Page>('Chat'),
+    [page, go] = useState<Page>(location.hash === '#team-pool' && currentPlan().team ? 'Team workspace' : 'Chat'),
     [goal, write] = useState(''),
     [attachments, setAttachments] = useState<Attachment[]>([]),
     [pickingFiles, setPickingFiles] = useState(false),
@@ -681,10 +681,16 @@ function App() {
           <History state={s} open={openRun} />
         </>
       )}
-      {below === 'Team workspace' && (
+      {(below === 'Team settings' || below === 'Team workspace') && (
         <>
-          <Title page="Team workspace" />
-          <TeamPage key={s.root} root={s.root} usePlan={draft} />
+          <Title page={below} />
+          <TeamPage
+            key={below + ':' + s.root}
+            root={s.root}
+            usePlan={draft}
+            pool={below === 'Team workspace'}
+            navigate={navigate}
+          />
         </>
       )}
     </>

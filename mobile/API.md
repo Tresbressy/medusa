@@ -160,6 +160,11 @@ Body `{ "op": "...", "run": "<run id>", "goal": "<text>", "files": [{ "name": "a
 | `unschedule` | `id` | removes a schedule |
 | `access` | `level`: `ask` or `auto` (`full` is refused: `Turn on Full access on your PC`) | sets how far the selected repo's agents go without asking, remembered for that repo: `ask` keeps them in their worktree, offline, and the lead fails anything risky; `auto` (the default) has the lead fail only real bugs and real risk; `full` lets them use the internet and any file, and the lead checks only that the task is done |
 | `power` | `level`: `low`, `medium`, `high` or `max` | sets the selected repo's thinking power, remembered for that repo: the next run, started from the phone or the PC, picks its models and effort by it (`high` is the default). The lead stays on a strong model at every level (Claude Code: Opus, Fable at `max`) and only thinks less lower down; workers get lighter models too (Claude Code: Haiku, Sonnet, Opus, Fable from `low` to `max`). Each Claude Code pick has a second model to fall back to; Codex uses a light (workers only) or strongest model only when its account lists one, else its default |
+| `poolPause` | `root`, `revision` | pauses this member's contributions |
+| `poolAccept` | `root`, `revision`, `id` | volunteers for a task without starting a native run |
+| `poolRelease` | `root`, `revision`, `id` | declines or returns an assigned volunteer task |
+| `poolAnswer` | `root`, `revision`, `id`, `answer` | returns text for an accepted volunteer task |
+| `poolApprove` | `root`, `revision`, `id` | authorizes one paid organization assessment at owner sync |
 
 Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`. `merge` and `schedule` return
 `{ "ok": true, "note": "Confirm on your PC" }`: the PC shows a question, and the change shows in a later snapshot
@@ -170,6 +175,14 @@ only if it is confirmed there. A phone shows `note` instead of its own "done" li
 One step's changes, which the snapshot leaves out to stay small: `{ "diff": "<unified diff>", "cut": <bool> }`,
 the first 60 000 characters, `cut` when there was more. `404` with `{ "error": "Task not found" }` for a run or
 step the desktop no longer lists. Needs the bearer token like every other route.
+
+The authenticated snapshot can include `pool` for the selected project. It contains numeric
+`revision`, `remaining` (daily calls), `volunteers` and `compute`, booleans `sharing` and `canApprove`,
+and `jobs` with `id`, `goal`, `stage`, `canAccept`, `canApprove`, `canRelease` and `canAnswer`.
+Treat missing permissions as false. The phone shows these under Desktop.
+Confirm each action before sending. Use the snapshot's `root` and `pool.revision`, distinct from the
+stream's `rev`. Stale projects, revisions and unavailable actions are rejected. Success acknowledges
+the request. Changes may still need workspace sync.
 
 ## Pairing
 

@@ -114,6 +114,7 @@ enum Conn {
 enum Sheet {
     Cancel(String),
     Merge(String),
+    Pool { op: &'static str, root: String, revision: u64, id: String, answer: Option<String> },
     Prompts,
     /// The composer's approvals: how far agents go without asking.
     Access,
@@ -272,6 +273,10 @@ struct App {
     last_op: String,
     /// The run the last action was for (its button says what is happening while it runs).
     last_run: String,
+    /// Draft text answers for team pool jobs, keyed by job id so snapshot updates keep edits.
+    pool_answers: std::collections::HashMap<String, String>,
+    /// The job id of the poolAnswer action in flight, so the draft clears only on success.
+    answering_job: Option<String>,
     /// When the link last started connecting: the "Connecting to your desktop" line waits 300 ms, so a fast
     /// connection shows nothing at all.
     conn_at: f64,
@@ -706,6 +711,8 @@ impl App {
             writing: false,
             last_op: String::new(),
             last_run: String::new(),
+            pool_answers: Default::default(),
+            answering_job: None,
             conn_at: 0.0,
             toast: None,
             pair_host: String::new(),
@@ -888,6 +895,8 @@ impl App {
         (self.link, self.paired, self.page, self.run, self.tab, self.search) = (None, false, None, None, Tab::Chat, None);
         (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
         (self.await_new, self.pending, self.starting, self.in_flight) = (None, None, None, 0); // a run started before unpairing must not open later
+        self.pool_answers.clear();
+        self.answering_job = None;
         self.host.clear();
         self.token.clear();
         self.pair_token.clear();
@@ -1300,6 +1309,47 @@ impl App {
                 self.act(ctx, serde_json::json!({ "op": "unschedule", "id": id }));
                 return;
             }
+            Sheet::Pool { op, root, revision, id, answer } => {
+                if self.live() && !self.busy {
+                    if let Some(snap) = &self.snap {
+                        let Some(pool) = &snap.pool else {
+                            self.say("Team workspace changed. Review the latest pool first.", WARN, ctx.input(|i| i.time), 4.0);
+                            return;
+                        };
+                        if snap.root != *root || pool.revision != *revision {
+                            self.say("Team workspace changed. Review the latest pool first.", WARN, ctx.input(|i| i.time), 4.0);
+                            return;
+                        }
+                        let job = pool.jobs.iter().find(|j| j.id == *id);
+                        let allowed = match *op {
+                            "poolPause" => pool.sharing,
+                            "poolAccept" => job.is_some_and(|j| j.can_accept),
+                            "poolApprove" => pool.can_approve && job.is_some_and(|j| j.can_approve),
+                            "poolRelease" => job.is_some_and(|j| j.can_release),
+                            "poolAnswer" => job.is_some_and(|j| j.can_answer),
+                            _ => false,
+                        };
+                        if !allowed {
+                            self.say("Team action unavailable.", ERR, ctx.input(|i| i.time), 4.0);
+                            return;
+                        }
+                    }
+                    let mut body = serde_json::json!({ "op": op, "root": root, "revision": revision, "id": id });
+                    if let Some(answer) = answer {
+                        let trimmed = answer.trim();
+                        if trimmed.is_empty() || trimmed.len() > api::POOL_ANSWER_MAX_BYTES {
+                            self.say("Enter a non-empty answer up to 24 KiB.", ERR, ctx.input(|i| i.time), 4.0);
+                            return;
+                        }
+                        body["answer"] = serde_json::Value::String(trimmed.to_string());
+                        if self.link.is_some() {
+                            self.answering_job = Some(id.clone());
+                        }
+                    }
+                    self.act(ctx, body);
+                }
+                return;
+            }
             Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule => return,
         };
         self.act(ctx, serde_json::json!({ "op": op, "run": id }));
@@ -1413,6 +1463,14 @@ impl App {
                     if op == self.last_op {
                         self.last_run.clear(); // its run's button stops saying what is happening
                     }
+                    if op == "poolAnswer" {
+                        let job_id = self.answering_job.take();
+                        if r.is_ok()
+                            && let Some(id) = job_id
+                        {
+                            self.pool_answers.remove(&id);
+                        }
+                    }
                     let start = op == "start";
                     match r {
                         Ok(note) => {
@@ -1495,6 +1553,11 @@ fn done_message(op: &str) -> &'static str {
         "schedule" => "Scheduled",
         "unschedule" => "Schedule removed",
         "again" => "Starting again",
+        "poolPause" => "Pause requested",
+        "poolAccept" => "Volunteer request sent",
+        "poolApprove" => "Approval sent",
+        "poolRelease" => "Release sent",
+        "poolAnswer" => "Answer sent",
         _ => "Done",
     }
 }
@@ -2862,6 +2925,21 @@ impl App {
                 let what = s.map_or("This goal".to_string(), |x| format!("“{}”", clip(&x.goal, 60)));
                 ("Remove this schedule?", format!("{what} no longer starts by itself. Runs it already started carry on."), "Remove", "Keep it", Kind::Danger)
             }
+            Sheet::Pool { op: "poolPause", .. } => (
+                "Pause sharing?", "Stop offering this desktop for new team tasks.".into(), "Pause", "Not now", Kind::Primary,
+            ),
+            Sheet::Pool { op: "poolAccept", .. } => (
+                "Volunteer for this task?", "Request this assignment. Start work yourself on the desktop.".into(), "Volunteer", "Not now", Kind::Primary,
+            ),
+            Sheet::Pool { op: "poolRelease", .. } => (
+                "Release this task?", "Return this task to the pool so another worker can take it.".into(), "Release task", "Not now", Kind::Primary,
+            ),
+            Sheet::Pool { op: "poolAnswer", .. } => (
+                "Send this answer?", "Share this written answer with the team. Export patches from your desktop.".into(), "Send answer", "Not now", Kind::Primary,
+            ),
+            Sheet::Pool { .. } => (
+                "Approve one call?", "Send task and context to the paid API at owner sync. The team sees the response.".into(), "Approve", "Not now", Kind::Primary,
+            ),
             Sheet::Cancel(_) => (
                 "Cancel this run?",
                 format!("{goal} stops now. Finished work stays on {branch}; nothing is merged."),
@@ -3049,7 +3127,9 @@ impl App {
                         if tapped(&keep) {
                             self.sheet = None;
                         }
-                        if tapped(&pill(ui, yes, None, yes_kind, bw)) {
+                        let yes_btn = pill(ui, yes, None, yes_kind, bw);
+                        screens::spot("sheet-yes", yes_btn.rect);
+                        if tapped(&yes_btn) {
                             self.confirm_sheet(ctx);
                         }
                     });
@@ -3309,7 +3389,7 @@ const PROJECT_GROUND: Color32 = HIGH;
 fn sheet_run(s: &Sheet) -> Option<&String> {
     match s {
         Sheet::Cancel(id) | Sheet::Merge(id) => Some(id),
-        Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule | Sheet::Unschedule(_) => None,
+        Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule | Sheet::Unschedule(_) | Sheet::Pool { .. } => None,
     }
 }
 

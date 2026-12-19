@@ -10,7 +10,31 @@ import { lines } from './savings'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
-export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'access', 'power', 'save', 'unsave', 'schedule', 'unschedule', 'again']
+export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'access', 'power', 'save', 'unsave', 'schedule', 'unschedule', 'again', 'poolPause', 'poolAccept', 'poolApprove', 'poolRelease', 'poolAnswer']
+export const poolAnswerMaxBytes = 24576
+export type PoolSnapshot = {
+  revision: number
+  remaining: number
+  volunteers: number
+  compute: number
+  sharing: boolean
+  canApprove: boolean
+  status?: string
+  paused?: boolean
+  pending?: boolean
+  desktopHandoff?: string
+  jobs: {
+    id: string
+    goal: string
+    stage: string
+    status?: string
+    desktopHandoff?: string
+    canAccept: boolean
+    canApprove: boolean
+    canRelease?: boolean
+    canAnswer?: boolean
+  }[]
+}
 
 // Only the selected repository is visible to the phone.
 export const projectRuns = (s: State) => s.runs.filter((r) => r.root === s.root)
@@ -64,7 +88,7 @@ const tightest = (ws: Window[]) => {
   return known.length ? Math.min(...known) : null
 }
 
-export function snapshot(s: State) {
+export function snapshot(s: State, pool?: PoolSnapshot) {
   const runs = projectRuns(s)
   const ids = new Set(runs.map((r) => r.id))
   return {
@@ -78,6 +102,7 @@ export function snapshot(s: State) {
     // Goals kept to start again in one tap, and goals set to start at a time (daily ones repeat).
     saved: s.settings.saved ?? [],
     schedules: (s.settings.schedules ?? []).map(({ id, goal, at, daily }) => ({ id, goal, at, daily })),
+    pool,
     refreshing: s.refreshing,
     // The last benchmark (bench.ts): Medusa against one plain agent call, measured on the PC.
     bench: s.bench
@@ -281,6 +306,7 @@ export class Remote {
     public hear: (pcm: Float32Array) => Promise<string> = async () => {
       throw Error('Voice typing is not set up on this PC')
     },
+    public pool?: () => PoolSnapshot | undefined,
   ) {}
   // A new code replaces the previous one at once.
   issuePair() {
@@ -313,7 +339,7 @@ export class Remote {
   // The snapshot as sent: its JSON with `rev` added at the end. `rev` only moves when the content changed, so a
   // phone can tell a new snapshot from a repeat and a long-poll never wakes for nothing.
   body() {
-    const core = JSON.stringify(snapshot(this.state()))
+    const core = JSON.stringify(snapshot(this.state(), this.pool?.()))
     if (core !== this.last) {
       this.last = core
       this.rev++
@@ -510,6 +536,31 @@ export class Remote {
             if (!data || typeof data !== 'object' || Array.isArray(data) || !ops.includes(data.op)) throw Error('Unknown action')
             // Full access is only turned on at the PC (checklist #8); the phone may still lower it.
             if (data.op === 'access' && data.level === 'full') throw Error('Turn on Full access on your PC')
+            if (data.op.startsWith('pool')) {
+              const pool = this.pool?.()
+              if (
+                !pool ||
+                typeof data.root !== 'string' ||
+                data.root !== this.state().root ||
+                !Number.isSafeInteger(data.revision) ||
+                data.revision !== pool.revision
+              )
+                throw Error('Team workspace changed. Review the latest pool first.')
+              const job = typeof data.id === 'string' && data.id ? pool.jobs.find((j) => j.id === data.id) : undefined
+              if (
+                (data.op === 'poolPause' && !pool.sharing) ||
+                (data.op === 'poolAccept' && !job?.canAccept) ||
+                (data.op === 'poolApprove' && !(pool.canApprove && job?.canApprove)) ||
+                (data.op === 'poolRelease' && !job?.canRelease) ||
+                (data.op === 'poolAnswer' && !job?.canAnswer)
+              )
+                throw Error('Team action unavailable')
+              if (
+                data.op === 'poolAnswer' &&
+                (typeof data.answer !== 'string' || !data.answer.trim() || Buffer.byteLength(data.answer) > poolAnswerMaxBytes)
+              )
+                throw Error('Enter a non-empty answer up to 24 KiB.')
+            }
             const result: any = await this.act(data.op, data)
             // A note is what the phone says instead of its own "done" line ("Confirm on your PC").
             send(200, typeof result?.note === 'string' ? { ok: true, note: result.note } : { ok: true })

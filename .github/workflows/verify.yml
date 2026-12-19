@@ -34,4 +34,5 @@ jobs:
             mobile
       # Electron's own download is not needed to verify; the bundle and tests run on Node.
       - run: npm ci --ignore-scripts
+      - run: npm ci --prefix website --ignore-scripts
       - run: node verify.mjs

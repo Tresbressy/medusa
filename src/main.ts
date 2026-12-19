@@ -12,13 +12,14 @@ import {
   Notification,
 } from 'electron'
 import { join, dirname } from 'node:path'
-import { existsSync } from 'node:fs'
+import { existsSync, watch, type FSWatcher } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { Engine } from './engine'
 import { bench } from './bench'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
+import { exportPatch } from './pool-worker'
 import { Remote, addresses, port, refreshNetworks, type Device } from './remote'
 import { Updater } from './update'
 import { saveAttachments } from './attach'
@@ -71,7 +72,67 @@ function show(page?: string) {
   main.focus()
   if (page) main.webContents.send('page', page)
 }
+// File events accelerate the selected project's opt-in sync. Network drives may
+// drop events, so the periodic fallback stays active.
+let watcher: FSWatcher | undefined
+let watchedRoot = ''
+let syncTimer: NodeJS.Timeout | undefined
+function scheduleSync() {
+  clearTimeout(syncTimer)
+  syncTimer = setTimeout(() => void syncSelected(), 600)
+}
+function observeWorkspace(force = false) {
+  if (smoke || !workspace || !main || quitting) return
+  const root = engine.state.root
+  if (!force && watchedRoot === root) return
+  watchedRoot = root
+  watcher?.close()
+  watcher = undefined
+  clearTimeout(syncTimer)
+  if (!root || !workspace.syncing(root)) return
+  const local = engine.store.get<{ team: { dir: string; key: string; owner: string } }>('projects', 'team:' + root)
+  if (!local) return
+  const { dir, key, owner } = local.team
+  try {
+    const current = watch(dir, (_, file) => {
+      if (current !== watcher || !file?.endsWith('.json')) return
+      const manifest = /^(medusa|nexus)-team\.json$/.test(file)
+      if (key === owner ? !manifest : manifest) scheduleSync()
+    })
+    watcher = current
+    current.on('error', () => {
+      current.close()
+      if (watcher === current) watcher = undefined
+    })
+  } catch { /* Retry on the periodic check when the drive reconnects. */ }
+  scheduleSync()
+}
+async function syncSelected() {
+  const root = engine.state.root
+  if (!root || quitting || !workspace.syncing(root)) return
+  if (workspace.busy) return scheduleSync()
+  const previous = workspace.snapshot(root)
+  try {
+    const result = await action('team', { op: 'sync' })
+    if (!result || typeof result !== 'object' || !('team' in result)) return
+    if (root !== engine.state.root || quitting) return
+    {
+      main.webContents.send('pool-change')
+      if (
+        !main.isFocused() &&
+        Notification.isSupported() &&
+        result.team?.jobs.some((j) => j.stage === 'Offered' && j.worker === result.key && !previous?.jobs.some((old) => old.id === j.id && old.stage === 'Offered'))
+      )
+        new Notification({ title: 'Team workspace', body: 'A team task is available for review.', icon })
+          .on('click', () => show('Team workspace'))
+          .show()
+    }
+  } catch (e) {
+    main.webContents.send('pool-change', String(e).slice(0, 180))
+  }
+}
 function broadcast() {
+  observeWorkspace()
   for (const w of [main, popup]) if (w && !w.isDestroyed()) w.webContents.send('state', engine.state)
   remote?.push()
   // One Windows toast when a run reaches a state that needs the user.
@@ -133,6 +194,7 @@ async function setRemote(on: boolean, reset = false) {
         if (!main.isDestroyed()) main.webContents.send('remote-pair', e)
       },
       (pcm) => hear.hear(pcm, voiceWords(engine.state.root)),
+      () => workspace.snapshot(engine.state.root),
     )
     next.devices = devices()
     next.onDevices = saveDevices
@@ -163,6 +225,20 @@ function confirmAtPC(options: Electron.MessageBoxOptions, then: () => unknown) {
 // Phone actions, limited to the selected repository. Full access, merges and new schedules are decided at the PC.
 async function phone(op: string, data: any) {
   const s = engine.state
+  const phoneActions = new Map([
+    ['poolPause', 'poolPause'], ['poolAccept', 'accept'], ['poolApprove', 'approve'],
+    ['poolRelease', 'release'], ['poolAnswer', 'answer'],
+  ])
+  const phoneOp = phoneActions.get(op)
+  if (phoneOp) {
+    if (!s.root || s.root !== data.root || workspace.snapshot(s.root)?.revision !== data.revision)
+      throw Error('Workspace changed')
+    await workspace.act(s.root, phoneOp, { id: data.id, answer: data.answer })
+    if (phoneOp === 'approve' && workspace.syncing(s.root)) scheduleSync()
+    remote?.push()
+    main.webContents.send('pool-change')
+    return
+  }
   if (op === 'refresh') return engine.refresh()
   if (op === 'start') {
     const files: { name: unknown; data: unknown }[] = Array.isArray(data.files) ? data.files : []
@@ -244,8 +320,11 @@ async function action(op: string, data: any) {
   switch (op) {
     case 'team': {
       const root = s.root
-      if (!root || workspace.busy)
-        throw Error('Select a repository and wait for active operations to finish')
+      if (!root) throw Error('Choose a repository first')
+      // Let a short background sync finish before processing a foreground action.
+      const deadline = Date.now() + 5000
+      while (workspace.busy && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
+      if (root !== engine.state.root || workspace.busy) throw Error('Workspace busy or changed. Please retry.')
       const vault = 'org:' + root
       const credentials = engine.store.get<Record<string, string>>('projects', vault) || {}
       if (data.op === 'credentials') {
@@ -276,13 +355,68 @@ async function action(op: string, data: any) {
         data.dir = result.filePaths[0]
         if (overlaps(data.dir, root)) throw Error('Choose a separate folder for team data')
       }
-      if (['premium', 'assess'].includes(data.op)) {
+      if (data.op === 'review') {
+        const local = await workspace.act(root, 'get')
+        const team = local.team
+        const job = team?.jobs.find((j) => j.id === data.id)
+        if (
+          !team?.members.some((m) => m.key === local.key && m.cap) ||
+          job?.stage !== 'Complete' ||
+          !job.patch ||
+          !job.base
+        )
+          throw Error('No patch to review')
+        const test = s.settings.test
+        const choice = await dialog.showMessageBox(main, {
+          message: 'Import this patch into a separate review worktree?',
+          detail:
+            'Review the diff first. ' +
+            (test === 'Manual review'
+              ? 'No tests will run.'
+              : 'Only run ' + test + ' if you trust this code. Tests can access this PC.') +
+            ' Merging requires separate approval.',
+          buttons: [
+            'Cancel',
+            'Import for review',
+            ...(test === 'Manual review' ? [] : ['Import and run ' + test]),
+          ],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        if (choice.response === 0) return local
+        if (root !== s.root) throw Error('Repository changed')
+        const path = await engine.importPatch(
+          job.goal,
+          job.base,
+          job.patch,
+          job.chosen || 'Volunteer',
+          choice.response === 2 ? test : 'Manual review',
+        )
+        return { ...local, message: 'Open Outputs to inspect and merge. Worktree: ' + path }
+      }
+      if (data.op === 'patch') {
+        const { base, patch } = await exportPatch(root)
+        const choice = await dialog.showMessageBox(main, {
+          message: 'Share all tracked changes with everyone in the workspace?',
+          detail:
+            'Inspect the changes for secrets first. ' +
+            Buffer.byteLength(patch) +
+            ' bytes will be shared.\n' +
+            patch.slice(0, 1200),
+          buttons: ['Cancel', 'Share patch'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        if (choice.response !== 1) return workspace.act(root, 'get')
+        data = { op: 'patch', id: data.id, base, patch }
+      }
+      if (['premium', 'assess', 'approve'].includes(data.op)) {
         const choice = await dialog.showMessageBox(main, {
           buttons: ['Cancel', 'Authorize one call'],
           defaultId: 0,
           cancelId: 0,
           message:
-            data.op === 'assess'
+            data.op !== 'premium'
               ? 'Send the task and context to Astra Low?'
               : 'Authorize premium comparison?',
           detail:
@@ -290,7 +424,12 @@ async function action(op: string, data: any) {
         })
         if (choice.response !== 1) return workspace.act(root, 'get')
       }
-      return workspace.act(root, data.op, data)
+      if (root !== s.root) throw Error('Repository changed')
+      const result = await workspace.act(root, data.op, data)
+      if (['create', 'join', 'autoSync'].includes(data.op)) observeWorkspace(true)
+      if (!smoke && ['approve', 'submit'].includes(data.op) && workspace.syncing(root)) scheduleSync()
+      if (data.op !== 'get') remote?.push()
+      return result
     }
     case 'state':
       return s
@@ -328,7 +467,8 @@ async function action(op: string, data: any) {
       if (data === 'check') await updater.check(true)
       if (data === 'download') await updater.download()
       if (data === 'restart') {
-        if (engine.controller || workspace.busy) throw Error('Pause or finish the active run before updating')
+        if (engine.controller || engine.merging || workspace.busy)
+          throw Error('Pause or finish the active run before updating')
         updater.restart()
       }
       return updater.state
@@ -453,20 +593,24 @@ function windowFor(small: boolean) {
       w.hide()
     }
   })
-  w.loadFile(join(__dirname, 'index.html'), { hash: small ? 'tray' : '' })
+  w.loadFile(join(__dirname, 'index.html'), {
+    hash: small ? 'tray' : process.argv.includes('--team-pool') ? 'team-pool' : '',
+  })
   return w
 }
 app.on('second-instance', () => {
   if (main) show()
 })
 app.on('before-quit', (e) => {
-  if (engine?.controller && !quitting) {
+  if ((engine?.controller || engine?.merging || workspace?.busy) && !quitting) {
     e.preventDefault()
     show()
-    dialog.showErrorBox('Run in progress', 'Pause or cancel the active run before quitting.')
+    dialog.showErrorBox('Work in progress', 'Wait for the active operation to finish or pause the active run before quitting.')
     return
   }
   quitting = true
+  watcher?.close()
+  clearTimeout(syncTimer)
   remote?.stop()
   hear?.stop()
 })
@@ -551,6 +695,11 @@ app.whenReady().then(() => {
   if (remoteSaved()?.on)
     setRemote(true).catch((e) => console.error('Phone remote:', e.message))
   if (!smoke) {
+    observeWorkspace(true)
+    setInterval(() => {
+      if (!watcher) observeWorkspace(true)
+      void syncSelected()
+    }, 30000)
     void engine.refresh()
     setInterval(() => {
       if (engine.controller || popup.isVisible() || main.isVisible()) void engine.refresh()
