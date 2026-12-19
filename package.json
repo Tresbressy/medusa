@@ -16,7 +16,7 @@
   },
   "keywords": [],
   "author": "Medusa",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "build": {
     "appId": "local.nexus.desktop",
     "directories": {
