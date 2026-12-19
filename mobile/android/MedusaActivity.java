@@ -92,6 +92,10 @@ public class MedusaActivity extends NativeActivity {
 
     /** A finished voice recording (16 kHz mono 16-bit), or `error` (then `pcm` is null) saying why there is none. */
     private static native void onHeard(byte[] pcm, String error);
+    /** How loud the last 100 ms of the recording was (0 to 1), for the mic's glow. */
+    private static native void onLevel(float level);
+    /** The speech model is copied out of the APK and ready at {@code path} (src/voice.rs). */
+    private static native void onVoiceModel(String path);
 
     private static final int IME_SEND = 1, IME_DONE = 2;
     private static final int PICK = 41, MAX_FILE = 10 * 1024 * 1024;
@@ -135,9 +139,36 @@ public class MedusaActivity extends NativeActivity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         setUpIme();
+        new Thread(this::copyVoiceModel, "voice-model").start();
         final View decor = getWindow().getDecorView();
         decor.getViewTreeObserver().addOnGlobalLayoutListener(this::reportGestureInsets);
         if (saved == null) deliver(getIntent()); // a recreated activity must not replay the old link
+    }
+
+    /** whisper.cpp reads the model from a file, so the APK's copy (assets/voice.bin) goes to app storage once.
+     *  A build without it (cargo without --features voice) has no asset: voice typing then goes to the PC. */
+    private void copyVoiceModel() {
+        java.io.File file = new java.io.File(getFilesDir(), "voice.bin");
+        long installed;
+        try {
+            installed = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException never) {
+            installed = Long.MAX_VALUE;
+        }
+        if (file.lastModified() >= installed) { // copied since this version was installed
+            onVoiceModel(file.getPath());
+            return;
+        }
+        java.io.File tmp = new java.io.File(getFilesDir(), "voice.bin.part");
+        try (java.io.InputStream in = getAssets().open("voice.bin");
+             java.io.OutputStream out = new java.io.FileOutputStream(tmp)) {
+            byte[] buf = new byte[1 << 20];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+        } catch (java.io.IOException noModel) {
+            tmp.delete();
+            return;
+        }
+        if (tmp.renameTo(file)) onVoiceModel(file.getPath());
     }
 
     @Override
@@ -825,8 +856,15 @@ public class MedusaActivity extends NativeActivity {
                 int n = rec.read(buf, 0, buf.length);
                 if (n < 0) break;
                 out.write(buf, 0, n);
+                long sum = 0;
+                for (int i = 0; i + 1 < n; i += 2) {
+                    int v = (short) ((buf[i] & 0xff) | (buf[i + 1] << 8));
+                    sum += (long) v * v;
+                }
+                onLevel(n < 2 ? 0f : (float) Math.sqrt(sum / (double) (n / 2)) / 32768f);
             }
             recording = false;
+            onLevel(0f);
             rec.stop();
             rec.release();
             onHeard(out.toByteArray(), null);

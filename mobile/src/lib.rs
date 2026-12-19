@@ -17,6 +17,7 @@ mod scanner;
 mod screens;
 mod theme;
 mod usage;
+mod voice;
 mod widgets;
 
 use api::{Msg, Run, Snapshot};
@@ -2395,7 +2396,7 @@ impl App {
     /// The pill composer: + (goals to start from), the text, the mic and the round send button (a near-white disc
     /// with a dark arrow once there is something to send). A sent goal leaves at once (it shows as the run's first
     /// message). Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line. The mic records
-    /// (tap again to stop) and the PC's own speech model writes it into the composer, tidied and punctuated.
+    /// (tap again to stop) and the speech model in the app (or, without one, the PC's) writes it into the composer.
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
         let id = Id::unique(COMPOSER);
         self.anchor(Anchor::Composer, rect, COMPOSER_R, SURFACE, time); // a run it starts grows out of it
@@ -2446,18 +2447,31 @@ impl App {
         p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { MUTED } else { TEXT }, ke));
         icon(&p, Icon::Send, send.center(), 18.0, FAINT.lerp_to_gamma(ON_ACCENT, ke));
         let mic_color = if self.listening { ACCENT } else if self.writing { FAINT } else { MUTED };
-        if self.listening {
-            p.circle_filled(mic.center(), 17.0, ACCENT.gamma_multiply(0.18));
+        // listening: a glow that grows with the voice (speech sits around 0.02 to 0.2 loudness, so the root spreads it)
+        let loud = motion::follow(ctx, id.with("loud"), if self.listening { (android::level() * 8.0).sqrt().min(1.0) } else { 0.0 }, time);
+        let on = ctx.animate_bool_with_time_and_easing(id.with("listening"), self.listening, 0.2, motion::ease);
+        if on > 0.0 {
+            p.circle_filled(mic.center(), 15.0 + 2.0 * on + 7.0 * loud, ACCENT.gamma_multiply(0.14 * on));
+            p.circle_filled(mic.center(), 15.0 * on + 2.0 * loud, ACCENT.gamma_multiply(0.22 * on));
+        }
+        // writing it down: an arc turning round the mic until the words arrive
+        if self.writing {
+            let turn = if motion::reduced() { 0.0 } else { time as f32 * 5.0 };
+            paint::round_line(&p, &paint::arc_points(mic.center(), 15.0, turn, std::f32::consts::TAU * 0.3), Stroke::new(2.0, ACCENT));
+            if !motion::reduced() {
+                ctx.request_repaint();
+            }
         }
         let mic_resp = widgets::icon_button(ui, mic, "mic", Icon::Mic, mic_color);
         if tapped(&mic_resp) && !self.writing {
             android::haptic(android::Haptic::Tap);
-            if !self.paired && !self.listening {
+            if !self.paired && !voice::ready() && !self.listening {
                 self.say("Connect to your PC to use voice typing", ERR, time, 2.5);
             } else {
                 android::listen(); // starts, or stops and hands the recording to inbox()
                 self.listening = !self.listening;
                 if self.listening {
+                    voice::warm(); // the model loads while they talk
                     self.say("Listening… tap the mic again to stop", OK, time, 60.0);
                 }
             }
@@ -2525,8 +2539,19 @@ impl App {
         if let Some(rec) = android::take_heard() {
             self.listening = false; // stopped by a tap, the one-minute limit or an error
             match rec {
+                Ok(pcm) if voice::ready() => {
+                    // on the phone itself, with the model in the APK
+                    self.writing = true;
+                    self.say("Writing it down…", OK, time, 180.0);
+                    let (tx, ctx) = (self.actions.0.clone(), ctx.clone());
+                    std::thread::spawn(move || {
+                        let _ = tx.send(Msg::Heard(voice::hear(&pcm, &["Medusa", "Claude", "Codex"])));
+                        ctx.request_repaint();
+                    });
+                }
                 Ok(_) if self.demo => self.say(DEMO_ONLY, WARN, time, 3.5),
                 Ok(pcm) if self.paired => {
+                    // this build has no model of its own: the PC writes it down
                     self.writing = true;
                     self.say("Writing it down…", OK, time, 180.0);
                     api::spawn_hear(self.base(), self.token.trim().into(), pcm, self.actions.0.clone(), ctx.clone());
