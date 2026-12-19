@@ -227,7 +227,8 @@ function act({ op, run: id, goal, level, at, daily, id: scheduleId }) {
     return null
   }
   if (op === 'access') {
-    if (!['ask', 'auto', 'full'].includes(level)) return 'level is ask, auto or full';
+    if (level === 'full') return 'Turn on Full access on your PC';
+    if (!['ask', 'auto'].includes(level)) return 'level is ask or auto';
     state.access = level;
     changed();
     return null;
