@@ -1,0 +1,35 @@
+name: updates
+
+# Runs Medusa's own updater in real Electron on Windows: it has to find the newest release and download its
+# installer, which electron-updater only keeps when the file matches the release's sha512.
+on:
+  pull_request:
+    paths: [src/update.ts, package.json, update-check/**, .github/workflows/updates.yml, .github/workflows/release.yml]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx esbuild src/update.ts --bundle --platform=node --format=cjs --external:electron --external:electron-updater --outfile=update-check/update.cjs
+      # Proves the harness and the download path on a release that exists today, in this private repository.
+      - name: Updater pulls this repository's latest release
+        if: github.repository == 'agnsha/medusa'
+        run: npx electron update-check
+        env:
+          MEDUSA_CHECK_PRIVATE: agnsha/medusa
+          GH_TOKEN: ${{ github.token }}
+      # The feed every installed copy uses. It passes once agnsha/medusa-releases is public and holds a release.
+      - name: Updater pulls the latest release from the public feed
+        run: npx electron update-check

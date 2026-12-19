@@ -7,3 +7,5 @@ team/target/
 hear/target/
 mobile/assets/*
 !mobile/assets/.gitkeep
+update-check/update.cjs
+update-check/dev-app-update.yml
