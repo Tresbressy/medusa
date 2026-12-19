@@ -3,7 +3,7 @@
 The desktop app serves this when **Settings > Phone remote** is on. Port `47821`, all interfaces.
 Every request needs the pairing token shown in Settings:
 `Authorization: Bearer <token>` (the events stream also accepts `?token=<token>`).
-Wrong or missing token: `401`. Plain HTTP on the local network only.
+Wrong, missing, signed-out or expired token: `401`. Plain HTTP on the local network only.
 The only exceptions are the two public pairing routes, `GET /pair` and `POST /api/pair` (see [Pairing](#pairing)).
 
 ## GET /api/state
@@ -65,6 +65,8 @@ Returns a `Snapshot`:
   and skip any entry they cannot read.
 - `runs[].note` is the desktop's line about the run: what it is doing, or for a `blocked` run why it stopped
   (for example `No eligible lead. Check account links, usage and run settings.`). Fix the cause and `resume`.
+- `runs[].awaiting` is `"plan"` or `null`: `"plan"` while a run on Ask for approval is paused with its plan
+  waiting for the user's approval; `resume` approves it. Desktops before this field send none: read it as `null`.
 - `runs[].warning` is a string or `null`: set after planning when the plan takes paths that the repository's
   TASKS.md assigns to someone else (`TASKS.md assigns planned paths to someone else: t2 src/a.ts (Ana)`). It never
   stops the run. Desktops before this field send none: read a missing `warning` as `null`.
@@ -76,6 +78,16 @@ Returns a `Snapshot`:
   "daily": <bool> }`. A schedule starts only while the desktop app is open and nothing else is running there; a
   `daily` one then moves on a day. Desktops before these fields send none: read a missing one as empty.
 - `runs` newest first, at most 20. `events` newest last, at most 40.
+- `runs[].spent` is `{ "usd", "tokens" }` or `null`: what the run's agent calls cost so far, as the CLIs report it
+  (Claude Code prices each call in dollars, Codex reports tokens only, so `usd` can be `0`). Desktops before this
+  field send none.
+- `bench` is the desktop's last benchmark (started on the PC's Intelligence page), or `null` before the first and
+  from older desktops: `{ "running", "at", "power", "agent", "error", "done", "tasks", "lines" }`. Three small coding
+  tasks are each done by one plain agent call (`agent`, on its CLI's default model) and by a whole Medusa run at
+  `power`, then scored by hidden checks. `done` of `tasks` have both sides measured; `error` is why it stopped, or
+  `null`. `lines` are the results as the desktop words them, measured and never estimated, at most three and empty
+  until the first task is done: `{ "label": "Cost" | "Time" | "Checks passed", "value": "40% more", "detail":
+  "Medusa $0.42, plain call $0.30" }`.
 - Run `status`: `planning | active | paused | blocked | testing | ready | cancelled | merged`.
 - Task `status`: `queued | running | reviewing | accepted | blocked`.
 - `rev` is a whole number that goes up by one each time the snapshot's content changes. It starts from the desktop's
@@ -140,16 +152,18 @@ Body `{ "op": "...", "run": "<run id>", "goal": "<text>", "files": [{ "name": "a
 |---|---|---|
 | `start` | `goal` and/or `files` | starts a run in the selected repo with the saved settings; up to 3 `files` of 10 MB each are saved on the desktop, outside the repo, and named in the goal |
 | `pause` / `resume` / `cancel` | `run` | same as the desktop buttons |
-| `merge` | `run` (status `ready`) | fast-forward merges the run |
+| `merge` | `run` (status `ready`) | asks at the PC, then fast-forward merges the run; answers at once with `note` (below) |
 | `refresh` | - | refreshes agent quotas |
 | `again` | `run` (status `merged` or `cancelled`) | starts a new run with the same goal and the saved settings |
 | `save` / `unsave` | `goal` | keeps a goal for the selected repo (newest first, at most 12) or forgets it |
-| `schedule` | `goal`, `at` (epoch ms), `daily` (bool) | the desktop starts `goal` at `at` (at most 10 per repo) |
+| `schedule` | `goal`, `at` (epoch ms), `daily` (bool) | asks at the PC, then the desktop starts `goal` at `at` (at most 10 per repo); answers at once with `note` |
 | `unschedule` | `id` | removes a schedule |
-| `access` | `level`: `ask`, `auto` or `full` | sets how far the selected repo's agents go without asking, remembered for that repo: `ask` keeps them in their worktree, offline, and the lead fails anything risky; `auto` (the default) has the lead fail only real bugs and real risk; `full` lets them use the internet and any file, and the lead checks only that the task is done |
+| `access` | `level`: `ask` or `auto` (`full` is refused: `Turn on Full access on your PC`) | sets how far the selected repo's agents go without asking, remembered for that repo: `ask` keeps them in their worktree, offline, and the lead fails anything risky; `auto` (the default) has the lead fail only real bugs and real risk; `full` lets them use the internet and any file, and the lead checks only that the task is done |
 | `power` | `level`: `low`, `medium`, `high` or `max` | sets the selected repo's thinking power, remembered for that repo: the next run, started from the phone or the PC, picks its models and effort by it (`high` is the default). The lead stays on a strong model at every level (Claude Code: Opus, Fable at `max`) and only thinks less lower down; workers get lighter models too (Claude Code: Haiku, Sonnet, Opus, Fable from `low` to `max`). Each Claude Code pick has a second model to fall back to; Codex uses a light (workers only) or strongest model only when its account lists one, else its default |
 
-Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`.
+Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`. `merge` and `schedule` return
+`{ "ok": true, "note": "Confirm on your PC" }`: the PC shows a question, and the change shows in a later snapshot
+only if it is confirmed there. A phone shows `note` instead of its own "done" line.
 
 ## GET /api/diff?run=<run id>&task=<task id>
 
@@ -207,7 +221,7 @@ Public, `Content-Type: application/json`, maximum 1 KiB body. The phone sends no
 
 | HTTP | JSON response | Meaning |
 |---|---|---|
-| 200 | `{"token":"<existing desktop bearer token>"}` | Challenge consumed |
+| 200 | `{"token":"<a new token for this phone>"}` | Challenge consumed |
 | 400 | `{"error":"invalid_request"}` | Malformed JSON or invalid code format |
 | 401 | `{"error":"invalid_code"}` | Incorrect guess, attempts remaining |
 | 410 | `{"error":"code_expired"}` | Expired, consumed, invalidated or absent challenge |
@@ -226,4 +240,9 @@ its previous host, port, token and live connection.
 
 **Security boundary:** retain the trusted-Wi-Fi warning. The one-time code limits reuse, but
 [plain HTTP permits interception](https://developer.android.com/privacy-and-security/risks/cleartext-communications)
-of the returned bearer token. Pairing does not provide transport encryption or individual device revocation.
+of the returned bearer token. Pairing does not provide transport encryption.
+
+Each pairing returns a token for that phone alone (48 hex characters, like the manual token). It works for 30 days
+from pairing, and the PC can sign one phone out under Paired phones in settings, which also closes its open
+connections. After that, or after 30 days, every request answers `401` and the phone asks to pair again. Making a
+new token in settings signs out every phone. The manual token in settings keeps working until it is replaced.

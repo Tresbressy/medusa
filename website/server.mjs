@@ -47,6 +47,11 @@ export function createApp({ downloadsDir = resolve(websiteDir, 'downloads') } = 
   for (const file of publicFiles) {
     app.get(`/${file}`, (_req, res) => res.sendFile(file, { root: websiteDir }));
   }
+  // Written by `npm run latest`; the API above is the live answer, this is the copy static hosts serve.
+  app.get('/downloads/latest.json', (_req, res, next) => {
+    res.set('Cache-Control', 'no-cache');
+    res.sendFile('latest.json', { root: resolve(downloadsDir) }, error => error && next(error));
+  });
   for (const [platform, file] of filenames) {
     app.get(`/downloads/${file}`, async (_req, res, next) => {
       res.set('Cache-Control', 'no-cache');

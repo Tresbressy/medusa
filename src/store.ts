@@ -65,6 +65,11 @@ export class Store {
   settings(root: string, profiles: Profile[]) {
     return this.get<Settings>('projects', root) || defaults(profiles)
   }
+  // A benchmark that was running when Medusa closed has stopped: it never reads as still running.
+  bench() {
+    const b = this.get<import('./savings').Bench>('projects', 'bench')
+    return b?.running ? { ...b, running: false, error: 'Stopped when Medusa closed' } : b
+  }
   load(): State {
     const profiles = this.list<Profile>('accounts')
     // every provider has a profile, also in a store from before that provider was added
@@ -106,6 +111,7 @@ export class Store {
       scores,
       probes: {},
       refreshing: false,
+      bench: this.bench(),
       events: this.db
         .prepare('SELECT * FROM events ORDER BY rowid DESC LIMIT 200')
         .all() as unknown as State['events'],

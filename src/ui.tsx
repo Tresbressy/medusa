@@ -24,8 +24,8 @@ import { RemoteSettings } from './remote-settings'
 import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
-import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles } from './pages'
-import { Layer, Modal, Toast, ProfileForm, RunForm, PlanDetails, ScheduleForm } from './dialogs'
+import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles, noAgents } from './pages'
+import { Layer, Modal, Toast, ProfileForm, RunForm, ScheduleForm } from './dialogs'
 import {
   desktopPages,
   destinations,
@@ -43,7 +43,7 @@ import {
   type RunOrigin,
 } from './navigation'
 import { tapped, transit } from './morph'
-import { currentPlan, planOffers, type PlanOffer } from './plan'
+import { currentPlan } from './plan'
 import { accessLevels, powers, type State, type Settings, type Profile, type Update } from './types'
 import { TeamPage } from './team-ui'
 import { accessLabels, accessTitle, refreshLabel } from './labels'
@@ -110,7 +110,6 @@ function App() {
     [pickingFiles, setPickingFiles] = useState(false),
     [settings, configure] = useState<Settings>(),
     [modal, setModal] = useState<ModalName>(''),
-    [planOffer, setPlanOffer] = useState<PlanOffer>(),
     [error, warn] = useState(''),
     [editing, edit] = useState<Profile>(),
     // The run open in Chat, by ID: broadcasts replace the Run objects.
@@ -134,7 +133,6 @@ function App() {
   const toolsButton = useRef<HTMLButtonElement>(null)
   const accessButton = useRef<HTMLButtonElement>(null)
   const powerButton = useRef<HTMLButtonElement>(null)
-  const planButton = useRef<HTMLButtonElement>(null)
   const draftGeneration = useRef(0)
   const slow = useAfter(!s)
   // Dialogs, menus and the palette turn out of the button that opened them, and back into it.
@@ -154,7 +152,7 @@ function App() {
     const was = shownLayer.current.modal
     if (was === next) return
     shownLayer.current.modal = next
-    layer('.modal', !!next, !!was, () => setModal(next), was === 'plan' && !next ? planButton.current : undefined)
+    layer('.modal', !!next, !!was, () => setModal(next))
   }
   const openMenu = (next: MenuName) => {
     const was = shownLayer.current.menu
@@ -164,13 +162,11 @@ function App() {
   }
   const command = (show: boolean) => {
     if (shownLayer.current.palette === show) return
-    if (show && shownLayer.current.menu === 'plans') openMenu('')
     shownLayer.current.palette = show
     layer('.palette', show, !show, () => setCommanding(show))
   }
   // Settings grows out of what opened it (its row, the gear, a menu) into the panel, and shrinks back into its row.
   const setPanel = (next: PanelMode) => {
-    if (next !== 'nav' && shownLayer.current.menu === 'plans') openMenu('')
     const panel = sidebar.current
     const row = () => sidebar.current?.querySelector<HTMLElement>('footer button[data-settings]')
     const opening = next === 'settings'
@@ -184,7 +180,6 @@ function App() {
   const sidebar = useRef<HTMLElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const closePanel = () => {
-    if (shownLayer.current.menu === 'plans') openMenu('')
     // Wide: the panel narrows to its rail in one CSS movement (shell.css), and the page widens with it.
     if (wide.matches && panelMode === 'nav') {
       putPanel('')
@@ -232,7 +227,6 @@ function App() {
     if (page === 'Outputs' && reviewed) review(reviewed.id)
   }, [page, reviewed?.id, reviewId])
   const navigate = (to: Page) => {
-    if (shownLayer.current.menu === 'plans') openMenu('')
     const change = () => {
       open('')
       if (!wide.matches) putPanel('')
@@ -625,20 +619,10 @@ function App() {
       checked: (s.settings.power ?? 'high') === level,
       run: () => void send('settings', { ...s.settings, power: level }),
     })),
-    plans: planOffers.map((offer) => ({
-      id: offer.name,
-      label: offer.name,
-      hint: `$${offer.price} / month`,
-      run: () => {
-        setPlanOffer(offer)
-        open('plan')
-      },
-    })),
   }
   const menuAnchors = {
     more: { button: moreButton, label: 'More options' },
     tools: { button: toolsButton, label: 'Task tools' },
-    plans: { button: planButton, label: 'Medusa plans' },
     access: { button: accessButton, label: 'Approvals' },
     power: { button: powerButton, label: 'Thinking power' },
   }
@@ -667,6 +651,7 @@ function App() {
           }}
           forget={(g) => void send('keep', { goal: g, on: false })}
           unschedule={(id) => void send('unschedule', id)}
+          setup={noAgents(s.probes) ? { checking: s.refreshing, recheck: () => void send('refresh') } : undefined}
         />
       )}
       {below === 'Tasks' && (
@@ -689,7 +674,7 @@ function App() {
         <Agents state={s} cfg={cfg} current={current} editProfile={editProfile} refresh={refresh} panel={panel} />
       )}
       {below === 'Accounts' && <Accounts state={s} send={send} editProfile={editProfile} refresh={refresh} />}
-      {below === 'Intelligence' && <Intelligence state={s} />}
+      {below === 'Intelligence' && <Intelligence state={s} send={(op) => void send(op)} />}
       {below === 'History' && (
         <>
           <Title page="History" />
@@ -713,9 +698,6 @@ function App() {
           tabIndex={-1}
           className={panelMode ? undefined : 'rail'}
           aria-label={panelMode === 'settings' ? 'Settings' : 'Navigation'}
-          onScroll={() => {
-            if (shownLayer.current.menu === 'plans') openMenu('')
-          }}
         >
           {panelMode !== 'settings' ? (
             <Sidebar
@@ -727,9 +709,6 @@ function App() {
               navigate={navigate}
               openRun={openRun}
               draft={draft}
-              planRef={planButton}
-              planOpen={menu === 'plans'}
-              togglePlans={() => openMenu(shownLayer.current.menu === 'plans' ? '' : 'plans')}
               settings={() => setPanel('settings')}
               close={closePanel}
               update={update}
@@ -860,9 +839,6 @@ function App() {
                 return ok
               }}
             />
-          )}
-          {modal === 'plan' && planOffer && (
-            <PlanDetails offer={planOffer} upgrade={() => void send('upgradePlan')} close={() => open('')} />
           )}
           {toast}
         </Layer>

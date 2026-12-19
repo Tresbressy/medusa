@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 import { createHash } from 'node:crypto'
 import { join, dirname, isAbsolute } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
-import type { Provider, Profile, Limit, Probe } from './types'
+import type { Provider, Profile, Limit, Probe, Spent } from './types'
 
 export function locate(name: string): { file: string; args: string[] } | undefined {
   try {
@@ -27,6 +27,27 @@ export function locate(name: string): { file: string; args: string[] } | undefin
     const node = locate('node')
     if (node) return { file: node.file, args: [entry] }
   } catch {}
+}
+// PATH as it is now, with the folders Windows has saved since Medusa started added at the end: an agent CLI installed
+// meanwhile (its installer adds its folder for new programs only) is then found without restarting Medusa.
+export function mergePath(current: string, saved: string) {
+  const key = (d: string) => d.toLowerCase().replace(/\\+$/, '') // Windows folders ignore case and a last slash
+  const seen = new Set<string>()
+  return [...current.split(';'), ...saved.split(';')]
+    .map((d) => d.trim())
+    .filter((d) => d && !seen.has(key(d)) && !!seen.add(key(d)))
+    .join(';')
+}
+export function freshPath() {
+  if (process.platform !== 'win32') return
+  try {
+    const saved = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"],
+      { windowsHide: true, encoding: 'utf8', timeout: 10_000 },
+    )
+    process.env.PATH = mergePath(process.env.PATH ?? '', saved.trim())
+  } catch {} // keeps the PATH Medusa started with
 }
 export function cli(provider: Provider) {
   const name = adapters[provider]?.bin
@@ -272,7 +293,7 @@ export async function invoke(
   prompt: string,
   readonly: boolean,
   signal: AbortSignal,
-  progress: (s: string, limit?: Limit) => void,
+  progress: (s: string, limit?: Limit, spent?: Spent) => void,
   full = false, // Full access: the worker may use the internet and any file, with no prompts
 ) {
   const bin = cli(p.provider)
@@ -295,6 +316,13 @@ export async function invoke(
       result = m.result || ''
       if (m.is_error) failure = result || 'Agent failed'
     }
+    // Claude Code's result line prices the call; Codex's turn.completed only counts tokens.
+    const u = m.type === 'result' || m.type === 'turn.completed' ? m.usage : undefined
+    if (u || m.total_cost_usd)
+      progress('', undefined, {
+        usd: Number(m.total_cost_usd) || 0,
+        tokens: ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].reduce((n, k) => n + (Number(u?.[k]) || 0), 0),
+      })
     if (m.type === 'turn.failed') failure = m.error?.message || 'Turn failed'
     // Newer Claude versions list every window; older ones put a single one at the top.
     const rate = m.rate_limit_info

@@ -4,6 +4,7 @@
 mod android;
 mod api;
 mod backdrop;
+mod demo;
 #[cfg(debug_assertions)]
 mod devshot;
 mod halo;
@@ -30,6 +31,8 @@ use std::time::Duration;
 use theme::*;
 use widgets::{Kind, elided, pill, tapped};
 
+/// What the demo says when a tap would reach the PC.
+const DEMO_ONLY: &str = "This is the demo. Pair your PC to do this for real";
 const COMPOSER: &str = "composer";
 /// How long the splash lasts: the mark draws itself, then its cover shrinks into the first screen's tile.
 const SPLASH: f64 = 0.95;
@@ -140,9 +143,9 @@ enum Add {
 /// The approval levels, as the desktop's composer pill names them (src/labels.ts): what is sent, the name, what
 /// it means.
 const ACCESS: [(&str, &str, &str); 3] = [
-    ("ask", "Ask for approval", "Offline in their folder; risky work stops"),
+    ("ask", "Ask for approval", "You approve the plan first; risky work stops"),
     ("auto", "Approve for me", "Only stop what looks unsafe"),
-    ("full", "Full access", "Internet and any file on your computer"),
+    ("full", "Full access", "Internet and any file; turned on at your PC"),
 ];
 
 /// The thinking power levels, as the desktop's composer pill names them (src/power.ts): what is sent, the name,
@@ -220,6 +223,8 @@ struct App {
     port: String,
     token: String,
     paired: bool,
+    /// Showing the made-up desktop from the pair screen's Try the demo (checklist #16): nothing is sent anywhere.
+    demo: bool,
     tab: Tab,
     run: Option<String>,
     page: Option<Page>,
@@ -671,6 +676,7 @@ impl App {
             port: "47821".into(),
             token: String::new(),
             paired: false,
+            demo: false,
             tab: Tab::Chat,
             run: None,
             page: None,
@@ -817,7 +823,9 @@ impl App {
         }
         #[cfg(debug_assertions)]
         if std::env::var("MEDUSA_DEMO").is_ok() && app.paired {
-            (app.link, app.snap, app.conn) = (None, Some(devshot::demo(now_ms())), Conn::Live);
+            let snap = demo::demo(now_ms());
+            let snap = if std::env::var("MEDUSA_DEMO").as_deref() == Ok("long") { devshot::long(snap, now_ms()) } else { snap };
+            (app.link, app.snap, app.conn) = (None, Some(snap), Conn::Live);
         }
         app
     }
@@ -876,6 +884,7 @@ impl App {
     /// saved state (written on the next save, at the latest when Android suspends the app) no longer
     /// reconnects on launch. The host stays typed into the pair screen for an easy re-pair; the token does not.
     fn unpair(&mut self) {
+        self.demo = false;
         (self.link, self.paired, self.page, self.run, self.tab, self.search) = (None, false, None, None, Tab::Chat, None);
         (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
         (self.await_new, self.pending, self.starting, self.in_flight) = (None, None, None, 0); // a run started before unpairing must not open later
@@ -1133,6 +1142,7 @@ impl App {
     }
 
     fn connect(&mut self, ctx: &egui::Context) {
+        self.demo = false; // a real desktop replaces the demo
         let (tx, rx) = channel();
         api::spawn_stream(self.base(), self.token.trim().into(), tx.clone(), ctx.clone());
         self.link = Some((tx, rx)); // dropping the old receiver stops the old stream thread
@@ -1178,7 +1188,19 @@ impl App {
         POWER.iter().find(|p| p.0 == now).map_or("high", |p| p.0)
     }
 
+    /// Try the demo: the app as it looks paired, on a made-up desktop. Nothing is saved, so the next launch opens
+    /// the pair screen again, and every action only says that it needs a real PC.
+    fn start_demo(&mut self, time: f64) {
+        (self.link, self.paired, self.demo, self.conn) = (None, true, true, Conn::Live);
+        (self.snap, self.tab, self.page, self.run) = (Some(demo::demo(now_ms())), Tab::Chat, None, None);
+        self.say("A made-up desktop. Nothing you tap reaches a PC", OK, time, 3.5);
+    }
+
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
+        if self.demo {
+            self.say(DEMO_ONLY, WARN, ctx.input(|i| i.time), 3.5);
+            return;
+        }
         if self.link.is_some() {
             self.busy = true;
             self.in_flight += 1;
@@ -1393,13 +1415,14 @@ impl App {
                     }
                     let start = op == "start";
                     match r {
-                        Ok(()) => {
+                        Ok(note) => {
                             android::haptic(android::Haptic::Confirm);
-                            // a started run says so by opening; the others say what was done
+                            // a started run says so by opening; the others say what was done, or what the desktop
+                            // says is left (a merge or schedule waits for a yes at the PC)
                             if start {
                                 self.starting = None;
                             } else {
-                                toast = Some((done_message(&op).to_string(), OK, 2.5));
+                                toast = Some((note.unwrap_or_else(|| done_message(&op).to_string()), OK, 3.5));
                             }
                         }
                         Err(e) if start => {
@@ -2205,6 +2228,9 @@ impl App {
     /// The chat header's live line and its colour: what the open run is doing ("Planning the tasks…", "3 of 7
     /// done", "Ready to merge"), on Home how many runs work ("Idle" when none), and the link while it is not live.
     fn header_status(&self, s: &Screen) -> (String, Color32) {
+        if self.demo {
+            return ("Demo · made-up desktop".into(), WARN);
+        }
         match self.conn {
             Conn::Connecting => return ("Connecting…".into(), WARN),
             Conn::Down(_) => return ("Offline".into(), ERR),
@@ -2523,6 +2549,7 @@ impl App {
                         ctx.request_repaint();
                     });
                 }
+                Ok(_) if self.demo => self.say(DEMO_ONLY, WARN, time, 3.5),
                 Ok(pcm) if self.paired => {
                     // this build has no model of its own: the PC writes it down
                     self.writing = true;
@@ -2908,7 +2935,10 @@ impl App {
                                 if tapped(&row) && self.sheet.is_some() {
                                     android::haptic(android::Haptic::Select);
                                     self.sheet = None;
-                                    if level != now.as_str() {
+                                    if full && now != "full" {
+                                        // the desktop refuses it from here: say where instead of asking
+                                        self.say("Turn on Full access on your PC", WARN, time, 3.5);
+                                    } else if level != now.as_str() {
                                         // the tick and the button move at once; the desktop keeps it for this repo
                                         if let Some(s) = self.snap.as_mut() {
                                             s.access = level.into();
@@ -3710,6 +3740,7 @@ fn run_status(run: &Run) -> String {
         "active" if total == 0 => "Starting…".into(),
         "active" => done_line(run),
         "testing" => "Running the tests…".into(),
+        "paused" if run.awaiting == "plan" => "Plan ready for your approval".into(),
         "paused" if total == 0 => "Paused".into(),
         "paused" => format!("Paused · {}", done_line(run)),
         "blocked" => "Blocked".into(),
@@ -3737,6 +3768,7 @@ fn status_line(run: &Run) -> String {
     match run.status.as_str() {
         "planning" => "Planning the tasks.".into(),
         "active" => format!("Working on it.{count}"),
+        "paused" if run.awaiting == "plan" => format!("The plan has {total} {}. Approve it to start.", if total == 1 { "task" } else { "tasks" }),
         "paused" if total == 0 => "Paused.".into(),
         "paused" => format!("Paused with {done} of {total} tasks accepted."),
         "blocked" => "Blocked. Check the desktop app.".into(),

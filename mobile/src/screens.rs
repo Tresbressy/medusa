@@ -161,6 +161,13 @@ impl App {
             if self.paired && tapped(&pill(ui, "Keep the current desktop", None, Kind::Quiet, ui.available_width())) {
                 self.cancel_pair();
             }
+            if !self.paired {
+                let demo = pill(ui, "Try the demo", None, Kind::Quiet, ui.available_width());
+                spot("demo", demo.rect);
+                if tapped(&demo) {
+                    self.start_demo(time);
+                }
+            }
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
@@ -508,7 +515,9 @@ impl App {
                                 if tapped(&hit) && self.live() {
                                     android::haptic(android::Haptic::Select);
                                     self.changes = (!open).then(|| (run.id.clone(), t.id.clone(), None));
-                                    if !open {
+                                    if !open && self.demo {
+                                        self.changes = Some((run.id.clone(), t.id.clone(), Some(Ok((crate::demo::DIFF.into(), false)))));
+                                    } else if !open {
                                         api::spawn_diff(self.base(), self.token.trim().into(), run.id.clone(), t.id.clone(), self.actions.0.clone(), ctx.clone());
                                     }
                                 }
@@ -582,7 +591,8 @@ impl App {
                         if working(st) && tapped(&pill(ui, doing("pause", "Pause run"), Some(Icon::Pause), Kind::Secondary, bw)) {
                             self.act(ctx, op("pause"));
                         }
-                        if matches!(st, "paused" | "blocked") && tapped(&pill(ui, doing("resume", "Resume run"), Some(Icon::Play), Kind::Primary, bw)) {
+                        let resume = if run.awaiting == "plan" { "Approve plan" } else { "Resume run" };
+                        if matches!(st, "paused" | "blocked") && tapped(&pill(ui, doing("resume", resume), Some(Icon::Play), Kind::Primary, bw)) {
                             self.act(ctx, op("resume"));
                         }
                         let b = pill(ui, doing("cancel", "Cancel run"), Some(Icon::Close), Kind::Secondary, bw);
@@ -925,6 +935,10 @@ impl App {
                 }
                 Page::Activity => {
                     big_title(ui, "Activity", Some((&format!("{} events", snap.events.len()), MUTED)));
+                    if let Some(b) = &snap.bench {
+                        bench_card(ui, b);
+                        ui.add_space(8.0);
+                    }
                     if snap.events.is_empty() {
                         empty_state(ui, Icon::Activity, "Quiet so far", "What your agents do shows up here.");
                     } else {
@@ -962,7 +976,7 @@ impl App {
                         if tapped(&row) {
                             (self.pair_host, self.pair_port, self.pair_open, self.pair) = (self.host.clone(), self.port.clone(), true, PairState::Idle);
                         }
-                        let unpair = list_row(ui, Icon::Close, ERR, "Unpair this phone", "", false, false, true);
+                        let unpair = list_row(ui, Icon::Close, ERR, if self.demo { "Leave the demo" } else { "Unpair this phone" }, "", false, false, true);
                         spot("unpair", unpair.rect);
                         if tapped(&unpair) {
                             self.hint(Anchor::PairRow, unpair.rect, 0.0, SURFACE, time); // the pair screen grows out of it
@@ -1971,4 +1985,35 @@ fn output_card(ui: &mut Ui, run: &Run, snap: &Snapshot, now: f64, w: f32, previe
     }
     p.galley(pos2(r.left() + 2.0, r.bottom() - meta.size().y), meta, MUTED);
     resp
+}
+
+/// The PC's benchmark of Medusa against one plain agent call: one row per measured line, the numbers under it.
+fn bench_card(ui: &mut Ui, b: &crate::api::Bench) {
+    section(ui, "Benchmark");
+    card_with(ui, Margin::ZERO, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if b.lines.is_empty() {
+            let what = if b.running { "Measuring the first task" } else { "Nothing measured" };
+            let _ = list_row(ui, Icon::Flask, MUTED, what, "", false, true, true);
+        }
+        let n = b.lines.len();
+        for (i, l) in b.lines.iter().enumerate() {
+            let kind = match l.label.as_str() {
+                "Cost" => Icon::Sparkle,
+                "Time" => Icon::Clock,
+                _ => Icon::Check,
+            };
+            let _ = list_row(ui, kind, MUTED, &l.label, &l.value, false, i == 0, i + 1 == n);
+        }
+    });
+    let mut about: Vec<String> = b.lines.iter().map(|l| l.detail.clone()).collect();
+    about.push(format!("{} of {} tasks{}{}", b.done, b.tasks, if b.agent.is_empty() { String::new() } else { format!(" · {}", b.agent) }, if b.power.is_empty() { String::new() } else { format!(" · {} power", b.power) }));
+    if !b.error.is_empty() {
+        about.push(b.error.clone());
+    }
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(4.0);
+        ui.label(RichText::new(about.join(" · ")).font(caption()).color(FAINT));
+    });
 }

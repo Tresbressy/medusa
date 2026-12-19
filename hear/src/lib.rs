@@ -9,9 +9,20 @@ use std::path::Path;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// Where the model's three files come from, and roughly how big they are (for the progress line).
-pub const SOURCE: &str = "https://huggingface.co/lmz/candle-whisper/resolve/main/";
-pub const FILES: [&str; 3] = ["config-tiny-en.json", "tokenizer-tiny-en.json", "model-tiny-en-q80.gguf"];
+/// Where the model's three files come from: one fixed revision of the repository, so they never change under us.
+pub const SOURCE: &str = "https://huggingface.co/lmz/candle-whisper/resolve/02d8350e5402f18725eadb6101b4963d181b0b5e/";
+/// Each file with its SHA-256 at that revision. A file that does not match is never used.
+pub const FILES: [(&str, &str); 3] = [
+    ("config-tiny-en.json", "b5366317df280f79e6cc366f259f379674f81a8721d458acf2e00680ccb10b1d"),
+    ("tokenizer-tiny-en.json", "5eb60cec1e77aeeb6869a2bb5a8e01a84c3fe5d072d75369343021fe6f5310d0"),
+    ("model-tiny-en-q80.gguf", "07997efe0b8d3577fc45d9b307ef578a01346f4088a5da4bd92377aaa3f72986"),
+];
+
+/// The SHA-256 of `bytes` as lower-case hex.
+pub fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
 
 pub struct Ear {
     model: quantized_model::Whisper,
@@ -27,9 +38,9 @@ impl Ear {
     /// Loads the model from `dir`, which holds `FILES`.
     pub fn load(dir: &Path) -> Result<Self> {
         let device = Device::Cpu;
-        let config: Config = serde_json::from_slice(&std::fs::read(dir.join(FILES[0]))?)?;
-        let vocab = Vocab::read(&std::fs::read(dir.join(FILES[1]))?)?;
-        let vb = quantized_model::VarBuilder::from_gguf(dir.join(FILES[2]), &device)?;
+        let config: Config = serde_json::from_slice(&std::fs::read(dir.join(FILES[0].0))?)?;
+        let vocab = Vocab::read(&std::fs::read(dir.join(FILES[1].0))?)?;
+        let vb = quantized_model::VarBuilder::from_gguf(dir.join(FILES[2].0), &device)?;
         let model = quantized_model::Whisper::load(&vb, config.clone())?;
         let filters = mel_filters(config.num_mel_bins);
         Ok(Ear { model, config, filters, vocab, device, trim: true })
@@ -283,6 +294,15 @@ pub fn from_i16(bytes: &[u8]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_model_is_pinned_to_one_revision_and_checked_by_sha256() {
+        assert_eq!(sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert!(!SOURCE.contains("/main/"), "a branch can move; a commit cannot");
+        for (name, sum) in FILES {
+            assert!(sum.len() == 64 && sum.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{name}");
+        }
+    }
 
     #[test]
     fn tidy_drops_sound_tags_and_fillers_and_starts_with_a_capital() {

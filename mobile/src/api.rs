@@ -40,6 +40,41 @@ pub struct Snapshot {
     /// Goals the desktop starts by itself at a time, soonest first.
     #[serde(deserialize_with = "nullable")]
     pub schedules: Vec<Schedule>,
+    /// The PC's last benchmark of Medusa against one plain agent call; None before the first or from an older
+    /// desktop.
+    #[serde(deserialize_with = "nullable")]
+    pub bench: Option<Bench>,
+}
+
+/// A benchmark as the desktop words it: its lines are measured on the PC, never estimated (API.md).
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Bench {
+    #[serde(deserialize_with = "nullable")]
+    pub running: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub power: String,
+    #[serde(deserialize_with = "nullable")]
+    pub agent: String,
+    #[serde(deserialize_with = "nullable")]
+    pub error: String,
+    #[serde(deserialize_with = "nullable")]
+    pub done: u32,
+    #[serde(deserialize_with = "nullable")]
+    pub tasks: u32,
+    #[serde(deserialize_with = "nullable")]
+    pub lines: Vec<BenchLine>,
+}
+
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct BenchLine {
+    #[serde(deserialize_with = "nullable")]
+    pub label: String,
+    #[serde(deserialize_with = "nullable")]
+    pub value: String,
+    #[serde(deserialize_with = "nullable")]
+    pub detail: String,
 }
 
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]
@@ -163,6 +198,10 @@ pub struct Run {
     /// desktop or before planning.
     #[serde(deserialize_with = "nullable")]
     pub lead: String,
+    /// "plan" while a run on Ask for approval waits for its plan to be approved; resume approves it. Empty otherwise
+    /// and from an older desktop.
+    #[serde(deserialize_with = "nullable")]
+    pub awaiting: String,
     #[serde(deserialize_with = "nullable")]
     pub tasks: Vec<Task>,
     /// How far the plan is, when the desktop counts it itself (`runs[].progress`, newer desktops). Missing, null
@@ -281,7 +320,8 @@ pub enum Msg {
     Down(String),
     /// An action's result, with the action's `op` ("start", "cancel", ...): two can be in flight at once (a sheet
     /// confirmed while a start is on its way), and each result is handled as its own action's.
-    Done(String, Result<(), String>),
+    /// An action's result; Ok carries what the desktop asks the phone to say instead ("Confirm on your PC").
+    Done(String, Result<Option<String>, String>),
     /// One task's changes (run id, task id): the diff and whether the desktop cut it short.
     Diff(String, String, Diff),
     /// What a voice recording says, written down by the desktop, or why it couldn't be.
@@ -420,11 +460,14 @@ fn read_stream(
     })
 }
 
+/// A 401: a wrong manual token, or a paired phone that was signed out on the PC or passed its 30 days.
+pub const UNPAIRED: &str = "This phone isn't paired. Pair it again from Medusa settings on your PC";
+
 /// What to tell the user about a request that failed, in their words rather than the HTTP library's.
 fn reason(e: &ureq::Error) -> String {
     use ureq::Error::*;
     match e {
-        StatusCode(401) => "Wrong token".into(),
+        StatusCode(401) => UNPAIRED.into(),
         StatusCode(404) => "This desktop has no phone remote. Update Medusa".into(),
         StatusCode(s) => format!("The desktop answered HTTP {s}"),
         Io(io) => lost(io),
@@ -540,9 +583,9 @@ pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Se
                 let v: serde_json::Value =
                     serde_json::from_str(&r.body_mut().read_to_string().unwrap_or_default()).unwrap_or_default();
                 if v["ok"] == true {
-                    Ok(())
+                    Ok(v["note"].as_str().map(String::from))
                 } else if r.status() == 401 {
-                    Err("Wrong token".into())
+                    Err(UNPAIRED.into())
                 } else {
                     Err(v["error"].as_str().map(String::from).unwrap_or_else(|| format!("HTTP {}", r.status())))
                 }
@@ -571,7 +614,7 @@ pub fn spawn_diff(base: String, token: String, run: String, task: String, tx: Se
                 let v: serde_json::Value = serde_json::from_str(&r.body_mut().read_to_string().unwrap_or_default()).unwrap_or_default();
                 match v["diff"].as_str() {
                     Some(d) => Ok((d.to_string(), v["cut"] == true)),
-                    None if r.status() == 401 => Err("Wrong token".into()),
+                    None if r.status() == 401 => Err(UNPAIRED.into()),
                     None => Err(v["error"].as_str().map_or_else(|| format!("HTTP {}", r.status()), String::from)),
                 }
             }
@@ -863,6 +906,19 @@ mod tests {
         assert_eq!(s.events[0].message, "");
         let empty: Snapshot = serde_json::from_str("{}").unwrap();
         assert!(empty.runs.is_empty());
+    }
+
+    #[test]
+    fn the_benchmark_reads_as_sent_and_is_none_when_missing() {
+        let json = r#"{"bench":{"running":false,"at":1797240000000,"power":"high","agent":"Claude Code","error":null,"done":3,"tasks":3,
+            "lines":[{"label":"Cost","value":"40% more","detail":"$0.42 vs $0.30"},{"label":"Checks passed","value":"15 of 15","detail":null}]}}"#;
+        let s: Snapshot = serde_json::from_str(json).unwrap();
+        let b = s.bench.expect("a benchmark");
+        assert_eq!((b.done, b.tasks, b.error.as_str()), (3, 3, ""));
+        assert_eq!(b.lines[0], BenchLine { label: "Cost".into(), value: "40% more".into(), detail: "$0.42 vs $0.30".into() });
+        assert_eq!(b.lines[1].detail, "");
+        assert!(serde_json::from_str::<Snapshot>(r#"{"bench":null}"#).unwrap().bench.is_none());
+        assert!(serde_json::from_str::<Snapshot>("{}").unwrap().bench.is_none());
     }
 
     #[test]

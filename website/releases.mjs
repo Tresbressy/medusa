@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { open, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const filenames = new Map([
   ['windows', 'Medusa-Setup.exe'],
@@ -51,4 +52,20 @@ export async function getRelease(downloadsDir, platform) {
   } finally {
     await file.close();
   }
+}
+
+// The same list as /api/releases, saved beside the files as latest.json, for hosts that serve files only (checklist
+// #24). Hashes come from the files themselves, so the manifest can't drift from what is downloaded. Run it after the
+// build files are copied in: `npm run latest`.
+export async function writeLatest(downloadsDir) {
+  const releases = await Promise.all(Array.from(filenames.keys(), platform => getRelease(downloadsDir, platform)));
+  const path = join(resolve(downloadsDir), 'latest.json');
+  await writeFile(path + '.part', JSON.stringify({ releases }, null, 2) + '\n');
+  await rename(path + '.part', path); // never a half-written manifest
+  return releases;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const dir = process.argv[2] || fileURLToPath(new URL('downloads', import.meta.url));
+  for (const r of await writeLatest(dir)) console.log(r.platform, r.available ? `${r.bytes} bytes ${r.sha256}` : 'missing');
 }

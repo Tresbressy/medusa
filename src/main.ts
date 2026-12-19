@@ -15,10 +15,11 @@ import { join, dirname } from 'node:path'
 import { existsSync } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { Engine } from './engine'
+import { bench } from './bench'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
-import { Remote, addresses, port } from './remote'
+import { Remote, addresses, port, refreshNetworks, type Device } from './remote'
 import { Updater } from './update'
 import { saveAttachments } from './attach'
 import { Hear, FILES_READY, voiceWords } from './hear'
@@ -42,6 +43,7 @@ const alerts: Record<string, string> = {
   blocked: 'Blocked and waiting for you',
   merged: 'Merged',
 }
+import { freshPath } from './providers'
 import { Store } from './store'
 import type { Provider } from './types'
 const smoke = !app.isPackaged && process.env.MEDUSA_SMOKE
@@ -93,8 +95,22 @@ function remoteSaved(): { on: boolean; token: string } | undefined {
     return
   }
 }
-function remoteInfo() {
-  return { on: !!remote?.server, token: remoteSaved()?.token || '', addresses: addresses(), port }
+// Paired phones (remote.ts Device), kept apart from the token. Expired ones are dropped as they are read.
+function devices(): Device[] {
+  const list = engine.store.get<Device[]>('projects', 'remote-devices')
+  return Array.isArray(list) ? list.filter((d) => d && /^[0-9a-f]{64}$/.test(d.hash) && d.expires > Date.now()) : []
+}
+const saveDevices = (list: Device[]) => engine.store.put('projects', 'remote-devices', list)
+// Asks Windows which networks are Public each time, since joining another Wi-Fi changes the answer.
+async function remoteInfo() {
+  const blocked = await refreshNetworks()
+  const phones = (remote?.devices ?? devices()).map(({ id, created, expires, used }) => ({ id, created, expires, used }))
+  return { on: !!remote?.server, token: remoteSaved()?.token || '', addresses: addresses(), port, publicNets: [...blocked], devices: phones }
+}
+function revokePhone(id: string) {
+  if (remote) remote.revoke(id)
+  else saveDevices(devices().filter((d) => d.id !== id))
+  return remoteInfo()
 }
 async function setRemote(on: boolean, reset = false) {
   let token = remoteSaved()?.token
@@ -105,6 +121,8 @@ async function setRemote(on: boolean, reset = false) {
   })
   remote?.stop()
   remote = undefined
+  // A new token signs out every phone, paired ones included.
+  if (reset) saveDevices([])
   if (on) {
     // Pairing results go to the settings panel, which ignores events for a code it no longer shows.
     const next = new Remote(
@@ -116,7 +134,10 @@ async function setRemote(on: boolean, reset = false) {
       },
       (pcm) => hear.hear(pcm, voiceWords(engine.state.root)),
     )
+    next.devices = devices()
+    next.onDevices = saveDevices
     try {
+      await refreshNetworks()
       await next.start()
     } catch (e: any) {
       engine.store.put('projects', 'remote', { on: false, token: safeStorage.encryptString(token).toString('base64') })
@@ -126,7 +147,20 @@ async function setRemote(on: boolean, reset = false) {
   }
   return remoteInfo()
 }
-// Phone actions, limited to the selected repository. The phone's own confirm step replaces the desktop dialogs.
+// Asks at the PC before a phone's merge or new schedule goes ahead, and answers the phone at once: the phone reads
+// the result in the next snapshot. A closed or hidden window is brought forward first so the question is seen.
+function confirmAtPC(options: Electron.MessageBoxOptions, then: () => unknown) {
+  if (main.isMinimized()) main.restore()
+  main.show()
+  void dialog
+    .showMessageBox(main, options)
+    .then(async (r) => {
+      if (r.response === 1) await then()
+    })
+    .catch((e) => console.warn('Phone request not done: ' + (e as Error).message))
+  return { note: 'Confirm on your PC' }
+}
+// Phone actions, limited to the selected repository. Full access, merges and new schedules are decided at the PC.
 async function phone(op: string, data: any) {
   const s = engine.state
   if (op === 'refresh') return engine.refresh()
@@ -138,7 +172,23 @@ async function phone(op: string, data: any) {
     return engine.start((text || 'Look at the attached files.') + saveAttachments(join(app.getPath('userData'), 'attachments'), files), s.settings)
   }
   if (op === 'save' || op === 'unsave') return void engine.keep(String(data.goal ?? ''), op === 'save')
-  if (op === 'schedule') return void engine.schedule(String(data.goal ?? ''), Number(data.at), data.daily === true)
+  if (op === 'schedule') {
+    const goal = String(data.goal ?? '').trim(),
+      at = Number(data.at),
+      daily = data.daily === true
+    if (!goal || goal.length > 7000 || !Number.isFinite(at)) throw Error('Give the goal and a time')
+    return confirmAtPC(
+      {
+        type: 'question',
+        buttons: ['Not now', 'Schedule run'],
+        cancelId: 0,
+        defaultId: 0,
+        message: 'Schedule this run from your phone?',
+        detail: goal.slice(0, 300) + '\n' + (daily ? 'Every day from ' : 'At ') + new Date(at).toLocaleString(),
+      },
+      () => engine.schedule(goal, at, daily),
+    )
+  }
   if (op === 'unschedule') return void engine.unschedule(String(data.id ?? ''))
   if (op === 'access' || op === 'power') {
     if (!s.root) throw Error('Select a repository on the PC first')
@@ -150,7 +200,17 @@ async function phone(op: string, data: any) {
   if (op === 'again') return engine.start(r.goal, s.settings)
   if (op === 'merge') {
     if (r.status !== 'ready') throw Error('Run is not ready to merge')
-    return engine.merge(r)
+    return confirmAtPC(
+      {
+        type: 'question',
+        buttons: ['Keep in review', 'Merge changes'],
+        cancelId: 0,
+        defaultId: 0,
+        message: 'Merge into ' + r.branchBase + '? Your phone asked.',
+        detail: r.root + '\n' + r.settings.test + ' · ' + r.tasks.length + ' accepted tasks',
+      },
+      () => r.status === 'ready' && engine.merge(r),
+    )
   }
   return action(op, { run: r.id })
 }
@@ -234,12 +294,26 @@ async function action(op: string, data: any) {
     }
     case 'state':
       return s
+    // Benchmark (bench.ts): real agent calls on the person's accounts, so it asks first.
+    case 'bench': {
+      const choice = await dialog.showMessageBox(main, {
+        buttons: ['Cancel', 'Run benchmark'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Benchmark Medusa?',
+        detail:
+          'Medusa does three small coding tasks twice in temporary folders: once as one plain agent call and once as a full Medusa run at your thinking power. It uses your agents\u2019 usage and can take a while.',
+      })
+      if (choice.response === 1) void bench(engine).catch((e) => console.error('Benchmark:', e.message))
+      return
+    }
     // Voice typing: {warm} as recording starts (loads the model meanwhile), then {pcm} with what was said.
     case 'hear':
       if (data?.warm) return void hear.warm()
       if (!(data?.pcm instanceof Float32Array)) throw Error('Nothing was recorded')
       return hear.hear(data.pcm, voiceWords(s.root))
     case 'remote':
+      if (typeof data?.revoke === 'string') return revokePhone(data.revoke)
       return data && typeof data.on === 'boolean' ? setRemote(data.on, !!data.reset) : remoteInfo()
     case 'remotePair':
       if (!remote) throw Error('Turn on the phone remote first')
@@ -248,6 +322,7 @@ async function action(op: string, data: any) {
       show(data)
       return
     case 'refresh':
+      freshPath()
       return engine.refresh()
     case 'update':
       if (data === 'check') await updater.check(true)
@@ -302,9 +377,6 @@ async function action(op: string, data: any) {
       return engine.start(data.goal, data.settings, data.attachments)
     case 'dashboard':
       if (Object.hasOwn(links, data)) await shell.openExternal(links[data as Provider])
-      return
-    case 'upgradePlan':
-      await shell.openExternal('https://usemedusa.pages.dev/')
       return
     case 'handoff':
       if (typeof data === 'string' && data.trim()) {

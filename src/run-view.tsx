@@ -151,7 +151,7 @@ export function RunPanel(props: RunProps) {
 
 const isLive = (t: Task) => t.status === 'running' || t.status === 'reviewing'
 // Engine notes that only repeat the status sentence.
-const echo = /^(Working on \d+ tasks?|Awaiting your merge approval)$/
+const echo = /^(Working on \d+ tasks?|Awaiting your merge approval|Plan ready for your approval)$/
 
 function sentence(run: Run) {
   const { done, total } = progress(run)
@@ -164,6 +164,7 @@ function sentence(run: Run) {
     case 'testing':
       return 'Every task is accepted.'
     case 'paused':
+      if (run.awaiting === 'plan') return `The plan has ${total} ${total === 1 ? 'task' : 'tasks'}. Approve it to start.`
       return total ? `Paused with ${done} of ${total} tasks accepted.` : 'Paused.'
     case 'ready':
       return 'Ready to merge.' + count
@@ -211,6 +212,8 @@ function Reply({ run, show }: { run: Run; show: (task: string) => void }) {
     ['Lead', run.leadAgent],
     ['Workers', agents.join(', ')],
     ['Integration check', run.settings.test],
+    // What the agents reported this run cost: dollars from Claude Code, tokens from every agent.
+    ['Cost', run.spent && [run.spent.usd > 0 && '$' + run.spent.usd.toFixed(2), run.spent.tokens.toLocaleString('en-US') + ' tokens'].filter(Boolean).join(' · ')],
   ].filter(([, value]) => value)
   return (
     <div className="run-reply">

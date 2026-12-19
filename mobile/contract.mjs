@@ -167,8 +167,11 @@ test('actions answer ok or a 400 with an error message', async () => {
 test('access sets the approval level the snapshot reports', async () => {
   assert.equal((await (await fetch(base + '/api/state', { headers: auth })).json()).access, 'auto')
   assert.equal((await fetch(base + '/api/action', json({ op: 'access', level: 'sudo' }))).status, 400)
-  assert.deepEqual(await (await fetch(base + '/api/action', json({ op: 'access', level: 'full' }))).json(), { ok: true })
-  assert.equal((await (await fetch(base + '/api/state', { headers: auth })).json()).access, 'full')
+  // Full access is only turned on at the PC
+  const full = await fetch(base + '/api/action', json({ op: 'access', level: 'full' }))
+  assert.deepEqual([full.status, await full.json()], [400, { error: 'Turn on Full access on your PC' }])
+  assert.deepEqual(await (await fetch(base + '/api/action', json({ op: 'access', level: 'ask' }))).json(), { ok: true })
+  assert.equal((await (await fetch(base + '/api/state', { headers: auth })).json()).access, 'ask')
   await fetch(base + '/api/action', json({ op: 'access', level: 'auto' }))
 })
 

@@ -63,6 +63,25 @@
 .remote-row button:hover {
   background: var(--hover);
 }
+.remote-phones {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+.remote-phones b {
+  font: 600 13px/1.3 var(--sans);
+}
+.remote-phones small {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.remote-row button.remote-revoke {
+  width: auto;
+  padding: 0 10px;
+  font-size: 13px;
+}
 .remote-error {
   color: var(--err-ink);
   font-size: 13px;
