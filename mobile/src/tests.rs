@@ -3355,6 +3355,27 @@ fn the_app_moves_aside_with_the_drawer_and_settles_back_under_a_sheet() {
 }
 
 #[test]
+fn a_run_waiting_on_its_plan_asks_for_approval() {
+    let mut phone = Phone::paired();
+    phone.size = vec2(360.0, 800.0);
+    let mut run = run_with("paused", &["queued", "queued"]);
+    run.awaiting = "plan".into();
+    run.note = "Plan ready for your approval".into();
+    phone.app.snap = Some(Snapshot { runs: vec![run.clone()], ..Default::default() });
+    phone.app.open_run("r9");
+    phone.idle(1.5);
+    let text = phone.shown();
+    assert!(text.contains("Approve plan") && !text.contains("Resume run"), "{text}");
+    // an ordinary pause still offers Resume run
+    run.awaiting.clear();
+    phone.app.snap = Some(Snapshot { runs: vec![run], ..Default::default() });
+    phone.idle(1.5);
+    assert!(phone.shown().contains("Resume run"));
+    let api: api::Snapshot = serde_json::from_str(r#"{"runs":[{"id":"r1","status":"paused","awaiting":"plan"},{"id":"r2","awaiting":null}]}"#).unwrap();
+    assert_eq!((api.runs[0].awaiting.as_str(), api.runs[1].awaiting.as_str()), ("plan", ""));
+}
+
+#[test]
 fn try_the_demo_shows_a_made_up_desktop_that_never_reaches_a_pc() {
     let mut phone = Phone::unpaired();
     phone.idle(2.5); // past the splash and the pair screen's entrance

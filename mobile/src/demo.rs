@@ -30,6 +30,7 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
         created: now - 42.0 * M,
         branch: "medusa/dark-theme".into(),
         lead: "Claude Code · opus · high".into(),
+        awaiting: String::new(),
         tasks: vec![
             done(task("t1", "Theme tokens for dark", "accepted", "Codex"), "Added 14 dark tokens and mapped every surface to them", 31.0),
             done(task("t2", "Read the system setting", "accepted", "Claude Code"), "Follows the system theme until the user picks one", 22.0),

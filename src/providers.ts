@@ -28,6 +28,27 @@ export function locate(name: string): { file: string; args: string[] } | undefin
     if (node) return { file: node.file, args: [entry] }
   } catch {}
 }
+// PATH as it is now, with the folders Windows has saved since Medusa started added at the end: an agent CLI installed
+// meanwhile (its installer adds its folder for new programs only) is then found without restarting Medusa.
+export function mergePath(current: string, saved: string) {
+  const key = (d: string) => d.toLowerCase().replace(/\\+$/, '') // Windows folders ignore case and a last slash
+  const seen = new Set<string>()
+  return [...current.split(';'), ...saved.split(';')]
+    .map((d) => d.trim())
+    .filter((d) => d && !seen.has(key(d)) && !!seen.add(key(d)))
+    .join(';')
+}
+export function freshPath() {
+  if (process.platform !== 'win32') return
+  try {
+    const saved = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"],
+      { windowsHide: true, encoding: 'utf8', timeout: 10_000 },
+    )
+    process.env.PATH = mergePath(process.env.PATH ?? '', saved.trim())
+  } catch {} // keeps the PATH Medusa started with
+}
 export function cli(provider: Provider) {
   const name = adapters[provider]?.bin
   return name ? locate(name) : undefined

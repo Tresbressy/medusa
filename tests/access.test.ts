@@ -46,13 +46,20 @@ it('the lead reviews by the level, and only Full access opens the worker sandbox
   for (const access of ['ask', 'auto', 'full'] as const) {
     const reviews: string[] = []
     const opened: boolean[] = []
-    const { run } = await setup(async (p, path, prompt, read, signal, progress, full = false) => {
+    const { e, run, idle } = await setup(async (p, path, prompt, read, signal, progress, full = false) => {
       if (read && prompt.startsWith('Plan')) return plan
       if (read) return reviews.push(prompt), '{"pass":true,"reason":"ok"}'
       opened.push(full)
       writeFileSync(join(path, 'notes.md'), 'x\n')
       return 'Wrote the checklist'
     }, { access })
+    if (access === 'ask') {
+      // Nothing runs until the plan is approved.
+      expect([run.status, run.awaiting, opened.length]).toEqual(['paused', 'plan', 0])
+      e.resume(run)
+      expect(run.awaiting).toBeUndefined()
+      await idle()
+    }
     expect(run.status, access).toBe('ready')
     expect(reviews[0], access).toContain(reviewBar[access])
     expect(opened, access).toEqual([access === 'full'])
@@ -80,4 +87,28 @@ it('a patch the lead turned down twice can be approved once, without the lead or
   expect(run.status).toBe('ready')
   expect([work, reviews]).toEqual([2, 2])
   expect(() => e.approve(run, 't1')).toThrow()
+}, 30000)
+
+it('Ask for approval stops after planning with the plan shown, and Approve plan starts the workers', async () => {
+  let work = 0
+  const { e, run, idle } = await setup(async (p, path, prompt, read) => {
+    if (read && prompt.startsWith('Plan')) return plan
+    if (read) return '{"pass":true,"reason":"ok"}'
+    work++
+    writeFileSync(join(path, 'notes.md'), 'x\n')
+    return 'Wrote the checklist'
+  }, { access: 'ask' })
+  expect(run.status).toBe('paused')
+  expect(run.note).toBe('Plan ready for your approval')
+  expect(run.tasks.map((t) => [t.title, t.status])).toEqual([['Write the checklist', 'queued']])
+  expect(work).toBe(0)
+  const { runActions } = await import('../src/labels')
+  expect(runActions(run).map((a) => a.label)).toEqual(['Open in editor', 'Approve plan', 'Cancel run'])
+  const { snapshot } = await import('../src/remote')
+  expect((snapshot(e.state) as any).runs[0].awaiting).toBe('plan')
+  e.resume(run)
+  await idle()
+  expect([run.status, work]).toEqual(['ready', 1])
+  expect(runActions(run).map((a) => a.label)).not.toContain('Approve plan')
+  expect((snapshot(e.state) as any).runs[0].awaiting).toBeNull()
 }, 30000)

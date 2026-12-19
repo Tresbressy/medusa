@@ -7,6 +7,7 @@
   },
   "scripts": {
     "start": "node server.mjs",
+    "latest": "node releases.mjs",
     "test": "node --test server.test.mjs"
   },
   "dependencies": {

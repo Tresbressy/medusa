@@ -19,7 +19,7 @@ import { bench } from './bench'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
-import { Remote, addresses, port } from './remote'
+import { Remote, addresses, port, refreshNetworks, type Device } from './remote'
 import { Updater } from './update'
 import { saveAttachments } from './attach'
 import { Hear, FILES_READY, voiceWords } from './hear'
@@ -43,6 +43,7 @@ const alerts: Record<string, string> = {
   blocked: 'Blocked and waiting for you',
   merged: 'Merged',
 }
+import { freshPath } from './providers'
 import { Store } from './store'
 import type { Provider } from './types'
 const smoke = !app.isPackaged && process.env.MEDUSA_SMOKE
@@ -94,8 +95,22 @@ function remoteSaved(): { on: boolean; token: string } | undefined {
     return
   }
 }
-function remoteInfo() {
-  return { on: !!remote?.server, token: remoteSaved()?.token || '', addresses: addresses(), port }
+// Paired phones (remote.ts Device), kept apart from the token. Expired ones are dropped as they are read.
+function devices(): Device[] {
+  const list = engine.store.get<Device[]>('projects', 'remote-devices')
+  return Array.isArray(list) ? list.filter((d) => d && /^[0-9a-f]{64}$/.test(d.hash) && d.expires > Date.now()) : []
+}
+const saveDevices = (list: Device[]) => engine.store.put('projects', 'remote-devices', list)
+// Asks Windows which networks are Public each time, since joining another Wi-Fi changes the answer.
+async function remoteInfo() {
+  const blocked = await refreshNetworks()
+  const phones = (remote?.devices ?? devices()).map(({ id, created, expires, used }) => ({ id, created, expires, used }))
+  return { on: !!remote?.server, token: remoteSaved()?.token || '', addresses: addresses(), port, publicNets: [...blocked], devices: phones }
+}
+function revokePhone(id: string) {
+  if (remote) remote.revoke(id)
+  else saveDevices(devices().filter((d) => d.id !== id))
+  return remoteInfo()
 }
 async function setRemote(on: boolean, reset = false) {
   let token = remoteSaved()?.token
@@ -106,6 +121,8 @@ async function setRemote(on: boolean, reset = false) {
   })
   remote?.stop()
   remote = undefined
+  // A new token signs out every phone, paired ones included.
+  if (reset) saveDevices([])
   if (on) {
     // Pairing results go to the settings panel, which ignores events for a code it no longer shows.
     const next = new Remote(
@@ -117,7 +134,10 @@ async function setRemote(on: boolean, reset = false) {
       },
       (pcm) => hear.hear(pcm, voiceWords(engine.state.root)),
     )
+    next.devices = devices()
+    next.onDevices = saveDevices
     try {
+      await refreshNetworks()
       await next.start()
     } catch (e: any) {
       engine.store.put('projects', 'remote', { on: false, token: safeStorage.encryptString(token).toString('base64') })
@@ -293,6 +313,7 @@ async function action(op: string, data: any) {
       if (!(data?.pcm instanceof Float32Array)) throw Error('Nothing was recorded')
       return hear.hear(data.pcm, voiceWords(s.root))
     case 'remote':
+      if (typeof data?.revoke === 'string') return revokePhone(data.revoke)
       return data && typeof data.on === 'boolean' ? setRemote(data.on, !!data.reset) : remoteInfo()
     case 'remotePair':
       if (!remote) throw Error('Turn on the phone remote first')
@@ -301,6 +322,7 @@ async function action(op: string, data: any) {
       show(data)
       return
     case 'refresh':
+      freshPath()
       return engine.refresh()
     case 'update':
       if (data === 'check') await updater.check(true)

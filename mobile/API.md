@@ -3,7 +3,7 @@
 The desktop app serves this when **Settings > Phone remote** is on. Port `47821`, all interfaces.
 Every request needs the pairing token shown in Settings:
 `Authorization: Bearer <token>` (the events stream also accepts `?token=<token>`).
-Wrong or missing token: `401`. Plain HTTP on the local network only.
+Wrong, missing, signed-out or expired token: `401`. Plain HTTP on the local network only.
 The only exceptions are the two public pairing routes, `GET /pair` and `POST /api/pair` (see [Pairing](#pairing)).
 
 ## GET /api/state
@@ -65,6 +65,8 @@ Returns a `Snapshot`:
   and skip any entry they cannot read.
 - `runs[].note` is the desktop's line about the run: what it is doing, or for a `blocked` run why it stopped
   (for example `No eligible lead. Check account links, usage and run settings.`). Fix the cause and `resume`.
+- `runs[].awaiting` is `"plan"` or `null`: `"plan"` while a run on Ask for approval is paused with its plan
+  waiting for the user's approval; `resume` approves it. Desktops before this field send none: read it as `null`.
 - `runs[].warning` is a string or `null`: set after planning when the plan takes paths that the repository's
   TASKS.md assigns to someone else (`TASKS.md assigns planned paths to someone else: t2 src/a.ts (Ana)`). It never
   stops the run. Desktops before this field send none: read a missing `warning` as `null`.
@@ -219,7 +221,7 @@ Public, `Content-Type: application/json`, maximum 1 KiB body. The phone sends no
 
 | HTTP | JSON response | Meaning |
 |---|---|---|
-| 200 | `{"token":"<existing desktop bearer token>"}` | Challenge consumed |
+| 200 | `{"token":"<a new token for this phone>"}` | Challenge consumed |
 | 400 | `{"error":"invalid_request"}` | Malformed JSON or invalid code format |
 | 401 | `{"error":"invalid_code"}` | Incorrect guess, attempts remaining |
 | 410 | `{"error":"code_expired"}` | Expired, consumed, invalidated or absent challenge |
@@ -238,4 +240,9 @@ its previous host, port, token and live connection.
 
 **Security boundary:** retain the trusted-Wi-Fi warning. The one-time code limits reuse, but
 [plain HTTP permits interception](https://developer.android.com/privacy-and-security/risks/cleartext-communications)
-of the returned bearer token. Pairing does not provide transport encryption or individual device revocation.
+of the returned bearer token. Pairing does not provide transport encryption.
+
+Each pairing returns a token for that phone alone (48 hex characters, like the manual token). It works for 30 days
+from pairing, and the PC can sign one phone out under Paired phones in settings, which also closes its open
+connections. After that, or after 30 days, every request answers `401` and the phone asks to pair again. Making a
+new token in settings signs out every phone. The manual token in settings keeps working until it is replaced.
