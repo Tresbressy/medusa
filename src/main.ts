@@ -127,7 +127,20 @@ async function setRemote(on: boolean, reset = false) {
   }
   return remoteInfo()
 }
-// Phone actions, limited to the selected repository. The phone's own confirm step replaces the desktop dialogs.
+// Asks at the PC before a phone's merge or new schedule goes ahead, and answers the phone at once: the phone reads
+// the result in the next snapshot. A closed or hidden window is brought forward first so the question is seen.
+function confirmAtPC(options: Electron.MessageBoxOptions, then: () => unknown) {
+  if (main.isMinimized()) main.restore()
+  main.show()
+  void dialog
+    .showMessageBox(main, options)
+    .then(async (r) => {
+      if (r.response === 1) await then()
+    })
+    .catch((e) => console.warn('Phone request not done: ' + (e as Error).message))
+  return { note: 'Confirm on your PC' }
+}
+// Phone actions, limited to the selected repository. Full access, merges and new schedules are decided at the PC.
 async function phone(op: string, data: any) {
   const s = engine.state
   if (op === 'refresh') return engine.refresh()
@@ -139,7 +152,23 @@ async function phone(op: string, data: any) {
     return engine.start((text || 'Look at the attached files.') + saveAttachments(join(app.getPath('userData'), 'attachments'), files), s.settings)
   }
   if (op === 'save' || op === 'unsave') return void engine.keep(String(data.goal ?? ''), op === 'save')
-  if (op === 'schedule') return void engine.schedule(String(data.goal ?? ''), Number(data.at), data.daily === true)
+  if (op === 'schedule') {
+    const goal = String(data.goal ?? '').trim(),
+      at = Number(data.at),
+      daily = data.daily === true
+    if (!goal || goal.length > 7000 || !Number.isFinite(at)) throw Error('Give the goal and a time')
+    return confirmAtPC(
+      {
+        type: 'question',
+        buttons: ['Not now', 'Schedule run'],
+        cancelId: 0,
+        defaultId: 0,
+        message: 'Schedule this run from your phone?',
+        detail: goal.slice(0, 300) + '\n' + (daily ? 'Every day from ' : 'At ') + new Date(at).toLocaleString(),
+      },
+      () => engine.schedule(goal, at, daily),
+    )
+  }
   if (op === 'unschedule') return void engine.unschedule(String(data.id ?? ''))
   if (op === 'access' || op === 'power') {
     if (!s.root) throw Error('Select a repository on the PC first')
@@ -151,7 +180,17 @@ async function phone(op: string, data: any) {
   if (op === 'again') return engine.start(r.goal, s.settings)
   if (op === 'merge') {
     if (r.status !== 'ready') throw Error('Run is not ready to merge')
-    return engine.merge(r)
+    return confirmAtPC(
+      {
+        type: 'question',
+        buttons: ['Keep in review', 'Merge changes'],
+        cancelId: 0,
+        defaultId: 0,
+        message: 'Merge into ' + r.branchBase + '? Your phone asked.',
+        detail: r.root + '\n' + r.settings.test + ' · ' + r.tasks.length + ' accepted tasks',
+      },
+      () => r.status === 'ready' && engine.merge(r),
+    )
   }
   return action(op, { run: r.id })
 }
@@ -316,9 +355,6 @@ async function action(op: string, data: any) {
       return engine.start(data.goal, data.settings, data.attachments)
     case 'dashboard':
       if (Object.hasOwn(links, data)) await shell.openExternal(links[data as Provider])
-      return
-    case 'upgradePlan':
-      await shell.openExternal('https://usemedusa.pages.dev/')
       return
     case 'handoff':
       if (typeof data === 'string' && data.trim()) {

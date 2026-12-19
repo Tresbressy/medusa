@@ -118,3 +118,25 @@ it('a store from before a provider was added gets a profile for it, and keeps th
   expect(profiles.map((p) => p.provider).sort()).toEqual(['Antigravity', 'ChatGPT', 'Claude Code', 'Codex', 'Cursor'])
   expect(profiles.filter((p) => p.provider === 'Codex').map((p) => p.label)).toEqual(['Work'])
 })
+
+it('the phone cannot turn on Full access, and a note from the PC reaches the phone', async () => {
+  const acted: any[] = []
+  const r = new Remote(state, async (op, data) => (acted.push(data), op === 'merge' ? { note: 'Confirm on your PC' } : 'run-id'), TOKEN)
+  await r.start(0)
+  const base = 'http://127.0.0.1:' + (r.server!.address() as { port: number }).port
+  const post = async (body: object) => {
+    const res = await fetch(base + '/api/action', { method: 'POST', headers: { authorization: 'Bearer ' + TOKEN }, body: JSON.stringify(body) })
+    return [res.status, await res.json()]
+  }
+  try {
+    expect(await post({ op: 'access', level: 'full' })).toEqual([400, { error: 'Turn on Full access on your PC' }])
+    expect(acted).toEqual([])
+    expect(await post({ op: 'access', level: 'ask' })).toEqual([200, { ok: true }])
+    expect(await post({ op: 'merge', run: 'r1' })).toEqual([200, { ok: true, note: 'Confirm on your PC' }])
+    // a start's run id is not a note
+    expect(await post({ op: 'start', goal: 'x' })).toEqual([200, { ok: true }])
+    expect(acted.map((d) => d.op)).toEqual(['access', 'merge', 'start'])
+  } finally {
+    r.stop()
+  }
+})

@@ -412,8 +412,11 @@ export class Remote {
             }
             // Only a plain object with a known op reaches the engine: null, arrays and numbers are refused here.
             if (!data || typeof data !== 'object' || Array.isArray(data) || !ops.includes(data.op)) throw Error('Unknown action')
-            await this.act(data.op, data)
-            send(200, { ok: true })
+            // Full access is only turned on at the PC (checklist #8); the phone may still lower it.
+            if (data.op === 'access' && data.level === 'full') throw Error('Turn on Full access on your PC')
+            const result: any = await this.act(data.op, data)
+            // A note is what the phone says instead of its own "done" line ("Confirm on your PC").
+            send(200, typeof result?.note === 'string' ? { ok: true, note: result.note } : { ok: true })
           } catch (e: any) {
             send(400, { error: e?.message || String(e) })
           }

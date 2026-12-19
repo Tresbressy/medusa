@@ -320,7 +320,8 @@ pub enum Msg {
     Down(String),
     /// An action's result, with the action's `op` ("start", "cancel", ...): two can be in flight at once (a sheet
     /// confirmed while a start is on its way), and each result is handled as its own action's.
-    Done(String, Result<(), String>),
+    /// An action's result; Ok carries what the desktop asks the phone to say instead ("Confirm on your PC").
+    Done(String, Result<Option<String>, String>),
     /// One task's changes (run id, task id): the diff and whether the desktop cut it short.
     Diff(String, String, Diff),
     /// What a voice recording says, written down by the desktop, or why it couldn't be.
@@ -579,7 +580,7 @@ pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Se
                 let v: serde_json::Value =
                     serde_json::from_str(&r.body_mut().read_to_string().unwrap_or_default()).unwrap_or_default();
                 if v["ok"] == true {
-                    Ok(())
+                    Ok(v["note"].as_str().map(String::from))
                 } else if r.status() == 401 {
                     Err("Wrong token".into())
                 } else {
