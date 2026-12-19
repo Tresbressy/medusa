@@ -65,6 +65,8 @@ Returns a `Snapshot`:
   and skip any entry they cannot read.
 - `runs[].note` is the desktop's line about the run: what it is doing, or for a `blocked` run why it stopped
   (for example `No eligible lead. Check account links, usage and run settings.`). Fix the cause and `resume`.
+- `runs[].awaiting` is `"plan"` or `null`: `"plan"` while a run on Ask for approval is paused with its plan
+  waiting for the user's approval; `resume` approves it. Desktops before this field send none: read it as `null`.
 - `runs[].warning` is a string or `null`: set after planning when the plan takes paths that the repository's
   TASKS.md assigns to someone else (`TASKS.md assigns planned paths to someone else: t2 src/a.ts (Ana)`). It never
   stops the run. Desktops before this field send none: read a missing `warning` as `null`.

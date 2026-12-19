@@ -115,6 +115,8 @@ export function snapshot(s: State) {
       goal: r.goal,
       status: r.status,
       note: r.note,
+      // 'plan' while a run on Ask for approval waits for its plan to be approved (resume approves it).
+      awaiting: r.awaiting ?? null,
       created: r.created,
       branch: r.branch,
       progress: progress(r),

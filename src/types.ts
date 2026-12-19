@@ -100,6 +100,8 @@ export type Run = {
   created: number
   status: 'planning' | 'active' | 'paused' | 'blocked' | 'testing' | 'ready' | 'cancelled' | 'merged'
   note: string
+  // Set while a run on Ask for approval waits for the user to approve its plan before any worker starts.
+  awaiting?: 'plan'
   head: string
   testLog?: string
   review?: string

@@ -198,6 +198,10 @@ pub struct Run {
     /// desktop or before planning.
     #[serde(deserialize_with = "nullable")]
     pub lead: String,
+    /// "plan" while a run on Ask for approval waits for its plan to be approved; resume approves it. Empty otherwise
+    /// and from an older desktop.
+    #[serde(deserialize_with = "nullable")]
+    pub awaiting: String,
     #[serde(deserialize_with = "nullable")]
     pub tasks: Vec<Task>,
     /// How far the plan is, when the desktop counts it itself (`runs[].progress`, newer desktops). Missing, null
