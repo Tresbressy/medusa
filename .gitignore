@@ -11,3 +11,4 @@ update-check/update.cjs
 update-check/dev-app-update.yml
 mobile/target/
 website/downloads/
+website/dist/
