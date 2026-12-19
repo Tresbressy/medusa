@@ -4,12 +4,18 @@ import { toCanvas } from 'qrcode'
 import { useAfter, useMotion, enter } from './motion'
 import './remote.css'
 
-type Info = { on: boolean; token: string; addresses: string[]; port: number; publicNets?: string[] }
+type Phone = { id: string; created: number; expires: number; used?: number }
+type Info = { on: boolean; token: string; addresses: string[]; port: number; publicNets?: string[]; devices?: Phone[] }
 type Pair = { id: number; code: string; expires: number; status?: 'paired' | 'locked' }
 
 // A result for an older code (regenerated meanwhile) must not flip the QR panel.
 export const pairEvent = (shown: Pair | undefined, e: { id: number; status: Pair['status'] }) =>
   shown && e.id === shown.id ? { ...shown, status: e.status } : shown
+
+const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+// One paired phone as people read it: when it paired, when it was last used, and the day it stops working.
+export const phoneLine = (p: Phone) =>
+  'Paired ' + day(p.created) + (p.used ? ', last used ' + day(p.used) : ', not used yet') + '. Works until ' + day(p.expires) + '.'
 
 const countdown = (ms: number) => {
   const s = Math.max(0, Math.ceil(ms / 1000))
@@ -30,7 +36,13 @@ export function RemoteSettings() {
   const done = useRef<HTMLDivElement>(null)
   useEffect(() => {
     window.medusa.send('remote').then(setInfo, (e) => setError(e.message))
-    return window.medusa.listen('remote-pair', (e) => setPair((p) => pairEvent(p, e))) || undefined
+    return (
+      window.medusa.listen('remote-pair', (e) => {
+        setPair((p) => pairEvent(p, e))
+        // A new pairing adds a phone to the list below.
+        if (e.status === 'paired') window.medusa.send('remote').then(setInfo, () => {})
+      }) || undefined
+    )
   }, [])
   const issue = async () => {
     try {
@@ -71,6 +83,16 @@ export function RemoteSettings() {
     setError('')
     try {
       setInfo(await window.medusa.send('remote', { on, reset }))
+    } catch (e: any) {
+      setError(e.message)
+    }
+    setBusy(false)
+  }
+  const revoke = async (id: string) => {
+    setBusy(true)
+    setError('')
+    try {
+      setInfo(await window.medusa.send('remote', { revoke: id }))
     } catch (e: any) {
       setError(e.message)
     }
@@ -191,6 +213,20 @@ export function RemoteSettings() {
               </div>
             </div>
           )}
+          {!!info.devices?.length && (
+            <div className="remote-phones">
+              <b>Paired phones</b>
+              {info.devices.map((p, i) => (
+                <div className="remote-row" key={p.id}>
+                  <span>Phone {i + 1}</span>
+                  <small>{phoneLine(p)}</small>
+                  <button className="remote-revoke" disabled={busy} onClick={() => revoke(p.id)} aria-label={'Sign out phone ' + (i + 1)}>
+                    Sign out
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <details className="remote-advanced">
             <summary>Manual token</summary>
             <div className="remote-row">
@@ -225,7 +261,8 @@ export function RemoteSettings() {
             </div>
           </details>
           <p className="remote-note">
-            Plain HTTP: use it only on a network you trust. A new token disconnects paired phones.
+            Plain HTTP: use it only on a network you trust. Each paired phone works for 30 days. A new token signs out
+            every phone.
           </p>
         </div>
       )}

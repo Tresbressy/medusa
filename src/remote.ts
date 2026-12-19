@@ -1,7 +1,8 @@
 import { createServer, type Server, type ServerResponse } from 'node:http'
+import type { Socket } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { execFile } from 'node:child_process'
-import { randomInt, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { reasonUnavailable, type Limit, type State } from './types'
 import { progress, step } from './checklist'
 import { fromInt16, hearLimit } from './hear'
@@ -221,6 +222,12 @@ export const pairLife = 300_000
 let challenges = 0
 export type PairEvent = { id: number; status: 'paired' | 'locked' }
 type Reply = { status: number; body: Record<string, string> }
+// Each phone that pairs gets a token of its own (checklist #9), which works for 30 days and can be revoked alone.
+// Only its SHA-256 is kept, so the saved list can't be used to sign in. The manual token in settings stays one
+// shared token, for a phone set up by hand.
+export type Device = { id: string; hash: string; created: number; expires: number; used?: number }
+export const deviceLife = 30 * 86_400_000
+const digest = (token: string) => createHash('sha256').update(token).digest()
 
 // Validated inputs only: code matches codeShape and host comes from the socket.
 const landing = (host: string, code: string) => `<!doctype html>
@@ -259,6 +266,11 @@ export class Remote {
   rev = Date.now()
   last = ''
   challenge?: { id: number; code: string; expires: number; misses: number }
+  // Paired phones, and a callback that saves the list whenever it changes (a pairing, a revoke, a day's first use).
+  devices: Device[] = []
+  onDevices: (d: Device[]) => void = () => {}
+  // The open sockets of each paired phone, so revoking one cuts its event stream and keep-alive at once.
+  sockets = new Map<Socket, string>()
   constructor(
     public state: () => State,
     public act: (op: string, data: any) => Promise<unknown>,
@@ -284,8 +296,12 @@ export class Remote {
     }
     if (timingSafeEqual(Buffer.from(code), Buffer.from(c.code))) {
       this.challenge = undefined
+      const token = randomBytes(24).toString('hex')
+      const now = Date.now()
+      this.devices = [...this.devices.filter((d) => d.expires > now), { id: randomUUID(), hash: digest(token).toString('hex'), created: now, expires: now + deviceLife }]
+      this.onDevices(this.devices)
       this.onPair({ id: c.id, status: 'paired' })
-      return { status: 200, body: { token: this.token } }
+      return { status: 200, body: { token } }
     }
     if (++c.misses < 5) return { status: 401, body: { error: 'invalid_code' } }
     this.challenge = undefined
@@ -302,10 +318,31 @@ export class Remote {
     }
     return core.slice(0, -1) + ',"rev":' + this.rev + '}'
   }
+  // Who a request is: 'manual' for the shared token, a paired phone's id, or undefined. An expired phone is no one.
   authorized(header: string | undefined, query: string | null) {
-    const given = Buffer.from((header?.replace(/^Bearer /, '') || query || '').trim())
+    const raw = (header?.replace(/^Bearer /, '') || query || '').trim()
+    const given = Buffer.from(raw)
     const want = Buffer.from(this.token)
-    return given.length === want.length && timingSafeEqual(given, want)
+    if (given.length === want.length && timingSafeEqual(given, want)) return 'manual'
+    const hash = digest(raw)
+    const now = Date.now()
+    const d = this.devices.find((d) => timingSafeEqual(Buffer.from(d.hash, 'hex'), hash))
+    if (!d || d.expires <= now) return undefined
+    // Saved at most once an hour, since every request passes here.
+    if (!d.used || now - d.used > 3_600_000) {
+      d.used = now
+      this.onDevices(this.devices)
+    }
+    return d.id
+  }
+  // Signs one paired phone out: its token stops working and its open connections close now.
+  revoke(id: string) {
+    const before = this.devices.length
+    this.devices = this.devices.filter((d) => d.id !== id)
+    if (this.devices.length === before) return false
+    for (const [socket, owner] of this.sockets) if (owner === id) socket.destroy()
+    this.onDevices(this.devices)
+    return true
   }
   start(on = port) {
     if (this.server) return Promise.resolve()
@@ -364,8 +401,12 @@ export class Remote {
       }
       // Only the events stream takes the token in the URL (EventSource cannot set headers).
       const query = url.pathname === '/api/events' ? url.searchParams.get('token') : null
-      if (!this.authorized(req.headers.authorization, query))
-        return send(401, { error: 'Pair with the token shown in Medusa settings' })
+      const who = this.authorized(req.headers.authorization, query)
+      if (!who) return send(401, { error: 'Pair this phone again from Medusa settings' })
+      if (who !== 'manual' && !this.sockets.has(req.socket)) {
+        this.sockets.set(req.socket, who)
+        req.socket.once('close', () => this.sockets.delete(req.socket))
+      }
       const held = (url.pathname === '/api/events' || url.searchParams.has('since')) && this.clients.size + this.waiters.size >= maxHeld
       if (req.method === 'GET' && held) return send(503, { error: 'Too many open connections' }, { connection: 'close' })
       if (req.method === 'GET' && url.pathname === '/api/state') {
