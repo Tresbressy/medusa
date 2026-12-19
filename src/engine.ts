@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { mkdirSync, existsSync } from 'node:fs'
 import { Store } from './store'
+import { reviewPatch } from './pool-worker'
 import { AttachmentFiles } from './attachment-files'
 import type { RunAttachment } from './attachments'
 import { currentPlan } from './plan'
@@ -342,6 +343,82 @@ export class Engine {
     r.status = 'cancelled'
     r.note = 'Cancelled. Worktrees retained for inspection.'
     this.save(r, r.note)
+  }
+  // Only an explicit desktop review can import a signed patch. Sync never runs project code.
+  async importPatch(goal: string, base: string, patch: string, agent: string, test: string) {
+    const { root, settings } = this.state
+    if (!root || this.controller || this.merging || !tests.includes(test))
+      throw Error('Select a project and finish the active run first')
+    this.merging = true
+    try {
+      const branchBase = (await git(root, 'symbolic-ref', '--short', 'HEAD')).trim()
+      const path = await reviewPatch(root, base, patch)
+      const id = randomUUID().slice(0, 12)
+      try {
+        const files = (await git(path, 'diff', '--cached', '--no-renames', '--name-only', '-z'))
+          .split('\0')
+          .filter(Boolean)
+        await git(
+          path,
+          '-c',
+          'user.name=Medusa',
+          '-c',
+          'user.email=medusa@localhost',
+          'commit',
+          '--no-gpg-sign',
+          '-m',
+          'Team patch ' + id,
+        )
+        const sha = await head(path)
+        const created = Date.now()
+        const run: Run = {
+          id,
+          root,
+          base,
+          branchBase,
+          branch: 'Detached review',
+          path,
+          goal,
+          settings: { ...settings, test },
+          profiles: [],
+          lead: '',
+          created,
+          head: sha,
+          status: 'ready',
+          note: 'Team patch ready for manual review',
+          tasks: [
+            {
+              id: 't1',
+              title: goal,
+              files,
+              depends: [],
+              check: test,
+              skill: 'Review',
+              minutes: 0,
+              status: 'accepted',
+              agent,
+              attempts: 1,
+              started: created,
+              finished: created,
+              path,
+              diff: patch,
+              commit: sha,
+              result: 'Imported into an isolated worktree.',
+            },
+          ],
+        }
+        run.testLog = (await verify(run, new AbortController().signal)).slice(-4000)
+        if ((await head(path)) !== sha) throw Error('Review commit changed during verification')
+        await clean(path)
+        this.state.runs.unshift(run)
+        this.save(run, run.note)
+        return path
+      } catch (e) {
+        throw Error(msg(e) + ' · Review kept at ' + path)
+      }
+    } finally {
+      this.merging = false
+    }
   }
   merging = false
   async merge(r: Run) {

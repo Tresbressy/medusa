@@ -6,7 +6,7 @@
   "description": "Local multi-agent workspace manager",
   "main": "dist/main.cjs",
   "scripts": {
-    "test": "cargo build --locked --release --manifest-path team/Cargo.toml && cargo build --locked --release --manifest-path hear/Cargo.toml && cargo test --locked --release --manifest-path hear/Cargo.toml && cargo test --locked --release --manifest-path team/Cargo.toml && vitest run tests",
+    "test": "cargo build --locked --release --manifest-path team/Cargo.toml && cargo build --locked --release --manifest-path hear/Cargo.toml && cargo test --locked --release --manifest-path hear/Cargo.toml && cargo test --locked --release --manifest-path team/Cargo.toml && vitest run tests && node --test website/server.test.mjs",
     "build": "cargo build --locked --release --manifest-path team/Cargo.toml && cargo build --locked --release --manifest-path hear/Cargo.toml && tsc && node build.mjs",
     "start": "npm run build && electron .",
     "smoke": "npm run build && node smoke.mjs",

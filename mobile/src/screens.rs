@@ -842,6 +842,128 @@ impl App {
                 });
             });
             ui.add_space(14.0);
+            if let Some(pool) = &snap.pool {
+                group_head(ui, "Team workspace");
+                ui.add_space(6.0);
+                card(ui, |ui| {
+                    let (badge, badge_color) = pool_status_chip(pool);
+                    chip(ui, &badge, badge_color);
+                    if let Some(status) = &pool.status
+                        && *status != badge
+                    {
+                        ui.label(RichText::new(status).font(body()).color(MUTED));
+                    }
+                    ui.label(RichText::new(format!("{} API calls left today", pool.remaining)).font(body()).color(TEXT));
+                    ui.label(RichText::new(format!("{} volunteers · {} compute workers", pool.volunteers, pool.compute)).font(body()).color(MUTED));
+                    let control = |this: &mut Self, ui: &mut Ui, label: &str, op: &'static str, id: &str| {
+                        ui.add_enabled_ui(this.live() && !this.busy, |ui| {
+                            let b = pill(ui, label, None, Kind::Secondary, ui.available_width());
+                            if tapped(&b) {
+                                this.hint(Anchor::Sheet, b.rect, b.rect.height() / 2.0, RAISED, time);
+                                this.open_sheet(Sheet::Pool {
+                                    op,
+                                    root: snap.root.clone(),
+                                    revision: pool.revision,
+                                    id: id.into(),
+                                    answer: None,
+                                });
+                            }
+                        });
+                    };
+                    if pool.sharing {
+                        control(self, ui, "Pause sharing", "poolPause", "");
+                    }
+                    ui.label(RichText::new(pool_handoff(pool)).font(caption()).color(FAINT));
+                    if pool.jobs.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("No shared team tasks right now.").font(caption()).color(MUTED));
+                    }
+                    for job in &pool.jobs {
+                        ui.add_space(10.0);
+                        let (sep, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                        ui.painter().hline(sep.x_range(), sep.center().y, Stroke::new(1.0, LINE));
+                        ui.add_space(6.0);
+                        ui.push_id(&job.id, |ui| {
+                            let stage_line = match (job.stage.trim(), job.status.as_deref()) {
+                                ("", Some(st)) => st.to_string(),
+                                (stage, Some(st)) if !st.eq_ignore_ascii_case(stage) => format!("{stage} · {st}"),
+                                (stage, _) => stage.to_string(),
+                            };
+                            if !stage_line.is_empty() {
+                                ui.label(RichText::new(stage_line).font(caption()).color(MUTED));
+                            }
+                            ui.label(RichText::new(&job.goal).font(semibold(15.0)).color(TEXT));
+                            if let Some(handoff) = job.desktop_handoff.as_deref().or_else(|| job_handoff(pool, job)) {
+                                ui.label(RichText::new(handoff).font(caption()).color(FAINT));
+                            }
+                            if job.can_accept {
+                                control(self, ui, "Volunteer", "poolAccept", &job.id);
+                            }
+                            if job.can_answer {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new("Answer").font(caption()).color(MUTED));
+                                let field_id = Id::unique(("pool-answer", job.id.as_str()));
+                                let prev = self.pool_answers.get(&job.id).cloned().unwrap_or_default();
+                                let mut draft = prev.clone();
+                                let mut ime_action = None;
+                                let enabled = self.live() && !self.busy;
+                                ui.add_enabled_ui(enabled, |ui| {
+                                    egui::ScrollArea::vertical().max_height(125.0).show(ui, |ui| {
+                                    let out = egui::TextEdit::multiline(&mut draft)
+                                        .id(field_id)
+                                        .hint_text(RichText::new("Write your answer for the team…").color(FAINT))
+                                        .font(egui::FontId::proportional(15.0))
+                                        .desired_rows(3)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(Margin::symmetric(12, 10))
+                                        .show(ui);
+                                    ime_action = ime::sync(ctx, &out.response, &mut draft, ime::Field::Prose);
+                                    if out.response.has_focus() {
+                                        widgets::focus_ring(ui.painter(), out.response.rect.expand(2.5), R_CONTROL + 4.5);
+                                    }
+                                    });
+                                });
+                                if draft != prev {
+                                    if draft.is_empty() {
+                                        self.pool_answers.remove(&job.id);
+                                    } else {
+                                        self.pool_answers.insert(job.id.clone(), draft.clone());
+                                    }
+                                }
+                                let trimmed = draft.trim().to_string();
+                                let over = trimmed.len() > crate::api::POOL_ANSWER_MAX_BYTES;
+                                if over {
+                                    ui.label(RichText::new("Answer must be 24 KiB or less.").font(caption()).color(ERR));
+                                }
+                                let can_send = enabled && !trimmed.is_empty() && !over;
+                                let send_resp = ui
+                                    .add_enabled_ui(can_send, |ui| pill(ui, "Send answer", None, Kind::Primary, ui.available_width()))
+                                    .inner;
+                                if can_send && (tapped(&send_resp) || ime_action == Some(ime::Action::Send)) {
+                                    ctx.memory_mut(|m| m.surrender_focus(field_id));
+                                    self.hint(Anchor::Sheet, send_resp.rect, send_resp.rect.height() / 2.0, ACCENT, time);
+                                    self.open_sheet(Sheet::Pool {
+                                        op: "poolAnswer",
+                                        root: snap.root.clone(),
+                                        revision: pool.revision,
+                                        id: job.id.clone(),
+                                        answer: Some(trimmed),
+                                    });
+                                } else if ime_action.is_some() && trimmed.is_empty() {
+                                    ctx.memory_mut(|m| m.surrender_focus(field_id));
+                                }
+                            }
+                            if job.can_release {
+                                control(self, ui, "Release task", "poolRelease", &job.id);
+                            }
+                            if pool.can_approve && job.can_approve {
+                                control(self, ui, "Approve API call", "poolApprove", &job.id);
+                            }
+                        });
+                    }
+                });
+                ui.add_space(14.0);
+            }
             group_head(ui, "Agents & usage");
             ui.add_space(6.0);
             if snap.agents.is_empty() {
@@ -1484,6 +1606,67 @@ fn resume_cards_with(avail: f32, open: usize, greet_h: f32, head_h: f32, row_h: 
 
 /// A row on the More tab: icon, label, trailing value, and the page it opens.
 type MoreRow = (Icon, &'static str, String, Page);
+
+fn pool_status_chip(pool: &crate::api::Pool) -> (String, Color32) {
+    if let Some(status) = &pool.status
+        && status.chars().count() <= 32
+    {
+        let color = if pool.paused || status.to_ascii_lowercase().contains("pause") {
+            WARN
+        } else if pool.sharing {
+            OK
+        } else {
+            MUTED
+        };
+        return (status.clone(), color);
+    }
+    if pool.paused {
+        ("Paused by owner".into(), WARN)
+    } else if pool.pending {
+        ("Awaiting owner sync".into(), WARN)
+    } else if pool.sharing {
+        ("Sharing active".into(), OK)
+    } else {
+        ("Sharing off".into(), MUTED)
+    }
+}
+
+fn pool_handoff(pool: &crate::api::Pool) -> &str {
+    if let Some(handoff) = &pool.desktop_handoff {
+        return handoff.as_str();
+    }
+    if !pool.sharing {
+        "Sharing is off. Enable sharing, lend calls, or submit tasks on your desktop."
+    } else if pool.paused {
+        "Workspace is paused. Resume or sync updates on your desktop."
+    } else if pool.pending {
+        "Sync workspace on your desktop after the owner receives your update."
+    } else {
+        "Edit sharing offers, lend calls, submit tasks, or sync on your desktop."
+    }
+}
+
+fn job_handoff(pool: &crate::api::Pool, job: &crate::api::PoolJob) -> Option<&'static str> {
+    match job.stage.as_str() {
+        "Queued" => Some("Desktop required: owner sync assigns this task to an available worker."),
+        "Offered" if job.can_accept => Some("Volunteer here, or run it from Team workspace on your desktop."),
+        "Offered" => Some("Waiting for the assigned worker or desktop workspace sync."),
+        "Accepted" if job.can_answer => Some("Send a text answer here. Open a draft or export a Git patch on your desktop."),
+        "Accepted" => Some("Complete work and export patches or run local compute on your desktop."),
+        "Submitted" if pool.can_approve && job.can_approve => Some("Approving queues the paid API call for the next owner sync on desktop."),
+        "Submitted" => Some("Desktop required: an owner or manager must approve or assess this task."),
+        "Approved" => Some("Desktop required: runs on the owner's PC at the next sync."),
+        "Processing" => Some("Running organization assessment on the owner's desktop."),
+        "Premium review" => Some("Desktop required: choose Astra Low or approve a premium call on the owner's PC."),
+        "Compare" => Some("Desktop required: choose the winning response on the owner's PC."),
+        "Complete" => Some("Desktop required to review patches in a worktree or open as a local draft."),
+        "Declined" | "Failed" => Some("Desktop required to inspect details or archive this task."),
+        _ if !job.can_accept && !(pool.can_approve && job.can_approve) && !job.can_release && !job.can_answer => {
+            Some("Desktop required to manage or complete this task.")
+        }
+        _ => None,
+    }
+}
 
 /// A row that only informs (no chevron, no tap): icon, title, and a line under it led by a status dot.
 fn info_row(ui: &mut Ui, kind: Icon, title: &str, sub: &str, dot: Color32) {

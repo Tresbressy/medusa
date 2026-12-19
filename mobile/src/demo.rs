@@ -107,6 +107,7 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
         saved: vec!["Review the latest changes and fix anything that looks wrong".into(), "Update the dependencies and fix what breaks".into()],
         schedules: vec![crate::api::Schedule { id: "s1".into(), goal: "Update the dependencies and fix what breaks".into(), at: now + 9.0 * 3_600_000.0, daily: true }],
         // screenshot sample only, not a measurement
+        pool: None,
         bench: Some(crate::api::Bench {
             running: false,
             power: "high".into(),
