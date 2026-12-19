@@ -19,7 +19,7 @@ import { bench } from './bench'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
-import { Remote, addresses, port } from './remote'
+import { Remote, addresses, port, refreshNetworks } from './remote'
 import { Updater } from './update'
 import { saveAttachments } from './attach'
 import { Hear, FILES_READY, voiceWords } from './hear'
@@ -94,8 +94,10 @@ function remoteSaved(): { on: boolean; token: string } | undefined {
     return
   }
 }
-function remoteInfo() {
-  return { on: !!remote?.server, token: remoteSaved()?.token || '', addresses: addresses(), port }
+// Asks Windows which networks are Public each time, since joining another Wi-Fi changes the answer.
+async function remoteInfo() {
+  const blocked = await refreshNetworks()
+  return { on: !!remote?.server, token: remoteSaved()?.token || '', addresses: addresses(), port, publicNets: [...blocked] }
 }
 async function setRemote(on: boolean, reset = false) {
   let token = remoteSaved()?.token
@@ -118,6 +120,7 @@ async function setRemote(on: boolean, reset = false) {
       (pcm) => hear.hear(pcm, voiceWords(engine.state.root)),
     )
     try {
+      await refreshNetworks()
       await next.start()
     } catch (e: any) {
       engine.store.put('projects', 'remote', { on: false, token: safeStorage.encryptString(token).toString('base64') })

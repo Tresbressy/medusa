@@ -1,5 +1,6 @@
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import { networkInterfaces } from 'node:os'
+import { execFile } from 'node:child_process'
 import { randomInt, timingSafeEqual } from 'node:crypto'
 import { reasonUnavailable, type Limit, type State } from './types'
 import { progress, step } from './checklist'
@@ -150,11 +151,65 @@ export function snapshot(s: State) {
 
 const rank = (a: string) => (a.startsWith('192.168.') ? 0 : a.startsWith('10.') ? 1 : 2)
 
-export function addresses() {
-  return Object.values(networkInterfaces())
-    .flat()
-    .filter((n) => n && n.family === 'IPv4' && !n.internal)
-    .map((n) => n!.address + ':' + port)
+// The phone link stays on the private network (checklist #11): only loopback, the private ranges (10/8, 172.16/12,
+// 192.168/16), link-local and IPv6 local addresses may connect, so a PC with a public address never serves the
+// internet. shortcut: carrier-grade NAT (100.64/10, which Tailscale also uses) is left out; allow it with #32.
+export function privateIP(ip: string) {
+  const v4 = ip.replace(/^::ffff:/i, '')
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(v4)
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])]
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)
+  }
+  return /^(::1|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/i.test(ip)
+}
+
+// Network adapters Windows files under the Public profile (a café's Wi-Fi). The phone link neither offers nor
+// answers on them, as the firewall's Private profile would. Read by refreshNetworks; empty off Windows.
+export let publicNets = new Set<string>()
+// Get-NetConnectionProfile as JSON: one object or a list; NetworkCategory is 0 or "Public" for Public.
+export function publicFrom(json: string) {
+  const list = [JSON.parse(json || '[]')].flat()
+  return new Set<string>(list.filter((p) => p && (p.NetworkCategory === 0 || p.NetworkCategory === 'Public')).map((p) => String(p.InterfaceAlias)))
+}
+// PowerShell takes a second or more to start, so an answer under a minute old is used as is, and refreshed behind it.
+let checked = 0
+let reading: Promise<Set<string>> | undefined
+export function refreshNetworks() {
+  if (process.platform !== 'win32') return Promise.resolve(publicNets)
+  reading ??= readNetworks().finally(() => ((checked = Date.now()), (reading = undefined)))
+  return Date.now() - checked < 60_000 ? Promise.resolve(publicNets) : reading
+}
+function readNetworks() {
+  const command = 'Get-NetConnectionProfile | Select-Object InterfaceAlias,NetworkCategory | ConvertTo-Json -Compress'
+  return new Promise<Set<string>>((done) =>
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true, timeout: 10_000 }, (err, out) => {
+      try {
+        if (err) throw err
+        publicNets = publicFrom(out.trim())
+      } catch (e) {
+        console.warn('Could not read the Windows network profiles: ' + (e as Error).message) // keeps the last answer
+      }
+      done(publicNets)
+    }),
+  )
+}
+
+type Nets = ReturnType<typeof networkInterfaces>
+// The PC's own addresses on Public networks, which the phone link does not answer on.
+export const publicAddresses = (nets: Nets = networkInterfaces(), blocked = publicNets) =>
+  new Set(Object.entries(nets).flatMap(([name, list]) => (blocked.has(name) ? (list ?? []).map((n) => n.address) : [])))
+
+// Whether a connection may reach the phone link: from a private address, and not in on a Public network.
+export const reaches = (peer = '', local = '', nets?: Nets, blocked?: Set<string>) =>
+  privateIP(peer) && !publicAddresses(nets, blocked).has(local.replace(/^::ffff:/i, ''))
+
+export function addresses(nets: Nets = networkInterfaces(), blocked = publicNets) {
+  return Object.entries(nets)
+    .filter(([name]) => !blocked.has(name))
+    .flatMap(([, list]) => list ?? [])
+    .filter((n) => n.family === 'IPv4' && !n.internal && privateIP(n.address))
+    .map((n) => n.address + ':' + port)
     // home Wi-Fi first: VPN adapters such as Cloudflare WARP (172.16.x) are unreachable from the phone
     .sort((a, b) => rank(a) - rank(b))
 }
@@ -422,6 +477,10 @@ export class Remote {
         return
       }
       send(404, { error: 'Not found' })
+    })
+    // Before any byte is read: a peer outside the private network, or one that came in on a Public network, is cut.
+    server.on('connection', (socket) => {
+      if (!reaches(socket.remoteAddress, socket.localAddress)) socket.destroy()
     })
     this.server = server
     return new Promise<void>((ok, fail) => {
