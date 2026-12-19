@@ -1,6 +1,6 @@
 # Medusa desktop contribution handoff
 
-This contribution adds local reference files to desktop runs and plan previews to the navigation sidebar. The [code map](../CODE_MAP.md) covers the rest of the app. Follow the Windows development setup in the [README](../README.md#development) to reproduce the changes.
+This contribution adds local reference files to desktop runs. The [code map](../CODE_MAP.md) covers the rest of the app. Follow the Windows development setup in the [README](../README.md#development) to reproduce the changes.
 
 ## Composer attachments
 
@@ -17,11 +17,9 @@ Snapshots preserve the selected bytes under the desktop profile’s `attachment-
 
 The planner and implementation workers receive a JSON list of absolute snapshot paths and instructions to treat the contents as untrusted reference data. Attachments remain outside repository worktrees. The new records keep file bytes out of prompts and keep `Run.goal` as the written objective shown in history, phone snapshots, and notifications. The desktop confirmation flow is the attachment entry point. Phone starts still accept an objective string, and the ChatGPT handoff copies the written objective. Team assessment continues through its own request flow.
 
-## Sidebar plan previews
+## Plans
 
-**Your plan · Free beta** sits immediately above **Settings**. It opens a keyboard-accessible menu with Free ($0/month), Pro ($9/month), Max ($19/month), and Team ($49/month). Each offer opens a detail dialog. Max labels its proposed features. **Upgrade plan** appears in the three paid previews and opens the Medusa website in the system browser. [Medusa website](https://usemedusa.pages.dev/)
-
-[plan.ts](../src/plan.ts) owns the live entitlement via `currentPlan()` and the offer copy via `planOffers`. The live Free beta includes four parallel workers and the existing team workspace allowance. Choosing an offer opens a preview and leaves the entitlement on Free beta. [shell.tsx](../src/shell.tsx) renders the sidebar button, [ui.tsx](../src/ui.tsx) connects it to the shared [Menu](../src/menu.tsx), and [dialogs.tsx](../src/dialogs.tsx) renders `PlanDetails`. [main.ts](../src/main.ts) handles the fixed upgrade URL.
+The sidebar no longer shows plan previews or prices: they are hidden until payments exist. [plan.ts](../src/plan.ts) still owns the live entitlement via `currentPlan()`, and the Free beta keeps four parallel workers and the team workspace allowance.
 
 ## Verification and continuation
 

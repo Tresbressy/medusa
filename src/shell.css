@@ -361,13 +361,6 @@ footer small {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-aside button.sidebar-plan {
-  min-height: 44px;
-}
-.sidebar-plan small {
-  display: block;
-  color: var(--muted);
-}
 .machine {
   display: grid;
   place-items: center;

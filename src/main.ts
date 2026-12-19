@@ -317,9 +317,6 @@ async function action(op: string, data: any) {
     case 'dashboard':
       if (Object.hasOwn(links, data)) await shell.openExternal(links[data as Provider])
       return
-    case 'upgradePlan':
-      await shell.openExternal('https://usemedusa.pages.dev/')
-      return
     case 'handoff':
       if (typeof data === 'string' && data.trim()) {
         clipboard.writeText(data)
