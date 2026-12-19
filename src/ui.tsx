@@ -24,7 +24,7 @@ import { RemoteSettings } from './remote-settings'
 import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
-import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles } from './pages'
+import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles, noAgents } from './pages'
 import { Layer, Modal, Toast, ProfileForm, RunForm, ScheduleForm } from './dialogs'
 import {
   desktopPages,
@@ -651,6 +651,7 @@ function App() {
           }}
           forget={(g) => void send('keep', { goal: g, on: false })}
           unschedule={(id) => void send('unschedule', id)}
+          setup={noAgents(s.probes) ? { checking: s.refreshing, recheck: () => void send('refresh') } : undefined}
         />
       )}
       {below === 'Tasks' && (
