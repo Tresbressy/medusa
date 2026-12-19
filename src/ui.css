@@ -737,39 +737,6 @@ dialog::backdrop {
   margin-right: 4px;
   vertical-align: -3px;
 }
-.plan-price strong {
-  color: var(--text);
-  font-size: 30px;
-  font-weight: 650;
-}
-.plan-price + .plan-price-note {
-  display: flex;
-  gap: var(--s2);
-  margin-top: var(--s1);
-  color: var(--muted);
-}
-.plan-features {
-  display: grid;
-  gap: var(--s2);
-  padding: var(--s3) 0 0;
-  border-top: 1px solid var(--line);
-  list-style: none;
-}
-.plan-features li {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s2);
-}
-.plan-features svg {
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
-  margin-top: 3px;
-  color: var(--muted);
-}
-.plan-features ~ small {
-  display: block;
-}
 /* Dropdown menus anchor to their trigger. */
 .menu {
   z-index: 30;

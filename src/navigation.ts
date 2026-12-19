@@ -18,8 +18,8 @@ export type Place = 'Chat' | 'Tasks' | 'Outputs' | 'Desktop'
 export type DesktopPage = 'Agents' | 'Accounts' | 'History' | 'Intelligence' | 'Team workspace'
 export type Page = Place | DesktopPage
 
-export type ModalName = '' | 'profile' | 'config' | 'start' | 'phone' | 'plan' | 'schedule'
-export type MenuName = '' | 'more' | 'tools' | 'access' | 'power' | 'plans'
+export type ModalName = '' | 'profile' | 'config' | 'start' | 'phone' | 'schedule'
+export type MenuName = '' | 'more' | 'tools' | 'access' | 'power'
 export type PanelMode = '' | 'nav' | 'settings'
 
 export type Send = (op: string, data?: unknown) => Promise<boolean>
