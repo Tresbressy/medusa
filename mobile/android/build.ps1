@@ -34,7 +34,24 @@ $tmp = "$root\target\java-$profileDir"
 
 Push-Location $root
 try {
-    Step { cargo apk build --lib @cargoFlags }
+    # the speech model that ships in the APK (src/voice.rs, README "Build the Android APK")
+    $model = if ($env:MEDUSA_VOICE_MODEL) { $env:MEDUSA_VOICE_MODEL } else { 'ggml-small.en-q8_0.bin' }
+    New-Item -ItemType Directory -Force "$root\assets", "$root\target" | Out-Null
+    $have = Get-Content "$root\target\voice-model" -ErrorAction SilentlyContinue
+    if ($have -ne $model -or -not (Test-Path "$root\assets\voice.bin")) {
+        Step { curl.exe -fL --retry 5 -o "$root\assets\voice.bin" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$model" }
+        Set-Content "$root\target\voice-model" $model
+    }
+    # whisper.cpp through the NDK's CMake toolchain (see android.toolchain.cmake and build.sh)
+    $env:CMAKE_TOOLCHAIN_FILE = "$root\android\android.toolchain.cmake" -replace '\\', '/'
+    $env:WHISPER_DONT_GENERATE_BINDINGS = '1'
+    $env:GGML_NATIVE = 'OFF'
+    $env:GGML_CPU_ARM_ARCH = 'armv8.2-a+dotprod+fp16'
+    # the NDK builds with Ninja; the SDK's CMake package ships one
+    $sdkCmake = Get-ChildItem "$env:ANDROID_HOME\cmake" -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+    if ($sdkCmake) { $env:PATH = "$($sdkCmake.FullName)\bin;$env:PATH" }
+    $env:CMAKE_GENERATOR = 'Ninja'
+    Step { cargo apk build --lib @cargoFlags --features voice }
 
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     New-Item -ItemType Directory "$tmp\classes", "$tmp\dex" | Out-Null

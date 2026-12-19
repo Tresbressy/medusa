@@ -183,13 +183,15 @@
   }
 
   async function init() {
+    // The server's live list, or latest.json where the site is hosted as plain files.
     let data;
-    try {
-      const response = await fetch('/api/releases', { headers: { Accept: 'application/json' } });
-      if (!response.ok) return;
-      data = await response.json();
-    } catch {
-      return;
+    for (const path of ['/api/releases', '/downloads/latest.json']) {
+      try {
+        const response = await fetch(path, { headers: { Accept: 'application/json' }, cache: 'no-cache' });
+        if (!response.ok) continue;
+        data = await response.json();
+        break;
+      } catch {}
     }
 
     if (!Array.isArray(data?.releases) || data.releases.length === 0) return;

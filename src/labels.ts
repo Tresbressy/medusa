@@ -6,12 +6,13 @@ export type RunOp = 'open' | 'pause' | 'resume' | 'cancel' | 'merge' | 'again'
 export type RunAction = { op: RunOp; label: string; busy: string; tone: 'border' | 'danger' | 'primary' }
 
 // The actions a run offers in its current state, in reading order; the one that finishes the run comes last.
-export function runActions(r: Pick<Run, 'status' | 'base'>): RunAction[] {
+export function runActions(r: Pick<Run, 'status' | 'base' | 'awaiting'>): RunAction[] {
   const out: RunAction[] = []
   if (r.base) out.push({ op: 'open', label: 'Open in editor', busy: 'Opening editor', tone: 'border' })
   if (r.status === 'active' || r.status === 'planning')
     out.push({ op: 'pause', label: 'Pause run', busy: 'Pausing run', tone: 'border' })
-  if (r.status === 'paused' || r.status === 'blocked')
+  if (r.awaiting === 'plan') out.push({ op: 'resume', label: 'Approve plan', busy: 'Starting the plan', tone: 'primary' })
+  else if (r.status === 'paused' || r.status === 'blocked')
     out.push({ op: 'resume', label: 'Resume run', busy: 'Resuming run', tone: 'border' })
   if (r.status !== 'merged' && r.status !== 'cancelled')
     out.push({ op: 'cancel', label: 'Cancel run', busy: 'Cancelling run', tone: 'danger' })
@@ -54,7 +55,7 @@ export const reviewCount = (n: number) => (n === 1 ? '1 run ready to review' : n
 // The composer's approval pill (the phone's copy is in mobile/src/lib.rs).
 export const accessTitle = 'How should agents be approved?'
 export const accessLabels: Record<Access, { label: string; detail: string }> = {
-  ask: { label: 'Ask for approval', detail: 'Offline in their folder; risky work stops' },
+  ask: { label: 'Ask for approval', detail: 'You approve the plan first; risky work stops' },
   auto: { label: 'Approve for me', detail: 'Only stop what looks unsafe' },
   full: { label: 'Full access', detail: 'Internet and any file on your computer' },
 }

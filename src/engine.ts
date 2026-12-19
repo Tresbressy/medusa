@@ -311,6 +311,7 @@ export class Engine {
         task.attempts = 0
       }
     r.status = r.tasks.length ? 'active' : 'planning'
+    r.awaiting = undefined
     this.execute(r)
   }
   // Accept a patch the lead turned down, once: the run picks it up from its worktree without asking the lead.
@@ -496,6 +497,14 @@ export class Engine {
         if (clashes.length) {
           r.warning = 'TASKS.md assigns planned paths to someone else: ' + clashes.join('; ')
           this.save(r, r.warning)
+        }
+        // Ask for approval: no worker starts until the user has read the plan and approved it (resume).
+        if (r.settings.access === 'ask') {
+          r.status = 'paused'
+          r.awaiting = 'plan'
+          r.note = 'Plan ready for your approval'
+          this.save(r, r.note)
+          return
         }
       }
       while (r.tasks.some((t) => t.status !== 'accepted')) {

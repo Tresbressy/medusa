@@ -20,6 +20,8 @@ import {
   Bookmark,
   AlarmClock,
   X,
+  Copy,
+  RefreshCw,
 } from 'lucide-react'
 import { gsap } from 'gsap'
 import { useMotion, useChange, stagger, moving, ease, ms } from './motion'
@@ -246,6 +248,48 @@ function RunRow({ run, openRun }: { run: Run; openRun: OpenRun }) {
   )
 }
 const newest = (a: Run, b: Run) => b.created - a.created
+// The agents that can do a run's work (ChatGPT is a manual hand-off). First run: when the PC has checked them all and
+// found none, Home says how to install one (checklist #30), since a run can't start without one.
+const agentClis: Provider[] = ['Claude Code', 'Codex', 'Antigravity', 'Cursor']
+export const noAgents = (probes: State['probes']) => agentClis.every((p) => probes[p] && !probes[p]!.installed)
+// The official PowerShell installers, from each CLI's own install page.
+export const installs = [
+  { name: 'Claude Code', command: 'irm https://claude.ai/install.ps1 | iex' },
+  { name: 'Codex', command: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"' },
+]
+function AgentSetup({ checking, recheck }: { checking: boolean; recheck: () => void }) {
+  const [copied, setCopied] = useState('')
+  const copy = (name: string, command: string) =>
+    navigator.clipboard.writeText(command).then(
+      () => {
+        setCopied(name)
+        setTimeout(() => setCopied((c) => (c === name ? '' : c)), 1500)
+      },
+      () => {},
+    )
+  return (
+    <section className="pickup agent-setup" aria-labelledby="agent-setup">
+      <h2 id="agent-setup">No coding agent found on this PC</h2>
+      <div className="card">
+        <p>Medusa runs the agent CLIs you already use. Install one in PowerShell, then check again.</p>
+        {installs.map(({ name, command }) => (
+          <div className="install" key={name}>
+            <b>{name}</b>
+            <code>{command}</code>
+            <button aria-label={copied === name ? 'Copied' : 'Copy the ' + name + ' install command'} onClick={() => copy(name, command)}>
+              {copied === name ? <Check size={16} /> : <Copy size={16} />}
+            </button>
+          </div>
+        ))}
+        <small>Antigravity and Cursor work too once their CLIs are installed.</small>
+        <button className="border" disabled={checking} onClick={recheck}>
+          <RefreshCw size={16} />
+          {checking ? 'Checking' : 'Check again'}
+        </button>
+      </div>
+    </section>
+  )
+}
 // The mark's snakes without their tile. Home draws them as lines, like the phone app's first screen.
 const outlines = [...mark.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1])
 // When a scheduled goal starts, in the PC's own words: "Every day at 21:00" or "Thu 18 Dec, 09:00".
@@ -254,7 +298,7 @@ export function when(at: number, daily: boolean) {
   const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   return daily ? 'Every day at ' + time : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + time
 }
-export function Home({ runs, suggestions: show, openRun, append, saved, schedules, startSaved, forget, unschedule }: HomeProps) {
+export function Home({ runs, suggestions: show, openRun, append, saved, schedules, startSaved, forget, unschedule, setup }: HomeProps) {
   const [more, setMore] = useState(false)
   const open = runs
     .filter((r) => !['merged', 'cancelled'].includes(r.status))
@@ -271,6 +315,7 @@ export function Home({ runs, suggestions: show, openRun, append, saved, schedule
         <h1>{greeting(new Date().getHours())}</h1>
         <p className="ask">What should your agents work on?</p>
       </div>
+      {setup && <AgentSetup {...setup} />}
       {open.length > 0 && (
         <section className="pickup" aria-labelledby="pickup">
           <h2 id="pickup">Pick up where you left off</h2>
@@ -784,6 +829,7 @@ export type HomeProps = {
   startSaved: (goal: string) => void
   forget: (goal: string) => void
   unschedule: (id: string) => void
+  setup?: { checking: boolean; recheck: () => void } // set while no agent CLI is installed
 }
 export type TasksProps = {
   runs: Run[]

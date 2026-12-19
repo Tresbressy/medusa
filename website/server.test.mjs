@@ -23,6 +23,7 @@ async function setup(t) {
   return {
     request: (path, options) => fetch(origin + path, options),
     write: (path, content) => writeFile(join(downloadsDir, path.split('/').at(-1)), content),
+    dir: downloadsDir,
   };
 }
 
@@ -102,4 +103,39 @@ test('serves static assets and downloadable files without exposing server code',
     assert.equal(response.status, 404);
     await response.arrayBuffer();
   }
+});
+
+test('latest.json is written from the files themselves and matches the live list', async (t) => {
+  const { writeLatest } = await import('./releases.mjs');
+  const { request, write, dir } = await setup(t);
+  assert.equal((await request('/downloads/latest.json')).status, 404, 'not generated yet');
+  await write(windowsPath, 'windows build');
+  const saved = await writeLatest(dir);
+  const response = await request('/downloads/latest.json');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-cache');
+  const latest = await response.json();
+  assert.deepEqual(latest.releases, saved);
+  assert.deepEqual(latest.releases, await releases(request));
+  const windows = latest.releases.find((r) => r.platform === 'windows');
+  assert.equal(windows.sha256, checksum('windows build'));
+  assert.equal(windows.bytes, 'windows build'.length);
+  assert.equal(latest.releases.find((r) => r.platform === 'android').available, false);
+});
+
+test('the download buttons fall back to latest.json when there is no release API', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { runInNewContext } = await import('node:vm');
+  const asked = [];
+  let linksChecked = 0;
+  const document = { readyState: 'complete', querySelectorAll: () => (linksChecked++, []), querySelector: () => null };
+  const fetch = async (path) => {
+    asked.push(path);
+    if (path === '/api/releases') return { ok: false };
+    return { ok: true, json: async () => ({ releases: [{ platform: 'android', available: false, url: '/downloads/Medusa.apk' }] }) };
+  };
+  runInNewContext(await readFile(new URL('downloads.js', import.meta.url), 'utf8'), { document, fetch, window: { location: { href: 'https://medusa.test/' } }, URL });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(asked, ['/api/releases', '/downloads/latest.json']);
+  assert.equal(linksChecked, 1, 'the missing Android build disabled its links');
 });

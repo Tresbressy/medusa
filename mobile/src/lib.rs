@@ -4,6 +4,7 @@
 mod android;
 mod api;
 mod backdrop;
+mod demo;
 #[cfg(debug_assertions)]
 mod devshot;
 mod halo;
@@ -16,6 +17,7 @@ mod scanner;
 mod screens;
 mod theme;
 mod usage;
+mod voice;
 mod widgets;
 
 use api::{Msg, Run, Snapshot};
@@ -29,6 +31,8 @@ use std::time::Duration;
 use theme::*;
 use widgets::{Kind, elided, pill, tapped};
 
+/// What the demo says when a tap would reach the PC.
+const DEMO_ONLY: &str = "This is the demo. Pair your PC to do this for real";
 const COMPOSER: &str = "composer";
 /// How long the splash lasts: the mark draws itself, then its cover shrinks into the first screen's tile.
 const SPLASH: f64 = 0.95;
@@ -139,9 +143,9 @@ enum Add {
 /// The approval levels, as the desktop's composer pill names them (src/labels.ts): what is sent, the name, what
 /// it means.
 const ACCESS: [(&str, &str, &str); 3] = [
-    ("ask", "Ask for approval", "Offline in their folder; risky work stops"),
+    ("ask", "Ask for approval", "You approve the plan first; risky work stops"),
     ("auto", "Approve for me", "Only stop what looks unsafe"),
-    ("full", "Full access", "Internet and any file on your computer"),
+    ("full", "Full access", "Internet and any file; turned on at your PC"),
 ];
 
 /// The thinking power levels, as the desktop's composer pill names them (src/power.ts): what is sent, the name,
@@ -219,6 +223,8 @@ struct App {
     port: String,
     token: String,
     paired: bool,
+    /// Showing the made-up desktop from the pair screen's Try the demo (checklist #16): nothing is sent anywhere.
+    demo: bool,
     tab: Tab,
     run: Option<String>,
     page: Option<Page>,
@@ -670,6 +676,7 @@ impl App {
             port: "47821".into(),
             token: String::new(),
             paired: false,
+            demo: false,
             tab: Tab::Chat,
             run: None,
             page: None,
@@ -816,7 +823,9 @@ impl App {
         }
         #[cfg(debug_assertions)]
         if std::env::var("MEDUSA_DEMO").is_ok() && app.paired {
-            (app.link, app.snap, app.conn) = (None, Some(devshot::demo(now_ms())), Conn::Live);
+            let snap = demo::demo(now_ms());
+            let snap = if std::env::var("MEDUSA_DEMO").as_deref() == Ok("long") { devshot::long(snap, now_ms()) } else { snap };
+            (app.link, app.snap, app.conn) = (None, Some(snap), Conn::Live);
         }
         app
     }
@@ -875,6 +884,7 @@ impl App {
     /// saved state (written on the next save, at the latest when Android suspends the app) no longer
     /// reconnects on launch. The host stays typed into the pair screen for an easy re-pair; the token does not.
     fn unpair(&mut self) {
+        self.demo = false;
         (self.link, self.paired, self.page, self.run, self.tab, self.search) = (None, false, None, None, Tab::Chat, None);
         (self.snap, self.conn, self.sheet, self.drawer, self.busy) = (None, Conn::Connecting, None, false, false);
         (self.await_new, self.pending, self.starting, self.in_flight) = (None, None, None, 0); // a run started before unpairing must not open later
@@ -1132,6 +1142,7 @@ impl App {
     }
 
     fn connect(&mut self, ctx: &egui::Context) {
+        self.demo = false; // a real desktop replaces the demo
         let (tx, rx) = channel();
         api::spawn_stream(self.base(), self.token.trim().into(), tx.clone(), ctx.clone());
         self.link = Some((tx, rx)); // dropping the old receiver stops the old stream thread
@@ -1177,7 +1188,19 @@ impl App {
         POWER.iter().find(|p| p.0 == now).map_or("high", |p| p.0)
     }
 
+    /// Try the demo: the app as it looks paired, on a made-up desktop. Nothing is saved, so the next launch opens
+    /// the pair screen again, and every action only says that it needs a real PC.
+    fn start_demo(&mut self, time: f64) {
+        (self.link, self.paired, self.demo, self.conn) = (None, true, true, Conn::Live);
+        (self.snap, self.tab, self.page, self.run) = (Some(demo::demo(now_ms())), Tab::Chat, None, None);
+        self.say("A made-up desktop. Nothing you tap reaches a PC", OK, time, 3.5);
+    }
+
     fn act(&mut self, ctx: &egui::Context, body: serde_json::Value) {
+        if self.demo {
+            self.say(DEMO_ONLY, WARN, ctx.input(|i| i.time), 3.5);
+            return;
+        }
         if self.link.is_some() {
             self.busy = true;
             self.in_flight += 1;
@@ -1392,13 +1415,14 @@ impl App {
                     }
                     let start = op == "start";
                     match r {
-                        Ok(()) => {
+                        Ok(note) => {
                             android::haptic(android::Haptic::Confirm);
-                            // a started run says so by opening; the others say what was done
+                            // a started run says so by opening; the others say what was done, or what the desktop
+                            // says is left (a merge or schedule waits for a yes at the PC)
                             if start {
                                 self.starting = None;
                             } else {
-                                toast = Some((done_message(&op).to_string(), OK, 2.5));
+                                toast = Some((note.unwrap_or_else(|| done_message(&op).to_string()), OK, 3.5));
                             }
                         }
                         Err(e) if start => {
@@ -2204,6 +2228,9 @@ impl App {
     /// The chat header's live line and its colour: what the open run is doing ("Planning the tasks…", "3 of 7
     /// done", "Ready to merge"), on Home how many runs work ("Idle" when none), and the link while it is not live.
     fn header_status(&self, s: &Screen) -> (String, Color32) {
+        if self.demo {
+            return ("Demo · made-up desktop".into(), WARN);
+        }
         match self.conn {
             Conn::Connecting => return ("Connecting…".into(), WARN),
             Conn::Down(_) => return ("Offline".into(), ERR),
@@ -2369,7 +2396,7 @@ impl App {
     /// The pill composer: + (goals to start from), the text, the mic and the round send button (a near-white disc
     /// with a dark arrow once there is something to send). A sent goal leaves at once (it shows as the run's first
     /// message). Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line. The mic records
-    /// (tap again to stop) and the PC's own speech model writes it into the composer, tidied and punctuated.
+    /// (tap again to stop) and the speech model in the app (or, without one, the PC's) writes it into the composer.
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
         let id = Id::unique(COMPOSER);
         self.anchor(Anchor::Composer, rect, COMPOSER_R, SURFACE, time); // a run it starts grows out of it
@@ -2420,18 +2447,31 @@ impl App {
         p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { MUTED } else { TEXT }, ke));
         icon(&p, Icon::Send, send.center(), 18.0, FAINT.lerp_to_gamma(ON_ACCENT, ke));
         let mic_color = if self.listening { ACCENT } else if self.writing { FAINT } else { MUTED };
-        if self.listening {
-            p.circle_filled(mic.center(), 17.0, ACCENT.gamma_multiply(0.18));
+        // listening: a glow that grows with the voice (speech sits around 0.02 to 0.2 loudness, so the root spreads it)
+        let loud = motion::follow(ctx, id.with("loud"), if self.listening { (android::level() * 8.0).sqrt().min(1.0) } else { 0.0 }, time);
+        let on = ctx.animate_bool_with_time_and_easing(id.with("listening"), self.listening, 0.2, motion::ease);
+        if on > 0.0 {
+            p.circle_filled(mic.center(), 15.0 + 2.0 * on + 7.0 * loud, ACCENT.gamma_multiply(0.14 * on));
+            p.circle_filled(mic.center(), 15.0 * on + 2.0 * loud, ACCENT.gamma_multiply(0.22 * on));
+        }
+        // writing it down: an arc turning round the mic until the words arrive
+        if self.writing {
+            let turn = if motion::reduced() { 0.0 } else { time as f32 * 5.0 };
+            paint::round_line(&p, &paint::arc_points(mic.center(), 15.0, turn, std::f32::consts::TAU * 0.3), Stroke::new(2.0, ACCENT));
+            if !motion::reduced() {
+                ctx.request_repaint();
+            }
         }
         let mic_resp = widgets::icon_button(ui, mic, "mic", Icon::Mic, mic_color);
         if tapped(&mic_resp) && !self.writing {
             android::haptic(android::Haptic::Tap);
-            if !self.paired && !self.listening {
+            if !self.paired && !voice::ready() && !self.listening {
                 self.say("Connect to your PC to use voice typing", ERR, time, 2.5);
             } else {
                 android::listen(); // starts, or stops and hands the recording to inbox()
                 self.listening = !self.listening;
                 if self.listening {
+                    voice::warm(); // the model loads while they talk
                     self.say("Listening… tap the mic again to stop", OK, time, 60.0);
                 }
             }
@@ -2499,7 +2539,19 @@ impl App {
         if let Some(rec) = android::take_heard() {
             self.listening = false; // stopped by a tap, the one-minute limit or an error
             match rec {
+                Ok(pcm) if voice::ready() => {
+                    // on the phone itself, with the model in the APK
+                    self.writing = true;
+                    self.say("Writing it down…", OK, time, 180.0);
+                    let (tx, ctx) = (self.actions.0.clone(), ctx.clone());
+                    std::thread::spawn(move || {
+                        let _ = tx.send(Msg::Heard(voice::hear(&pcm, &["Medusa", "Claude", "Codex"])));
+                        ctx.request_repaint();
+                    });
+                }
+                Ok(_) if self.demo => self.say(DEMO_ONLY, WARN, time, 3.5),
                 Ok(pcm) if self.paired => {
+                    // this build has no model of its own: the PC writes it down
                     self.writing = true;
                     self.say("Writing it down…", OK, time, 180.0);
                     api::spawn_hear(self.base(), self.token.trim().into(), pcm, self.actions.0.clone(), ctx.clone());
@@ -2883,7 +2935,10 @@ impl App {
                                 if tapped(&row) && self.sheet.is_some() {
                                     android::haptic(android::Haptic::Select);
                                     self.sheet = None;
-                                    if level != now.as_str() {
+                                    if full && now != "full" {
+                                        // the desktop refuses it from here: say where instead of asking
+                                        self.say("Turn on Full access on your PC", WARN, time, 3.5);
+                                    } else if level != now.as_str() {
                                         // the tick and the button move at once; the desktop keeps it for this repo
                                         if let Some(s) = self.snap.as_mut() {
                                             s.access = level.into();
@@ -3685,6 +3740,7 @@ fn run_status(run: &Run) -> String {
         "active" if total == 0 => "Starting…".into(),
         "active" => done_line(run),
         "testing" => "Running the tests…".into(),
+        "paused" if run.awaiting == "plan" => "Plan ready for your approval".into(),
         "paused" if total == 0 => "Paused".into(),
         "paused" => format!("Paused · {}", done_line(run)),
         "blocked" => "Blocked".into(),
@@ -3712,6 +3768,7 @@ fn status_line(run: &Run) -> String {
     match run.status.as_str() {
         "planning" => "Planning the tasks.".into(),
         "active" => format!("Working on it.{count}"),
+        "paused" if run.awaiting == "plan" => format!("The plan has {total} {}. Approve it to start.", if total == 1 { "task" } else { "tasks" }),
         "paused" if total == 0 => "Paused.".into(),
         "paused" => format!("Paused with {done} of {total} tasks accepted."),
         "blocked" => "Blocked. Check the desktop app.".into(),
