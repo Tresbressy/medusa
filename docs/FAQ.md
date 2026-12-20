@@ -13,10 +13,10 @@ Claude Code, Codex, Cursor and Antigravity, plus a ChatGPT handoff that copies y
 Each worker gets its own git worktree and branch. The lead agent plans which files each task touches, reviews every patch before it lands in an integration worktree, and nothing reaches your branch until you approve a fast-forward merge.
 
 **Why not just run agents in tmux with git worktrees?**
-You can, and for some people that's enough. Medusa adds the planning and reviewing you'd otherwise do by hand, a live checklist of who is doing what, a phone app to follow and steer runs, team sharing, and a benchmark so you can check whether it beats a single agent on your own tasks.
+You can, and for some people that's enough. Medusa adds the planning and reviewing you'd otherwise do by hand, a live checklist of who is doing what, a phone app to follow and steer runs, team sharing, and a benchmark so you can check, with your own agents, whether it beats a single agent.
 
 **Is it better than one agent?**
-Sometimes, and not always. Run the built-in benchmark on the Intelligence page to compare Medusa with a single plain agent call on cost and on hidden checks. We publish where it loses as well as where it wins.
+Sometimes, and not always. Run the built-in benchmark on the Intelligence page to compare Medusa with a single plain agent call on cost and on hidden checks. Export results saves a report with a "Where Medusa loses" section and the raw logs, and [docs/BENCHMARK.md](BENCHMARK.md) explains the method.
 
 **Why does Windows show a SmartScreen warning?**
 The installer isn't code-signed yet. Choose **More info**, then **Run anyway**. We plan to apply for free code signing for open source projects once the first public release is out.

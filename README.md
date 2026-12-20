@@ -47,7 +47,7 @@ Medusa runs the coding agent CLIs you already use (Claude Code, Codex, Cursor an
 | Follow from your phone | Yes | No |
 | Measured against a single agent | Built-in benchmark | No |
 
-Medusa isn't always better than one agent. Run the benchmark on your own tasks and see. See the [FAQ](docs/FAQ.md) for more.
+Medusa isn't always better than one agent. Run the benchmark on your own machine and see, and read [how it works](docs/BENCHMARK.md). See the [FAQ](docs/FAQ.md) for more.
 
 ## Team pooling
 

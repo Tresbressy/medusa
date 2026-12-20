@@ -15,7 +15,8 @@ import { join, dirname } from 'node:path'
 import { existsSync, watch, type FSWatcher } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { Engine } from './engine'
-import { bench } from './bench'
+import { bench, exportBench } from './bench'
+import { release } from 'node:os'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
@@ -446,6 +447,22 @@ async function action(op: string, data: any) {
       })
       if (choice.response === 1) void bench(engine).catch((e) => console.error('Benchmark:', e.message))
       return
+    }
+    // Saves the last benchmark's numbers, report and raw records to a folder the person picks.
+    case 'benchExport': {
+      if (!s.bench) throw Error('Run the benchmark first')
+      const picked = await dialog.showOpenDialog(main, {
+        title: 'Export benchmark results',
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      if (picked.canceled || !picked.filePaths[0]) return
+      const dir = exportBench(s.bench, picked.filePaths[0], {
+        app: app.getVersion(),
+        platform: `${process.platform} ${release()} ${process.arch}`,
+        exported: Date.now(),
+      })
+      shell.showItemInFolder(join(dir, 'REPORT.md'))
+      return dir
     }
     // Voice typing: {warm} as recording starts (loads the model meanwhile), then {pcm} with what was said.
     case 'hear':

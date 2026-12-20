@@ -703,7 +703,7 @@ export function Accounts({
   )
 }
 // How Medusa compares with one plain agent call on the same tasks: measured, never estimated (bench.ts).
-function Benchmark({ bench, start }: { bench?: State['bench']; start: () => void }) {
+function Benchmark({ bench, start, save }: { bench?: State['bench']; start: () => void; save: () => void }) {
   const rows = bench ? lines(bench) : []
   const done = bench?.cases.filter((c) => c.plain && c.medusa).length ?? 0
   return (
@@ -731,6 +731,11 @@ function Benchmark({ bench, start }: { bench?: State['bench']; start: () => void
             {done} of {bench!.cases.length} tasks · {bench!.agent} · {bench!.power} power · {date(bench!.at)}
             {bench!.error && ' · ' + bench!.error}
           </small>
+          {!bench!.running && (
+            <button className="link" onClick={save}>
+              Export results
+            </button>
+          )}
         </>
       ) : (
         <div className="empty">
@@ -746,7 +751,7 @@ export function Intelligence({ state, send }: { state: State; send: (op: string)
   return (
     <>
       <Title page="Intelligence" />
-      <Benchmark bench={state.bench} start={() => send('bench')} />
+      <Benchmark bench={state.bench} start={() => send('bench')} save={() => send('benchExport')} />
       <section className="panel card section">
         <h2>Model outcomes</h2>
         <p>
