@@ -6,6 +6,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Added
 
+- When an agent runs out of usage partway through a task, Medusa hands its unfinished change to the next available agent, which picks up where it stopped. The cut-off attempt no longer counts against the task.
 - After your first merged run, Medusa asks once whether you'd like to star the project on GitHub. Either answer, Star on GitHub or Not now, means it won't ask again.
 - **Export results** on the Intelligence page saves the last benchmark as a report with a "Where Medusa loses" section, the raw numbers as JSON, and each task's raw log.
 - `THIRD_PARTY_NOTICES.md` lists every open source package that ships inside Medusa, with its licence, and the installer now includes it.

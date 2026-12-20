@@ -17,6 +17,7 @@ Free and open source desktop app for Windows, with an Android companion.</p>
 Medusa runs the coding agent CLIs you already use (Claude Code, Codex, Cursor and Antigravity) as a team. A lead agent turns your goal into a plan, hands each part to a worker in its own git worktree, and reviews every change before it reaches an integration branch. Nothing touches your branch until you approve the merge.
 
 - **Lead and workers:** the lead plans and reviews, workers code in parallel without editing each other's files.
+- **Usage limits don't lose work:** when one agent runs out of usage mid-task, the next agent picks up its unfinished change instead of starting over.
 - **A benchmark you can rerun:** compare Medusa with a single agent on cost and on hidden checks, on your own machine.
 - **Phone companion:** follow a run's live checklist and pause, resume or merge from your Android phone over your local network.
 - **Team workspace:** ask teammates for help, borrow a teammate's local model, or share an organization's API budget, with signed messages through a folder your team already syncs.

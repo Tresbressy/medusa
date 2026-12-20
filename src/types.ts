@@ -78,6 +78,8 @@ export type Task = {
   reviewPending?: string // worker summary of a patch the lead failed to review
   rejected?: string // worker summary of the patch the lead last turned down, which you may approve once
   approved?: boolean // you approved the patch in its worktree: it is accepted without the lead
+  // The unfinished change of an agent that ran out of usage partway, applied for the next agent to finish.
+  handoff?: { from: string; diff: string }
   // Checklist (checklist.ts): who has the step, what it is doing now, and what it delivered.
   agent?: string // human label of the assigned agent, e.g. "Codex" or "Codex · Work"
   step?: string // latest meaningful progress line while running or reviewing

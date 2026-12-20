@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { mkdirSync, existsSync } from 'node:fs'
+import { mkdirSync, existsSync, writeFileSync, rmSync } from 'node:fs'
 import { Store } from './store'
 import { reviewPatch } from './pool-worker'
 import { AttachmentFiles } from './attachment-files'
@@ -50,6 +50,28 @@ export const reviewBar = {
 }
 const limited = (s: string) =>
   /rate.limit|quota exceeded|usage limit|too many requests|\b(?:status|code|error|http)\W{0,3}429\b/i.test(s)
+// What a worker left in its worktree when its usage ran out: the patch so far, if it is one a review could take.
+async function unfinished(t: Task, base: string): Promise<Task['handoff']> {
+  if (!t.path || !existsSync(t.path)) return undefined
+  const diff = await inspect(t, base).catch(() => '')
+  return diff ? { from: t.agent || 'Another agent', diff } : undefined
+}
+// Puts a handed-off change into a fresh worktree. Returns the line for the next agent's prompt, or '' when the
+// change no longer applies (other tasks moved the base), in which case the next agent starts clean.
+async function carry(dir: string, home: string, h: NonNullable<Task['handoff']>) {
+  const file = join(home, 'handoff-' + randomUUID() + '.patch')
+  try {
+    writeFileSync(file, h.diff)
+    await git(dir, 'apply', '--3way', '--whitespace=nowarn', file)
+    return `${h.from} started this task and ran out of usage before finishing. Its unfinished changes are already in your worktree: read them first, keep what is right, fix what is not, and finish the task.`
+  } catch {
+    await git(dir, 'reset', '--hard').catch(() => {})
+    await git(dir, 'clean', '-fd').catch(() => {})
+    return ''
+  } finally {
+    rmSync(file, { force: true })
+  }
+}
 // A list of goals (or things with a goal) that fits: at most `most`, each goal 1 to 7,000 characters.
 function goals<T>(list: T[], most: number, goal: (x: T) => unknown, ok: (x: T) => boolean = () => true) {
   return (
@@ -652,11 +674,18 @@ export class Engine {
             t.path = dir
             this.save(r, p.provider + ' → ' + t.title)
             await git(r.root, 'worktree', 'add', '--detach', dir, base)
+            const from = t.handoff?.from
+            const carried = t.handoff ? await carry(dir, this.home, t.handoff) : ''
+            t.handoff = undefined
+            if (carried) {
+              t.step = `Continuing ${from}'s unfinished work`
+              this.save(r, `${p.provider} picks up ${from}'s unfinished work · ${t.title}`)
+            }
             const summary = await this.ask(
               r,
               p,
               dir,
-              `Implement only your task. Follow AGENTS.md. ${r.settings.access === 'full' ? 'Do not commit, push or change Git state. You may use the internet and install what the task needs.' : 'Keep repository changes inside this worktree. Do not commit, push, change Git state, install dependencies or edit other paths.'} Test your change where possible and summarize results.\nOverall goal: ${r.goal}\nTask: ${t.title}\nAllowed paths: ${JSON.stringify(t.files)}\nAcceptance: ${t.check}\nPrevious feedback: ${t.feedback || ''}` +
+              `Implement only your task. Follow AGENTS.md. ${r.settings.access === 'full' ? 'Do not commit, push or change Git state. You may use the internet and install what the task needs.' : 'Keep repository changes inside this worktree. Do not commit, push, change Git state, install dependencies or edit other paths.'} Test your change where possible and summarize results.\nOverall goal: ${r.goal}\nTask: ${t.title}\nAllowed paths: ${JSON.stringify(t.files)}\nAcceptance: ${t.check}\nPrevious feedback: ${t.feedback || ''}${carried ? '\n' + carried : ''}` +
                 references,
               false,
               signal,
@@ -713,6 +742,12 @@ export class Engine {
               t.reviewPending = (result as PromiseFulfilledResult<string>).value
               leadDown = t.feedback
               if (!limited(t.feedback)) this.score(lead!, 'Review', false, reviewStart)
+            } else if (result.status === 'rejected' && limited(t.feedback)) {
+              // The agent ran out of usage, which is not the task's fault: the attempt doesn't count, and its
+              // unfinished change goes to the next agent instead of being thrown away.
+              t.attempts--
+              t.status = 'queued'
+              t.handoff = await unfinished(t, base)
             } else {
               t.status = t.attempts < 2 ? 'queued' : 'blocked'
               if (!limited(t.feedback)) this.score(p, t.skill, false, t.started!)
