@@ -12,4 +12,4 @@ These are promises the Medusa maintainers make to everyone who uses or contribut
 
 ## The name
 
-You can say your project works with Medusa, write about it, fork it and redistribute it. Please don't present a modified build as the official Medusa, so people can tell where a download came from.
+You can say your project works with Medusa, write about it, fork it and redistribute it. Please don't present a modified build as the official Medusa, so people can tell where a download came from. The full rules are in [TRADEMARKS.md](TRADEMARKS.md).

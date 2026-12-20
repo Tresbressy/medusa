@@ -7,7 +7,7 @@ import { filenames, getRelease } from './releases.mjs';
 const websiteDir = fileURLToPath(new URL('.', import.meta.url));
 const publicFiles = [
   'motion.js', 'downloads.js', 'remote.js', 'remote.css',
-  'index.html', 'site.css', 'site.js', 'desktop.css', 'desktop.js', 'phone.css', 'phone.js',
+  'index.html', 'privacy.html', 'terms.html', 'site.css', 'site.js', 'desktop.css', 'desktop.js', 'phone.css', 'phone.js',
   'assets/mark.svg', 'assets/medusa.svg', 'assets/OFL.txt',
   'assets/Inter-Medium.otf', 'assets/Inter-Regular.otf', 'assets/Inter-SemiBold.otf',
   'assets/InterDisplay-Bold.otf', 'assets/InterDisplay-SemiBold.otf',
@@ -36,6 +36,9 @@ export function createApp({ downloadsDir = resolve(websiteDir, 'downloads') } = 
   });
 
   app.get('/', (_req, res) => res.sendFile('index.html', { root: websiteDir }));
+  // The privacy policy and terms, written from PRIVACY.md and TERMS.md by legal.mjs.
+  app.get('/privacy', (_req, res) => res.sendFile('privacy.html', { root: websiteDir }));
+  app.get('/terms', (_req, res) => res.sendFile('terms.html', { root: websiteDir }));
   app.get('/anime.js', (_req, res) => {
     res.sendFile('node_modules/animejs/dist/bundles/anime.umd.min.js', { root: websiteDir });
   });

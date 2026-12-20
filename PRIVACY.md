@@ -1,30 +1,72 @@
-# Privacy and network use
+# Privacy policy
 
-Medusa has **no telemetry**. It doesn't collect analytics, usage statistics or crash reports, and there's no Medusa account or server that receives your data.
+Last updated: 20 December 2026
 
-Everything Medusa stores stays on your computer: run history and settings in a local SQLite database in your user profile, and copies of files you attach to a run.
+This policy covers the Medusa desktop app, the Medusa Android app and the Medusa website. Medusa is open source software made by the people listed in [AUTHORS](AUTHORS). Contact: [PRIVACY CONTACT EMAIL].
 
-## Every network connection Medusa makes
+## The short version
+
+- **We don't collect your data.** Medusa has no telemetry, analytics, crash reports, ads or tracking, and there's no Medusa account. The maintainers run no server that receives anything from the app.
+- **What the app stores stays on your computer and phone.**
+- **The app connects to other services only to do what you ask:** your AI agents, the update feed, the voice model download, and your own phone or team folder. Each connection is listed below.
+- **The website sets no cookies and loads nothing from other sites.**
+
+## What the desktop app stores on your computer
+
+All of this is kept in the Medusa folder in your user profile. Nothing is copied anywhere else.
+
+| What | Why |
+| --- | --- |
+| Run history, plans, settings and schedules, in a local SQLite database | So you can see and resume your work |
+| Copies of files you attach to a run | So the agents can read them |
+| A masked form of each agent account's email address (for example `a•••@example.com` with a short fingerprint) | To tell your agent accounts apart. Medusa never reads or copies the agents' login files. |
+| Phone pairing tokens: only a one-way hash of each phone's token, plus the manual token encrypted with Windows' own data protection | So paired phones can connect, without the saved list being usable to sign in |
+| The voice typing model, once downloaded | So voice typing works offline |
+
+Your project files stay where they are. Medusa works in git worktrees inside your own repository.
+
+## Every network connection the desktop app makes
 
 | What | Where it goes | When | What is sent |
 | --- | --- | --- | --- |
-| Update check | GitHub, the `agnsha/medusa-releases` release feed | When the app starts, then every 4 hours | A normal request for the release list. Downloads only start when you choose to update. |
+| Update check | GitHub, the `agnsha/medusa-releases` release feed | When the app starts, then every 4 hours | A normal request for the release list. Downloads start only when you choose to update. |
 | Voice typing model | Hugging Face, a pinned revision of `lmz/candle-whisper` | The first time you use voice typing | A download request. Your voice is transcribed on your own computer and never leaves it. |
-| Agent CLIs | Whichever service each CLI you set up uses (for example Anthropic, OpenAI, Cursor or Google) | During a run | Your task, project files and prompts, sent **by that CLI** under your own account and its maker's terms. Medusa doesn't add anything of its own. |
-| Phone link | Your phone, on your local network only | While the phone link is on | Run status and the actions you take. The desktop only answers private network addresses and refuses Windows "Public" networks. The link uses plain HTTP on your LAN, protected by a per-phone token. |
-| Local model (team compute) | Ollama on your own computer (`127.0.0.1:11434`) | Only if you offer local compute to your team | The task text and shared project context. |
+| Agent CLIs | The service each agent CLI that you set up uses, such as Anthropic, OpenAI, Cursor or Google | During a run | Your task, project files and prompts, sent **by that CLI** under your own account and its maker's terms. Medusa adds nothing of its own. |
+| Phone link | Your phone, on your local network only | While the phone link is on | Run status and the actions you take. The desktop only answers private network addresses and refuses Windows "Public" networks. The link uses plain HTTP on your local network, protected by a token for each phone. |
+| Local model (team compute) | Ollama on your own computer (`127.0.0.1:11434`) | Only if you offer local compute to your team | The task text and shared project context |
 | Team workspace | The shared folder your team chose, synced by your own sync service | When you sync | Signed requests, offers and results. Everyone with access to that folder can read them. |
-| Organization API calls | `api.anthropic.com` or `api.openai.com`, with your organization's key | Only after an owner or manager approves a paid request | The approved task. |
-| Links you click | Your web browser | When you click a link such as a usage page | Nothing beyond opening the page. |
+| Organization API calls | `api.anthropic.com` or `api.openai.com`, with your organization's key | Only after an owner or manager approves a paid request | The approved task |
+| Links you click | Your web browser | When you click a link, such as a usage page | Nothing beyond opening the page |
 
-The Android app connects only to your own desktop over the local network. Its voice typing runs on the phone.
+Like any internet request, these let the service at the other end see your IP address. GitHub, Hugging Face and your agent providers handle that under their own privacy policies.
 
-## Your choices
+## The Android app
+
+The Android app connects only to your own desktop, over your local network. It saves the desktop's address and its pairing token on the phone. Voice typing runs on the phone.
+
+## The website
+
+- The website sets no cookies, uses no analytics or tracking, and loads no scripts, fonts or images from other sites. Its security settings block such requests, including Cloudflare's own analytics script.
+- The site is hosted on Cloudflare Pages. Like any web host, Cloudflare processes your IP address and request details to deliver the pages and protect the site, under [Cloudflare's privacy policy](https://www.cloudflare.com/privacypolicy/).
+- Downloads come from the website or from GitHub Releases, which count downloads.
+
+## GitHub, Discord and email
+
+If you open an issue, a discussion or a pull request, or join the Discord server, what you post is visible to that community under GitHub's or Discord's terms. The maintainers use GitHub's public numbers, such as stars, downloads and how quickly issues get a reply, to see how the project is doing. If you email us, we use your email only to reply.
+
+## Your choices and rights
 
 - Turn off the phone link in Settings at any time. Signing out a phone revokes its token.
-- Voice typing and team features are off until you use them.
-- Uninstalling Medusa leaves your project files untouched. Delete the Medusa folder in your user profile to remove its local data.
+- Voice typing and the team features stay off until you use them.
+- Uninstalling Medusa leaves your project files untouched. To remove Medusa's local data, delete the Medusa folder in your user profile.
+- We hold no personal data about Medusa's users, so there's nothing for us to show you, correct or delete. If you think we hold something about you, write to the contact above and we'll answer within 30 days.
 
-If Medusa ever adds diagnostics, they will be **off by default**, listed here before release, and you'll be able to see exactly what would be sent.
+## Children
 
-Questions: open a Discussion. Security issues: see [SECURITY.md](SECURITY.md).
+Medusa is a developer tool, it isn't directed at children, and it collects no data from anyone.
+
+## Changes to this policy
+
+If Medusa ever adds diagnostics, they will be **off by default** and listed here before the release that adds them, and you'll be able to see exactly what would be sent. Every change to this policy is recorded in its Git history and in [CHANGELOG.md](CHANGELOG.md), with a new date at the top.
+
+Security issues: see [SECURITY.md](SECURITY.md).
