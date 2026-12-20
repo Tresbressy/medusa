@@ -3,6 +3,9 @@ name: release
 # Builds the Windows installer, publishes it to agnsha/medusa-releases (the feed) and to agnsha/medusa (so copies
 # from before the feed moved update once more and land on it), then checks that the updater finds and pulls it.
 # Needs the repository secret RELEASES_TOKEN: a token that can write releases on both repositories.
+# Runs in the "release" environment, so the owner can require an approval before anything is published
+# (Settings > Environments > release > Required reviewers). Adds SHA256SUMS to the feed release and, once the
+# repository is public, a signed build provenance attestation that anyone can check with `gh attestation verify`.
 on:
   workflow_dispatch:
 
@@ -13,8 +16,15 @@ jobs:
   publish:
     runs-on: windows-latest
     timeout-minutes: 40
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -23,6 +33,22 @@ jobs:
       - run: npm run release
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      - name: Checksums
+        shell: bash
+        run: |
+          cd release
+          shopt -s nullglob
+          sha256sum *.exe *.blockmap latest.yml > SHA256SUMS
+          cat SHA256SUMS
+      - name: Add checksums to the feed release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: gh release upload "v$(node -p "require('./package.json').version")" release/SHA256SUMS --repo agnsha/medusa-releases --clobber
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-path: release/*.exe
   check:
     needs: publish
     uses: ./.github/workflows/updates.yml
