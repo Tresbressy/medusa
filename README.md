@@ -1,10 +1,53 @@
-# Medusa for Windows
+<p align="center"><img src="website/assets/medusa.svg" alt="" width="72"></p>
 
-Medusa helps you plan coding tasks, run local coding agents and review their changes. **Team pooling** lets people working on the same project ask a teammate for help, use a teammate’s local AI model or share an organization’s allowance for paid AI requests. Each person chooses what to contribute. You can also use Medusa on your own.
+<h1 align="center">Medusa</h1>
 
-[Download Medusa 1.2.1 for Windows x64](https://github.com/agnsha/medusa/releases/download/v1.2.1/Medusa-Setup-1.2.1.exe) · [Release notes and update files](https://github.com/agnsha/medusa/releases/tag/v1.2.1)
+<p align="center"><b>One lead AI agent plans and reviews. Your coding agents do the work in parallel.</b><br>
+Free and open source desktop app for Windows, with an Android companion.</p>
 
-Sign in to GitHub with repository access to download the unsigned installer. Install the same version on every participating PC. Closing the window hides Medusa. To stop it completely, quit from the system tray.
+<p align="center">
+<a href="https://github.com/agnsha/medusa-releases/releases/latest">Download</a> ·
+<a href="docs/FAQ.md">FAQ</a> ·
+<a href="docs/ARCHITECTURE.md">How it works</a> ·
+<a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+<!-- Demo: add a short silent screen recording here (docs/demo.gif or an MP4 uploaded to an issue). -->
+
+Medusa runs the coding agent CLIs you already use (Claude Code, Codex, Cursor and Antigravity) as a team. A lead agent turns your goal into a plan, hands each part to a worker in its own git worktree, and reviews every change before it reaches an integration branch. Nothing touches your branch until you approve the merge.
+
+- **Lead and workers:** the lead plans and reviews, workers code in parallel without editing each other's files.
+- **A benchmark you can rerun:** compare Medusa with a single agent on cost and on hidden checks, on your own machine.
+- **Phone companion:** follow a run's live checklist and pause, resume or merge from your Android phone over your local network.
+- **Team workspace:** ask teammates for help, borrow a teammate's local model, or share an organization's API budget, with signed messages through a folder your team already syncs.
+- **Local voice typing:** speak your goal. Speech is transcribed on your own computer.
+- **No telemetry.** Every network connection is listed in [PRIVACY.md](PRIVACY.md).
+
+## Get started
+
+| Platform | Download | Notes |
+| --- | --- | --- |
+| Windows x64 | [Medusa-Setup.exe](https://github.com/agnsha/medusa-releases/releases/latest) | Not code-signed yet: choose **More info**, then **Run anyway**. |
+| Android | Build from source: see [mobile/README.md](mobile/README.md) | Pairs with the desktop app on your local network. A ready APK comes with the first public release. |
+
+1. Install at least one agent CLI and sign in to it (Claude Code, Codex, Cursor or Antigravity). Medusa shows how if none is found.
+2. Open Medusa, pick a Git repository with at least one commit, and type what you want done.
+3. Watch the checklist, review the changes, and approve the merge.
+
+**Requirements:** Windows x64, Git, and your own subscription to at least one agent CLI. Medusa itself is free.
+
+## How it compares
+
+| | Medusa | Running agents in separate terminals |
+| --- | --- | --- |
+| Planning and splitting work | Lead agent | You |
+| Review before merge | Lead agent, then you | You |
+| Conflicting edits | Separate worktrees, reviewed patches | Up to you |
+| Mixing vendors (Claude Code, Codex, Cursor) | Yes | Yes |
+| Follow from your phone | Yes | No |
+| Measured against a single agent | Built-in benchmark | No |
+
+Medusa isn't always better than one agent. Run the benchmark on your own tasks and see. See the [FAQ](docs/FAQ.md) for more.
 
 ## Team pooling
 
