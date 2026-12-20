@@ -1,7 +1,8 @@
 name: traffic
 
 # Saves GitHub's traffic numbers (views, clones, referrers, popular pages) every day to the traffic-data branch,
-# because GitHub only keeps the last 14 days. Needs the secret TRAFFIC_TOKEN: a fine-grained token for this
+# because GitHub only keeps the last 14 days. Also adds a row to metrics.csv there (stars, downloads, update
+# checks, first-reply time, pull request closure, contributors): see .github/scripts/metrics.mjs. Needs the secret TRAFFIC_TOKEN: a fine-grained token for this
 # repository with "Administration: read", which GitHub requires for traffic data.
 on:
   schedule:
@@ -38,11 +39,17 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
           REPO: ${{ github.repository }}
         run: node .github/scripts/traffic.mjs data
+      - name: Save today's launch metrics
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASES_REPO: agnsha/medusa-releases
+        run: node .github/scripts/metrics.mjs data
       - name: Commit
         working-directory: data
         run: |
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add -A
-          git diff --cached --quiet || git commit -m "Traffic for $(date -u +%F)"
+          git diff --cached --quiet || git commit -m "Traffic and metrics for $(date -u +%F)"
           git push origin HEAD:traffic-data
