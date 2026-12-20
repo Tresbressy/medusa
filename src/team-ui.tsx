@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import type { Team, Member, Job } from './team'
 import type { Offer } from './pool'
+import { poolLoad } from './pool-capacity'
 import { teamBusy } from './labels'
 import './pool.css'
 import { useAfter } from './motion'
@@ -106,7 +107,7 @@ function workerAvailability(
   contributedToday = 0,
 ): Availability {
   if (!memberCap) return { label: 'Membership off', tone: 'muted', available: false }
-  if (!offer) return { label: 'No offer', tone: 'muted', available: false }
+  if (!offer || (!offer.volunteer && !offer.model)) return { label: 'No offer', tone: 'muted', available: false }
   if (teamPaused) return { label: 'Team paused', tone: 'warn', available: false }
   if (offer.limit <= 0 || offer.slots <= 0) return { label: 'Paused', tone: 'warn', available: false }
   if (contributedToday >= offer.limit) return { label: 'Daily limit', tone: 'warn', available: false }
@@ -1089,8 +1090,7 @@ export function TeamPage({
 
   const utcHour = new Date(now).getUTCHours()
   const memberName = (key: string) => t?.members.find((m) => m.key === key)?.name || 'Former member'
-  const activeCountFor = (key: string) =>
-    t?.jobs.filter((j) => j.worker === key && ['Offered', 'Accepted'].includes(j.stage)).length ?? 0
+  const loads = poolLoad(t?.jobs ?? [])
 
   const today = new Date(now).toISOString().slice(0, 10)
   const current = t?.day === today
@@ -1112,10 +1112,11 @@ export function TeamPage({
 
   const workerRows =
     t?.members.map((m) => {
-      const activeSlots = activeCountFor(m.key)
+      const { active: activeSlots = 0, reserved = 0 } = loads.get(m.key) ?? {}
       const contribToday = m.contributionDay === today ? (m.contributed ?? 0) : 0
-      const status = workerAvailability(m.offer, t.paused, activeSlots, utcHour, m.cap, contribToday)
-      const freeSlots = m.offer && status.available ? Math.max(0, m.offer.slots - activeSlots) : 0
+      const used = contribToday + reserved
+      const status = workerAvailability(m.offer, t.paused, activeSlots, utcHour, m.cap, used)
+      const freeSlots = m.offer && status.available ? Math.min(m.offer.slots - activeSlots, m.offer.limit - used) : 0
       return { member: m, activeSlots, status, freeSlots, contribToday }
     }) ?? []
   const offeredWorkers = workerRows.filter((w) => w.member.offer)
@@ -1133,10 +1134,10 @@ export function TeamPage({
   const myOfferStatus = workerAvailability(
     localOffer,
     t?.paused,
-    activeCountFor(myKey),
+    loads.get(myKey)?.active ?? 0,
     utcHour,
     me?.cap ?? 0,
-    myContributedToday,
+    myContributedToday + (loads.get(myKey)?.reserved ?? 0),
   )
   const offerMatchesRemote = Boolean(
     me?.offer &&

@@ -1,3 +1,9 @@
+# Pool capacity verification (2026-12-19)
+
+Codex reproduced a phone snapshot showing one free volunteer after a task occupied their only slot. Desktop also overstated open slots when pending offers consumed the daily allowance. The scheduler, desktop workspace and phone snapshot now use `src/pool-capacity.ts` to count occupied slots and pending reservations. Accepted jobs occupy a slot and already count toward daily usage.
+
+Regression checks in `tests/pool-team.test.ts` cover assignment, acceptance, completion and shared volunteer/compute limits. All 228 desktop tests, 3 team service tests, both packaged Windows smoke suites and a local sweep of 1,860 scheduling and repeat-sync scenarios passed. The handoff used two local profiles. Separate PCs, physical Android and live billing remain unverified.
+
 # Review defaults and phone alerts (2026-12-17)
 
 Codex restored the review default in `src/team-ui.tsx` for [PR #9](https://github.com/agnsha/medusa/pull/9). Org API requires owner or manager approval. Auto remains optional and the form returns to review after a successful submission. The phone uses amber warnings, red errors and destructive controls, and a dark red connection-lost banner in `mobile/src/theme.rs` and `mobile/src/widgets.rs`.
