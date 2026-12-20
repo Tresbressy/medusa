@@ -1,0 +1,22 @@
+# Changelog
+
+Notable changes to Medusa, newest first. Each release follows [RELEASING.md](RELEASING.md). Versions follow [Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+### Added
+
+- After your first merged run, Medusa asks once whether you'd like to star the project on GitHub. Either answer, Star on GitHub or Not now, means it won't ask again.
+- **Export results** on the Intelligence page saves the last benchmark as a report with a "Where Medusa loses" section, the raw numbers as JSON, and each task's raw log.
+- `THIRD_PARTY_NOTICES.md` lists every open source package that ships inside Medusa, with its licence, and the installer now includes it.
+- [PRIVACY.md](PRIVACY.md) lists every network connection Medusa makes, and [COMMITMENTS.md](COMMITMENTS.md) sets out the project's open source promises.
+- Contributor guides: [CONTRIBUTING.md](CONTRIBUTING.md), a code of conduct, a security policy, issue forms, and docs on [architecture](docs/ARCHITECTURE.md), [building](docs/BUILDING.md), [the benchmark](docs/BENCHMARK.md) and [updates](docs/UPDATES.md).
+
+### Changed
+
+- Releases now need an approval before they publish, and each one includes a `SHA256SUMS` file.
+- CI checks every pull request for a sign-off, leaked secrets, dependency licences and known security advisories.
+
+## 1.2.1
+
+Team pooling and a first-handoff guide. Earlier releases are listed on the [releases page](https://github.com/agnsha/medusa-releases/releases).
