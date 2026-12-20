@@ -27,6 +27,7 @@ node verify.mjs --only desktop
 - Add or update a test for any behaviour you change.
 - Describe what a user sees before and after the change, and how you tested it.
 - Don't commit secrets, tokens, pairing codes or private machine paths.
+- If you add, remove or update a dependency, run `npm run notices` and commit the new `THIRD_PARTY_NOTICES.md`. The `licences` check fails when it is out of date, when a Rust crate's licence isn't in `deny.toml`, or when a desktop package's licence hasn't been reviewed.
 
 ### Sign off your commits (DCO)
 
