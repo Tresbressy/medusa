@@ -7,6 +7,7 @@ import { available, logPool, schedule, validateOffer, type Offer } from './pool'
 import { localModel } from './pool-worker'
 import { poolLoad } from './pool-capacity'
 import { currentPlan } from './plan'
+import { NotShared, open, seal, sealable } from './seal'
 import type { Store } from './store'
 export type Member = {
   emailInviteUntil?: number
@@ -99,6 +100,8 @@ type Private = {
   held?: Record<string, string>
 }
 type Call = (v: any) => Promise<any>
+// What a shared file is sealed to: its name, with the manifest's pre-rename name counted as the same file.
+const role = (file: string) => (file === 'nexus-team.json' ? 'medusa-team.json' : file)
 const valid = (s: string) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
 const day = () => new Date().toISOString().slice(0, 10)
 const pausedOffer: Offer = { volunteer: false, model: '', limit: 0, slots: 1, start: 0, end: 0 }
@@ -293,15 +296,18 @@ export class Workspace {
     public rpc: Call = (v) =>
       command(this.exe, [], this.home, undefined, JSON.stringify(v), 175000).then(JSON.parse),
   ) {}
+  // Every shared file is sealed for its readers, then signed (src/seal.ts). The signature is checked first, so
+  // only a file its writer really signed is decrypted. 4 MB leaves the old 3 MB of content after base64.
   async read(dir: string, file: string, expected: string) {
     const path = join(dir, file)
     const st = await lstat(path)
-    if (!st.isFile() || st.isSymbolicLink() || st.size > 3000000) throw Error('Invalid shared file')
+    if (!st.isFile() || st.isSymbolicLink() || st.size > 4100000) throw Error('Invalid shared file')
     const envelope = JSON.parse(await readFile(path, 'utf8'))
-    return this.rpc({ op: 'verify', expected, envelope })
+    return open(this.seed(), role(file), expected, await this.rpc({ op: 'verify', expected, envelope }))
   }
-  async write(dir: string, file: string, body: unknown) {
-    const data = await this.rpc({ op: 'sign', body, seed: this.seed() })
+  async write(dir: string, file: string, body: unknown, readers: string[], revision?: number) {
+    const sealed = seal(this.seed(), role(file), readers, body, revision)
+    const data = await this.rpc({ op: 'sign', body: sealed, seed: this.seed() })
     const tmp = join(dir, randomUUID() + '.tmp')
     await writeFile(tmp, JSON.stringify(data), { flag: 'wx' })
     await rename(tmp, join(dir, file))
@@ -327,11 +333,12 @@ export class Workspace {
       data!.unpublished = true
       t.revision++
       save()
+      // Readable by the owner and active members only: a member set to 0 calls loses access from this publish on.
       await this.write(t.dir, data!.manifest ?? 'nexus-team.json', {
         ...t,
         dir: '',
         key: t.owner,
-      })
+      }, [t.owner, ...t.members.filter((m) => m.cap).map((m) => m.key)], t.revision)
       delete data!.unpublished
       save()
     }
@@ -368,7 +375,7 @@ export class Workspace {
     if (op === 'join' || op === 'create') {
       if (data) throw Error('Repository already connected')
       const owner = op === 'join' ? d.owner : key
-      if (!valid(owner) || !d.dir || (op === 'join' && owner === key))
+      if (!valid(owner) || !sealable(owner) || !d.dir || (op === 'join' && owner === key))
         throw Error('Check the owner public key')
       const team: Team = {
         dir: d.dir,
@@ -432,7 +439,7 @@ export class Workspace {
           pauseAck: self.pauseAck,
           rate: team.business?.assessment,
           fields,
-        })
+        }, [team.owner])
         data!.pendingPool = nonce
         data!.pendingPoolOp = action
         save()
@@ -449,7 +456,7 @@ export class Workspace {
         nonce,
         created: Date.now(),
         pause: true,
-      })
+      }, [team.owner])
       if (data!.pendingPoolOp === 'businessShare' || data!.pendingPoolOp === 'lend' || data!.pendingPoolOp === 'offer') {
         delete data!.pendingPool
         delete data!.pendingPoolOp
@@ -644,14 +651,37 @@ export class Workspace {
         ...(target ? { target } : {}),
         created: Date.now(),
       }
-      await this.write(t.dir, key + '.json', request)
+      await this.write(t.dir, key + '.json', request, [t.owner])
       data.pending = request.id
       save()
       return view()
     }
     if (t.owner !== key) {
       if (!['join', 'sync'].includes(op)) throw Error('Owner only')
-      const remote = await this.read(t.dir, manifest, t.owner)
+      let remote
+      try {
+        remote = await this.read(t.dir, manifest, t.owner)
+      } catch (e) {
+        if (!(e instanceof NotShared)) throw e
+        if (!Number.isSafeInteger(e.revision) || e.revision! < t.revision) throw Error('Stale or unrelated project')
+        // Joining before the owner adds you is the usual order: keep the connection, show nothing of the team. A
+        // member the owner set to 0 calls lands here too, so drop the copy of the team this computer still holds.
+        data.team = {
+          ...t,
+          members: [{ key: t.owner, name: 'Owner', cap: 5, used: 0 }],
+          jobs: [],
+          events: [],
+          records: {},
+          context: '',
+          business: undefined,
+          billingHistory: undefined,
+          revision: e.revision!,
+        }
+        if (op === 'sync') data.lastSync = Date.now()
+        save()
+        message = e.message
+        return view()
+      }
       if (
         remote.owner !== t.owner ||
         !Number.isSafeInteger(remote.revision) ||
@@ -926,7 +956,7 @@ export class Workspace {
     }
     if (op === 'member') {
       checkCap(d.cap)
-      if (!valid(d.key) || !d.name?.trim() || d.name.length > 50)
+      if (!valid(d.key) || !sealable(d.key) || !d.name?.trim() || d.name.length > 50)
         throw Error('Enter a name and valid public key')
       checkCap(d.borrowLimit ?? 0)
       const old = t.members.find((m) => m.key === d.key)

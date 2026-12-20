@@ -414,8 +414,8 @@ function SetupSteps() {
         <FolderOpen /> Guided folder & invitation setup
       </h2>
       <p>
-        Medusa syncs through a private shared folder instead of a cloud server. Everyone with folder access
-        can read shared tasks, notes and patches.
+        Medusa syncs through a private shared folder instead of a cloud server. Every file in it is encrypted
+        for the owner and active members, so the folder's host can't read tasks, notes or patches.
       </p>
       <ol className="pool-steps">
         <li>
@@ -1056,8 +1056,8 @@ export function TeamPage({
         <CopyButton text={info.key} caption="Copy public key" />
       </div>
       <p>
-        Exchange public keys with the owner over a trusted channel. Keep this project folder private. Everyone
-        with folder access can read the shared files.
+        Exchange public keys with the owner over a trusted channel: the key decides who can read the encrypted
+        shared files. Keep this project folder private.
       </p>
     </section>
   )

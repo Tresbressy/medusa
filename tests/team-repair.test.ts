@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Store } from '../src/store'
 import { Workspace } from '../src/team'
+import { open } from '../src/seal'
 
 const tempDirs: string[] = []
 const exe = resolve('team/target/release/medusa-team.exe')
@@ -194,12 +195,12 @@ it('persists compute answers through failed delivery and retries safely without 
   }
   const origWorkerWrite = worker.write.bind(worker)
   let failWriteOnce = true
-  worker.write = async (d, file, body) => {
+  worker.write = async (d, file, body, readers) => {
     if (failWriteOnce && file.endsWith('.pool.json')) {
       failWriteOnce = false
       throw Error('Transient share error')
     }
-    return origWorkerWrite(d, file, body)
+    return origWorkerWrite(d, file, body, readers)
   }
 
   await expect(w('sync')).rejects.toThrow('Transient share error')
@@ -250,12 +251,12 @@ it('persists compute answers through failed delivery and retries safely without 
   }
   const origOwnerWrite = owner.write.bind(owner)
   let failPublishAfterInfer = false
-  owner.write = async (d, file, body: any) => {
+  owner.write = async (d, file, body: any, readers) => {
     if (failPublishAfterInfer && file === 'medusa-team.json' && body?.jobs?.[0]?.stage === 'Complete') {
       failPublishAfterInfer = false
       throw Error('Publish write failed')
     }
-    return origOwnerWrite(d, file, body)
+    return origOwnerWrite(d, file, body, readers)
   }
   failPublishAfterInfer = true
   await expect(h('sync')).rejects.toThrow('Publish write failed')
@@ -307,7 +308,8 @@ it('accepts optional target on submit, persists Job.target, and validates active
   // Valid volunteer target persists in signed request and on Job.target (including split batches).
   await a('submit', { goal: 'Targeted work', route: 'volunteer', target: bJoin.key })
   const signedEnvelope = JSON.parse(readFileSync(join(dir, aJoin.key + '.json'), 'utf8'))
-  expect(JSON.parse(signedEnvelope.body).target).toBe(bJoin.key)
+  // Sealed for the owner only: open it with the owner's seed to check what Alice signed.
+  expect(open('11'.repeat(32), aJoin.key + '.json', aJoin.key, JSON.parse(signedEnvelope.body)).target).toBe(bJoin.key)
   const ingested = await h('sync')
   expect(ingested.team!.jobs[0].target).toBe(bJoin.key)
   expect(ingested.team!.jobs[0].route).toBe('volunteer')
