@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Team, Member, Job } from './team'
 import { currentPlan } from './plan'
+import { poolLoad } from './pool-capacity'
 
 export type Offer = {
   volunteer: boolean
@@ -72,8 +73,6 @@ export function schedule(t: Team) {
     m.contributionDay = day
     m.contributed = 0
   }
-  const active = new Map<string, number>()
-  const reserved = new Map<string, number>()
   const assigned = new Map<string, number>()
   const queue: Job[] = []
   const decline = (j: Job, reason: string, log = reason) => {
@@ -143,14 +142,13 @@ export function schedule(t: Team) {
         // Wait until the next sync before issuing a replacement ticket.
         continue
       }
-      if (m) reserved.set(m.key, (reserved.get(m.key) ?? 0) + 1)
     }
-    if (m) active.set(m.key, (active.get(m.key) ?? 0) + 1)
     assigned.set(j.author, (assigned.get(j.author) ?? 0) + 1)
   }
   if (t.paused) return
-  const load = (key: string) => active.get(key) ?? 0
-  const res = (key: string) => reserved.get(key) ?? 0
+  const loads = poolLoad(t.jobs)
+  const load = (key: string) => loads.get(key)?.active ?? 0
+  const res = (key: string) => loads.get(key)?.reserved ?? 0
   const eligible = (m: Member, kind: Kind) => available(m, kind, now, res(m.key)) && load(m.key) < m.offer!.slots
   const pick = (kind: Kind, skipped: Set<string>) =>
     t.members
@@ -196,8 +194,7 @@ export function schedule(t: Team) {
     j.stage = 'Offered'
     j.ticket = randomUUID()
     j.offeredAt = now.getTime()
-    reserved.set(worker.key, res(worker.key) + 1)
-    active.set(worker.key, load(worker.key) + 1)
+    loads.set(worker.key, { active: load(worker.key) + 1, reserved: res(worker.key) + 1 })
     assigned.set(j.author, (assigned.get(j.author) ?? 0) + 1)
     logPool(t, worker.name + ' · ' + j.route + ' offer · ' + j.id.slice(0, 8))
   }

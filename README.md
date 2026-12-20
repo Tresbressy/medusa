@@ -1,37 +1,76 @@
 # Medusa for Windows
 
-Run [Medusa](release/win-unpacked/Medusa.exe) with its directory intact, or install [Medusa Setup](release/Medusa%20Setup%201.0.0.exe). These local builds are unsigned. Close hides the window. Quit from the tray.
+Medusa helps you plan coding tasks, run local coding agents and review their changes. **Team pooling** lets people working on the same project ask a teammate for help, use a teammate’s local AI model or share an organization’s allowance for paid AI requests. Each person chooses what to contribute. You can also use Medusa on your own.
 
-Open **Desktop > Team workspace** for shared tasks and usage. Use **Desktop > Team settings** to set up a team.
+[Download Medusa 1.2.1 for Windows x64](https://github.com/agnsha/medusa/releases/download/v1.2.1/Medusa-Setup-1.2.1.exe) · [Release notes and update files](https://github.com/agnsha/medusa/releases/tag/v1.2.1)
 
-## Team workspace
+Sign in to GitHub with repository access to download the unsigned installer. Install the same version on every participating PC. Closing the window hides Medusa. To stop it completely, quit from the system tray.
 
-Select a trusted Git project from the header repository selector (or **More options** / **Ctrl+K**). Open **Desktop > Team settings** to host or join a workspace and manage keys, members, policy and shared context, then open **Desktop > Team workspace** (or press **Ctrl+K** and select **Go to Team workspace**) for task routing, lending, the queue, volunteer offers, activity and pause controls. Use the updated app on all PCs. Existing workspaces start with sharing and automatic sync off.
+## Team pooling
 
-- **Shared organization calls** lets a member lend unused daily calls. The owner sets a separate borrowing limit for each recipient. Requests use the recipient's allocation first, then an eligible lender's allocation. The project ceiling always applies. Lending 2 of 5 leaves at least 3 for your own requests if you have not spent any. These are call counts, not transferable ChatGPT or Claude subscriptions. Lenders do not provide credentials.
-- **Save worker offer** publishes your availability, UTC hours, assignment slots and daily limit. Volunteer tasks require acceptance. Open a draft in **Chat** for your local tools, review any finished run in **Outputs**, and send a text response or a reviewed Git patch. Compute requires a running local Ollama server on loopback port 11434 and an installed GGUF model. The worker sends only the task and project context to the model. It has no shell or file tools.
-- **Submit a task** defaults to Org API for owner or manager review. After each successful submission the form returns to that default. Choose Auto to try available local models first, then volunteers, then organization assessment with approval. Choose a specific route to prevent fallback. Use the line option to distribute up to eight independent tasks. Open a local draft in **Chat** for personal work without publishing the request.
-- **Sync workspace** exchanges signed changes. The owner schedules tasks. Each PC processes at most one model request per sync. Optional 30-second sync runs while the desktop app is running with that project selected. One member action may await acknowledgment at a time. Unaccepted offers expire after an hour. An assignment counts toward the daily limit even if released. Accepted work stays assigned until returned or released.
-- **Quick pause** stops new local contributions and withdraws lending when the owner receives the update. The owner can pause the pool globally. Changes propagate through sync. In-flight requests can finish. Revoke shared folder access separately when removing someone.
-- **Review in worktree** imports a volunteer patch into a separate worktree on the same base commit. Only tracked text edits up to 48 KiB are supported. Inspect the entire diff before publishing or testing. An optional integration check runs with local permissions. Use **Outputs** to review local runs, diffs and test logs, and merge separately. A changed base requires a refreshed patch.
-- **Phone remote** (open from **Desktop > Phone remote** or **Settings > Phone remote**) shows pool capacity and requests on the Desktop tab. A paired phone can pause sharing, accept volunteer offers and authorize individual assessments according to the paired desktop's role. Only enable this on a trusted network.
+**Start with a volunteer task.** You need two people, two Windows PCs with Git, a local copy of the same project on each PC and a private folder that syncs between them. You can complete the example below without an AI account, a local model or an organization API key.
 
-The **Desktop > Team workspace** dashboard keeps the latest 100 activity entries. All folder readers can see shared tasks, results, patches and offers. Keep secrets out of these files. Set provider-side spending limits before enabling paid requests.
+- The **owner** creates the workspace, adds members, sets limits and runs the scheduler. The owner’s PC must sync for requests to move forward. A **manager** can also approve assessments and change shared project policy and context.
+- A **member** can request help, offer help or both. A **worker** is a member who offers time or local computing capacity.
+- The **shared folder** carries signed requests, offers and results. Your **Git checkout** is your local working copy of the code. Keep these separate. Pooling does not sync your whole repository or merge anyone’s edits. Use Git to exchange project revisions.
+- Everyone with folder access can read its contents, including tasks, project notes, answers, patches and any business account details. Signatures verify who sent a message. They do not hide its contents. Never put passwords, private keys, tokens or confidential material in the folder or task text.
 
-## Set up a team
+### Set up a team
 
-1. Each person selects their own trusted local Git checkout with a committed branch from the header repository selector, then opens **Desktop > Team settings**. Each checkout has a public project key. Verify these keys with each other outside the shared folder.
-2. The owner chooses **Create workspace** and selects a new, private folder synchronized across the team, outside every repository. Use a service with authenticated access and restrict it to approved members. Medusa does not operate a sync server.
-3. On the owner PC open **Organization keys** and save dedicated OpenAI and Anthropic API keys. Skip keys for volunteer or local-model work. OpenAI is required for organization assessment. Anthropic is used for eligible coding comparisons. The local key vault uses Electron safeStorage under your Windows profile. Keep this PC and its SQLite data private. For managed deployments MEDUSA_ORG_OPENAI_KEY and MEDUSA_ORG_ANTHROPIC_KEY are optional process-level fallbacks across projects. Clearing local keys does not remove those fallbacks.
-4. The owner saves shared project notes, a workspace daily call cap and each person's public key, display name and daily call cap. A cap of zero stops spending. Remove someone from the sync folder separately to revoke read access.
-5. Members paste the owner's public project key into **Join a workspace** in **Desktop > Team settings** and choose their synced copy of the folder. Once added, open **Desktop > Team workspace** (or **Ctrl+K** > **Go to Team workspace**) to sync, lend calls, offer volunteer/compute capacity, or submit one task or batch at a time. The owner controls membership, borrowing limits and credentials in **Desktop > Team settings**; managers can change project policy and context there and approve individual assessments in **Desktop > Team workspace**.
-6. In **Desktop > Team workspace**, the owner clicks **Sync workspace** to receive signed requests. For organization work, the owner can authorize an assessment directly. Manager and phone approvals run on the next owner sync. Each accepted request uses the shared context as of owner import. API responses are shared with everyone who can read the folder. Members click **Sync workspace** to see results.
-7. Still in **Desktop > Team workspace**, the owner can accept Astra's answer or approve an eligible premium comparison. Choose between randomized answers. Any member can open a completed plan as a local draft in **Chat**, inspect it, start a separate native-agent run (tracked in **Tasks**), and review the changes in **Outputs**. This step uses the local user's own account permissions.
+1. **Both people** open their own trusted Git checkout using the repository selector at the top of Medusa. Choose a branch with at least one commit. Open **Desktop > Team settings** and use **Copy public key**. This identifies your checkout. Exchange only public keys and verify them with each other over a separate trusted channel.
+2. **Owner** creates an empty private folder outside all Git checkouts using a folder sync service the team controls. Give only approved teammates access. In **Create workspace**, click **Choose folder and create** and select that folder. Medusa does not provide the folder sync service.
+3. **Member** waits for the folder to sync, then pastes the owner’s public key under **Join a workspace** and clicks **Choose shared folder and join**. Select the local copy of the same shared folder.
+4. **Owner** enters the member’s key and display name, sets a positive daily call cap and clicks **Save member**. A member cap of zero disables participation, including volunteering. Leave lending off and organization keys empty for the example. A positive cap alone does not make a paid request.
+5. **Owner, then member** click **Sync workspace**. Open **Desktop > Team workspace** or press **Ctrl+K** and choose **Go to Team workspace**. Look for both names. Sharing and automatic sync start off.
+
+### Try your first handoff
+
+1. **Member** opens **Pool usage > Volunteer for tasks**. Set one assignment slot and a daily limit of one task. Set both UTC hours to 0 for all-day availability. Click **Save worker offer**. Sync the owner, then the member so the offer is acknowledged.
+2. **Owner** opens **Submit a task**, selects **Volunteer** and picks the member under **Assign to**. Enter “What should the cart show when there are no items? Suggest one test.” Click **Sign and send to owner** and sync.
+3. **Member** syncs, opens the offer and clicks **Accept task**. Sync the owner, then the member. Enter “Show an empty cart message. Test that checkout is disabled when the last item is removed.” Click **Send answer**.
+4. **Owner** syncs and opens **Teammate response**. The job should show **Complete**. Sync the member again to see the final status. The slot is free again, but the member has used today’s one task. Increase the daily limit or wait until the next UTC day before offering more.
+
+Allow the folder service to finish copying changes between steps. With automatic sync enabled, Medusa watches the folder and checks every 30 seconds as a fallback while the app is running with that project selected. Automatic sync can also start opted-in model work and approved API calls. Only one member action can wait for owner acknowledgment at a time.
+
+### Choose where a request goes
+
+| Route | What happens | What you need |
+| --- | --- | --- |
+| **Volunteer** | A person accepts and replies with text or a reviewed patch. Pick a specific teammate to keep the task with them, or leave it open to eligible volunteers. | An available volunteer. No automatic paid fallback. |
+| **Compute** | A teammate’s local AI model answers automatically during sync. It sees the task and shared project context and has no file or shell tools. | A PC offering local compute. The task waits if none is free. |
+| **Org API** | The owner’s PC sends the task and context to an external AI provider for a paid assessment after owner or manager approval. | Organization keys, available budget and approval. This is the default after every submission. |
+| **Auto** | Medusa tries available compute first, then a volunteer. If neither is available, it requests approval for an organization assessment. | Choose this only if you are comfortable with all three routes. |
+
+Choose a specific route to control where the request can go. You can submit up to eight independent tasks by putting one on each line and enabling the line option. For private work, open a local draft in **Chat** instead of sending it to the team.
+
+### Offer capacity and control usage
+
+Open **Team workspace > Pool usage**. Choose one worker mode, volunteer or compute. Lending organization calls is a separate choice.
+
+- **Volunteer for tasks** when you want to review requests yourself. **Release task** gives up the assignment. An untargeted task can go to another worker. If the named volunteer declines a targeted task, the requester must choose someone else.
+- **Share local compute** only on a PC where you want automatic model runs. Start Ollama on `127.0.0.1:11434`, check the installed model name with `ollama list`, enter a local GGUF model name and click **Save worker offer**. Cloud models are rejected. Each PC processes at most one model request per sync. This uses your PC’s resources.
+- **Assignment slots** limit simultaneous work. **Daily limit** caps contributions across both worker modes. A pending offer reserves a slot and daily capacity. Acceptance counts once, even if you later release the task. A completed compute answer counts once. Two slots with one daily task left means only one open slot. Hours use UTC, can cross midnight and cover the full day when start and end match.
+- **Pool organization calls** lets you enter how many unused calls you will lend per day. Click **Share organization calls**. Set lending to zero to stop future loans. A borrower uses their own allowance first, then an eligible lender’s, subject to the owner’s borrowing limit and workspace cap. For example, lending two of five unused calls leaves at least three for yourself. Personal ChatGPT and Claude subscriptions, logins and token balances stay separate.
+- **Quick pause** stops new local contributions and requests withdrawal of lending and any business pledge. Sync with the owner to propagate the change. The owner can pause the whole pool. Work already in flight can finish. To remove someone, disable their membership and separately revoke their folder access.
+
+### Review results and troubleshoot
+
+- **Queued** means the task is waiting for a matching worker. Check the selected route, target, UTC hours, available slots, daily limits and pause controls. **Submitted** on the Org API route means approval is needed. Approved requests may still need an owner sync.
+- **Offered** reserves capacity for up to an hour. **Accepted** work stays assigned until returned or released. If a compute offer expires or fails, check the contributing PC and any existing work before retrying. Medusa avoids silently running the same compute ticket twice.
+- **Nothing changed after sync?** Check that both PCs selected the right project, the folder service finished syncing and the owner is online. Sync the owner and then the member. Check the latest 100 activity entries before resubmitting.
+- **Got an answer?** Inspect it before opening it in **Chat**. Running a plan locally uses your own tools and permissions. Review results in **Outputs**. For code, use **Export tracked patch** and **Review in worktree**. A worktree is a separate checkout for inspection. Both sides need the same base commit. Only tracked text edits up to 48 KiB are supported. Review the diff before running checks or merging.
+- **Using a phone?** A [paired Android phone](#phone-remote) can show capacity and requests, pause sharing, accept volunteer offers or authorize assessments according to the desktop user’s role. The phone is optional.
+
+### Enable paid organization requests
+
+Skip this section for volunteer-only or local-model teams. On the owner PC, open **Team settings > Organization keys**. Save a dedicated OpenAI API key for assessments and an Anthropic key for eligible coding comparisons. Set provider spending limits, a workspace daily cap and per-member caps and borrowing limits. Keep shared project notes suitable for sending to the provider. The owner imports context when receiving the request. Responses are visible to folder readers.
+
+The owner PC protects stored keys with Electron safeStorage under its Windows profile. Keep that profile and its SQLite data private. Managed deployments can set `MEDUSA_ORG_OPENAI_KEY` and `MEDUSA_ORG_ANTHROPIC_KEY` as process-level fallbacks across projects. Clearing saved keys leaves those fallbacks in place. For monthly dollar limits see [Business accounts and shared budgets](#business-accounts-and-shared-budgets).
 
 ### Spending and routing
 
 - Each provider request reserves one call from the member and project counters before network access. Failed calls keep their reservation. Counters roll over at the next reservation after midnight UTC. One assessment and one premium approval cost two calls. Each request has a 4,096 output-token cap. Configure monetary limits separately with each provider.
-- [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) at low effort assesses every team request. At least 4/5 technical complexity and three independent work units are required for premium eligibility. A member cannot choose a model. The owner can decline or approve the recommendation.
+- [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) at low effort assesses approved Org API requests. At least 4/5 technical complexity and three independent work units are required for premium eligibility. A member cannot choose a model. The owner can decline or approve the recommendation.
 - The shortlist is based on dated [Arena coding](https://arena.ai/leaderboard/agent/code) and [frontend](https://arena.ai/leaderboard/code/webdev/frontend) snapshots from December 12–13, 2026. Opus 5.5 challenges coding plans and Astra Max challenges visual plans. These comparisons evaluate text plans. They do not test rendered graphics. No live leaderboard feed is used.
 - With three or more comparisons and at least two-thirds wins in a category, the challenger becomes preferred for approved premium work in that category. The initial Astra Low call and owner approval still apply.
 - Project notes and task results provide shared context. Provider context windows, personal subscriptions, login sessions and token balances remain separate. See [Claude Code integration rules](https://code.claude.com/docs/en/legal-and-compliance).
@@ -63,10 +102,6 @@ Use Windows x64 with Node 22.23 or newer, Git, stable Rust MSVC, Visual Studio C
 The Rust component signs and verifies team messages, calls organization APIs, validates assessments and gates premium eligibility. Electron and TypeScript handle the desktop, local SQLite state, Windows key protection, call reservations, approval UI, native workers and Git integration. Tests simulate paid calls. Validate access and billing with a small authorized request before deploying to a team.
 
 ## Testing a team handoff
-
-Use a private synced folder and only exchange **public** keys. Folder readers can see shared tasks and responses. Remove access at the storage provider when removing a teammate. Keep local credentials and private work out of shared tasks.
-
-For automatic updates, turn on sync on each participating computer while the project is selected. This allows approved calls and opted-in local inference. Folder events trigger updates, with a 30-second fallback. If the owner's copy is offline, changes still need to reach it. Use **Sync workspace** for a manual retry. Check the shared balance and your own borrowing limit separately. Organization calls buy assessments, while a volunteer receives work for review.
 
 For an isolated Windows test, point MEDUSA_BUILD_DIR to the folder containing win-unpacked and run `node smoke-team.mjs`. It uses two disposable profiles on one PC and no organization keys. Use `node smoke.mjs --packaged` for the wider app checks.
 

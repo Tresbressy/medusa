@@ -5,6 +5,7 @@ import { lstat, readFile, writeFile, rename } from 'node:fs/promises'
 import { command } from './providers'
 import { available, logPool, schedule, validateOffer, type Offer } from './pool'
 import { localModel } from './pool-worker'
+import { poolLoad } from './pool-capacity'
 import { currentPlan } from './plan'
 import type { Store } from './store'
 export type Member = {
@@ -247,11 +248,19 @@ export class Workspace {
       m = t.members.find((x) => x.key === t.key)
     if (!m?.cap) return
     const canApprove = !t.paused && !data.pendingPool && (m.key === t.owner || !!m.manager)
+    const loads = poolLoad(t.jobs)
+    const now = new Date()
+    const count = (kind: 'volunteer' | 'compute') =>
+      t.paused ? 0 : t.members.filter((member) => {
+        const load = loads.get(member.key)
+        return member.offer && (load?.active ?? 0) < member.offer.slots &&
+          available(member, kind, now, load?.reserved)
+      }).length
     return {
       revision: t.revision,
       remaining: Math.max(0, t.cap - (t.day === day() ? t.used : 0)),
-      volunteers: t.paused ? 0 : t.members.filter((x) => available(x, 'volunteer')).length,
-      compute: t.paused ? 0 : t.members.filter((x) => available(x, 'compute')).length,
+      volunteers: count('volunteer'),
+      compute: count('compute'),
       sharing: !!t.business?.accounts[m.key]?.pledge || !!m.lend || !!(data.offer?.limit && (data.offer.volunteer || data.offer.model)),
       canApprove,
       jobs: t.jobs.map((j) => ({

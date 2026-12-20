@@ -42,10 +42,12 @@ it('signs, assigns, accepts and returns a volunteer result once', async () => {
   expect(job.worker).toBe(account.key)
   await w('sync')
   expect(worker.snapshot('local')?.jobs[0].canAccept).toBe(true)
+  expect(worker.snapshot('local')?.volunteers).toBe(0)
   await expect(w('answer', { id, answer: 'premature' })).rejects.toThrow()
   await w('accept', { id })
   await h('sync')
   await w('sync')
+  expect(worker.snapshot('local')?.volunteers).toBe(0)
   await w('answer', { id, answer: 'done' })
   await h('sync')
   expect((await h('sync')).team!.jobs[0]).toMatchObject({
@@ -53,6 +55,7 @@ it('signs, assigns, accepts and returns a volunteer result once', async () => {
     answer: 'done',
   })
   await w('sync')
+  expect(worker.snapshot('local')?.volunteers).toBe(1)
   await w('poolPause')
   expect(worker.snapshot('local')?.sharing).toBe(false)
   expect((await h('sync')).team!.members[1].offer?.limit).toBe(0)
@@ -74,10 +77,10 @@ it('respects manager permission and reserves only once across repeated sync', as
   expect(calls).toBe(1)
 }, 30000)
 it('auto routes only to opted in compute and never repeats a ticket', async () => {
-  const { h, w, worker } = await setup()
+  const { h, w, worker, owner } = await setup()
   const model = vi.fn(async () => 'local result')
   worker.infer = model
-  await w('offer', { offer: { ...offer, model: 'llama' } })
+  await w('offer', { offer: { ...offer, model: 'llama', slots: 2, limit: 1 } })
   await h('submit', { route: 'auto', goal: 'model task' })
   await h('pauseAll', { paused: true })
   await h('sync')
@@ -85,6 +88,7 @@ it('auto routes only to opted in compute and never repeats a ticket', async () =
   expect(model).not.toHaveBeenCalled()
   await h('pauseAll', { paused: false })
   await h('sync')
+  expect(owner.snapshot('project')).toMatchObject({ volunteers: 0, compute: 0 })
   await w('sync')
   await w('sync')
   expect(model).toHaveBeenCalledTimes(1)
