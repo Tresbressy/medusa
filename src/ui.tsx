@@ -106,6 +106,8 @@ function App() {
     [update, setUpdate] = useState<Update>({ version: '', status: 'idle' }),
     [page, go] = useState<Page>(location.hash === '#team-pool' && currentPlan().team ? 'Team workspace' : 'Chat'),
     [goal, write] = useState(''),
+    // The composer holds a teammate's plan from the Team workspace: the run it starts always asks for approval.
+    [fromTeam, setFromTeam] = useState(false),
     [attachments, setAttachments] = useState<Attachment[]>([]),
     [pickingFiles, setPickingFiles] = useState(false),
     [settings, configure] = useState<Settings>(),
@@ -134,6 +136,10 @@ function App() {
   const accessButton = useRef<HTMLButtonElement>(null)
   const powerButton = useRef<HTMLButtonElement>(null)
   const draftGeneration = useRef(0)
+  // Clearing the composer ends the teammate's draft, so your own next goal keeps your approvals setting.
+  useEffect(() => {
+    if (!goal.trim()) setFromTeam(false)
+  }, [goal])
   const slow = useAfter(!s)
   // Dialogs, menus and the palette turn out of the button that opened them, and back into it.
   const shownLayer = useRef({ modal: '' as ModalName, menu: '' as MenuName, palette: false })
@@ -385,8 +391,9 @@ function App() {
       // The composer's pills (approvals, thinking power) are what count, even if Run settings were opened before.
       const id: string = await api.send('start', {
         goal,
-        settings: { ...settings, access: s.settings.access, power: s.settings.power },
+        settings: { ...settings, access: fromTeam ? 'ask' : s.settings.access, power: s.settings.power },
         attachments: attachments.map(({ id }) => id),
+        from: fromTeam ? 'team' : undefined,
       })
       write((now) => (now === goal ? '' : now))
       setAttachments((now) => (now === attachments ? [] : now))
@@ -460,7 +467,7 @@ function App() {
     if (!state.root && !(await choose())) return
     open('start')
   }
-  function draft(text = '') {
+  function draft(text = '', team = false) {
     ++draftGeneration.current
     if (pickingFiles) void api.send('cancelAttachmentPick').catch(() => {})
     discardAttachments(attachments)
@@ -468,6 +475,7 @@ function App() {
       navigate('Chat')
       select('')
       write(text)
+      setFromTeam(team && !!text)
       setAttachments([])
     }
     const focus = () => input.current?.focus()
@@ -608,8 +616,9 @@ function App() {
     access: accessLevels.map((level) => ({
       id: level,
       ...accessLabels[level],
-      checked: (s.settings.access ?? 'auto') === level,
+      checked: (fromTeam ? 'ask' : (s.settings.access ?? 'auto')) === level,
       warn: level === 'full',
+      ...(fromTeam && level !== 'ask' ? { disabled: true, detail: "Plans from teammates always ask first" } : {}),
       run: () => void send('settings', { ...s.settings, access: level }),
     })),
     // Also the project's: the next run, from here or the phone, picks its models by it (power.ts).
@@ -687,7 +696,7 @@ function App() {
           <TeamPage
             key={below + ':' + s.root}
             root={s.root}
-            usePlan={draft}
+            usePlan={(plan, own) => draft(plan, !own)}
             pool={below === 'Team workspace'}
             navigate={navigate}
           />
@@ -797,7 +806,7 @@ function App() {
             toolsRef={toolsButton}
             toolsOpen={menu === 'tools'}
             toggleTools={() => openMenu(shownLayer.current.menu === 'tools' ? '' : 'tools')}
-            access={s.settings.access ?? 'auto'}
+            access={fromTeam ? 'ask' : (s.settings.access ?? 'auto')}
             accessRef={accessButton}
             accessOpen={menu === 'access'}
             toggleAccess={() => openMenu(shownLayer.current.menu === 'access' ? '' : 'access')}

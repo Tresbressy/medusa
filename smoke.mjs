@@ -530,6 +530,28 @@ try {
     await main.getByRole('heading', { level: 1, name: 'Team workspace', exact: true }).waitFor()
     await main.getByPlaceholder(/Describe the engineering/).waitFor()
   })
+  await step("a teammate's answer opens as a draft that always asks for approval", async () => {
+    await main.getByRole('button', { name: /^Task queue/ }).first().click()
+    await main.getByRole('button', { name: /^Open as local draft/ }).first().click()
+    await rest()
+    assert.match(await task.inputValue(), /Proposed plan for human review/)
+    const pill = main.getByRole('button', { name: /^Approvals: / })
+    assert.equal(await pill.getAttribute('aria-label'), 'Approvals: Ask for approval')
+    await pill.click()
+    const menu = main.getByRole('menu', { name: 'Approvals' })
+    assert.equal(await menu.getByRole('menuitemradio', { name: /^Full access/ }).isDisabled(), true)
+    assert.equal(await menu.getByRole('menuitemradio', { name: /^Approve for me/ }).isDisabled(), true)
+    await menu.getByText('Plans from teammates always ask first').first().waitFor()
+    await main.keyboard.press('Escape')
+    // Clearing it hands the composer back to the project's own setting.
+    await task.fill('')
+    assert.equal(await pill.getAttribute('aria-label'), 'Approvals: Approve for me')
+    await place('Desktop')
+    await rest()
+    await row('Team workspace').click()
+    await rest()
+    await main.getByRole('heading', { level: 1, name: 'Team workspace', exact: true }).waitFor()
+  })
 
   // ---- Preference migration (real state, no runs) ----
   await main.setViewportSize({ width: 1280, height: 800 })

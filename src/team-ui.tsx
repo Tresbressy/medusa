@@ -485,7 +485,8 @@ function JobBody({
   pendingAccept: boolean
   draftAnswer: string
   memberName: (key: string) => string
-  usePlan: (goal: string) => void
+  // `own` is true only for words you typed yourself; anything else came from a teammate or the team's AI.
+  usePlan: (goal: string, own?: boolean) => void
   act: (op: string, data?: object) => Promise<void>
   onDraftChange: (value: string) => void
   variant?: 'card' | 'assigned'
@@ -861,7 +862,8 @@ export function TeamPage({
   navigate = () => {},
 }: {
   root: string
-  usePlan: (goal: string) => void
+  // `own` is true only for words you typed yourself; anything else came from a teammate or the team's AI.
+  usePlan: (goal: string, own?: boolean) => void
   pool?: boolean
   navigate?: (page: 'Team settings' | 'Team workspace') => void
 }) {
@@ -2004,7 +2006,7 @@ export function TeamPage({
                     type="button"
                     className="border"
                     disabled={!goal.trim()}
-                    onClick={() => usePlan(goal)}
+                    onClick={() => usePlan(goal, true)}
                   >
                     Open local draft <ArrowUpRight />
                   </button>

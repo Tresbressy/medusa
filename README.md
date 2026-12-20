@@ -79,7 +79,7 @@ The owner PC protects stored keys with Electron safeStorage under its Windows pr
 
 Ed25519 signatures verify messages. Shared files are readable by anyone with folder access. Keep secrets, personal information and sensitive source out of submissions and notes. Signing does not prevent deletion, denial of service or delays by the storage provider. Use one owner installation per workspace. Keep backups of the local profile and preserve checkout paths. Archive completed tasks to keep the queue below 40. The owner accepts signed requests up to seven days old.
 
-The Rust organization service returns text only. Shared patches require local import. A synced task cannot directly start a native agent or terminal. Review drafts for unsafe instructions before starting local execution. Git worktrees separate changes but cannot sandbox local processes. Only use trusted repositories, CLI configurations and test commands. Never give native workers access to organization credentials through project files.
+The Rust organization service returns text only. Shared patches require local import. A synced task cannot directly start a native agent or terminal. Review drafts for unsafe instructions before starting local execution. A run started from a teammate's task, answer or plan always uses **Ask for approval**, whatever the approvals pill says, so no worker starts before you approve its plan; running it again keeps that. Your own typed draft keeps your setting. Git worktrees separate changes but cannot sandbox local processes. Only use trusted repositories, CLI configurations and test commands. Never give native workers access to organization credentials through project files.
 
 ## Local agents
 
