@@ -115,6 +115,21 @@ export function Toast({ text, close }: { text: string; close: () => void }) {
     </button>
   )
 }
+// Asked once, after the first run lands. Either button answers it for good.
+export function StarPrompt({ star, close }: { star: () => void; close: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useMotion(ref, (el) => enter(el, { y: 16 }), [])
+  const done = (then?: () => void) => leave(ref.current, () => (then?.(), close()))
+  return (
+    <div ref={ref} role="status" className="error star-prompt">
+      <span>Your first run is merged. If Medusa helped, a star on GitHub helps other people find it.</span>
+      <button className="primary" onClick={() => done(star)}>
+        Star on GitHub
+      </button>
+      <button onClick={() => done()}>Not now</button>
+    </div>
+  )
+}
 // Holds unsaved edits; they are dropped when the modal unmounts (Escape or click outside).
 export function Draft<T>({
   initial,

@@ -46,6 +46,7 @@ const alerts: Record<string, string> = {
 }
 import { freshPath } from './providers'
 import { Store } from './store'
+import { repoUrl } from './star'
 import type { Provider } from './types'
 const smoke = !app.isPackaged && process.env.MEDUSA_SMOKE
 if (smoke) app.setPath('userData', smoke)
@@ -518,6 +519,8 @@ async function action(op: string, data: any) {
     case 'dashboard':
       if (Object.hasOwn(links, data)) await shell.openExternal(links[data as Provider])
       return
+    case 'star':
+      return shell.openExternal(repoUrl)
     case 'handoff':
       if (typeof data === 'string' && data.trim()) {
         clipboard.writeText(data)

@@ -25,7 +25,8 @@ import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
 import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles, noAgents } from './pages'
-import { Layer, Modal, Toast, ProfileForm, RunForm, ScheduleForm } from './dialogs'
+import { Layer, Modal, Toast, StarPrompt, ProfileForm, RunForm, ScheduleForm } from './dialogs'
+import { firstMerge, starKey } from './star'
 import {
   desktopPages,
   destinations,
@@ -276,6 +277,14 @@ function App() {
     if (s && !tray && (!at || at === document.body || at.closest('[inert]')))
       (shown ? surface : under).current?.focus({ preventScroll: true })
   }, [page, shown?.id])
+  // The star prompt: once, after a run is seen turning merged, unless it was already answered.
+  const [askStar, setAskStar] = useState(false)
+  const lastRuns = useRef<State['runs']>(undefined)
+  useEffect(() => {
+    if (!s) return
+    if (!tray && !localStorage.getItem(starKey) && firstMerge(lastRuns.current, s.runs)) setAskStar(true)
+    lastRuns.current = s.runs
+  }, [s?.runs])
   useEffect(() => {
     const stop = [
       api.listen('state', set),
@@ -348,7 +357,16 @@ function App() {
     edit(p || { id: '', provider: 'Codex', label: '', model: '', monitor: false, allowUnknown: false })
     open('profile')
   }
-  const toast = error && <Toast key={error} text={error} close={() => warn((e) => (e === error ? '' : e))} />
+  const star = askStar && (
+    <StarPrompt
+      star={() => send('star')}
+      close={() => {
+        localStorage.setItem(starKey, 'answered')
+        setAskStar(false)
+      }}
+    />
+  )
+  const toast = (error && <Toast key={error} text={error} close={() => warn((e) => (e === error ? '' : e))} />) || star
   if (tray) return <Tray state={s} send={send} refresh={refresh} toast={toast} />
   const runProps = { state: s, send, pending, setPending }
   const panel = inspected && <RunPanel key={inspected.id} run={inspected} {...runProps} />
