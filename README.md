@@ -12,7 +12,8 @@ Free and open source desktop app for Windows, with an Android companion.</p>
 <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-<!-- Demo: add a short silent screen recording here (docs/demo.gif or an MP4 uploaded to an issue). -->
+<p align="center"><img src="docs/demo.gif" alt="The Medusa window during a sample run: four tasks on a plan are handed to Codex, Claude Code and Cursor, ticked off one by one with a sentence on what each did, and the run ends ready to merge." width="900"></p>
+<p align="center"><sub>A sample run in the real Medusa window. The agents' steps are filled in for the recording.</sub></p>
 
 Medusa runs the coding agent CLIs you already use (Claude Code, Codex, Cursor and Antigravity) as a team. A lead agent turns your goal into a plan, hands each part to a worker in its own git worktree, and reviews every change before it reaches an integration branch. Nothing touches your branch until you approve the merge.
 
