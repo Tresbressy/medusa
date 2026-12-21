@@ -10,7 +10,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 - After your first merged run, Medusa asks once whether you'd like to star the project on GitHub. Either answer, Star on GitHub or Not now, means it won't ask again.
 - **Export results** on the Intelligence page saves the last benchmark as a report with a "Where Medusa loses" section, the raw numbers as JSON, and each task's raw log.
 - `THIRD_PARTY_NOTICES.md` lists every open source package that ships inside Medusa, with its licence, and the installer now includes it.
-- [PRIVACY.md](PRIVACY.md) lists every network connection Medusa makes, and [COMMITMENTS.md](COMMITMENTS.md) sets out the project's open source promises.
+- [PRIVACY.md](PRIVACY.md) lists every network connection Medusa makes, says plainly that your plans are never shared, and covers India's Digital Personal Data Protection Act, 2023. [TERMS.md](TERMS.md) and [TRADEMARKS.md](TRADEMARKS.md) cover use of the app and the name, and the website now has Privacy and Terms pages. [COMMITMENTS.md](COMMITMENTS.md) sets out the project's open source promises.
 - Contributor guides: [CONTRIBUTING.md](CONTRIBUTING.md), a code of conduct, a security policy, issue forms, and docs on [architecture](docs/ARCHITECTURE.md), [building](docs/BUILDING.md), [the benchmark](docs/BENCHMARK.md) and [updates](docs/UPDATES.md).
 
 ### Changed

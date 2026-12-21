@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 20 December 2026
+Last updated: 21 December 2026
 
 This policy covers the Medusa desktop app, the Medusa Android app and the Medusa website. Medusa is open source software made by the people listed in [AUTHORS](AUTHORS). Contact: [PRIVACY CONTACT EMAIL].
 
@@ -8,6 +8,7 @@ This policy covers the Medusa desktop app, the Medusa Android app and the Medusa
 
 - **We don't collect your data.** Medusa has no telemetry, analytics, crash reports, ads or tracking, and there's no Medusa account. The maintainers run no server that receives anything from the app.
 - **What the app stores stays on your computer and phone.**
+- **We never see, sell or share your plans.** Your plans, prompts and code are never sent to the maintainers or anyone else. They go only to the agent services you set up yourself and, if you use team mode, to the team folder you chose.
 - **The app connects to other services only to do what you ask:** your AI agents, the update feed, the voice model download, and your own phone or team folder. Each connection is listed below.
 - **The website sets no cookies and loads nothing from other sites.**
 
@@ -60,6 +61,15 @@ If you open an issue, a discussion or a pull request, or join the Discord server
 - Voice typing and the team features stay off until you use them.
 - Uninstalling Medusa leaves your project files untouched. To remove Medusa's local data, delete the Medusa folder in your user profile.
 - We hold no personal data about Medusa's users, so there's nothing for us to show you, correct or delete. If you think we hold something about you, write to the contact above and we'll answer within 30 days.
+
+## India: Digital Personal Data Protection Act, 2023
+
+Medusa's maintainers are based in India, so this policy follows India's Digital Personal Data Protection Act, 2023.
+
+- **The app:** the app doesn't send your personal data to the maintainers, so we don't process it. It stays on your own devices and goes only to the services listed above, under their own terms.
+- **What we do hold:** if you email us, we use your name, address and message only to reply, keep them only as long as that takes, and never sell or share them.
+- **Your rights:** you can ask us for a summary of any personal data we hold about you, have it corrected, completed, updated or erased, name someone to act for you, and raise a grievance. Write to [PRIVACY CONTACT EMAIL], and we'll answer within 30 days.
+- **Complaints:** if you're not satisfied with our answer, you can complain to the Data Protection Board of India.
 
 ## Children
 
