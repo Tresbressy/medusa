@@ -17,6 +17,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60 # a cold Rust cache builds three crates (team, hear, mobile) on Windows
     steps:
+      # Windows runners turn LF into CRLF on checkout and in every repository the tests create, so
+      # files read back would not match what was written or committed. Keep line endings as committed.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
