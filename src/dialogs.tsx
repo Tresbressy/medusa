@@ -420,3 +420,23 @@ export function RunForm({
     </Modal>
   )
 }
+
+// Every keyboard shortcut on one sheet (Ctrl+/).
+export function ShortcutSheet({ close, list }: { close: () => void; list: { keys: string; label: string }[] }) {
+  return (
+    <Modal title="Keyboard shortcuts" close={close}>
+      <dl className="shortcut-list">
+        {list.map((s) => (
+          <div key={s.keys}>
+            <dt>{s.label}</dt>
+            <dd>
+              {s.keys.split('+').map((k) => (
+                <kbd key={k}>{k}</kbd>
+              ))}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Modal>
+  )
+}

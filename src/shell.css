@@ -742,3 +742,80 @@ footer small {
     scale: 0.985;
   }
 }
+/* The usage rings: each signed-in agent's mark beside a ring that empties as its 5-hour limit is used. */
+.usage-rings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  width: 100%;
+  margin-bottom: var(--s2);
+  padding: var(--s2) 10px;
+  border-radius: var(--r1);
+  background: none;
+  text-align: start;
+}
+.usage-rings:hover {
+  background: var(--raised);
+}
+.usage-ring {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.usage-ring .logo {
+  width: 26px;
+  height: 26px;
+}
+.usage-ring .logo svg {
+  width: 14px;
+  height: 14px;
+}
+.usage-ring .ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+}
+.usage-ring .ring svg {
+  position: absolute;
+  inset: 0;
+  width: 36px;
+  height: 36px;
+}
+.usage-ring circle {
+  fill: none;
+  stroke-width: 3.5;
+}
+.usage-ring .ring-track {
+  stroke: var(--line-strong);
+}
+.usage-ring .ring-fill {
+  stroke: var(--accent-ink);
+  stroke-linecap: round;
+}
+.usage-ring[data-low] .ring-fill {
+  stroke: var(--warn-ink);
+}
+.usage-ring[data-low] .ring b {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.usage-ring .ring b[data-full] {
+  font-size: 9px;
+}
+.usage-ring .ring b {
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+/* On the rail only the rings show, one above the other. */
+.rail .usage-rings {
+  flex-direction: column;
+  padding-inline: 0;
+  align-items: center;
+}
+.rail .usage-ring .logo {
+  display: none;
+}

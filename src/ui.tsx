@@ -11,6 +11,7 @@ import {
   AlarmClock,
   ArrowUpRight,
   RefreshCw,
+  Keyboard,
   SlidersHorizontal,
   Pause,
   GitBranch,
@@ -25,7 +26,8 @@ import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
 import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles, noAgents } from './pages'
-import { Layer, Modal, Toast, StarPrompt, ProfileForm, RunForm, ScheduleForm } from './dialogs'
+import { Layer, Modal, Toast, StarPrompt, ProfileForm, RunForm, ScheduleForm, ShortcutSheet } from './dialogs'
+import { keysFor, shortcutFor, shortcuts, type ShortcutId } from './shortcuts'
 import { firstMerge, starKey } from './star'
 import {
   desktopPages,
@@ -45,7 +47,8 @@ import {
 } from './navigation'
 import { tapped, transit } from './morph'
 import { currentPlan } from './plan'
-import { accessLevels, powers, type State, type Settings, type Profile, type Update } from './types'
+import { accessLevels, powers, providers, type State, type Settings, type Profile, type Update } from './types'
+import { rings } from './usage-rings'
 import { TeamPage } from './team-ui'
 import { accessLabels, accessTitle, refreshLabel } from './labels'
 import { powerLabels, powerTitle } from './power'
@@ -176,6 +179,18 @@ function App() {
   }
   const setTheme = (next: string) => transit(() => setMode(next), { look: 'theme' })
   usePaletteHotkey(() => command(!shownLayer.current.palette && !document.querySelector('dialog[open]')))
+  // The keyboard shortcuts (shortcuts.ts). Not while a dialog or the palette is open, which take the keys.
+  const shortcutRun = useRef<(id: Exclude<ShortcutId, 'palette'>) => void>(undefined)
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const id = shortcutFor(e)
+      if (!id || e.defaultPrevented || shownLayer.current.palette || document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      shortcutRun.current?.(id)
+    }
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [])
   const dark = mode !== 'light'
   const recent = history === 'show'
   const sidebar = useRef<HTMLElement>(null)
@@ -537,12 +552,32 @@ function App() {
   const reachable = destinations.filter((d) => [...places.map((p) => p.name), ...desktopPages(team)].includes(d.name))
   // Pausing acts on the run on screen when there is one, else on the one working.
   const pausable = shown ?? inspected ?? current
+  const toggleSidebar = () => {
+    if (panelMode) return closePanel()
+    if (!wide.matches) return setPanel('nav')
+    setPinned('open')
+    putPanel('nav')
+  }
+  const goTo: Partial<Record<ShortcutId, Page>> = { chat: 'Chat', tasks: 'Tasks', outputs: 'Outputs', desktop: 'Desktop', usage: 'Accounts' }
+  shortcutRun.current = (id) => {
+    const to = goTo[id]
+    if (to) return reachable.some((d) => d.name === to) ? navigate(to) : undefined
+    if (id === 'new') return draft()
+    if (id === 'refresh') return void send('refresh')
+    if (id === 'settings') return setPanel('settings')
+    if (id === 'sidebar') return toggleSidebar()
+    if (id === 'shortcuts') return open('shortcuts')
+  }
+  const pageKeys: Partial<Record<Page, string>> = Object.fromEntries(
+    Object.entries(goTo).map(([id, page]) => [page, keysFor(id as ShortcutId)]),
+  )
   const commands: PaletteCommand[] = [
-    { id: 'new', label: 'New run', icon: SquarePen, run: () => draft() },
-    ...reachable.map((p) => ({ id: 'go ' + p.name, label: 'Go to ' + p.name, icon: p.icon, run: () => navigate(p.name) })),
-    { id: 'settings', label: 'Settings', icon: Gear, run: () => setPanel('settings') },
+    { id: 'new', label: 'New run', hint: keysFor('new'), icon: SquarePen, run: () => draft() },
+    ...reachable.map((p) => ({ id: 'go ' + p.name, label: 'Go to ' + p.name, hint: pageKeys[p.name], icon: p.icon, run: () => navigate(p.name) })),
+    { id: 'settings', label: 'Settings', hint: keysFor('settings'), icon: Gear, run: () => setPanel('settings') },
+    { id: 'shortcuts', label: 'Keyboard shortcuts', hint: keysFor('shortcuts'), icon: Keyboard, run: () => open('shortcuts') },
     { id: 'repo', label: 'Select repository', hint: folder(s.root), icon: FolderOpen, run: choose },
-    { id: 'refresh', label: 'Refresh usage', icon: RefreshCw, run: () => send('refresh') },
+    { id: 'refresh', label: 'Refresh usage', hint: keysFor('refresh'), icon: RefreshCw, run: () => send('refresh') },
     { id: 'config', label: 'Run settings', icon: SlidersHorizontal, run: () => open('config') },
     { id: 'phone', label: 'Phone remote', icon: Smartphone, run: () => open('phone') },
     {
@@ -737,6 +772,7 @@ function App() {
               close={closePanel}
               update={update}
               act={(step) => void send('update', step)}
+              usage={rings(s.probes, providers)}
             />
           ) : (
             <Preferences
@@ -765,12 +801,7 @@ function App() {
           status={projectStatus(all, shown)}
           panel={panelMode}
           rail={isWide && !panelMode}
-          toggle={() => {
-            if (panelMode) return closePanel()
-            if (!wide.matches) return setPanel('nav')
-            setPinned('open')
-            putPanel('nav')
-          }}
+          toggle={toggleSidebar}
           toggleRef={toggle}
           choose={choose}
           back={shown || !places.some((p) => p.name === page) ? back : undefined}
@@ -848,6 +879,7 @@ function App() {
               close={() => open('')}
             />
           )}
+          {modal === 'shortcuts' && <ShortcutSheet list={shortcuts} close={() => open('')} />}
           {modal === 'phone' && (
             <Modal side title="Phone remote" close={() => open('')}>
               <RemoteSettings />

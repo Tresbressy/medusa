@@ -16,6 +16,7 @@ import { existsSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { Engine } from './engine'
 import { recap } from './recap'
+import { taskbar } from './taskbar'
 import { recapPng } from './recap-image'
 import { bench, exportBench } from './bench'
 import { release } from 'node:os'
@@ -139,14 +140,24 @@ function broadcast() {
   observeWorkspace()
   for (const w of [main, popup]) if (w && !w.isDestroyed()) w.webContents.send('state', engine.state)
   remote?.push()
+  // The taskbar button: progress of the work under way, and the count in the window title.
+  if (main && !main.isDestroyed()) {
+    const bar = taskbar(engine.state.runs.filter((r) => r.root === engine.state.root))
+    main.setProgressBar(bar.progress, { mode: bar.mode })
+    if (main.getTitle() !== bar.title) main.setTitle(bar.title)
+  }
   // One Windows toast when a run reaches a state that needs the user.
   for (const r of engine.state.runs) {
     const was = seen.get(r.id)
     seen.set(r.id, r.status)
-    if (was && was !== r.status && alerts[r.status] && Notification.isSupported() && !main?.isFocused())
-      new Notification({ title: r.goal.slice(0, 80), body: alerts[r.status], icon })
-        .on('click', () => show())
-        .show()
+    if (was && was !== r.status && alerts[r.status] && !main?.isFocused()) {
+      // The taskbar button flashes until the window is focused, even with notifications turned off.
+      if (main && !main.isDestroyed()) main.flashFrame(true)
+      if (Notification.isSupported())
+        new Notification({ title: r.goal.slice(0, 80), body: alerts[r.status], icon })
+          .on('click', () => show())
+          .show()
+    }
   }
 }
 // Pairing token is kept encrypted with the Windows profile, like the organization keys.
@@ -707,6 +718,9 @@ app.whenReady().then(() => {
   main = windowFor(false)
   popup = windowFor(true)
   main.once('ready-to-show', () => show())
+  // The title shows run progress (taskbar.ts), so the page's own <title> doesn't replace it.
+  main.on('page-title-updated', (e) => e.preventDefault())
+  main.on('focus', () => main?.flashFrame(false))
   popup.on('blur', () => popup.hide())
   tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 24, height: 24 }))
   tray.setToolTip('Medusa · Agent usage')

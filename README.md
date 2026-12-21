@@ -20,6 +20,8 @@ Medusa runs the coding agent CLIs you already use (Claude Code, Codex, Cursor an
 - **Usage limits don't lose work:** when one agent runs out of usage mid-task, the next agent picks up its unfinished change instead of starting over. The checklist shows who picked it up.
 - **Agents that agree with each other:** when one agent decides a name, an interface or a library, every agent that works after it is told, so parallel agents don't build clashing code.
 - **A recap you can share:** save any finished run as a vertical picture, sized for a story or a short video, showing which agents did what.
+- **Usage at a glance:** a ring beside each agent in the sidebar corner shows how much of its 5-hour limit is left. The taskbar button fills as tasks finish and flashes when a run needs you.
+- **Keyboard shortcuts:** Ctrl+N starts a run, Ctrl+1 to Ctrl+4 switch pages, Ctrl+U shows account usage, and Ctrl+/ lists the rest.
 - **A benchmark you can rerun:** compare Medusa with a single agent on cost and on hidden checks, on your own machine.
 - **Phone companion:** follow a run's live checklist and pause, resume or merge from your Android phone over your local network.
 - **Team workspace:** ask teammates for help, borrow a teammate's local model, or share an organization's API budget, with signed messages through a folder your team already syncs.
