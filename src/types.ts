@@ -3,7 +3,19 @@ export const providers = ['Codex', 'Claude Code', 'Antigravity', 'Cursor', 'Chat
 export type Provider = (typeof providers)[number]
 export type Limit = { name: string; left: number | null; reset?: number; detail?: string }
 // What agent calls cost: dollars as the CLI reports them (Claude Code does; Codex reports tokens only) and tokens.
-export type Spent = { usd: number; tokens: number }
+// `tokens` is everything the CLI counted. The parts split it for measuring savings: `input` is input sent at full price,
+// `cacheRead` input served from the prompt cache (cheap), `cacheWrite` input written to it, `output` includes thinking.
+// The parts are unset when the CLI does not report them (Antigravity).
+export type Spent = { usd: number; tokens: number; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; calls?: number }
+// Adds one reading to a running total; parts a reading leaves out stay as they were.
+export function addSpent(a: Spent | undefined, b: Spent): Spent {
+  const out: Spent = { usd: (a?.usd ?? 0) + b.usd, tokens: (a?.tokens ?? 0) + b.tokens, calls: (a?.calls ?? 0) + (b.calls ?? 0) }
+  for (const k of ['input', 'output', 'cacheRead', 'cacheWrite'] as const)
+    if (a?.[k] !== undefined || b[k] !== undefined) out[k] = (a?.[k] ?? 0) + (b[k] ?? 0)
+  return out
+}
+// Who a call worked for: the lead planning or reviewing, or a worker doing a task.
+export type CallRole = 'plan' | 'work' | 'review'
 export type Probe = {
   installed: boolean
   identity?: string
@@ -25,6 +37,7 @@ export type Profile = {
   fallback?: string // the model a run falls back to when this one is busy or unavailable (power.ts)
   power?: Power // the thinking power that picked this profile's model and effort for a run (power.ts)
   browser?: string // for one call: the address of the shared browser's tools (browser-mcp.ts)
+  plain?: boolean // for one call: without Medusa's cache and turn flags, after the CLI refused them (providers.ts)
 }
 // How far agents may go without asking (the composer's approval pill), kept per project. Unset reads as 'auto'.
 export const accessLevels = ['ask', 'auto', 'full'] as const
@@ -81,7 +94,7 @@ export type Task = {
   rejected?: string // worker summary of the patch the lead last turned down, which you may approve once
   approved?: boolean // you approved the patch in its worktree: it is accepted without the lead
   // The unfinished change of an agent that ran out of usage partway, applied for the next agent to finish.
-  handoff?: { from: string; diff: string }
+  handoff?: { from: string; diff: string; why?: string } // why: the review that turned the change down, if it was
   relay?: string // the agent whose unfinished change this step's latest attempt picked up
   // Checklist (checklist.ts): who has the step, what it is doing now, and what it delivered.
   agent?: string // human label of the assigned agent, e.g. "Codex" or "Codex · Work"
@@ -113,6 +126,7 @@ export type Run = {
   pending?: { task: string; sha: string; base: string } // saved before each cherry-pick
   warning?: string // set after planning when the plan takes paths TASKS.md assigns to someone else; never a block
   spent?: Spent // what every agent call of the run cost, added up as the calls finish
+  spentBy?: Partial<Record<CallRole, Spent>> // the same, split by what the calls were for
   decisions?: Decision[] // what the agents decided for each other (decisions.ts), shared with every later worker
 }
 export type State = {

@@ -28,7 +28,8 @@ export async function clean(path: string) {
 }
 // What the planner reads of AGENTS.md (rules) and TASKS.md (shared work). Long files are normal, so they are never
 // refused: past the budget each keeps its start and end around a "[trimmed N characters]" marker, AGENTS.md first.
-export const RULES_BUDGET = 40000
+// 12k keeps the rules and current assignments; the planner can read the files for the rest (the prompt says so).
+export const RULES_BUDGET = 12000
 // TASKS.md keeps at least this share of the budget when AGENTS.md alone would fill it.
 const TASKS_SHARE = 0.25
 export type Rules = { text: string; notes: string[] }
