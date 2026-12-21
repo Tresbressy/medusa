@@ -12,9 +12,11 @@ import {
   Notification,
 } from 'electron'
 import { join, dirname } from 'node:path'
-import { existsSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { Engine } from './engine'
+import { recap } from './recap'
+import { recapPng } from './recap-image'
 import { bench, exportBench } from './bench'
 import { release } from 'node:os'
 import { safeStorage } from 'electron'
@@ -551,6 +553,20 @@ async function action(op: string, data: any) {
   switch (op) {
     case 'open':
       return openIDE(t?.path || r.path, r.profiles.find((p) => p.id === t?.worker)?.provider)
+    // Saves a vertical picture of a finished run, sized for a phone story or a short video.
+    case 'recap': {
+      if (!['ready', 'merged'].includes(r.status)) throw Error('The recap is ready once the run is')
+      const day = new Date(r.created).toISOString().slice(0, 10)
+      const picked = await dialog.showSaveDialog(main, {
+        title: 'Save run recap',
+        defaultPath: join(app.getPath('pictures'), `medusa-run-${day}.png`),
+        filters: [{ name: 'PNG image', extensions: ['png'] }],
+      })
+      if (picked.canceled || !picked.filePath) return
+      writeFileSync(picked.filePath, await recapPng(recap(r)))
+      shell.showItemInFolder(picked.filePath)
+      return picked.filePath
+    }
     case 'pause':
       return engine.pause(r)
     case 'again':

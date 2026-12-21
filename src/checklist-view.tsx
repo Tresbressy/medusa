@@ -78,6 +78,7 @@ export function Checklist({ run, detail }: { run: Run; detail?: (t: Task) => Rea
           const kind = c.step ? 'live' : c.result ? 'result' : 'reason'
           const meta = [
             c.agent,
+            t.relay && t.status !== 'queued' ? 'picked up from ' + t.relay : '',
             c.attempts > 1 && t.status !== 'accepted' ? 'try ' + c.attempts : '',
             c.finished ? clock(c.finished) : '',
           ].filter(Boolean)

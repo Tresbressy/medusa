@@ -8,6 +8,7 @@ import type { RunAttachment } from './attachments'
 import { currentPlan } from './plan'
 import { tune, type Role } from './power'
 import { invoke, probe, promptLimit } from './providers'
+import { record, section } from './decisions'
 import { agentName, redact, resultLine, stepLine } from './checklist'
 import { claimed, clean, commit, dirty, git, head, inspect, integrate, parse, plan, ranked, recover, rules, RULES_BUDGET, trim, verify } from './work'
 import {
@@ -54,7 +55,7 @@ const limited = (s: string) =>
 async function unfinished(t: Task, base: string): Promise<Task['handoff']> {
   if (!t.path || !existsSync(t.path)) return undefined
   const diff = await inspect(t, base).catch(() => '')
-  return diff ? { from: t.agent || 'Another agent', diff } : undefined
+  return diff ? { from: (t.agent || 'Another agent').split(' · ')[0], diff } : undefined
 }
 // Puts a handed-off change into a fresh worktree. Returns the line for the next agent's prompt, or '' when the
 // change no longer applies (other tasks moved the base), in which case the next agent starts clean.
@@ -677,6 +678,7 @@ export class Engine {
             const from = t.handoff?.from
             const carried = t.handoff ? await carry(dir, this.home, t.handoff) : ''
             t.handoff = undefined
+            t.relay = carried ? from : undefined
             if (carried) {
               t.step = `Continuing ${from}'s unfinished work`
               this.save(r, `${p.provider} picks up ${from}'s unfinished work · ${t.title}`)
@@ -685,7 +687,7 @@ export class Engine {
               r,
               p,
               dir,
-              `Implement only your task. Follow AGENTS.md. ${r.settings.access === 'full' ? 'Do not commit, push or change Git state. You may use the internet and install what the task needs.' : 'Keep repository changes inside this worktree. Do not commit, push, change Git state, install dependencies or edit other paths.'} Test your change where possible and summarize results.\nOverall goal: ${r.goal}\nTask: ${t.title}\nAllowed paths: ${JSON.stringify(t.files)}\nAcceptance: ${t.check}\nPrevious feedback: ${t.feedback || ''}${carried ? '\n' + carried : ''}` +
+              `Implement only your task. Follow AGENTS.md. ${r.settings.access === 'full' ? 'Do not commit, push or change Git state. You may use the internet and install what the task needs.' : 'Keep repository changes inside this worktree. Do not commit, push, change Git state, install dependencies or edit other paths.'} Test your change where possible and summarize results.\nOverall goal: ${r.goal}\nTask: ${t.title}\nAllowed paths: ${JSON.stringify(t.files)}\nAcceptance: ${t.check}\nPrevious feedback: ${t.feedback || ''}${carried ? '\n' + carried : ''}\n${section(r.decisions)}` +
                 references,
               false,
               signal,
@@ -763,6 +765,8 @@ export class Engine {
           r.pending = undefined
           // Once the cherry-pick ran, record it even if the run was cancelled meanwhile.
           t.status = 'accepted'
+          // Only an accepted change's decisions bind the later workers.
+          r.decisions = record(r.decisions, (results[i] as PromiseFulfilledResult<string>).value, t.agent ?? p.provider, t.id)
           t.feedback = t.lastReason = undefined
           t.step = undefined
           t.finished = Date.now()

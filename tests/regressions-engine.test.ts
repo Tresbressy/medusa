@@ -377,5 +377,29 @@ it("a worker that runs out of usage hands its unfinished work to the next agent,
   expect(t.status).toBe('accepted')
   expect(t.attempts, 'the limit does not count as a failed attempt').toBe(1)
   expect(t.handoff).toBeUndefined()
+  expect(t.relay, 'the checklist shows whose work was picked up').toBe('Codex')
   expect(readFileSync(join(run.path, cut.file), 'utf8')).toBe('first half\nsecond half\n')
+}, 30000)
+
+it('a decision one agent makes reaches the agents that work after it', async () => {
+  const prompts: Record<string, string> = {}
+  const { run } = await setup(
+    () => async (p, path, prompt, read) => {
+      if (read)
+        return prompt.startsWith('Plan')
+          ? JSON.stringify({ tasks: [task(0), task(1, { depends: ['t1'] })] })
+          : '{"pass":true,"reason":"ok"}'
+      const name = JSON.parse(prompt.split('Allowed paths: ')[1].split('\n')[0])[0]
+      prompts[name] = prompt
+      writeFileSync(join(path, name), 'x\n')
+      return name === 'file0.txt' ? 'Wrote it.\nDECISION: every id is camelCase' : 'Wrote it too.'
+    },
+    { enabled: ['Codex'], lead: 'Codex' },
+  )
+  expect(run.status, run.note).toBe('ready')
+  // The first worker is asked to share decisions; the second is given the first one's.
+  expect(prompts['file0.txt']).toMatch(/starts with DECISION:/)
+  expect(prompts['file0.txt']).not.toMatch(/every id is camelCase/)
+  expect(prompts['file1.txt']).toMatch(/- every id is camelCase \(Codex/)
+  expect(run.decisions?.map((d) => d.text)).toEqual(['every id is camelCase'])
 }, 30000)
