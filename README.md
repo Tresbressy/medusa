@@ -2,7 +2,7 @@
 
 Medusa helps you plan coding tasks, run local coding agents and review their changes. **Team pooling** lets people working on the same project ask a teammate for help, use a teammate’s local AI model or share an organization’s allowance for paid AI requests. Each person chooses what to contribute. You can also use Medusa on your own.
 
-[Download Medusa 1.2.1 for Windows x64](https://github.com/agnsha/medusa/releases/download/v1.2.1/Medusa-Setup-1.2.1.exe) · [Release notes and update files](https://github.com/agnsha/medusa/releases/tag/v1.2.1)
+[Download Medusa 1.2.1 for Windows x64](https://github.com/Tresbressy/medusa/releases/download/v1.2.1/Medusa-Setup-1.2.1.exe) · [Release notes and update files](https://github.com/Tresbressy/medusa/releases/tag/v1.2.1)
 
 Sign in to GitHub with repository access to download the unsigned installer. Install the same version on every participating PC. Closing the window hides Medusa. To stop it completely, quit from the system tray.
 

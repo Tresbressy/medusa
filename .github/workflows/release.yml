@@ -1,6 +1,6 @@
 name: release
 
-# Builds the Windows installer, publishes it to agnsha/medusa-releases (the feed) and to agnsha/medusa (so copies
+# Builds the Windows installer, publishes it to agnsha/medusa-releases (the feed) and to Tresbressy/medusa (so copies
 # from before the feed moved update once more and land on it), then checks that the updater finds and pulls it.
 # Needs the repository secret RELEASES_TOKEN: a token that can write releases on both repositories.
 on:
