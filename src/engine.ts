@@ -7,7 +7,7 @@ import { AttachmentFiles } from './attachment-files'
 import type { RunAttachment } from './attachments'
 import { currentPlan } from './plan'
 import { tune, type Role } from './power'
-import { invoke, probe, promptLimit } from './providers'
+import { browsable, invoke, probe, promptLimit } from './providers'
 import { record, section } from './decisions'
 import { agentName, redact, resultLine, stepLine } from './checklist'
 import { claimed, clean, commit, dirty, git, head, inspect, integrate, parse, plan, ranked, recover, rules, RULES_BUDGET, trim, verify } from './work'
@@ -84,6 +84,9 @@ function goals<T>(list: T[], most: number, goal: (x: T) => unknown, ok: (x: T) =
     })
   )
 }
+// Told to every agent that has the shared browser for a call (browser-mcp.ts).
+export const BROWSER_NOTE =
+  'A web browser is shared by every agent on this run (the medusa-browser tools). To look at a web page, use browser_open and browser_read there instead of fetching it yourself: the others see the same page, and a page you already read comes back as one line. Use browser_find to look for something on a long page.'
 export class Engine {
   state: State
   readonly attachments: AttachmentFiles
@@ -483,6 +486,11 @@ export class Engine {
     const q = this.state.probes[p.provider]
     const reason = reasonUnavailable(p, q, r.settings.reserve)
     if (reason) throw Error(p.provider + ' · ' + reason)
+    const link = browsable(p.provider) ? this.browser?.(p.label || p.provider) : undefined
+    if (link) {
+      p = { ...p, browser: link }
+      prompt += '\n\n' + BROWSER_NOTE
+    }
     try {
       const result = await this.call(p, path, prompt, read, signal, (text, limit, spent) => {
         if (spent) r.spent = { usd: (r.spent?.usd ?? 0) + spent.usd, tokens: (r.spent?.tokens ?? 0) + spent.tokens }
@@ -508,6 +516,8 @@ export class Engine {
       throw e
     }
   }
+  // The shared browser (browser-hub.ts): the address of its tools for one agent, while it is switched on.
+  browser?: (agent: string) => string | undefined
   current?: Run
   async execute(r: Run) {
     this.current = r

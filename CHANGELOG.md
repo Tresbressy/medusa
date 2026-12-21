@@ -12,6 +12,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 - Usage rings: the bottom-left corner shows each signed-in agent with a ring for how much of its 5-hour limit is left. Hover for the reset time, or select it to open Accounts.
 - Keyboard shortcuts for new runs, pages, settings, the sidebar and usage. Ctrl+/ lists them all, and the command palette shows each command's shortcut.
 - The taskbar button shows the progress of the work under way and flashes when a run is ready or needs you, and the window title shows how many tasks are done.
+- A shared browser: Claude Code and Codex open web pages in one browser that every agent on the run sees, instead of each fetching its own. A page an agent already read comes back as one line, and agents can search a page instead of reading all of it, which saves tokens. The Browser page shows the shared page, what each agent did and roughly how many tokens it saved. **Watch live** opens the window, and the switch on that page turns it off.
 - After your first merged run, Medusa asks once whether you'd like to star the project on GitHub. Either answer, Star on GitHub or Not now, means it won't ask again.
 - **Export results** on the Intelligence page saves the last benchmark as a report with a "Where Medusa loses" section, the raw numbers as JSON, and each task's raw log.
 - `THIRD_PARTY_NOTICES.md` lists every open source package that ships inside Medusa, with its licence, and the installer now includes it.

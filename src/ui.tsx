@@ -26,6 +26,7 @@ import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
 import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles, noAgents } from './pages'
+import { SharedBrowser } from './browser-view'
 import { Layer, Modal, Toast, StarPrompt, ProfileForm, RunForm, ScheduleForm, ShortcutSheet } from './dialogs'
 import { keysFor, shortcutFor, shortcuts, type ShortcutId } from './shortcuts'
 import { firstMerge, starKey } from './star'
@@ -728,6 +729,7 @@ function App() {
       )}
       {below === 'Accounts' && <Accounts state={s} send={send} editProfile={editProfile} refresh={refresh} />}
       {below === 'Intelligence' && <Intelligence state={s} send={(op) => void send(op)} />}
+      {below === 'Browser' && <SharedBrowser state={s} send={send} />}
       {below === 'History' && (
         <>
           <Title page="History" />

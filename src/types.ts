@@ -24,6 +24,7 @@ export type Profile = {
   effort?: string
   fallback?: string // the model a run falls back to when this one is busy or unavailable (power.ts)
   power?: Power // the thinking power that picked this profile's model and effort for a run (power.ts)
+  browser?: string // for one call: the address of the shared browser's tools (browser-mcp.ts)
 }
 // How far agents may go without asking (the composer's approval pill), kept per project. Unset reads as 'auto'.
 export const accessLevels = ['ask', 'auto', 'full'] as const
@@ -125,6 +126,7 @@ export type State = {
   history: { provider: Provider; at: number; limits: Limit[]; identity?: string }[]
   refreshing: boolean
   bench?: import('./savings').Bench // the last benchmark (bench.ts), or the one running
+  browser?: import('./browser-hub').BrowserState & { on: boolean; visible: boolean } // the shared browser, set by main
 }
 export const defaults = (profiles: Profile[]): Settings => ({
   access: 'auto',

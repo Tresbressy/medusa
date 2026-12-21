@@ -29,6 +29,9 @@ import { Updater } from './update'
 import { saveAttachments } from './attach'
 import { Hear, FILES_READY, voiceWords } from './hear'
 import { attachmentCount, type RunAttachment } from './attachments'
+import { BrowserHub, type Page } from './browser-hub'
+import { serve } from './browser-mcp'
+import { electronPage, sharedWindow } from './browser-page'
 const organization = {
   openai: process.env.MEDUSA_ORG_OPENAI_KEY ?? process.env.NEXUS_ORG_OPENAI_KEY,
   anthropic: process.env.MEDUSA_ORG_ANTHROPIC_KEY ?? process.env.NEXUS_ORG_ANTHROPIC_KEY,
@@ -42,6 +45,19 @@ let hear: Hear
 let remote: Remote | undefined
 let updater: Updater
 let pickingAttachments: AbortController | undefined
+// The shared browser (browser-hub.ts): one page every agent reads, in a window of its own that opens on first use.
+let shared: BrowserWindow | undefined
+let browser: BrowserHub
+const sharedWin = () => (shared && !shared.isDestroyed() ? shared : (shared = sharedWindow(() => !quitting, icon)))
+const sharedPage: Page = {
+  load: (url) => electronPage(sharedWin()).load(url),
+  read: () => electronPage(sharedWin()).read(),
+  back: () => electronPage(sharedWin()).back(),
+}
+const browserOn = () => engine.store.get<{ on: boolean }>('projects', 'browser')?.on !== false
+function browserState() {
+  engine.state.browser = { ...browser.state, on: browserOn(), visible: !!shared && !shared.isDestroyed() && shared.isVisible() }
+}
 const seen = new Map<string, string>()
 const alerts: Record<string, string> = {
   ready: 'Ready to review and merge',
@@ -578,6 +594,24 @@ async function action(op: string, data: any) {
       shell.showItemInFolder(picked.filePath)
       return picked.filePath
     }
+    case 'browser': {
+      if (data?.op === 'on') engine.store.put('projects', 'browser', { on: data.on !== false })
+      if (data?.op === 'show') {
+        const w = sharedWin()
+        if (!browser.state.url) await w.loadURL('about:blank')
+        w.show()
+        w.focus()
+        w.once('hide', () => (browserState(), broadcast()))
+      }
+      if (data?.op === 'shot') {
+        if (!shared || shared.isDestroyed() || !browser.state.url) return ''
+        const img = await shared.webContents.capturePage()
+        return img.resize({ width: 640 }).toJPEG(72).toString('base64')
+      }
+      browserState()
+      broadcast()
+      return true
+    }
     case 'pause':
       return engine.pause(r)
     case 'again':
@@ -667,6 +701,11 @@ app.whenReady().then(() => {
   const home = app.getPath('userData')
   const database = existsSync(join(home, 'nexus.sqlite')) ? 'nexus.sqlite' : 'medusa.sqlite'
   engine = new Engine(new Store(join(home, database)), home, broadcast)
+  browser = new BrowserHub(sharedPage, () => (browserState(), broadcast()))
+  browserState()
+  serve(browser)
+    .then((server) => (engine.browser = (agent) => (browserOn() ? server.url(browser.key(agent)) : undefined)))
+    .catch((e) => console.error('Shared browser:', e.message))
   const voice = join(home, 'voice')
   hear = new Hear(
     app.isPackaged

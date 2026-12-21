@@ -9,7 +9,7 @@ This policy covers the Medusa desktop app, the Medusa Android app and the Medusa
 - **We don't collect your data.** Medusa has no telemetry, analytics, crash reports, ads or tracking, and there's no Medusa account. The maintainers run no server that receives anything from the app.
 - **What the app stores stays on your computer and phone.**
 - **We never see, sell or share your plans.** Your plans, prompts and code are never sent to the maintainers or anyone else. They go only to the agent services you set up yourself and, if you use team mode, to the team folder you chose.
-- **The app connects to other services only to do what you ask:** your AI agents, the update feed, the voice model download, and your own phone or team folder. Each connection is listed below.
+- **The app connects to other services only to do what you ask:** your AI agents, the web pages they open in the shared browser, the update feed, the voice model download, and your own phone or team folder. Each connection is listed below.
 - **The website sets no cookies and loads nothing from other sites.**
 
 ## What the desktop app stores on your computer
@@ -37,6 +37,7 @@ Your project files stay where they are. Medusa works in git worktrees inside you
 | Local model (team compute) | Ollama on your own computer (`127.0.0.1:11434`) | Only if you offer local compute to your team | The task text and shared project context |
 | Team workspace | The shared folder your team chose, synced by your own sync service | When you sync | Signed requests, offers and results. Everyone with access to that folder can read them. |
 | Organization API calls | `api.anthropic.com` or `api.openai.com`, with your organization's key | Only after an owner or manager approves a paid request | The approved task |
+| Shared browser | The web pages your agents ask it to open, from your own computer | During a run, when an agent opens a page (you can switch it off on the Browser page) | A normal page request, like any browser. Its cookies are kept only until Medusa closes, it downloads nothing, and it refuses camera, microphone, location and notification requests. Its tools answer only on `127.0.0.1`, to the agents of your run. |
 | Links you click | Your web browser | When you click a link, such as a usage page | Nothing beyond opening the page |
 
 Like any internet request, these let the service at the other end see your IP address. GitHub, Hugging Face and your agent providers handle that under their own privacy policies.
