@@ -45,7 +45,7 @@ it('the installer publishes first to the same public repository the app updates 
   const publish = JSON.parse(readFileSync('package.json', 'utf8')).build.publish
   expect(publish[0]).toEqual({ ...feed, releaseType: 'release' })
   // Copies from before the move check the private repository, so releases still go there too for now.
-  expect(publish[1]).toMatchObject({ owner: 'agnsha', repo: 'medusa', private: true })
+  expect(publish[1]).toMatchObject({ owner: 'Tresbressy', repo: 'medusa', private: true })
 })
 it('a failure gives plain words, never the request, and the button works again', async () => {
   const u = new Updater('1.1.0', true, () => {})
