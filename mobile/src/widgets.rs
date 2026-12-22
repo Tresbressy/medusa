@@ -294,7 +294,7 @@ fn field_inner(ui: &mut Ui, id: Option<Id>, label: &str, value: &mut String, hin
         edit = edit.id(id);
     }
     let resp = edit
-        .hint_text(RichText::new(hint).color(FAINT))
+        .hint_text(RichText::new(hint).color(MUTED))
         .password(kind == ime::Field::Secret)
         .font(FontId::proportional(16.0))
         .desired_width(f32::INFINITY)
@@ -307,7 +307,7 @@ fn field_inner(ui: &mut Ui, id: Option<Id>, label: &str, value: &mut String, hin
         resp.surrender_focus();
     }
     if resp.has_focus() {
-        focus_ring(ui.painter(), resp.rect.expand(2.5), R_CONTROL + 4.5);
+        focus_ring(ui.painter(), resp.rect.expand(2.5), R_CONTROL + 2.5);
     }
     ui.add_space(2.0);
     resp
@@ -330,9 +330,9 @@ pub fn bar_in(p: &Painter, rect: Rect, frac: f32, color: Color32) {
     p.rect_filled(Rect::from_min_size(rect.min, vec2(w.max(h), h)), h / 2.0, color);
 }
 
-/// The focus ring of a field: a flat accent outline.
+/// The focus ring of a field: one solid 2 pt accent ring, as on the PC (no halo, no tint).
 pub fn focus_ring(p: &Painter, rect: Rect, radius: f32) {
-    p.rect_stroke(rect, radius, Stroke::new(2.0, ACCENT.gamma_multiply(0.7)), StrokeKind::Middle);
+    p.rect_stroke(rect, radius, Stroke::new(2.0, ACCENT), StrokeKind::Middle);
 }
 
 /// Centred empty state: a large icon on a raised disc, a headline and one line of help.

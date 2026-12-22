@@ -335,10 +335,18 @@ impl App {
                 let head_top = ui.cursor().top();
                 ui.add_space(26.0);
                 let k = motion::tween(time, enter + 0.1, 0.35);
-                rise(ui, k, |ui| section(ui, "Pick up where you left off"));
+                // the heading lines up with the cards' column, which a tablet centres
+                let w = ui.available_width().min(520.0);
+                let inset = (ui.available_width() - w) / 2.0;
+                rise(ui, k, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(inset);
+                        ui.vertical(|ui| section(ui, "Pick up where you left off"));
+                    })
+                });
                 measured.1 = ui.cursor().top() - head_top;
                 let rows_top = ui.cursor().top();
-                let w = ui.available_width().min(520.0);
                 ui.vertical_centered(|ui| {
                     ui.set_max_width(w);
                     for (i, run) in open.iter().enumerate() {
@@ -500,7 +508,7 @@ impl App {
                         let (done, total) = progress_of(&run);
                         let target = if total == 0 { 0.0 } else { done as f32 / total as f32 };
                         let shown = if motion::reduced() { target } else { ui.ctx().animate_value_with_time(Id::unique(("progress", &run.id)), target, 0.6) };
-                        let (r, _) = ui.allocate_exact_size(vec2(w, 4.0), Sense::hover());
+                        let (r, _) = ui.allocate_exact_size(vec2(w, PROGRESS_H), Sense::hover());
                         widgets::bar_in(ui.painter(), r, shown, progress_color(&run.status));
                         ui.add_space(6.0);
                         let n = run.tasks.len();
@@ -919,7 +927,7 @@ impl App {
                                         .show(ui);
                                     ime_action = ime::sync(ctx, &out.response, &mut draft, ime::Field::Prose);
                                     if out.response.has_focus() {
-                                        widgets::focus_ring(ui.painter(), out.response.rect.expand(2.5), R_CONTROL + 4.5);
+                                        widgets::focus_ring(ui.painter(), out.response.rect.expand(2.5), R_CONTROL + 2.5);
                                     }
                                     });
                                 });
@@ -1299,7 +1307,7 @@ fn run_card(ui: &mut Ui, run: &Run, now: f64, time: f64, live: bool, timer: &mut
         let frac = done as f32 / total as f32;
         let shown = ui.ctx().animate_value_with_time(Id::unique(("card-progress", &run.id)), frac, 0.6);
         ui.add_space(2.0);
-        bar(ui, shown, progress_color(&run.status), 4.0);
+        bar(ui, shown, progress_color(&run.status), PROGRESS_H);
     }
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
@@ -1374,7 +1382,7 @@ fn agent_row(ui: &mut Ui, a: &Agent, now: f64, last: bool) {
         let c = pos2(r.left() + 34.0, r.center().y);
         let shown = ui.ctx().animate_value_with_time(Id::unique(("left", &a.id)), a.left.unwrap_or(0.0) / 100.0, 0.7);
         let p = ui.painter();
-        match a.left.map(usage::level) {
+        match a.left.map(|_| usage::FILL) {
             Some(col) => {
                 paint::ring_gauge(p, c, 29.0, 5.0, shown, RAISED, |f| col.lerp_to_gamma(TEXT, 0.12 * (1.0 - f)));
                 widgets::text_at(p, c + vec2(0.0, -1.0), Align2::CENTER_CENTER, &format!("{:.0}", a.left.unwrap_or(0.0)), display(19.0), TEXT, -0.01);

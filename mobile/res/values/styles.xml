@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's window. Without a theme Android gives the activity its default theme, which has an action bar: the
+     app draws over it (it owns the whole surface), but the content area still starts under it, so the header sat
+     an action bar's height too low and the screen flashed white while starting. No action bar, the app's own
+     background from the first frame, and the system bars over the same dark ground. -->
+<resources>
+    <color name="medusa_bg">#080E0B</color>
+    <style name="Theme.Medusa" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/medusa_bg</item>
+        <item name="android:colorBackground">@color/medusa_bg</item>
+        <item name="android:statusBarColor">@color/medusa_bg</item>
+        <item name="android:navigationBarColor">@color/medusa_bg</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    </style>
+</resources>

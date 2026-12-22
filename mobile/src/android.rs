@@ -92,6 +92,21 @@ pub fn back_gesture_left(ctx: &Context) -> f32 {
     GESTURE_LEFT.load(Ordering::Relaxed).max(0) as f32 / ctx.pixels_per_point()
 }
 
+/// The status bar (with any notch or punch-hole) and the navigation bar, in pixels, as MedusaActivity measured them
+/// on this phone; -1 until it has.
+#[cfg(target_os = "android")]
+static SAFE_TOP: AtomicI32 = AtomicI32::new(-1);
+#[cfg(target_os = "android")]
+static SAFE_BOTTOM: AtomicI32 = AtomicI32::new(-1);
+
+/// The system bars above and below the app (top, bottom), in points, once MedusaActivity has measured them.
+#[cfg(target_os = "android")]
+pub fn safe_insets(ctx: &Context) -> (Option<f32>, Option<f32>) {
+    let ppp = ctx.pixels_per_point();
+    let at = |v: &AtomicI32| Some(v.load(Ordering::Relaxed)).filter(|v| *v >= 0).map(|v| v as f32 / ppp);
+    (at(&SAFE_TOP), at(&SAFE_BOTTOM))
+}
+
 /// Sends one of the keyboard bridge's commands to MedusaActivity's EditText (src/ime.rs).
 #[cfg(target_os = "android")]
 pub fn ime(cmd: crate::ime::Cmd) {
@@ -333,6 +348,14 @@ mod jni_exports {
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onGestureInsets(_: *mut JNIEnv, _: jclass, left: jint, _right: jint) {
         super::GESTURE_LEFT.store(left, super::Ordering::Relaxed);
+        super::wake();
+    }
+
+    /// The system bars changed (pixels): the status bar with any cutout, and the navigation bar.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onSafeInsets(_: *mut JNIEnv, _: jclass, top: jint, bottom: jint) {
+        super::SAFE_TOP.store(top, super::Ordering::Relaxed);
+        super::SAFE_BOTTOM.store(bottom, super::Ordering::Relaxed);
         super::wake();
     }
 

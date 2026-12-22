@@ -36,8 +36,8 @@ tokens from `src/ui.css` to keep it so.
   flat mint with `on-accent` ink. Other primary buttons are `text` on `bg`.
 - On white, mint is never text, a thin line or a focus ring: those use `#080E0B`. A mint fill on white gets a dark
   boundary (ticks, selected tabs, pills, switches), and progress fills are dark in light mode.
-- Reserve amber and red for phone warnings, errors and destructive actions. Use a dark red background for the
-  phone's connection-lost banner. Keep other surfaces neutral. The only gradients left are the select chevron and the
+- Both apps show warnings, errors and destructive actions in full-strength text with their icon and word, not in
+  amber or red. The phone's connection-lost banner is a `surface` card. Keep other surfaces neutral. The only gradients left are the select chevron and the
   neutral hatch that marks unknown usage.
 - One exception: Full access in the composer's approvals (`--caution`, orange `#FFA463` on dark, `#A84300` on
   white), because it lifts the agents' safety limits. It always comes with its words and an alert or shield icon.
@@ -93,16 +93,17 @@ and motion stay.
 | `bg` | `#080E0B` | screen background |
 | `panel` | `#121815` | the side drawer |
 | `surface` | `#171C1A` | cards, composer, sheets |
-| `raised` | `#212624` | pressed, inputs, the toggle track |
-| `high` | `#303533` | pressed on raised, the toggle thumb |
+| `raised` | `#212624` | pressed, inputs, the header's capsules |
+| `high` | `#303533` | pressed on raised, a segmented control's thumb |
 | `line` / `line-strong` | white at 10 % / 20 % | hairlines |
 | `text` / `muted` / `faint` | `#FFFFFF` / `#C4C5C4` / `#AEB0AF` | text, secondary, hints |
 | `accent` | `#B2F0CB` | primary buttons, focus ring, single-colour marks, progress, pull arc |
 | `accent-down` | `#95C9AA` | pressed accent |
 | `on-accent` | `#080E0B` | ink on mint |
-| `err` | `#EF7A6B` | errors and destructive actions |
-| `err_surface` | `#2B1E1C` | connection-lost banner |
-| `warn` | `#E9B25E` | warnings and paused states |
+| `err` | `#FFFFFF` | errors and destructive actions, with the alert icon and the word |
+| `err_surface` | `#171C1A` (`surface`) | connection-lost banner |
+| `warn` | `#C4C5C4` (`muted`) | "Connecting" lines and notices; a paused run is full-strength `text`, as on the PC |
+| `mark` (phone) | `#FFFFFF` | the Medusa mark itself. The PC's `mark` token (`#AEB0AF`) is the queued ring, which the phone draws in `faint`, the same colour |
 | `sky` | `#C4C5C4` | secondary marks |
 | `mark` | `#FFFFFF` | the Medusa mark; white on a black ground |
 
@@ -121,7 +122,7 @@ Phone structure: one icon set (Medusa's line icons, plain, no tinted tiles or em
 split by hairlines (the overview's Agents & usage / Settings / History; Desktop's Settings / Activity / History /
 About; Settings: Desktop and Pairing), never cards inside cards. Inner corners follow the outer ones: inner radius =
 outer radius − padding (the composer is 26 = the send button's 18 + its 8 inset; the banner's button 8 = 16 − 8; a
-pressed row in a sheet 16 = 28 − 12). Confirmations are bottom sheets with a title, one line on what happens and two
+pressed row in a sheet 10 = 22 − 12). Confirmations are bottom sheets with a title, one line on what happens and two
 answers named for the act ("Cancel run" / "Keep running", "Merge run" / "Not now"). Button labels say what pressing
 does: "Scan QR code", "Pair again", "Keep the current desktop", "Reconnect", "Restart camera", "Pause run".
 
@@ -174,7 +175,7 @@ points, on either app, so a size in one reads the same in the other.
 
 ## Shape and space
 
-4-pt grid. Radii: 10 (controls), 16 (cards), 22 (sheets, composer), full pill for chips and primary buttons.
+4-pt grid. Radii: 10 (controls and fields), 16 (cards), 22 (sheets and dialogs), 26 (the composer), full pill for chips and primary buttons.
 Touch targets at least 44 pt. Cards have no heavy borders: `surface` fill plus a 1 px `line`, and a soft shadow
 on light only.
 
@@ -190,7 +191,7 @@ the composer's +) are dropdowns anchored to their button with arrow keys, Home/E
 
 ## Motion
 
-One calm curve for every animation on both apps: sine ease-in-out, `cubic-bezier(0.37, 0, 0.63, 1)` (GSAP `sine.inOut`, `--ease` in CSS, `motion::ease` on the phone). Short and small: 140 ms for presses, 200 ms for enters, 260 ms for sheets, 320 ms for page morphs; slides of 16 px at most and scales no smaller than 0.97.
+One calm curve for every animation on both apps: an ease-out, `cubic-bezier(0.61, 1, 0.88, 1)` (`--ease` in CSS, `motion::ease` on the phone, a sine ease-out). Short and small: 160 ms for presses, 240 ms for enters, 260 ms for sheets, 320 ms for page morphs; slides of 16 px at most and scales no smaller than 0.97.
 Press: scale to 0.97. Lists: 35 ms stagger, capped at 8 items, once per visit. Live state: gentle pulse, never
 blinking. Everything snaps to its end state when the system asks for reduced motion.
 

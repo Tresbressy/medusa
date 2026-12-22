@@ -38,6 +38,8 @@ const COMPOSER: &str = "composer";
 const SPLASH: f64 = 0.95;
 /// How long the green check stays up after a pairing succeeds, before Home.
 const PAIRED_HOLD: f64 = 1.3;
+/// The widest the floating composer and tab bar grow (points): a tablet keeps them to a phone-like column.
+const CHROME_W: f32 = 640.0;
 /// Height of the floating tab bar (its capsule, and the round Desktop button beside it).
 const TAB_H: f32 = 60.0;
 /// Height of the floating header under the status bar: its capsules and the room around them.
@@ -1795,12 +1797,16 @@ impl App {
         let suggest = *s == Screen::Home && self.goal.is_empty() && self.pending.is_none() && !keyboard && full.height() > 560.0;
         let composer_top = composer_bottom - if home { self.composer_h } else { 0.0 };
         let content_bottom = composer_top - if suggest { SUGGEST_H + 10.0 } else { 0.0 };
+        // on a tablet or an unfolded phone the composer and the tabs keep to a centred column instead of
+        // stretching across the whole screen (on a phone the column is the screen)
+        let half = full.width().min(CHROME_W) / 2.0;
+        let (left, right) = (full.center().x - half, full.center().x + half);
         Lay {
             pad: Pad { top: bar_bottom - full.top() + 4.0 + 60.0 * banner, bottom: full.bottom() - content_bottom + 16.0 },
             bar: Rect::from_min_max(full.min, pos2(full.right(), bar_bottom)),
-            tabs: Rect::from_min_max(pos2(full.left(), tabs_top), pos2(full.right(), tabs_top + TAB_H)),
-            composer: Rect::from_min_max(pos2(full.left() + 12.0, composer_top), pos2(full.right() - 12.0, composer_bottom)),
-            suggest: suggest.then(|| Rect::from_min_max(pos2(full.left(), composer_top - 10.0 - SUGGEST_H), pos2(full.right(), composer_top - 10.0))),
+            tabs: Rect::from_min_max(pos2(left, tabs_top), pos2(right, tabs_top + TAB_H)),
+            composer: Rect::from_min_max(pos2(left + 12.0, composer_top), pos2(right - 12.0, composer_bottom)),
+            suggest: suggest.then(|| Rect::from_min_max(pos2(left, composer_top - 10.0 - SUGGEST_H), pos2(right, composer_top - 10.0))),
             fade_top: if home { content_bottom - 28.0 } else { tabs_top - 28.0 },
             keyboard,
         }
@@ -2559,7 +2565,7 @@ impl App {
                     .id(id)
                     // a custom frame replaces the theme's, so the padding lives on the frame
                     .frame(Frame::NONE.inner_margin(Margin { left: 0, right: 4, top: 15, bottom: 13 }))
-                    .hint_text(RichText::new(hint).color(FAINT))
+                    .hint_text(RichText::new(hint).color(MUTED))
                     .font(egui::FontId::proportional(16.0))
                     .desired_rows(1)
                     .desired_width(text_rect.width() - 4.0)
@@ -2961,7 +2967,7 @@ impl App {
             morph::Shape::new(Rect::from_center_size(pos2(rest.center().x, rest.bottom() - 40.0), vec2(160.0, 48.0)), 24.0),
             |s| s.shape,
         );
-        let grow = morph::Grow::new(from, morph::Shape::new(rest, 28.0));
+        let grow = morph::Grow::new(from, morph::Shape::new(rest, R_SHEET));
         let shape = grow.at(m);
         // closing, its words and buttons blend into the sheet's colour before it lands on the button (they are
         // never left to be cut away by the shrinking shape); reopening mid-way brings them back over a few frames
@@ -3137,7 +3143,7 @@ impl App {
                 if hide > 0.001 {
                     let k = motion::ease(m);
                     let fill = morph::blend(RAISED, SURFACE, k).gamma_multiply(hide.min(1.0));
-                    paint::fill_outline(ui.painter(), &paint::rounded_outline(rest, [28.0; 4]), |_| fill);
+                    paint::fill_outline(ui.painter(), &paint::rounded_outline(rest, [R_SHEET; 4]), |_| fill);
                 }
             });
             if displaced(tf, rest) {
@@ -3460,8 +3466,8 @@ fn presets(now: f64) -> Vec<(&'static str, String, f64, bool)> {
 
 /// Height of one row in the + sheet.
 const STARTER_H: f32 = 56.0;
-/// A pressed starter row's corners: the sheet's (28) less the list's inset (12).
-const STARTER_R: f32 = 16.0;
+/// A pressed starter row's corners: the sheet's (22) less the list's inset (12).
+const STARTER_R: f32 = R_SHEET - 12.0;
 
 /// One row of the + sheet: icon, name and the words it starts the goal with.
 fn starter_row(ui: &mut Ui, kind: Icon, title: &str, start: &str) -> egui::Response {
@@ -3734,16 +3740,23 @@ fn fit_zoom(ctx: &egui::Context) {
 fn insets(ctx: &egui::Context) -> (f32, f32) {
     #[cfg(target_os = "android")]
     {
-        // NativeActivity resizes its content view for the system bars and the keyboard, the surface stays full screen
+        // NativeActivity resizes its content view for the system bars and the keyboard, the surface stays full
+        // screen; MedusaActivity also measures the bars themselves (with a notch or punch-hole), which every phone
+        // sizes differently
+        let (safe_top, safe_bottom) = android::safe_insets(ctx);
+        let h = ctx.viewport_rect().height();
+        let (mut top, mut bottom) = (f32::NAN, f32::NAN);
         if let Some(app) = ANDROID.get() {
             let r = app.content_rect();
             let ppp = ctx.pixels_per_point();
-            let h = ctx.viewport_rect().height();
             if r.bottom > r.top {
-                return bars(r.top as f32 / ppp, r.bottom as f32 / ppp, h);
+                (top, bottom) = (r.top as f32 / ppp, r.bottom as f32 / ppp);
             }
         }
-        (32.0, 24.0)
+        if safe_top.is_none() && !top.is_finite() {
+            return (32.0, 24.0);
+        }
+        bars(Safe { top: safe_top, bottom: safe_bottom }, top, bottom, h)
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -3751,19 +3764,48 @@ fn insets(ctx: &egui::Context) -> (f32, f32) {
         if let Some(i) = ctx.data(|d| d.get_temp::<(f32, f32)>(Id::unique("test-insets"))) {
             return i; // a test's status bar and keyboard
         }
+        #[cfg(debug_assertions)]
+        if let Some(i) = devshot::insets() {
+            return i; // a screenshot's phone
+        }
         let _ = ctx;
         (0.0, 0.0)
     }
 }
 
-/// The top and bottom insets from where the content view starts and ends on a screen `h` points tall.
-/// Never panics: the keyboard cap (60 % of the screen) is at least the 16 pt floor even on a tiny window, and
-/// a NaN from a size Android has not reported yet falls back to the same insets as no content rect at all.
+/// The system bars as the phone measured them (points), when it has.
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+struct Safe {
+    top: Option<f32>,
+    bottom: Option<f32>,
+}
+
+/// The top and bottom insets on a screen `h` points tall, from the measured system bars (`safe`) and where the
+/// content view starts and ends (it ends above the soft keyboard). Every limit is a share of the screen, so a small
+/// phone, a tall one and a tablet each keep their own status bar: the header sits right under it, never lower.
+/// Never panics: the keyboard cap (60 % of the screen) is at least the 16 pt floor even on a tiny window, and a NaN
+/// from a size Android has not reported yet falls back to the same insets as no content rect at all.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))] // only Android has system bars; tests call it everywhere
-fn bars(content_top: f32, content_bottom: f32, h: f32) -> (f32, f32) {
-    let top = if !content_top.is_finite() { 32.0 } else { content_top.clamp(24.0, 64.0) };
-    let gap = h - content_bottom;
-    let bottom = if !gap.is_finite() { 24.0 } else { gap.clamp(16.0, (h * 0.6).max(16.0)) };
+fn bars(safe: Safe, content_top: f32, content_bottom: f32, h: f32) -> (f32, f32) {
+    let h = if h.is_finite() && h > 0.0 { h } else { 0.0 };
+    let measured = |v: Option<f32>| v.filter(|v| v.is_finite() && *v >= 0.0);
+    // the status bar the phone measured; without it, the content view's top (24 pt at least, for the clock)
+    let top = match measured(safe.top) {
+        Some(t) => t,
+        None if content_top.is_finite() => content_top.max(24.0),
+        None => 32.0,
+    }
+    .min((h * 0.2).max(24.0));
+    // the navigation bar, or the keyboard when the content view ends above it, whichever is taller
+    let gap = if content_bottom.is_finite() && h > 0.0 { h - content_bottom } else { f32::NAN };
+    let bottom = match (measured(safe.bottom), gap.is_finite()) {
+        (Some(b), true) => b.max(gap),
+        (Some(b), false) => b,
+        (None, true) => gap,
+        (None, false) => 24.0,
+    }
+    .clamp(16.0, (h * 0.6).max(16.0));
     (top, bottom)
 }
 
@@ -3884,7 +3926,8 @@ fn run_color(status: &str) -> Color32 {
     match status {
         "active" | "testing" => LIME,
         "ready" | "merged" => OK,
-        "paused" | "planning" => WARN,
+        "planning" => LIME, // live, as the PC shows it
+        "paused" => TEXT,   // full-strength text, with its word, as on the PC
         "blocked" => ERR,
         _ => MUTED,
     }
