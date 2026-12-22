@@ -4,23 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Store } from '../src/store'
 import { Engine } from '../src/engine'
-import { bench, exportBench, slug, summary, tasks } from '../src/bench'
+import { bench, exportBench, quick, slug, summary, tasks } from '../src/bench'
+import { answers } from './bench-answers'
 import { losses, report } from '../src/savings'
 import type { invoke, probe } from '../src/providers'
 
 const fake: typeof probe = async (name) => ({ installed: true, identity: name, updated: Date.now(), status: 'Connected', limits: [{ name: 'test', left: 80 }], models: [] })
-// Good answers for every task, as files.
-const right: Record<string, [string, string][]> = {
-  slug: [['slug.js', "exports.slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')\n"]],
-  sum: [['sum.js', "module.exports = (xs) => xs.reduce((a, b) => { const n = typeof b === 'number' ? b : Number(b); if (typeof b !== 'number' && (typeof b !== 'string' || b.trim() === '' || Number.isNaN(n))) throw new TypeError('not a number'); return a + n }, 0)\n"]],
-  todo: [['todo.js', "let items = [], next = 1\nexports.add = (title) => { const t = { id: next++, title, done: false }; items.push(t); return t.id }\nexports.done = (id) => { const t = items.find((t) => t.id === id); if (t) t.done = true }\nexports.list = () => items.map((t) => ({ ...t }))\nexports.remove = (id) => { const n = items.length; items = items.filter((t) => t.id !== id); return items.length < n }\nexports.clearDone = () => { const n = items.length; items = items.filter((t) => !t.done); return n - items.length }\n"]],
-  money: [
-    ['money.js', 'exports.round2 = (x) => Math.sign(x) * Math.round((Math.abs(x) + Number.EPSILON) * 100) / 100\n'],
-    ['price.js', "const { round2 } = require('./money.js')\nexports.withTax = (price, rate) => round2(price * (1 + rate))\n"],
-    ['cart.js', "const { round2 } = require('./money.js')\nexports.total = (items) => round2(items.reduce((sum, i) => sum + i.price * i.qty, 0))\n"],
-  ],
-}
-const which = (goal: string) => (goal.includes('slug') ? 'slug' : goal.includes('sum.js') ? 'sum' : goal.includes('money') ? 'money' : 'todo')
+// The right answer for the task a prompt is about: every prompt carries the goal.
+const short = tasks.slice(0, quick)
+const right = (prompt: string) => Object.entries(answers[tasks.find((t) => prompt.includes(t.goal))!.name])
 
 it('scores a plain call and a Medusa run on the same tasks with real cost, time and hidden checks', async () => {
   // The plain call (the goal alone, model left to the CLI) gets it wrong; Medusa's planned worker gets it right.
@@ -28,11 +20,11 @@ it('scores a plain call and a Medusa run on the same tasks with real cost, time 
     const team = prompt !== tasks.find((t) => t.goal === prompt)?.goal
     progress('', undefined, { usd: team ? 0.02 : 0.05, tokens: 1000 })
     if (prompt.startsWith('Plan')) {
-      const files = right[which(prompt)].map(([f]) => f)
+      const files = right(prompt).map(([f]) => f)
       return JSON.stringify({ tasks: [{ id: 't1', title: 'Do it', files, minutes: 5, skill: 'Backend', depends: [], check: 'Checks pass' }] })
     }
     if (read) return JSON.stringify({ pass: true, reason: 'Looks good' })
-    for (const [file, text] of right[which(prompt)]) writeFileSync(join(path, file), team ? text : 'module.exports = {}\n')
+    for (const [file, text] of right(prompt)) writeFileSync(join(path, file), team ? text : 'module.exports = {}\n')
     return 'done'
   }
   const home = mkdtempSync(join(tmpdir(), 'medusa-bench-test-'))
@@ -40,7 +32,7 @@ it('scores a plain call and a Medusa run on the same tasks with real cost, time 
   await e.refresh()
   const b = await bench(e, 'low')
   expect(b.running).toBe(false)
-  expect(b.cases.map((c) => c.name)).toEqual(tasks.map((t) => t.name))
+  expect(b.cases.map((c) => c.name)).toEqual(short.map((t) => t.name))
   for (const c of b.cases) {
     expect(c.medusa!.error, c.medusa!.error).toBeUndefined()
     expect(c.medusa!.passed).toBe(5)
@@ -50,12 +42,39 @@ it('scores a plain call and a Medusa run on the same tasks with real cost, time 
     expect(c.medusa!.seconds).toBeGreaterThan(0)
   }
   const s = summary(b)
-  expect(s.cases).toBe(tasks.length)
-  expect(s.passed).toMatchObject({ medusa: 5 * tasks.length, total: 5 * tasks.length })
+  expect(s.cases).toBe(quick)
+  expect(s.passed).toMatchObject({ medusa: 5 * quick, total: 5 * quick })
   expect(s.usd.saved).toBe(Math.round((100 * (s.usd.plain - s.usd.medusa)) / s.usd.plain))
   // Kept for the apps and for the next start.
   expect(new Store(join(home, 'db')).load().bench?.cases[2].medusa?.passed).toBe(5)
 }, 120000)
+
+it('Stop ends it, keeps the tasks measured both ways and drops the half-measured one', async () => {
+  let e: Engine
+  const agent: typeof invoke = async (_p, path, prompt, read, signal, progress) => {
+    progress('', undefined, { usd: 0.01, tokens: 10 })
+    const plain = tasks.some((t) => t.goal === prompt)
+    // The second task's plain call hangs until Stop reaches it.
+    if (plain && prompt === tasks[1].goal) {
+      setTimeout(() => e.benching!.abort(), 50)
+      await new Promise((_, no) => signal!.addEventListener('abort', () => no(Error('Cancelled'))))
+    }
+    if (prompt.startsWith('Plan')) return JSON.stringify({ tasks: [{ id: 't1', title: 'Do it', files: right(prompt).map(([f]) => f), minutes: 5, skill: 'Backend', depends: [], check: 'Checks pass' }] })
+    if (read) return JSON.stringify({ pass: true, reason: 'Looks good' })
+    for (const [file, text] of right(prompt)) writeFileSync(join(path, file), text)
+    return 'done'
+  }
+  const home = mkdtempSync(join(tmpdir(), 'medusa-bench-stop-'))
+  e = new Engine(new Store(join(home, 'db')), home, () => {}, agent, fake)
+  await e.refresh()
+  const b = await bench(e, 'low', tasks.length)
+  expect(b).toMatchObject({ running: false, error: 'Stopped by you' })
+  expect(b.cases).toHaveLength(tasks.length)
+  expect(b.cases[0].plain?.passed).toBe(5)
+  expect(b.cases.slice(1).every((c) => !c.plain && !c.medusa)).toBe(true)
+  expect(e.benching).toBeUndefined()
+  expect(summary(b).cases).toBe(1)
+}, 60000)
 
 it('counts only finished cases in the summary', () => {
   const side = { usd: 1, tokens: 10, seconds: 4, passed: 3, total: 5 }
@@ -99,11 +118,11 @@ it('exports the numbers, the report and every raw record to one folder', async (
   const agent: typeof invoke = async (_p, path, prompt, read, _signal, progress) => {
     progress('working on it', undefined, { usd: 0.01, tokens: 10 })
     if (prompt.startsWith('Plan')) {
-      const files = right[which(prompt)].map(([f]) => f)
+      const files = right(prompt).map(([f]) => f)
       return JSON.stringify({ tasks: [{ id: 't1', title: 'Do it', files, minutes: 5, skill: 'Backend', depends: [], check: 'Checks pass' }] })
     }
     if (read) return JSON.stringify({ pass: true, reason: 'Looks good' })
-    for (const [file, text] of right[which(prompt)]) writeFileSync(join(path, file), text)
+    for (const [file, text] of right(prompt)) writeFileSync(join(path, file), text)
     return 'done'
   }
   const home = mkdtempSync(join(tmpdir(), 'medusa-bench-export-'))
@@ -112,11 +131,11 @@ it('exports the numbers, the report and every raw record to one folder', async (
   const b = await bench(e, 'low')
   const dir = exportBench(b, home, { app: '1.2.1', platform: 'linux', exported: 1 })
   const files = readdirSync(dir).sort()
-  expect(files).toEqual(['REPORT.md', 'results.json', ...tasks.flatMap((t) => [slug(t.name) + '-medusa.json', slug(t.name) + '-plain.log'])].sort())
+  expect(files).toEqual(['REPORT.md', 'results.json', ...short.flatMap((t) => [slug(t.name) + '-medusa.json', slug(t.name) + '-plain.log'])].sort())
   const saved = JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'))
   expect(saved.meta.app).toBe('1.2.1')
   expect(saved.bench.logs).toBeUndefined() // a path on this computer, not part of the result
-  expect(saved.tasks).toHaveLength(tasks.length)
+  expect(saved.tasks).toHaveLength(quick)
   expect(readFileSync(join(dir, slug(tasks[0].name) + '-plain.log'), 'utf8')).toContain('working on it')
   expect(JSON.parse(readFileSync(join(dir, slug(tasks[0].name) + '-medusa.json'), 'utf8')).status).toBe('ready')
   expect(readFileSync(join(dir, 'REPORT.md'), 'utf8')).toContain('## Where Medusa loses')

@@ -23,7 +23,7 @@ import { replay } from './replay'
 import { posts, type ShareTo } from './card'
 import { taskbar } from './taskbar'
 import { cardPng } from './card-image'
-import { bench, exportBench } from './bench'
+import { bench, exportBench, quick, tasks } from './bench'
 import { release } from 'node:os'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
@@ -517,16 +517,17 @@ async function action(op: string, data: any) {
     // Benchmark (bench.ts): real agent calls on the person's accounts, so it asks first.
     case 'bench': {
       const choice = await dialog.showMessageBox(main, {
-        buttons: ['Cancel', 'Run benchmark'],
+        buttons: ['Cancel', `${quick} tasks`, `All ${tasks.length} tasks`],
         defaultId: 0,
         cancelId: 0,
         message: 'Benchmark Medusa?',
-        detail:
-          'Medusa does three small coding tasks twice in temporary folders: once as one plain agent call and once as a full Medusa run at your thinking power. It uses your agents\u2019 usage and can take a while.',
+        detail: `Medusa does each coding task twice in temporary folders: once as one plain agent call and once as a full Medusa run at your thinking power. It uses your agents\u2019 usage. All ${tasks.length} tasks take hours and a lot of usage, so start with ${quick}. You can stop at any time and keep the tasks already measured.`,
       })
-      if (choice.response === 1) void bench(engine).catch((e) => console.error('Benchmark:', e.message))
+      if (choice.response) void bench(engine, undefined, choice.response === 1 ? quick : tasks.length).catch((e) => console.error('Benchmark:', e.message))
       return
     }
+    case 'benchStop':
+      return engine.benching?.abort()
     // A race (racing.ts): real agent calls on the person's accounts, so it asks first.
     case 'race': {
       const choice = await dialog.showMessageBox(main, {
@@ -591,7 +592,7 @@ async function action(op: string, data: any) {
       if (data === 'check') await updater.check(true)
       if (data === 'download') await updater.download()
       if (data === 'restart') {
-        if (engine.controller || engine.racing || engine.merging || workspace.busy)
+        if (engine.controller || engine.racing || engine.benching || engine.merging || workspace.busy)
           throw Error('Pause or finish the active run before updating')
         updater.restart()
       }
@@ -758,7 +759,7 @@ app.on('second-instance', () => {
   if (main) show()
 })
 app.on('before-quit', (e) => {
-  if ((engine?.controller || engine?.racing || engine?.merging || workspace?.busy) && !quitting) {
+  if ((engine?.controller || engine?.racing || engine?.benching || engine?.merging || workspace?.busy) && !quitting) {
     e.preventDefault()
     show()
     dialog.showErrorBox('Work in progress', 'Wait for the active operation to finish or pause the active run before quitting.')
