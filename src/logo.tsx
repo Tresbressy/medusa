@@ -1,5 +1,5 @@
 import React from 'react'
-import { Boxes, Command, Orbit } from 'lucide-react'
+import { Boxes, Command, Orbit, Server } from 'lucide-react'
 import { isMore } from './agents'
 import { providers, type Provider } from './types'
 
@@ -42,6 +42,8 @@ export function Logo({ name }: { name: Provider }) {
       ) : isMore(name) ? (
         // Two letters, not the maker's own mark, which is theirs.
         <b>{letters(name)}</b>
+      ) : name === 'Open model' ? (
+        <Server />
       ) : (
         <Orbit />
       )}

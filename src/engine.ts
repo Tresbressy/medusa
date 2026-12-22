@@ -50,7 +50,7 @@ export function fit(patch: string, room: number) {
 }
 // A bare 429 is only a rate limit as an HTTP status, not as the end of a line number such as cli.js:2429.
 const limited = (s: string) =>
-  /rate.limit|quota exceeded|usage limit|too many requests|\b(?:status|code|error|http)\W{0,3}429\b/i.test(s)
+  /rate.limit|quota exceeded|usage limit|too many requests|key limit|budget limit|\b(?:status|code|error|http)\W{0,3}(?:429|402)\b/i.test(s)
 // What a worker left in its worktree when its usage ran out: the patch so far, if it is one a review could take.
 async function unfinished(t: Task, base: string): Promise<Task['handoff']> {
   if (!t.path || !existsSync(t.path)) return undefined
@@ -326,6 +326,22 @@ export class Engine {
       delete s.probes[provider]
     }
     this.notify()
+  }
+  // A shared model was connected (its name), or the one there was is gone: the Open model profile follows, and the
+  // project on screen may use it from the next run.
+  async opened(model = '') {
+    if (this.controller) throw Error('Finish the current run before changing the shared model')
+    const s = this.state,
+      p = s.profiles.find((x) => x.id === 'Open model')!
+    Object.assign(p, { model, identity: undefined })
+    this.store.put('accounts', p.id, p)
+    if (model && s.root && !s.settings.enabled.includes(p.id)) {
+      s.settings = { ...s.settings, enabled: [...s.settings.enabled, p.id] }
+      this.store.put('projects', s.root, s.settings)
+    }
+    delete s.probes['Open model']
+    await this.refreshing // a check already under way read the old connection
+    await this.refresh()
   }
   async project(dir: string) {
     if (this.controller) throw Error('Pause the active run first')
