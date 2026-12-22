@@ -28,6 +28,12 @@ it('the plan decides how many workers may run in parallel', () => {
   expect(() => e.settings({ ...settings, parallel: 2 }, false)).not.toThrow()
   expect(() => e.settings({ ...settings, parallel: 3 }, false)).toThrow('Invalid settings')
 })
+it('new runs use three workers, and a repository that saved another number keeps it', () => {
+  const store = new Store(':memory:')
+  expect(store.settings('C:/new', []).parallel).toBe(3)
+  store.put('projects', 'C:/old', { ...store.settings('C:/old', []), parallel: 4 })
+  expect(store.settings('C:/old', []).parallel).toBe(4)
+})
 it('the plan decides whether the team workspace is open', async () => {
   const w = new Workspace(new Store(':memory:'), '', '', () => '', {})
   await expect(w.act('p', 'get')).rejects.toThrow('not in your plan')

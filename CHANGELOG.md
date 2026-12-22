@@ -26,6 +26,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Changed
 
+- New runs use 3 workers unless you pick another number, instead of 4, because more than 2 or 3 mostly adds token cost. Repositories with saved run settings keep theirs, and **Max workers** in Run settings still goes up to 4.
 - Runs use fewer tokens:
   - The lead reviews a small patch (up to 6,000 characters in at most 3 files) on a lighter model at medium effort. Large patches, Max power and a model you chose on the account still get the lead's own model.
   - A patch the lead turns down goes to the retry, which fixes it instead of starting over.

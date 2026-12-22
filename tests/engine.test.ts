@@ -6,7 +6,7 @@ import { Store } from '../src/store'
 import { Engine } from '../src/engine'
 import { plan, git, head } from '../src/work'
 import { quota, type invoke, type probe } from '../src/providers'
-import { reasonUnavailable } from '../src/types'
+import { reasonUnavailable, type Settings } from '../src/types'
 const tasks = Array.from({ length: 4 }, (_, i) => ({
   id: 't' + (i + 1),
   title: 'Write file ' + i,
@@ -56,7 +56,7 @@ it('rejects overlapping paths and dependency cycles', () => {
   }
   expect(() => plan(JSON.stringify({ tasks: [{ ...tasks[0], depends: ['t1'] }] }))).toThrow()
 })
-async function setup(agent: typeof invoke, stage?: (engine: Engine, home: string) => Promise<string[]>) {
+async function setup(agent: typeof invoke, stage?: (engine: Engine, home: string) => Promise<string[]>, settings: Partial<Settings> = {}) {
   const home = mkdtempSync(join(tmpdir(), 'medusa-git-'))
   const dir = join(home, 'repo')
   await git(home, 'init', '-b', 'main', dir)
@@ -74,7 +74,7 @@ async function setup(agent: typeof invoke, stage?: (engine: Engine, home: string
   const e = new Engine(new Store(join(home, 'db')), home, () => {}, agent, fake)
   await e.project(dir)
   await e.refresh()
-  e.start('test', e.state.settings, await stage?.(e, home))
+  e.start('test', { ...e.state.settings, ...settings }, await stage?.(e, home))
   while (e.controller) await new Promise((r) => setTimeout(r, 30))
   return { e, dir, run: e.state.runs[0] }
 }
@@ -138,7 +138,7 @@ it('runs four isolated workers, retries a rejection and only merges on approval'
         : JSON.stringify({ pass: ++reviews !== 1, reason: 'try again' })
     writeFileSync(join(path, JSON.parse(prompt.split('Allowed paths: ')[1].split('\n')[0])[0]), 'done\n')
     return 'success'
-  })
+  }, undefined, { parallel: 4 })
   expect(run.status, run.note + JSON.stringify(run.tasks.map((t) => t.feedback))).toBe('ready')
   expect(
     new Set(

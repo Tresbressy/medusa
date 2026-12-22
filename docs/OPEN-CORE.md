@@ -31,4 +31,4 @@ Only work that costs money to run for other people, or that larger teams need an
 
 ## In the code today
 
-`src/plan.ts` sets limits for a "Free beta" plan: 4 parallel workers, 25 team members and 40 open team tasks. Its comment says paid plans would be added there. That would break rules 1 and 2. Before the first public release, the maintainers should either turn these into plain technical limits with no plan name, or remove the plan code.
+`src/plan.ts` sets limits for a "Free beta" plan: up to 4 parallel workers (new runs use 3), 25 team members and 40 open team tasks. Its comment says paid plans would be added there. That would break rules 1 and 2. Before the first public release, the maintainers should either turn these into plain technical limits with no plan name, or remove the plan code.
