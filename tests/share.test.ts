@@ -76,11 +76,13 @@ describe("Medusa's line in the history", () => {
   }, 60000)
 })
 
+// Put together here so the leaked-secrets check doesn't take it for a real one.
+const fakeKey = ['sk', 'live', '1234567890abcdef'].join('_')
 const task = (id: string, extra: Partial<Task> = {}): Task => ({ id, title: 'Step ' + id, files: ['src/' + id + '.ts'], depends: [], check: 'It works', skill: 'Backend', minutes: 5, status: 'accepted', attempts: 1, agent: 'Codex · Work · high', finished: 60000, ...extra })
 const run = (extra: Partial<Run> = {}): Run => ({
   id: 'r1', root: 'C:\\Users\\ana\\acme', base: '', branch: 'medusa/r1', path: 'C:\\Users\\ana\\work\\r1\\integration', goal: 'Bill <Acme> monthly',
   settings: { ...defaults([]), test: 'npm test' }, profiles: [], lead: '', leadAgent: 'Claude Code · opus', created: 0, status: 'ready', note: '', head: '',
-  tasks: [task('t1', { diff: '--- a/src/t1.ts\n+++ b/src/t1.ts\n@@ -1 +1 @@\n-old <b>\n+const API_KEY=sk_live_1234567890abcdef\n', result: 'Billed at C:/Users/ana/acme/src/t1.ts.' })],
+  tasks: [task('t1', { diff: '--- a/src/t1.ts\n+++ b/src/t1.ts\n@@ -1 +1 @@\n-old <b>\n+const API_KEY=' + fakeKey + '\n', result: 'Billed at C:/Users/ana/acme/src/t1.ts.' })],
   testLog: 'ok C:\\Users\\ana\\work\\r1\\integration\\t1.test.ts', ...extra,
 })
 

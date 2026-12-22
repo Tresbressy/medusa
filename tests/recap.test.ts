@@ -89,7 +89,7 @@ describe('run recap image', () => {
     expect(svg).not.toContain('tokens')
     // The pickup moves from the headline to the list.
     expect(svg).toContain('Codex finished 1 task after Claude Code')
-    expect(recap(run({ goal: 'Use API_KEY=sk_live_1234567890' }), { goal: true })).not.toContain('sk_live')
+    expect(recap(run({ goal: 'Use API_KEY=' + ['sk', 'live', '1234567890'].join('_') }), { goal: true })).not.toContain('sk_live')
   })
   it('wraps a long goal into at most four lines', () => {
     const lines = wrap('word '.repeat(60), 24, 4)
