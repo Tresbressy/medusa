@@ -27,10 +27,10 @@ jobs:
       - run: npx esbuild src/update.ts --bundle --platform=node --format=cjs --external:electron --external:electron-updater --outfile=update-check/update.cjs
       # Proves the harness and the download path on a release that exists today, in this private repository.
       - name: Updater pulls this repository's latest release
-        if: github.repository == 'agnsha/medusa'
+        if: github.repository == 'Tresbressy/medusa'
         run: npx electron update-check
         env:
-          MEDUSA_CHECK_PRIVATE: agnsha/medusa
+          MEDUSA_CHECK_PRIVATE: Tresbressy/medusa
           GH_TOKEN: ${{ github.token }}
       # The feed every installed copy uses. It passes once agnsha/medusa-releases is public and holds a release.
       - name: Updater pulls the latest release from the public feed

@@ -68,7 +68,7 @@ describe('run recap image', () => {
     expect(svg).toContain("Codex picked up Claude Code&#39;s work after")
     expect(svg).toContain('1 shared decision kept the agents')
     expect(svg).toContain('$1.50 of agent usage')
-    expect(svg).toContain('github.com/agnsha/medusa')
+    expect(svg).toContain('github.com/Tresbressy/medusa')
   })
   it('wraps a long goal into at most four lines', () => {
     const lines = wrap('word '.repeat(60), 24, 4)

@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const websiteDir = fileURLToPath(new URL('.', import.meta.url));
 const repo = join(websiteDir, '..');
-const github = 'https://github.com/agnsha/medusa/blob/main/';
+const github = 'https://github.com/Tresbressy/medusa/blob/main/';
 
 const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 

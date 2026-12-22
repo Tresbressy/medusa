@@ -54,7 +54,7 @@
       },
       {
         "provider": "github",
-        "owner": "agnsha",
+        "owner": "Tresbressy",
         "repo": "medusa",
         "private": true,
         "releaseType": "release"
