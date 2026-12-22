@@ -1,5 +1,5 @@
-﻿# Builds the APK: cargo-apk (native lib + manifest), then adds android/MedusaActivity.java as classes.dex,
-# zipaligns and signs again (cargo-apk cannot compile Java).
+﻿# Builds the APK: cargo-apk (native lib + manifest), then adds the Java in this folder as classes.dex and
+# provider.xml to the manifest, zipaligns and signs again (cargo-apk can do neither).
 #   powershell -ExecutionPolicy Bypass -File android\build.ps1           release, signed with D:\Android\medusa-release.jks
 #   powershell -ExecutionPolicy Bypass -File android\build.ps1 -Debug    debug, signed with the SDK debug key
 param([switch]$Debug)
@@ -54,9 +54,10 @@ try {
     Step { cargo apk build --lib @cargoFlags --features voice }
 
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory "$tmp\classes", "$tmp\dex" | Out-Null
+    New-Item -ItemType Directory "$tmp\classes", "$tmp\dex", "$tmp\manifest" | Out-Null
+    $java = @((Get-ChildItem "$root\android" -Filter *.java).FullName)
     # -parameters: JDK 21+ otherwise writes unnamed parameters for anonymous classes, and this d8 crashes on them
-    Step { & "$env:JAVA_HOME\bin\javac.exe" --release 11 -parameters -classpath $jar -d "$tmp\classes" "$root\android\MedusaActivity.java" }
+    Step { & "$env:JAVA_HOME\bin\javac.exe" --release 11 -parameters -classpath $jar -d "$tmp\classes" @java }
     $classes = @((Get-ChildItem -Recurse "$tmp\classes" -Filter *.class).FullName) # an array, or @classes splats characters
     $mode = if ($Debug) { '--debug' } else { '--release' }
     # d8.bat mangles Windows drive paths, so run the jar directly
@@ -65,6 +66,16 @@ try {
     Copy-Item "$out\medusa-remote-unaligned.apk" "$tmp\app.apk"
     Push-Location "$tmp\dex"
     try { Step { & "$bt\aapt.exe" add "$tmp\app.apk" classes.dex } } finally { Pop-Location }
+    # cargo-apk's manifest again, with the provider in it, compiled the same way and swapped in (as in build.sh)
+    $manifest = [IO.File]::ReadAllText("$out\AndroidManifest.xml").Replace('</application>', [IO.File]::ReadAllText("$root\android\provider.xml") + '</application>')
+    [IO.File]::WriteAllText("$tmp\AndroidManifest.xml", $manifest) # UTF-8 without a BOM, which aapt needs
+    Step { & "$bt\aapt.exe" package -f -M "$tmp\AndroidManifest.xml" -S "$root\res" -I $jar -F "$tmp\manifest.apk" }
+    Push-Location "$tmp\manifest"
+    try {
+        Step { & "$env:JAVA_HOME\bin\jar.exe" xf "$tmp\manifest.apk" AndroidManifest.xml }
+        Step { & "$bt\aapt.exe" remove "$tmp\app.apk" AndroidManifest.xml }
+        Step { & "$bt\aapt.exe" add "$tmp\app.apk" AndroidManifest.xml }
+    } finally { Pop-Location }
     Step { & "$bt\zipalign.exe" -f -p 4 "$tmp\app.apk" "$tmp\aligned.apk" }
     Step { & "$bt\apksigner.bat" sign --ks $ks --ks-key-alias $alias --ks-pass env:MEDUSA_KS_PASS --out "$out\medusa-remote.apk" "$tmp\aligned.apk" }
     Step { & "$bt\apksigner.bat" verify --print-certs "$out\medusa-remote.apk" }

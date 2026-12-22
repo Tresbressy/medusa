@@ -170,6 +170,15 @@ Returns `{ "ok": true }` or `{ "error": "message" }` with status `400`. `merge` 
 `{ "ok": true, "note": "Confirm on your PC" }`: the PC shows a question, and the change shows in a later snapshot
 only if it is confirmed there. A phone shows `note` instead of its own "done" line.
 
+## GET /api/recap?run=<run id>&goal=<0|1>&cost=<0|1>
+
+A finished run's recap for the phone to share, drawn by the desktop with the code behind its own share sheet:
+`{ "png": "<base64 PNG, 1080 × 1920>", "text": "<the post's words>" }`, with `Cache-Control: no-store`. The goal is in
+the picture only with `goal=1` exactly, and tokens and cost unless `cost=0`. Repository, branch, file and account names
+are never in it, and `text` never holds the goal. A picture takes a second or two and the desktop draws one at a time.
+`404` (`Run not found`) for a run it no longer lists, `409` while the run is not finished or nothing in it was done, and
+`500` with `{ "error": "..." }` when it can't be drawn. Desktops before this route answer `404` with `Not found`.
+
 ## GET /api/diff?run=<run id>&task=<task id>
 
 One step's changes, which the snapshot leaves out to stay small: `{ "diff": "<unified diff>", "cut": <bool> }`,

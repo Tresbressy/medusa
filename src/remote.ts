@@ -3,10 +3,11 @@ import type { Socket } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
-import { reasonUnavailable, type State } from './types'
+import { reasonUnavailable, type Run, type State } from './types'
 import { progress, step } from './checklist'
 import { fromInt16, hearLimit } from './hear'
 import { lines } from './savings'
+import { hasRecap, type RecapShow } from './recap'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
@@ -250,6 +251,12 @@ export class Remote {
   // Paired phones, and a callback that saves the list whenever it changes (a pairing, a revoke, a day's first use).
   devices: Device[] = []
   onDevices: (d: Device[]) => void = () => {}
+  // Draws a finished run's recap: the PNG, and the words that go with it, which never hold the goal.
+  picture: (run: Run, show: RecapShow) => Promise<{ png: Buffer; text: string }> = async () => {
+    throw Error('Recaps are not set up on this PC')
+  }
+  // One picture at a time: each one opens a hidden window.
+  drawing: Promise<unknown> = Promise.resolve()
   // The open sockets of each paired phone, so revoking one cuts its event stream and keep-alive at once.
   sockets = new Map<Socket, string>()
   constructor(
@@ -427,6 +434,24 @@ export class Remote {
         if (!task) return send(404, { error: 'Task not found' }, fresh)
         const diff = task.diff ?? ''
         return send(200, { diff: diff.slice(0, diffLimit), cut: diff.length > diffLimit }, fresh)
+      }
+      // A finished run's recap, drawn here by the same code as the PC's share sheet, for the phone to share. The goal
+      // is in the picture only when the phone asks for it with goal=1.
+      if (req.method === 'GET' && url.pathname === '/api/recap') {
+        const run = projectRuns(this.state()).find((r) => r.id === url.searchParams.get('run'))
+        if (!run) return send(404, { error: 'Run not found' }, fresh)
+        if (!hasRecap(run)) return send(409, { error: 'The recap is ready once the run is' }, fresh)
+        const show = { goal: url.searchParams.get('goal') === '1', cost: url.searchParams.get('cost') !== '0' }
+        this.drawing = this.drawing.then(async () => {
+          if (res.destroyed) return // the phone closed its sheet while this waited its turn
+          try {
+            const { png, text } = await this.picture(run, show)
+            send(200, { png: png.toString('base64'), text }, fresh)
+          } catch (e: any) {
+            send(500, { error: e?.message || String(e) }, fresh)
+          }
+        })
+        return
       }
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, {

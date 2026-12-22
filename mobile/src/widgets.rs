@@ -288,6 +288,30 @@ pub fn segmented(ui: &mut Ui, id: Id, options: &[&str], selected: usize, time: f
     picked
 }
 
+/// A setting with a switch at its end: its name, a line on what it means (none when empty) and the switch. The whole
+/// row is the target. On is a mint track with a dark knob at its right end, so it never reads by colour alone.
+pub fn switch_row(ui: &mut Ui, title: &str, hint: &str, on: bool, h: f32, time: f64) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h.max(TAP)), Sense::click());
+    let k = motion::follow(ui.ctx(), Id::unique(("switch", title)), on as u8 as f32, time);
+    let p = ui.painter();
+    let track = Rect::from_min_size(pos2(rect.right() - 46.0, rect.center().y - 13.0), vec2(46.0, 26.0));
+    p.rect(track, 13.0, HIGH.lerp_to_gamma(ACCENT, k), Stroke::new(1.0, LINE_STRONG.gamma_multiply(1.0 - k)), StrokeKind::Inside);
+    let knob = pos2(track.left() + 13.0 + 20.0 * k, track.center().y);
+    p.circle_filled(knob, 9.0, MUTED.lerp_to_gamma(ON_ACCENT, k));
+    let w = rect.width() - track.width() - 16.0;
+    let t = elided(ui, title, semibold(15.0), TEXT, w);
+    let top = |full: f32| rect.center().y - full / 2.0;
+    if hint.is_empty() {
+        p.galley(pos2(rect.left(), top(t.size().y)), t, TEXT);
+        return resp;
+    }
+    let g = elided(ui, hint, caption(), MUTED, w);
+    let y = top(t.size().y + 2.0 + g.size().y);
+    p.galley(pos2(rect.left(), y + t.size().y + 2.0), g, MUTED);
+    p.galley(pos2(rect.left(), y), t, TEXT);
+    resp
+}
+
 /// Labelled text field: caption label, raised fill, a flat accent ring while focused. `kind` picks the phone's
 /// keyboard for it (an address, a number, a token, which is also shown masked).
 pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, kind: ime::Field) -> Response {

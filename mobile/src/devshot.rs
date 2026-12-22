@@ -6,7 +6,7 @@
 //! `MEDUSA_ACT=scan@1;close@2.2;run@3;cancel@3.5;back@4;agents@5;home@6;settings@7` changes the screen at those seconds as the
 //! matching tap would (`run` opens the first run from its card, `send` sends a goal from Home), so shots can catch
 //! transitions mid-way. `tick` accepts the demo's running step (its checklist row ticks off). `prompts` and `merge`
-//! open those sheets, `toast` and `done` show an error and a success toast.
+//! open those sheets, `share` the finished run's recap (`goal` switches the goal in it), `toast` and `done` show an error and a success toast.
 //! `MEDUSA_DT=0.0167` runs egui's clock at that many seconds per frame, however long a frame takes to draw, so shots
 //! (`MEDUSA_SHOT_AT`) and scripted acts land on the same animation frames on any machine, even under a slow
 //! software renderer.
@@ -202,6 +202,13 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
             }
         }
         "merge" => app.open_sheet(crate::Sheet::Merge("r2".into())),
+        "share" => {
+            // the first finished run's recap; from the mock server its picture is RECAP_PNG
+            if let Some(id) = app.snap.as_ref().and_then(|s| s.runs.iter().find(|r| crate::recap::has_recap(r))).map(|r| r.id.clone()) {
+                app.open_share(ctx, &id);
+            }
+        }
+        "goal" => app.toggle_recap(ctx, true, false),
         "toast" => app.say("Can't reach the desktop at 192.168.1.20:47821. Check that Medusa is open.", crate::theme::ERR, ctx.input(|i| i.time), 30.0),
         "done" => app.say("Paused", crate::theme::OK, ctx.input(|i| i.time), 30.0),
         "settings" => {

@@ -7,6 +7,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -49,6 +50,7 @@ import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -852,6 +854,40 @@ public class MedusaActivity extends NativeActivity {
                 onPicked("", null, "This phone has no file picker");
             }
         });
+    }
+
+    /**
+     * Called from Rust (src/android.rs) to share a run's recap: the PNG goes to the app's cache, ShareProvider lends
+     * it to the app picked in Android's share sheet, and {@code text} (UTF-8) goes with it as the post's words.
+     */
+    public void share(final byte[] png, final byte[] text) {
+        new Thread(() -> {
+            java.io.File dir = new java.io.File(getCacheDir(), ShareProvider.DIR);
+            dir.mkdirs();
+            long now = System.currentTimeMillis();
+            java.io.File[] old = dir.listFiles();
+            if (old != null) {
+                for (java.io.File f : old) {
+                    if (now - f.lastModified() > 86_400_000L) f.delete(); // a day is enough for any app to read it
+                }
+            }
+            java.io.File file = new java.io.File(dir, "medusa-run-" + now + ".png");
+            try (java.io.OutputStream out = new java.io.FileOutputStream(file)) {
+                out.write(png);
+            } catch (java.io.IOException full) {
+                file.delete();
+                runOnUiThread(() -> Toast.makeText(this, "No space to save the picture", Toast.LENGTH_LONG).show());
+                return;
+            }
+            Uri uri = new Uri.Builder().scheme("content").authority(ShareProvider.AUTHORITY).appendPath(file.getName()).build();
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("image/png");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_TEXT, utf8(text));
+            send.setClipData(ClipData.newRawUri(null, uri)); // carries the read permission through the chooser
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            runOnUiThread(() -> startActivity(Intent.createChooser(send, null)));
+        }, "share").start();
     }
 
     /**

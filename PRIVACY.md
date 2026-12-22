@@ -33,7 +33,7 @@ Your project files stay where they are. Medusa works in git worktrees inside you
 | Update check | GitHub, the `agnsha/medusa-releases` release feed | When the app starts, then every 4 hours | A normal request for the release list. Downloads start only when you choose to update. |
 | Voice typing model | Hugging Face, a pinned revision of `lmz/candle-whisper` | The first time you use voice typing | A download request. Your voice is transcribed on your own computer and never leaves it. |
 | Agent CLIs | The service each agent CLI that you set up uses, such as Anthropic, OpenAI, Cursor or Google | During a run | Your task, project files and prompts, sent **by that CLI** under your own account and its maker's terms. Medusa adds nothing of its own. |
-| Phone link | Your phone, on your local network only | While the phone link is on | Run status and the actions you take. The desktop only answers private network addresses and refuses Windows "Public" networks. The link uses plain HTTP on your local network, protected by a token for each phone. |
+| Phone link | Your phone, on your local network only | While the phone link is on | Run status, the actions you take, and a recap picture when you share one from the phone. The desktop only answers private network addresses and refuses Windows "Public" networks. The link uses plain HTTP on your local network, protected by a token for each phone. |
 | Local model (team compute) | Ollama on your own computer (`127.0.0.1:11434`) | Only if you offer local compute to your team | The task text and shared project context |
 | Team workspace | The shared folder your team chose, synced by your own sync service | When you sync | Signed requests, offers and results. Everyone with access to that folder can read them. |
 | Organization API calls | `api.anthropic.com` or `api.openai.com`, with your organization's key | Only after an owner or manager approves a paid request | The approved task |
@@ -45,7 +45,7 @@ Like any internet request, these let the service at the other end see your IP ad
 
 ## The Android app
 
-The Android app connects only to your own desktop, over your local network. It saves the desktop's address and its pairing token on the phone. Voice typing runs on the phone.
+The Android app connects only to your own desktop, over your local network. It saves the desktop's address and its pairing token on the phone. Voice typing runs on the phone. When you share a recap, Android's share sheet gives the picture and a line of text to the app you pick, under that app's own terms. The text never holds your goal, and the picture holds it only if you turn that on. The phone keeps the picture in the app's cache and clears it when you share again a day or more later.
 
 ## The website
 

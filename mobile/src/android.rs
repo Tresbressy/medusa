@@ -154,6 +154,22 @@ pub fn pick_file() {
     jni_exports::call_activity(c"pickFile", c"()V", &[]);
 }
 
+/// Android's own share sheet, with a picture and the words that go with it (MedusaActivity.share).
+pub fn share(png: &[u8], text: &str) {
+    #[cfg(target_os = "android")]
+    jni_exports::call_activity_bytes(c"share", c"([B[B)V", &[png, text.as_bytes()], |a| a);
+    #[cfg(test)]
+    SHARED.with(|s| s.borrow_mut().push((png.to_vec(), text.to_string())));
+    #[cfg(not(any(target_os = "android", test)))]
+    let _ = (png, text);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What was handed to Android's share sheet.
+    pub static SHARED: std::cell::RefCell<Vec<(Vec<u8>, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Starts recording for voice typing, or stops it; the recording arrives through `take_heard`. The phone writes it
 /// down itself (voice.rs), or the paired PC does (POST /api/hear), so what is said never goes to Google.
 pub fn listen() {
@@ -234,21 +250,30 @@ mod jni_exports {
     /// The same with a text argument, passed as a `byte[]` of UTF-8 (JNI's own strings are "modified UTF-8", which
     /// mangles emoji): `args` gets the array's value and builds the whole argument list around it.
     pub fn call_activity_text(name: &CStr, sig: &CStr, text: &str, args: impl FnOnce(jvalue) -> Vec<jvalue>) {
-        let Ok(len) = i32::try_from(text.len()) else { return };
+        call_activity_bytes(name, sig, &[text.as_bytes()], |a| args(a[0]));
+    }
+
+    /// The same with several `byte[]` arguments: `args` gets their values in order.
+    pub fn call_activity_bytes(name: &CStr, sig: &CStr, bytes: &[&[u8]], args: impl FnOnce(Vec<jvalue>) -> Vec<jvalue>) {
         with_activity(name, sig, |env, keep| {
-            // SAFETY: env is valid for this thread (with_activity attached it); the array is a local reference that
-            // with_activity deletes after the call.
-            unsafe {
-                let f = &**env;
-                let (new, set) = (f.NewByteArray?, f.SetByteArrayRegion?);
-                let arr = new(env, len);
-                if arr.is_null() {
-                    return None;
+            let mut values = Vec::with_capacity(bytes.len());
+            for b in bytes {
+                let len = i32::try_from(b.len()).ok()?;
+                // SAFETY: env is valid for this thread (with_activity attached it); the array is a local reference
+                // that with_activity deletes after the call.
+                unsafe {
+                    let f = &**env;
+                    let (new, set) = (f.NewByteArray?, f.SetByteArrayRegion?);
+                    let arr = new(env, len);
+                    if arr.is_null() {
+                        return None;
+                    }
+                    keep.push(arr);
+                    set(env, arr, 0, len, b.as_ptr() as *const i8);
+                    values.push(jvalue { l: arr });
                 }
-                keep.push(arr);
-                set(env, arr, 0, len, text.as_ptr() as *const i8);
-                Some(args(jvalue { l: arr }))
             }
+            Some(args(values))
         });
     }
 

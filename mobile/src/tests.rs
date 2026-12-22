@@ -3028,8 +3028,12 @@ fn thinking_power_in_the_plus_sheet_picks_a_level_the_desktop_keeps() {
 }
 
 #[test]
-fn base64_matches_the_standard() {
-    assert_eq!([crate::base64(b""), crate::base64(b"M"), crate::base64(b"Ma"), crate::base64(b"Man"), crate::base64(&[255, 0, 254, 1])], ["", "TQ==", "TWE=", "TWFu", "/wD+AQ=="]);
+fn base64_matches_the_standard_both_ways() {
+    assert_eq!([crate::base64::encode(b""), crate::base64::encode(b"M"), crate::base64::encode(b"Ma"), crate::base64::encode(b"Man"), crate::base64::encode(&[255, 0, 254, 1])], ["", "TQ==", "TWE=", "TWFu", "/wD+AQ=="]);
+    for bytes in [&b""[..], b"M", b"Ma", b"Man", &[255, 0, 254, 1]] {
+        assert_eq!(crate::base64::decode(&crate::base64::encode(bytes)).as_deref(), Some(bytes));
+    }
+    assert_eq!([crate::base64::decode("TQ="), crate::base64::decode("T Q=")], [None, None], "not whole, not base64");
 }
 
 #[test]
@@ -3691,4 +3695,126 @@ fn a_merge_the_pc_must_confirm_says_so_instead_of_merged() {
     phone.idle(0.3);
     let text = phone.shown();
     assert!(text.contains("Confirm on your PC") && !text.contains("Merged"), "{text}");
+}
+
+/// A desktop that answers `GET /api/recap`, one connection at a time, with `status` and `reply`; the receiver gets
+/// each request's first line.
+fn recap_server(status: &str, reply: String) -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let (tx, rx) = channel();
+    let status = status.to_string();
+    std::thread::spawn(move || {
+        for sock in listener.incoming() {
+            let mut sock = sock.unwrap();
+            let head: Vec<String> = BufReader::new(sock.try_clone().unwrap()).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+            let resp = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len());
+            sock.write_all(resp.as_bytes()).unwrap();
+            if tx.send(head[0].clone()).is_err() {
+                return;
+            }
+        }
+    });
+    (port, rx)
+}
+
+impl Phone {
+    /// The project's ready run open, and its recap asked for from a desktop on `port`.
+    fn sharing(port: String) -> Self {
+        let mut phone = with_project();
+        phone.app.port = port;
+        phone.app.run = Some("r2".into());
+        phone.idle(1.5);
+        phone.tap(Phone::spot("share-recap").center());
+        phone
+    }
+
+    /// Frames until the picture asked for is there (or why not), then the sheet at rest.
+    fn drawn(&mut self) {
+        for _ in 0..500 {
+            self.idle(0.05);
+            if self.app.share.as_ref().is_some_and(|s| s.got.iter().any(|(k, _, r)| *k == s.show && r.is_some())) {
+                return self.idle(1.0);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the desktop's answer never arrived");
+    }
+}
+
+#[test]
+fn a_finished_runs_recap_goes_to_androids_share_sheet_without_the_goal_until_it_is_switched_on() {
+    use eframe::icon_data::IconDataExt;
+    let png = egui::IconData { rgba: [8, 14, 11, 255].repeat(9 * 16), width: 9, height: 16 }.to_png_bytes().unwrap();
+    let reply = serde_json::json!({ "png": crate::base64::encode(&png), "text": "Codex finished 1 task." }).to_string();
+    let (port, asked) = recap_server("200 OK", reply);
+    let mut phone = Phone::sharing(port);
+    assert_eq!(phone.app.sheet, Some(Sheet::Share));
+    let ask = || asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(ask(), "GET /api/recap?run=r2&goal=0&cost=1 HTTP/1.1", "the goal starts switched off");
+    phone.drawn();
+    let text = phone.shown();
+    for words in ["Share this run", "Show the goal", "Show tokens and cost", "Repository, branch, file and account names are never in the picture.", "Share picture"] {
+        assert!(text.contains(words), "{words}:\n{text}");
+    }
+    // the goal is asked for only once its switch is on; switching back shows the first picture without asking again
+    phone.tap(Phone::spot("recap-goal").center());
+    assert_eq!(ask(), "GET /api/recap?run=r2&goal=1&cost=1 HTTP/1.1");
+    phone.drawn();
+    phone.tap(Phone::spot("recap-goal").center());
+    phone.idle(0.5);
+    assert_eq!(phone.app.share.as_ref().unwrap().show, (false, true));
+    assert!(asked.try_recv().is_err(), "that picture is already here");
+    assert!(android::SHARED.with(|s| s.borrow().is_empty()), "nothing is shared before the button");
+    phone.tap(Phone::spot("recap-share").center());
+    assert_eq!(android::SHARED.with(|s| s.borrow().clone()), [(png, "Codex finished 1 task.".to_string())], "the PC's picture, byte for byte");
+    phone.idle(1.0);
+    assert!(phone.app.sheet.is_none() && phone.app.share.is_none(), "the sheet closes and lets its pictures go");
+    // opened again, the goal is off again
+    phone.tap(Phone::spot("share-recap").center());
+    assert_eq!(ask(), "GET /api/recap?run=r2&goal=0&cost=1 HTTP/1.1");
+}
+
+#[test]
+fn a_recap_the_pc_cannot_draw_says_why_and_can_be_tried_again() {
+    let (port, asked) = recap_server("404 Not Found", r#"{"error":"Not found"}"#.into());
+    let mut phone = Phone::sharing(port);
+    phone.drawn();
+    let text = phone.shown();
+    assert!(text.contains("Update Medusa on your PC to share recaps") && text.contains("Try again"), "{text}");
+    asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    phone.tap(Phone::spot("recap-share").center());
+    asked.recv_timeout(Duration::from_secs(5)).expect("asked again");
+    assert!(phone.app.sheet.is_some() && android::SHARED.with(|s| s.borrow().is_empty()));
+}
+
+#[test]
+fn only_a_finished_run_with_work_done_offers_a_recap() {
+    let has = |status: &str, tasks: &[&str]| recap::has_recap(&run_with(status, tasks));
+    assert!(has("ready", &["accepted"]) && has("merged", &["accepted", "blocked"]));
+    assert!(!has("active", &["accepted"]) && !has("cancelled", &["accepted"]) && !has("ready", &[]));
+    // the demo has no PC to draw one
+    let mut phone = with_project();
+    (phone.app.demo, phone.app.run) = (true, Some("r2".into()));
+    phone.idle(1.5);
+    phone.tap(Phone::spot("share-recap").center());
+    assert!(phone.app.sheet.is_none() && phone.app.toast.as_ref().is_some_and(|t| t.msg == DEMO_ONLY));
+}
+
+#[test]
+fn the_share_sheet_fits_small_and_large_phones() {
+    for size in [vec2(320.0, 568.0), vec2(360.0, 640.0), vec2(412.0, 915.0), vec2(800.0, 1280.0)] {
+        let mut phone = with_project();
+        phone.size = size;
+        (phone.app.port, phone.app.run) = ("1".into(), Some("r2".into())); // nothing answers there
+        phone.app.open_share(&phone.ctx.clone(), "r2");
+        phone.idle(1.5);
+        let (pic, goal, share) = (Phone::spot("recap-picture"), Phone::spot("recap-goal"), Phone::spot("recap-share"));
+        assert!(pic.top() > 40.0 && pic.bottom() < goal.top() && share.bottom() < size.y - 16.0, "{size:?}: {pic:?} {goal:?} {share:?}");
+        assert!((pic.width() / pic.height() - 9.0 / 16.0).abs() < 0.01, "the picture keeps its shape");
+        for (t, r) in phone.placed_texts() {
+            assert!(r.left() >= -0.5 && r.right() <= size.x + 0.5, "{size:?}: \"{t}\" runs off the side: {r:?}");
+        }
+    }
 }

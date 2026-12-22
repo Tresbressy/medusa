@@ -578,6 +578,16 @@ impl App {
             rise(ui, step(4), |ui| {
                 ui.add_enabled_ui(!self.busy && self.live(), |ui| {
                     let bw = ((ui.available_width() - 8.0) / 2.0).min(220.0);
+                    if crate::recap::has_recap(&run) {
+                        let b = pill(ui, "Share a recap", Some(Icon::Share), Kind::Secondary, bw);
+                        spot("share-recap", b.rect);
+                        if tapped(&b) && self.demo {
+                            self.say(DEMO_ONLY, WARN, time, 3.5);
+                        } else if tapped(&b) {
+                            self.hint(Anchor::Sheet, b.rect, R_CONTROL, SURFACE, time);
+                            self.open_share(ctx, &run.id);
+                        }
+                    }
                     ui.horizontal(|ui| {
                         if finished(st) {
                             // the same goal as a new run, from the latest code

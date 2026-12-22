@@ -413,6 +413,8 @@ pub enum Msg {
     Done(String, Result<Option<String>, String>),
     /// One task's changes (run id, task id): the diff and whether the desktop cut it short.
     Diff(String, String, Diff),
+    /// A finished run's recap (run id, what it shows), as the PC drew it, or why it couldn't be.
+    Recap(String, crate::recap::Show, Result<Recap, String>),
     /// What a voice recording says, written down by the desktop, or why it couldn't be.
     Heard(Result<String, String>),
 }
@@ -710,6 +712,44 @@ pub fn spawn_diff(base: String, token: String, run: String, task: String, tx: Se
             Err(e) => Err(reason(&e)),
         };
         let _ = tx.send(Msg::Diff(run, task, out));
+        ctx.request_repaint();
+    });
+}
+
+/// A finished run's recap: the PNG to share, the words that go with it (never the goal), and the picture on screen.
+#[derive(Clone)]
+pub struct Recap {
+    pub png: std::sync::Arc<[u8]>,
+    pub text: String,
+    pub picture: eframe::egui::TextureHandle,
+}
+
+/// Has the desktop draw a run's recap (`GET /api/recap`) and decodes it, off the UI thread. The goal is asked for only
+/// when the user switched it on.
+pub fn spawn_recap(base: String, token: String, run: String, show: crate::recap::Show, tx: Sender<Msg>, ctx: Context) {
+    std::thread::spawn(move || {
+        let res = action_agent()
+            .get(format!("{base}/api/recap"))
+            .query("run", &run)
+            .query("goal", if show.0 { "1" } else { "0" })
+            .query("cost", if show.1 { "1" } else { "0" })
+            .header("Authorization", format!("Bearer {token}"))
+            .call();
+        let out = match res {
+            Ok(mut r) => {
+                let v: serde_json::Value = serde_json::from_str(&r.body_mut().read_to_string().unwrap_or_default()).unwrap_or_default();
+                match (r.status().as_u16(), v["error"].as_str()) {
+                    (200, _) => crate::recap::decode(&ctx, &v).ok_or_else(|| "The picture couldn't be read".to_string()),
+                    (401, _) => Err(UNPAIRED.into()),
+                    // a desktop from before recaps knows no such page
+                    (404, Some("Not found")) => Err("Update Medusa on your PC to share recaps".into()),
+                    (_, Some(e)) => Err(e.into()),
+                    (code, None) => Err(format!("HTTP {code}")),
+                }
+            }
+            Err(e) => Err(reason(&e)),
+        };
+        let _ = tx.send(Msg::Recap(run, show, out));
         ctx.request_repaint();
     });
 }
@@ -1233,7 +1273,7 @@ mod tests {
                 Msg::Ping => pings += 1,
                 Msg::Live(_) => panic!("the stream sends snapshots through its slot"),
                 Msg::Down(why) => panic!("stream ended: {why}"),
-                Msg::Done(..) | Msg::Diff(..) | Msg::Heard(..) => panic!("no action was sent"),
+                Msg::Done(..) | Msg::Recap(..) | Msg::Diff(..) | Msg::Heard(..) => panic!("no action was sent"),
             }
         }
         assert!(notices <= 2, "two snapshots, so at most two notices; the three pings carried none ({notices})");
