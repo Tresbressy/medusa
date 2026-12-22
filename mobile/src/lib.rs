@@ -2114,7 +2114,7 @@ impl App {
         let back = matches!(shown, Screen::Page(..));
         capsule(ui.painter(), left);
         scaled(ui, left, lk, &mut |ui, r| {
-            let resp = widgets::icon_button(ui, r, if back { "back" } else { "menu" }, if back { Icon::Back } else { Icon::Menu }, TEXT);
+            let resp = widgets::icon_button(ui, r, if back { "back" } else { "menu" }, if back { Icon::Back } else { Icon::Menu }, MUTED); // the PC's round buttons are muted
             screens::spot("header-left", r);
             if tapped(&resp) {
                 if back {
@@ -2187,7 +2187,7 @@ impl App {
         let (title, sub, always) = self.bar_text(shown);
         // the project's capsule: stretched between the buttons in the chat, hugging the mark and name on Tasks
         let hug = |ui: &Ui, title: &str| {
-            let g = elided(ui, title, semibold(17.0), TEXT, band.width() - CAPSULE_H - 18.0);
+            let g = elided(ui, title, capsule_title(), TEXT, band.width() - CAPSULE_H - 18.0);
             let w = (CAPSULE_H + g.size().x + 20.0).min(band.width());
             Rect::from_center_size(row.center(), vec2(w, CAPSULE_H))
         };
@@ -2332,20 +2332,20 @@ impl App {
         // new words (another screen's, or the run's status moving on: "3 of 7 done" to "4 of 7 done") cross-fade
         let titles = crossfade(ui.ctx(), "bar-title", &title, time);
         let subs = crossfade(ui.ctx(), "bar-sub", &sub, time);
-        let g = fit(&title, semibold(17.0), TEXT);
-        let sh = fit("Ag", medium(13.0), color).size().y;
+        let g = fit(&title, capsule_title(), TEXT);
+        let sh = fit("Ag", capsule_sub(), color).size().y;
         let c = c.clamp(0.0, 1.0);
         let y = text.center().y - (g.size().y + sh * c) / 2.0;
         let under = y + g.size().y;
         let sub_y = under + (text.bottom() + 1.0 - under).max(0.0) * motion::ease(1.0 - c); // over the whole morph, no one-frame drop
         for (t, o) in titles {
-            let g = fit(&t, semibold(17.0), TEXT);
+            let g = fit(&t, capsule_title(), TEXT);
             let mut tp = p.clone();
             tp.multiply_opacity(o);
             tp.galley(pos2(text.left(), y), g, TEXT);
         }
         for (t, o) in subs.into_iter().filter(|(t, _)| !t.is_empty()) {
-            let sg = fit(&t, medium(13.0), color);
+            let sg = fit(&t, capsule_sub(), color);
             let mut sp = p.clone();
             sp.multiply_opacity(o);
             sp.galley(pos2(text.left(), sub_y), sg, color);
@@ -2415,13 +2415,13 @@ impl App {
     }
 
     /// The floating tab bar: a capsule of icon-only tabs (Chat, Tasks, Outputs) whose selected one sits in a
-    /// darker pill that springs between them, and the round Desktop button at its right end.
+    /// mint pill that springs between them, and the round Desktop button at its right end.
     fn tab_bar(&mut self, ui: &mut Ui, strip: Rect, x: f32, time: f64) {
         let (rect, round) = tab_capsules(strip);
         let p = ui.painter().clone();
         for r in [rect, round] {
             paint::shadow(&p, r, TAB_H / 2.0, 18.0, 0.5);
-            p.rect(r, TAB_H / 2.0, SURFACE, Stroke::new(1.0, LINE_STRONG), egui::StrokeKind::Inside);
+            p.rect(r, TAB_H / 2.0, RAISED, Stroke::new(1.0, LINE), egui::StrokeKind::Inside); // as the header's capsules
             let _ = ui.interact(r, Id::unique(("tabs-blocker", r.left() as i32)), Sense::click());
         }
         let inner = rect.shrink(5.0);
@@ -2431,12 +2431,13 @@ impl App {
         let pill_k = (3.0 - x).clamp(0.0, 1.0);
         let pill_rect = Rect::from_center_size(pos2(inner.left() + cw * (x.min(2.0) + 0.5), inner.center().y), vec2(cw - 2.0, inner.height()));
         if pill_k > 0.0 {
-            p.rect(pill_rect, pill_rect.height() / 2.0, RAISED.gamma_multiply(pill_k), Stroke::new(1.0, LINE_STRONG.gamma_multiply(pill_k)), egui::StrokeKind::Inside);
+            // the selected tab is a flat mint pill, as the PC's selected place
+            p.rect_filled(pill_rect, pill_rect.height() / 2.0, ACCENT.gamma_multiply(pill_k));
         }
         let round_k = (x - 2.0).clamp(0.0, 1.0);
         if round_k > 0.0 {
             let r = round.shrink(5.0);
-            p.rect(r, r.height() / 2.0, RAISED.gamma_multiply(round_k), Stroke::new(1.0, LINE_STRONG.gamma_multiply(round_k)), egui::StrokeKind::Inside);
+            p.rect_filled(r, r.height() / 2.0, ACCENT.gamma_multiply(round_k));
         }
         let cells = tab_cells(strip);
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
@@ -2448,10 +2449,10 @@ impl App {
             screens::spot(tab.spot(), cell);
             // the selection colour follows the pill, so icons cross-fade as it passes
             let near = (1.0 - (x - i as f32).abs()).clamp(0.0, 1.0);
-            let color = MUTED.lerp_to_gamma(TEXT, near);
+            let color = MUTED.lerp_to_gamma(ON_ACCENT, near); // ink on mint
             let s = widgets::press(&resp, cell).height() / cell.height();
             if near > 0.5 {
-                icon_filled(&p, tab.icon(), cell.center(), 24.0 * s, color, RAISED);
+                icon_filled(&p, tab.icon(), cell.center(), 24.0 * s, color, ACCENT);
             } else {
                 icon(&p, tab.icon(), cell.center(), 24.0 * s, color);
             }
@@ -2462,8 +2463,8 @@ impl App {
         }
     }
 
-    /// The pill composer: + (goals to start from), the text, the mic and the round send button (a near-white disc
-    /// with a dark arrow once there is something to send). A sent goal leaves at once (it shows as the run's first
+    /// The pill composer: + (goals to start from), the text, the mic and the round send button (a mint disc
+    /// with a dark arrow once there is something to send, as on the PC). A sent goal leaves at once (it shows as the run's first
     /// message). Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line. The mic records
     /// (tap again to stop) and the speech model in the app (or, without one, the PC's) writes it into the composer.
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
@@ -2513,7 +2514,7 @@ impl App {
         let ke = ctx.animate_bool_with_time_and_easing(id.with("can"), can, 0.2, motion::ease);
         let down = send_resp.is_pointer_button_down_on();
         let r = 18.0 * if down { 0.92 } else { 1.0 };
-        p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { MUTED } else { TEXT }, ke));
+        p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { ACCENT_DOWN } else { ACCENT }, ke)); // flat mint, as the PC's send
         icon(&p, Icon::Send, send.center(), 18.0, FAINT.lerp_to_gamma(ON_ACCENT, ke));
         let mic_color = if self.listening { ACCENT } else if self.writing { FAINT } else { MUTED };
         // listening: a glow that grows with the voice (speech sits around 0.02 to 0.2 loudness, so the root spreads it)
@@ -2689,7 +2690,7 @@ impl App {
                     ui.add_space(16.0);
                     ui.spacing_mut().item_spacing.x = 10.0;
                     for (i, (kind, title, goal)) in ITEMS.into_iter().enumerate() {
-                        let k = motion::stagger(time, at, i, 0.35);
+                        let k = motion::stagger(time, at, i, motion::ENTER);
                         let resp = widgets::rise(ui, k, |ui| suggestion_card(ui, kind, title, goal));
                         if resp.clicked() {
                             android::haptic(android::Haptic::Select);
@@ -3223,21 +3224,21 @@ impl App {
         egui::Area::new(Id::unique("toast")).fade_in(false).order(egui::Order::Tooltip).anchor(align, at).interactable(false).show(ctx, |ui| {
             let max = (ctx.content_rect().width() - 48.0).max(120.0);
             let g = widgets::wrapped(ui, &msg, medium(14.0), TEXT, max - 56.0, 3);
-            let size = vec2(g.size().x + 56.0, (g.size().y + 22.0).max(44.0));
+            let size = vec2(g.size().x + 56.0, (g.size().y + 24.0).max(48.0)); // the PC's toast: 48 at least
             let (r, _) = ui.allocate_exact_size(size, Sense::hover());
             screens::spot("toast", r);
             let a = motion::ease(k / 0.4);
             let b = motion::ease((k - 0.3) / 0.7);
             let dot = Rect::from_center_size(r.center(), Vec2::splat(r.height() * a));
-            let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(r, 22.0), b);
+            let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(r, R_CARD), b); // the PC's toast corners (16)
             let p = ui.painter();
             paint::shadow(p, shape.rect, shape.radius, 18.0, 0.5 * a);
-            paint::fill_outline(p, &shape.outline(), |_| RAISED);
-            paint::stroke_outline(p, &shape.outline(), 1.0, |_| LINE);
+            paint::fill_outline(p, &shape.outline(), |_| SURFACE);
+            paint::stroke_outline(p, &shape.outline(), 1.0, |_| LINE_STRONG);
             // the icon rides the left edge as the pill opens
             let ic = pos2((shape.rect.left() + 24.0).min(shape.rect.center().x), r.center().y);
             p.circle_filled(ic, 11.0 * a, color.gamma_multiply(0.18));
-            icon(p, kind, ic, 14.0 * a, color);
+            icon(p, kind, ic, 16.0 * a, color);
             p.with_clip_rect(shape.rect.shrink(2.0)).galley(pos2(r.left() + 42.0, r.center().y - g.size().y / 2.0), g, TEXT);
         });
     }
@@ -3386,7 +3387,16 @@ fn capsule(p: &egui::Painter, r: Rect) {
 fn project_mark(p: &egui::Painter, c: Pos2, r: f32, name: &str) {
     p.circle_filled(c, r, PROJECT_GROUND);
     let letter: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "M".into());
-    p.text(c, Align2::CENTER_CENTER, letter, semibold(r * 0.95), ACCENT);
+    p.text(c, Align2::CENTER_CENTER, letter, semibold(14.0), ACCENT); // the PC's initial: 14 / 600 in a 36 disc
+}
+
+/// The project's name in the header capsule: 14 / 600, as on the PC.
+fn capsule_title() -> egui::FontId {
+    semibold(14.0)
+}
+/// The live status line under it: 12 / 400, as on the PC.
+fn capsule_sub() -> egui::FontId {
+    egui::FontId::proportional(12.0)
 }
 
 /// The flat ground of the project's mark.

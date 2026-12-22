@@ -27,6 +27,8 @@
       "dist/ui.js",
       "dist/ui.css",
       "dist/index.html",
+      "dist/fonts.css",
+      "dist/fonts/*",
       "dist/medusa.svg",
       "dist/icon.ico"
     ],

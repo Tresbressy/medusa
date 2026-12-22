@@ -41,6 +41,7 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
             task("t7", "Document the theme tokens", "queued", ""),
         ],
         progress: Some(Progress { done: 3, total: 7 }),
+        spent: Some(crate::api::Spent { usd: 0.42, tokens: 184_230 }),
     };
     let r2 = Run {
         id: "r2".into(),

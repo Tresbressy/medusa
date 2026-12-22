@@ -60,6 +60,9 @@ pub fn tween(now: f64, start: f64, dur: f32) -> f32 {
 }
 
 /// Item `i` of a list entering together: same tween, 20 ms later per item, capped at 8 items.
+/// How long an entrance takes (a card, a heading, a row settling in): 0.24 s, as on the PC.
+pub const ENTER: f32 = 0.24;
+
 pub fn stagger(now: f64, start: f64, i: usize, dur: f32) -> f32 {
     tween(now, start + i.min(8) as f64 * 0.02, dur)
 }

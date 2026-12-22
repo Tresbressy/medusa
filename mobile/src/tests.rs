@@ -3404,7 +3404,8 @@ fn rows_scrolled_under_the_header_never_peek_out_between_its_capsules() {
         phone.app.snap = Some(devshot::long(crate::demo::demo(now_ms()), now_ms()));
         phone.app.run = Some("r1".into());
         phone.idle(1.5); // a run opens at its newest, so its checklist has scrolled up under the header
-        let row = 30.0; // the capsules' middle
+        // across the capsules' height, so some row of words always lies under them, whatever the type sizes
+        let rows = [12.0, 18.0, 24.0, 30.0, 36.0, 42.0, 48.0];
         phone.time += 1.0 / 60.0;
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
         let mut frame = eframe::Frame::_new_kittest();
@@ -3416,10 +3417,12 @@ fn rows_scrolled_under_the_header_never_peek_out_between_its_capsules() {
         for (i, c) in out.shapes.iter().enumerate().take(header) {
             let egui::Shape::Text(t) = &c.shape else { continue };
             let r = t.galley.rect.translate(t.pos.to_vec2());
-            if r.top() <= row && r.bottom() >= row && c.clip_rect.contains(pos2(r.center().x, row)) && !t.galley.text().trim().is_empty() {
-                seen += 1;
-                let k = (0..=8).map(|n| pos2(r.left() + r.width() * n as f32 / 8.0, row)).map(|p| cover_after(&out.shapes, i, p)).fold(1.0, f32::min);
-                assert!(k >= 0.9, "{size:?}: \"{}\" shows between the header's capsules ({k:.2} covered)", t.galley.text());
+            for row in rows {
+                if r.top() <= row && r.bottom() >= row && c.clip_rect.contains(pos2(r.center().x, row)) && !t.galley.text().trim().is_empty() {
+                    seen += 1;
+                    let k = (0..=8).map(|n| pos2(r.left() + r.width() * n as f32 / 8.0, row)).map(|p| cover_after(&out.shapes, i, p)).fold(1.0, f32::min);
+                    assert!(k >= 0.9, "{size:?}: \"{}\" shows between the header's capsules at {row} ({k:.2} covered)", t.galley.text());
+                }
             }
         }
         assert!(seen > 0, "{size:?}: a row lies under the header (the test checks something)");

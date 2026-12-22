@@ -261,6 +261,42 @@ pub struct Run {
     /// or malformed reads as None, and the phone counts the accepted tasks instead.
     #[serde(deserialize_with = "progress")]
     pub progress: Option<Progress>,
+    /// What the run's agent calls cost so far, as the CLIs report it (`runs[].spent`). None from an older desktop,
+    /// before the first call reports, or when malformed.
+    #[serde(deserialize_with = "spent")]
+    pub spent: Option<Spent>,
+}
+
+/// A run's cost: dollars (0 when the CLIs report none, as on a subscription) and tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spent {
+    pub usd: f64,
+    pub tokens: u64,
+}
+
+impl Spent {
+    /// "$0.42 · 12,345 tokens", or "12,345 tokens" with no dollar figure: the PC's Cost line.
+    pub fn line(&self) -> String {
+        let mut digits = self.tokens.to_string();
+        let mut grouped = String::new();
+        while digits.len() > 3 {
+            let tail = digits.split_off(digits.len() - 3);
+            grouped = format!(",{tail}{grouped}");
+        }
+        let tokens = format!("{digits}{grouped} tokens");
+        if self.usd > 0.0 { format!("${:.2} · {tokens}", self.usd) } else { tokens }
+    }
+}
+
+/// `{usd, tokens}` with finite, non-negative numbers; anything else reads as None. A run with nothing spent yet
+/// (0 tokens) has no cost line either.
+fn spent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Spent>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let n = |k: &str| v.get(k).and_then(|x| x.as_f64()).filter(|n| n.is_finite() && *n >= 0.0 && *n < 1e15);
+    Ok(match (n("usd"), n("tokens")) {
+        (Some(usd), Some(tokens)) if tokens >= 1.0 => Some(Spent { usd, tokens: tokens as u64 }),
+        _ => None,
+    })
 }
 
 /// A run's plan counted by the desktop: `done` of `total` steps.
@@ -1011,6 +1047,24 @@ mod tests {
         // the run's note: the reason a blocked run stopped
         assert_eq!(s.runs[0].note, "No eligible lead.");
         assert_eq!((s.runs[1].note.as_str(), s.runs[2].note.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn a_runs_cost_parses_and_reads_like_the_pcs() {
+        let json = r#"{"runs":[
+            {"id":"a","spent":{"usd":0.4249,"tokens":1234567}},
+            {"id":"b","spent":{"usd":0,"tokens":812}},
+            {"id":"c","spent":null},
+            {"id":"d","spent":{"usd":"x","tokens":5}},
+            {"id":"e","spent":{"usd":-1,"tokens":5}},
+            {"id":"f","spent":{"usd":0,"tokens":0}},
+            {"id":"g"}]}"#;
+        let s: Snapshot = serde_json::from_str(json).expect("a cost never drops the update");
+        assert_eq!(s.runs[0].spent.map(|c| c.line()).as_deref(), Some("$0.42 · 1,234,567 tokens"));
+        assert_eq!(s.runs[1].spent.map(|c| c.line()).as_deref(), Some("812 tokens"), "no dollars on a subscription");
+        for r in &s.runs[2..] {
+            assert_eq!(r.spent, None, "{}: missing, null, broken or nothing yet", r.id);
+        }
     }
 
     #[test]

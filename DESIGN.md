@@ -160,11 +160,11 @@ it and Back shrinks it back there.
 
 ## Type
 
-Inter (bundled on the phone, system stack first on desktop: `-apple-system, "SF Pro Text", "Segoe UI Variable", Inter`).
+Inter on both apps: bundled on the phone (`mobile/assets/fonts`) and shipped with the desktop (`src/fonts.css`), with the system fonts only as a fallback.
 
 | Role | Size / weight | Tracking |
 |---|---|---|
-| Large title | 30 / 650 | −0.02 em |
+| Large title | 30 / 600 (Inter Display) | −0.02 em |
 | Title | 20 / 600 | −0.01 em |
 | Headline | 16 / 600 | 0 |
 | Body | 15 / 400, line 1.45 | 0 |
@@ -192,7 +192,7 @@ the composer's +) are dropdowns anchored to their button with arrow keys, Home/E
 ## Motion
 
 One calm curve for every animation on both apps: an ease-out, `cubic-bezier(0.61, 1, 0.88, 1)` (`--ease` in CSS, `motion::ease` on the phone, a sine ease-out). Short and small: 160 ms for presses, 240 ms for enters, 260 ms for sheets, 320 ms for page morphs; slides of 16 px at most and scales no smaller than 0.97.
-Press: scale to 0.97. Lists: 35 ms stagger, capped at 8 items, once per visit. Live state: gentle pulse, never
+Press: scale to 0.97. Entrances settle in: a fade, a 4 to 6 pt rise and 98.5 % to full size, with no bounce or overshoot, the same on both apps. Lists: 35 ms stagger, capped at 8 items, once per visit. Live state: gentle pulse, never
 blinking. Everything snaps to its end state when the system asks for reduced motion.
 
 Desktop: the pulse on live status (a working run or agent, a running checklist step's dot) is the only loop, and it
