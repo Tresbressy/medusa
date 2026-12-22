@@ -37,6 +37,9 @@ import { Hear, FILES_READY, voiceWords } from './hear'
 import { attachmentCount, type RunAttachment } from './attachments'
 import { BrowserHub, type Page } from './browser-hub'
 import { serve } from './browser-mcp'
+import { OpenModels, type TeamView } from './open-models'
+import { currentPlan } from './plan'
+import { shared as sharedModel } from './providers'
 import { electronPage, sharedWindow } from './browser-page'
 const organization = {
   openai: process.env.MEDUSA_ORG_OPENAI_KEY ?? process.env.NEXUS_ORG_OPENAI_KEY,
@@ -47,6 +50,7 @@ delete process.env.NEXUS_ORG_ANTHROPIC_KEY
 delete process.env.MEDUSA_ORG_OPENAI_KEY
 delete process.env.MEDUSA_ORG_ANTHROPIC_KEY
 let workspace: Workspace
+let openModels: OpenModels
 let hear: Hear
 let remote: Remote | undefined
 let updater: Updater
@@ -375,6 +379,7 @@ const links: Record<Provider, string> = {
   Antigravity: 'https://antigravity.google/',
   Cursor: 'https://cursor.com/settings',
   ChatGPT: 'https://chatgpt.com/',
+  'Open model': 'https://openrouter.ai/settings/management-keys',
 }
 const day = (at: number) => new Date(at).toISOString().slice(0, 10)
 const mark = () => readFileSync(join(__dirname, 'medusa.svg'), 'utf8')
@@ -399,6 +404,11 @@ async function shareCard(svg: string, text: string, name: string, to: ShareTo) {
 async function action(op: string, data: any) {
   const s = engine.state
   switch (op) {
+    // Models shared between PCs: a friend's graphics card and the team's key pool (open-models.ts).
+    case 'models':
+      if (data?.op && ['connect', 'pick', 'disconnect'].includes(data.op) && engine.controller)
+        throw Error('Finish the current run before changing the shared model')
+      return openModels.act(data?.op ?? 'get', data)
     case 'team': {
       const root = s.root
       if (!root) throw Error('Choose a repository first')
@@ -770,6 +780,7 @@ app.on('before-quit', (e) => {
   clearTimeout(syncTimer)
   remote?.stop()
   hear?.stop()
+  openModels?.gateway.stop()
 })
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
@@ -815,6 +826,21 @@ app.whenReady().then(() => {
     },
     organization,
   )
+  openModels = new OpenModels(
+    engine.store,
+    {
+      lock: (text) => safeStorage.encryptString(text).toString('base64'),
+      unlock: (text) => safeStorage.decryptString(Buffer.from(text, 'base64')),
+    },
+    () => workspace.seed(),
+    () => {
+      const t = engine.store.get<{ team?: TeamView }>('projects', 'team:' + engine.state.root)?.team
+      return currentPlan().team ? t : undefined
+    },
+    () => engine.state.root,
+    (model) => engine.opened(model),
+  )
+  Object.assign(sharedModel, { borrowed: () => openModels.borrowed(), probe: () => openModels.probe() })
   ipcMain.handle('medusa', async (e, op, data) => {
     if (
       ![main.webContents, popup.webContents].includes(e.sender) ||
@@ -860,6 +886,8 @@ app.whenReady().then(() => {
   if (remoteSaved()?.on)
     setRemote(true).catch((e) => console.error('Phone remote:', e.message))
   if (!smoke) {
+    void openModels.keepSharing()
+    setInterval(() => void openModels.keepSharing(), 30000)
     observeWorkspace(true)
     setInterval(() => {
       if (!watcher) observeWorkspace(true)

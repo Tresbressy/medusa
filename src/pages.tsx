@@ -49,6 +49,7 @@ import {
 } from './navigation'
 import {
   providers,
+  offered,
   remaining,
   percentLeft,
   reasonUnavailable,
@@ -61,6 +62,7 @@ import {
   type Provider,
   type Probe,
 } from './types'
+import { SharedModels } from './shared-models'
 import mark from './medusa.svg'
 import './pages.css'
 const time = (n: number) => new Date(n).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -73,6 +75,7 @@ const cli: Record<Provider, string> = {
   Antigravity: 'agy',
   Cursor: 'cursor-agent',
   ChatGPT: 'web',
+  'Open model': 'codex',
 }
 // The profiles a run with these settings can use right now.
 export const readyProfiles = (state: State, cfg: Settings) =>
@@ -157,9 +160,11 @@ function Account({ p, state, send, edit }: { p: Profile; state: State; send: Sen
       <Limits q={matched ? q : undefined} />
       <div className="line">
         <small>{matched && q ? 'Checked ' + time(q.updated) : 'No active reading'}</small>
-        <button className="link" onClick={() => send('dashboard', p.provider)}>
-          Open usage page <ExternalLink />
-        </button>
+        {p.provider !== 'Open model' && (
+          <button className="link" onClick={() => send('dashboard', p.provider)}>
+            Open usage page <ExternalLink />
+          </button>
+        )}
       </div>
     </article>
   )
@@ -168,7 +173,7 @@ function Account({ p, state, send, edit }: { p: Profile; state: State; send: Sen
 function AccountCards(props: { state: State; send: Send; edit: EditProfile }) {
   return (
     <div className="accounts group card">
-      {props.state.profiles.map((p) => (
+      {props.state.profiles.filter((p) => offered(p.provider, props.state.probes)).map((p) => (
         <Account key={p.id} p={p} {...props} />
       ))}
     </div>
@@ -584,7 +589,7 @@ export function Agents({
     return id ? state.profiles.find((p) => p.id === id) || current!.profiles.find((p) => p.id === id) : undefined
   }
   const workers = providers
-    .slice(0, 4)
+    .filter((name) => name !== 'ChatGPT' && offered(name, state.probes))
     .map(
       (name) =>
         assigned(name) ||
@@ -666,6 +671,7 @@ export function Accounts({
         Sign in through each provider’s native application. Refresh after switching accounts.
         Medusa keeps a masked identity and never imports login credentials.
       </p>
+      <SharedModels state={state} />
     </>
   )
 }

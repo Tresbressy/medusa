@@ -7,11 +7,12 @@ import type { Probe, Provider, State } from './types'
 // reported one yet (Claude Code reports its limits during a run).
 export type Ring = { provider: Provider; left: number | null; reset: number | null }
 
-// Every signed-in agent CLI, in the app's order. ChatGPT is a manual handoff with no limit to read.
+// Every signed-in agent CLI, in the app's order. ChatGPT is a manual handoff with no limit to read, and
+// a shared model has a daily or monthly limit instead.
 export function rings(probes: State['probes'], order: readonly Provider[]): Ring[] {
   return order.flatMap((provider) => {
     const q: Probe | undefined = probes[provider]
-    if (provider === 'ChatGPT' || !q?.installed || q.status === 'Signed out') return []
+    if (['ChatGPT', 'Open model'].includes(provider) || !q?.installed || q.status === 'Signed out') return []
     const w = fiveHour(q.limits)
     return [{ provider, left: w?.left ?? null, reset: w?.reset ?? null }]
   })
