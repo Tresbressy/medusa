@@ -5,12 +5,16 @@ import { useAfter, useMotion, enter } from './motion'
 import './remote.css'
 
 type Phone = { id: string; created: number; expires: number; used?: number }
-type Info = { on: boolean; token: string; addresses: string[]; port: number; publicNets?: string[]; devices?: Phone[] }
+type Info = { on: boolean; token: string; pin: string; addresses: string[]; port: number; publicNets?: string[]; devices?: Phone[] }
 type Pair = { id: number; code: string; expires: number; status?: 'paired' | 'locked' }
 
 // A result for an older code (regenerated meanwhile) must not flip the QR panel.
 export const pairEvent = (shown: Pair | undefined, e: { id: number; status: Pair['status'] }) =>
   shown && e.id === shown.id ? { ...shown, status: e.status } : shown
+
+// What the QR code says: the address, then the code and the certificate's fingerprint after the #, which a browser
+// keeps to itself.
+export const pairLink = (host: string, code: string, pin: string) => `http://${host}/pair#code=${code}&pin=${pin}`
 
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 // One paired phone as people read it: when it paired, when it was last used, and the day it stops working.
@@ -65,13 +69,13 @@ export function RemoteSettings() {
     return () => clearInterval(id)
   }, [live, pair?.id])
   const target = info?.addresses.includes(host) ? host : info?.addresses[0] || ''
-  const url = pair && target ? 'http://' + target + '/pair?code=' + pair.code : ''
+  const url = pair && target ? pairLink(target, pair.code, info!.pin) : ''
   useEffect(() => {
     if (canvas.current && url)
       toCanvas(canvas.current, url, {
-        width: 168,
+        width: 192,
         margin: 4,
-        errorCorrectionLevel: 'M',
+        errorCorrectionLevel: 'L', // the longer link stays easy to scan off a bright screen
         color: { dark: '#080e0bff', light: '#ffffffff' },
       }).catch((e) => setError(e.message))
   }, [url, pair?.status])
@@ -181,8 +185,8 @@ export function RemoteSettings() {
                   <b>Your phone is connected</b>
                 ) : (
                   <>
-                    <b>Scan with your phone camera</b>
-                    <small>Or enter this code in the Medusa app</small>
+                    <b>Scan with the Medusa app</b>
+                    <small>Or type this code there</small>
                     <code className="pair-code" aria-label={'Pairing code ' + pair.code.split('').join(' ')}>
                       {pair.code}
                     </code>
@@ -261,8 +265,8 @@ export function RemoteSettings() {
             </div>
           </details>
           <p className="remote-note">
-            Plain HTTP: use it only on a network you trust. Each paired phone works for 30 days. A new token signs out
-            every phone.
+            Encrypted: your phone checks that it is talking to this PC and no other. Each paired phone works for 30 days.
+            A new token signs out every phone.
           </p>
         </div>
       )}

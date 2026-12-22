@@ -2,6 +2,7 @@
 // Run: node mobile/contract.mjs (part of `npm run verify`).
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
+import { createHmac, pbkdf2Sync } from 'node:crypto'
 import { join } from 'node:path'
 
 const port = 40000 + Math.floor(Math.random() * 20000)
@@ -183,20 +184,13 @@ test('power sets the thinking power the snapshot reports', async () => {
   await fetch(base + '/api/action', json({ op: 'power', level: 'high' }))
 })
 
-test('the pairing landing page is public, validated and never cached', async () => {
-  assert.equal((await fetch(base + '/pair?code=bad')).status, 400)
-  const r = await fetch(base + '/pair?code=K7MW3P')
+test('the pairing landing page is public, never cached and holds no code', async () => {
+  const r = await fetch(base + '/pair')
   assert.equal(r.status, 200)
   assert.equal(r.headers.get('cache-control'), 'no-store')
   assert.equal(r.headers.get('referrer-policy'), 'no-referrer')
   assert.ok(r.headers.get('content-security-policy'))
-  assert.match(await r.text(), /intent:\/\/pair\?host=127\.0\.0\.1:\d+&code=K7MW3P#Intent;scheme=medusa;package=dev\.medusa\.remote;end/)
-})
-
-test('the landing page takes exactly one code', async () => {
-  assert.equal((await fetch(base + '/pair')).status, 400, 'missing')
-  assert.equal((await fetch(base + '/pair?code=K7MW3P&code=K7MW3P')).status, 400, 'duplicate')
-  assert.equal((await fetch(base + '/pair?code=K7MW3P&code=AAAAAA')).status, 400, 'two different codes')
+  assert.doesNotMatch(await r.text(), /K7MW3P/)
 })
 
 test('pairing reads the media type like the desktop and counts the body in bytes', async () => {
@@ -219,6 +213,27 @@ test('pairing errors follow the table, then the code works once', async () => {
   const ok = await pair('{"code":"K7MW3P"}')
   assert.deepEqual(await ok.json(), { token })
   assert.equal((await pair('{"code":"K7MW3P"}')).status, 410, 'single use')
+})
+
+test('a typed code pairs by proof, and the desktop proves it back', async () => {
+  const mocked = spawn(process.execPath, [join(import.meta.dirname, 'mock_server.mjs')], {
+    env: { ...process.env, PORT: String(port + 1), TOKEN: token, CODE: 'K7MW3P' },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  await new Promise((ok) => mocked.stdout.on('data', (d) => String(d).includes('mock Medusa API') && ok()))
+  const key = pbkdf2Sync('K7MW3P', 'medusa-pair-1:', 600000, 32, 'sha256')
+  const proof = (who) => createHmac('sha256', key).update(who).digest('hex')
+  const send = async (body) => {
+    const r = await fetch(`http://127.0.0.1:${port + 1}/api/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    return [r.status, await r.json()]
+  }
+  try {
+    assert.deepEqual(await send({ proof: 'x' }), [400, { error: 'invalid_request' }])
+    assert.deepEqual(await send({ proof: proof('desktop') }), [401, { error: 'invalid_code' }])
+    assert.deepEqual(await send({ proof: proof('phone') }), [200, { token, proof: proof('desktop') }])
+  } finally {
+    mocked.kill()
+  }
 })
 
 test('five wrong guesses cancel a code, and then even the right one is gone', async () => {

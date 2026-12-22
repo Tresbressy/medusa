@@ -30,6 +30,7 @@ import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
 import { exportPatch } from './pool-worker'
 import { Remote, addresses, port, refreshNetworks, type Device } from './remote'
+import { newIdentity, pinOf, type Identity } from './phone-tls'
 import { Updater } from './update'
 import { saveAttachments } from './attach'
 import { Hear, FILES_READY, voiceWords } from './hear'
@@ -192,6 +193,17 @@ function remoteSaved(): { on: boolean; token: string } | undefined {
     return
   }
 }
+// The certificate paired phones trust. Its private key is encrypted like the token; a new token makes a new one too.
+function remoteIdentity(renew = false): Identity {
+  const saved = engine.store.get<{ key: string; cert: string }>('projects', 'remote-tls')
+  if (saved?.key && !renew)
+    try {
+      return { key: safeStorage.decryptString(Buffer.from(saved.key, 'base64')), cert: saved.cert, pin: pinOf(saved.cert) }
+    } catch {} // another Windows profile's key: make a new one, and phones pair again
+  const id = newIdentity()
+  engine.store.put('projects', 'remote-tls', { key: safeStorage.encryptString(id.key).toString('base64'), cert: id.cert })
+  return id
+}
 // Paired phones (remote.ts Device), kept apart from the token. Expired ones are dropped as they are read.
 function devices(): Device[] {
   const list = engine.store.get<Device[]>('projects', 'remote-devices')
@@ -202,7 +214,10 @@ const saveDevices = (list: Device[]) => engine.store.put('projects', 'remote-dev
 async function remoteInfo() {
   const blocked = await refreshNetworks()
   const phones = (remote?.devices ?? devices()).map(({ id, created, expires, used }) => ({ id, created, expires, used }))
-  return { on: !!remote?.server, token: remoteSaved()?.token || '', addresses: addresses(), port, publicNets: [...blocked], devices: phones }
+  // The manual token carries the certificate's pin after a dot, so a phone set up by hand checks it too.
+  const pin = remote?.identity?.pin ?? ''
+  const token = remoteSaved()?.token
+  return { on: !!remote?.server, token: token ? token + (pin && '.' + pin) : '', pin, addresses: addresses(), port, publicNets: [...blocked], devices: phones }
 }
 function revokePhone(id: string) {
   if (remote) remote.revoke(id)
@@ -232,6 +247,7 @@ async function setRemote(on: boolean, reset = false) {
       (pcm) => hear.hear(pcm, voiceWords(engine.state.root)),
       () => workspace.snapshot(engine.state.root),
     )
+    next.identity = remoteIdentity(reset)
     next.devices = devices()
     next.onDevices = saveDevices
     try {

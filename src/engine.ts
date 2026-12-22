@@ -124,7 +124,7 @@ export class Engine {
     // The same line twice in a row for one run (a quick resume, a double start) is one event.
     const last = message && this.state.events.find((e) => e.run === run.id)
     if (message && !(last && last.message === redact(message) && Date.now() - last.at < 60000)) {
-      // Events are kept, listed on the desktop and sent to the phone over plain HTTP: never with a credential in them.
+      // Events are kept, listed on the desktop and sent to the phone: never with a credential in them.
       const event = { at: Date.now(), run: run.id, message: redact(message) }
       this.state.events.unshift(event)
       this.state.events.length = Math.min(200, this.state.events.length)

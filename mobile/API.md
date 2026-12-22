@@ -3,8 +3,24 @@
 The desktop app serves this when **Settings > Phone remote** is on. Port `47821`, all interfaces.
 Every request needs the pairing token shown in Settings:
 `Authorization: Bearer <token>` (the events stream also accepts `?token=<token>`).
-Wrong, missing, signed-out or expired token: `401`. Plain HTTP on the local network only.
+Wrong, missing, signed-out or expired token: `401`. TLS 1.3 on the local network only (see [Encryption](#encryption)).
 The only exceptions are the two public pairing routes, `GET /pair` and `POST /api/pair` (see [Pairing](#pairing)).
+
+## Encryption
+
+Every route is served over TLS 1.3 with one self-signed certificate that the desktop makes for itself the first time
+the remote is switched on. Its private key is kept encrypted with the Windows profile, like the token.
+
+- The **pin** is the SHA-256 of the whole certificate (DER) in unpadded base64url: 43 characters.
+- A phone trusts the certificate with the pin it paired with and nothing else. It ignores names, dates and
+  certificate authorities, and still checks the handshake's signature, so a copy of the certificate is no use
+  without its key. The PC's address may change; its certificate may not.
+- The phone keeps the pin with its token, as `<token>.<pin>`. The manual token shown in settings has that form too.
+  Only the part before the dot is sent. A token without a pin is never sent anywhere but `127.0.0.1` (the mock).
+- **New token** in settings also makes a new certificate, so every phone pairs again.
+- On the same port, a request without TLS gets nothing but the pairing page (`GET /pair`). Everything else answers
+  `426` with `{ "error": "Update the Medusa app on your phone, then pair it again" }`, which is what an app from
+  before the encrypted link sees.
 
 ## GET /api/state
 
@@ -82,8 +98,8 @@ Returns a `Snapshot`:
   (Claude Code prices each call in dollars, Codex reports tokens only, so `usd` can be `0`). Desktops before this
   field send none.
 - `bench` is the desktop's last benchmark (started on the PC's Intelligence page), or `null` before the first and
-  from older desktops: `{ "running", "at", "power", "agent", "error", "done", "tasks", "lines" }`. Three small coding
-  tasks are each done by one plain agent call (`agent`, on its CLI's default model) and by a whole Medusa run at
+  from older desktops: `{ "running", "at", "power", "agent", "error", "done", "tasks", "lines" }`. A few coding
+  tasks (4, or all 30) are each done by one plain agent call (`agent`, on its CLI's default model) and by a whole Medusa run at
   `power`, then scored by hidden checks. `done` of `tasks` have both sides measured; `error` is why it stopped, or
   `null`. `lines` are the results as the desktop words them, measured and never estimated, at most three and empty
   until the first task is done: `{ "label": "Cost" | "Time" | "Checks passed", "value": "40% more", "detail":
@@ -186,10 +202,9 @@ the request. Changes may still need workspace sync.
 
 ## Pairing
 
-The phone scans a QR code on the desktop, the browser opens a landing page, and its **Open Medusa** link hands
-host and code to the app, which trades the code for the token. The app's own scanner reads the same QR directly and
-skips the landing page; it accepts exactly `http://<LAN IPv4>:<port>/pair?code=<code>` (or the `medusa://pair` link
-below) under the same rules as the link. No token is ever in a URL or QR code.
+The desktop shows a QR code. The Medusa app's own scanner reads it and pairs at once. The phone's camera app works
+too: its browser opens a page whose **Open Medusa** link hands the same values to the app. No token is ever in a URL
+or QR code.
 
 ### Pairing challenge
 
@@ -199,43 +214,59 @@ below) under the same rules as the link. No token is ever in a URL or QR code.
 - Regeneration invalidates the previous challenge immediately.
 - No public endpoint issues challenges.
 
-### `GET /pair?code=K7MW3P`
-
-Public browser landing page. QR contents:
+### The QR code
 
 ```text
-http://192.168.1.20:47821/pair?code=K7MW3P
+http://192.168.1.20:47821/pair#code=K7MW3P&pin=PMd4BJEgvHAnIomRBDUSgpMPy-g2IZo80YZCR4BzSaU
 ```
 
-Returns `200 text/html; charset=utf-8` with the submitted code, desktop address, manual instructions and an
-**Open Medusa** button targeting:
+The code and pin come after the `#`, which a browser never sends, so opening the page puts neither on the network.
+The app's scanner accepts exactly this shape, or the `medusa://pair` link below, under the same rules.
+
+### `GET /pair`
+
+Public page, the same for everyone, over plain HTTP because a browser would refuse the desktop's own certificate.
+Its script reads the address after the `#` and shows an **Open Medusa** button targeting:
 
 ```text
-intent://pair?host=192.168.1.20:47821&code=K7MW3P#Intent;scheme=medusa;package=dev.medusa.remote;end
+intent://pair?host=192.168.1.20:47821&code=K7MW3P&pin=<pin>#Intent;scheme=medusa;package=dev.medusa.remote;end
 ```
 
 A real user-tapped link, because [Chrome can block automatic intent redirects](https://developer.chrome.com/docs/android/intents).
-The app receives `medusa://pair?host=192.168.1.20:47821&code=K7MW3P` and accepts only that shape: host a private
-LAN IPv4 literal (10/8, 172.16/12, 192.168/16) with a port, a code in the alphabet above, each parameter once,
-nothing else.
+The app receives `medusa://pair?host=...&code=...&pin=...` and accepts only that shape: host a private LAN IPv4
+literal (10/8, 172.16/12, 192.168/16) with a port, a code in the alphabet above, a 43-character pin, each parameter
+once, nothing else.
 
-- Derive the address from the accepted socket's local IPv4 address and listening port. Never interpolate arbitrary `Host` headers.
-- Validate syntax before rendering. Missing/malformed code returns `400`.
-- GET neither checks challenge validity nor consumes attempts. This prevents browser previews from redeeming codes and avoids a guessing oracle.
-- Set `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a restrictive CSP. No external assets, token, analytics or request URL logging.
+- Set `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a CSP that allows only that script, by its hash. No external assets, token, analytics or request URL logging.
 
 ### `POST /api/pair`
 
 Public, `Content-Type: application/json`, maximum 1 KiB body. The phone sends no `Authorization` header and follows no redirects.
 
+A phone that scanned the QR code checks the certificate against the pin first, then sends the code:
+
 ```json
 {"code":"K7MW3P"}
 ```
 
+### Pairing by a typed code
+
+A person who types the address and the code gives the phone no pin, so the phone never sends the code. Both sides
+prove they know it, bound to the certificate each of them sees:
+
+- `key = PBKDF2-HMAC-SHA256(password = code, salt = "medusa-pair-1:" + pin, 600000 rounds, 32 bytes)`, where `pin` is
+  the one of the certificate the phone was shown.
+- The phone sends `{"proof": hex(HMAC-SHA256(key, "phone"))}`.
+- The desktop works out the same with its own pin. On a match it answers with the token and
+  `"proof": hex(HMAC-SHA256(key, "desktop"))`. The phone checks that before it keeps the token and the pin.
+
+Someone in between shows the phone a different certificate, so the phone's proof is wrong at the desktop, and they
+can't make the desktop's proof without the code. A wrong proof counts as a wrong guess.
+
 | HTTP | JSON response | Meaning |
 |---|---|---|
-| 200 | `{"token":"<a new token for this phone>"}` | Challenge consumed |
-| 400 | `{"error":"invalid_request"}` | Malformed JSON or invalid code format |
+| 200 | `{"token":"<a new token for this phone>"}`, and `"proof"` when the phone sent one | Challenge consumed |
+| 400 | `{"error":"invalid_request"}` | Malformed JSON, or invalid code or proof format |
 | 401 | `{"error":"invalid_code"}` | Incorrect guess, attempts remaining |
 | 410 | `{"error":"code_expired"}` | Expired, consumed, invalidated or absent challenge |
 | 413 | `{"error":"body_too_large"}` | Body exceeds limit |
@@ -251,9 +282,13 @@ response. Concurrent successful exchanges must be impossible.
 After success, the phone uses the existing bearer-authenticated SSE and action endpoints. On any failure it keeps
 its previous host, port, token and live connection.
 
-**Security boundary:** retain the trusted-Wi-Fi warning. The one-time code limits reuse, but
-[plain HTTP permits interception](https://developer.android.com/privacy-and-security/risks/cleartext-communications)
-of the returned bearer token. Pairing does not provide transport encryption.
+**What this protects, and what it doesn't.** Nobody on the network can read or change what the phone and PC say, or
+stand in for either. Two limits are worth knowing:
+
+- **The camera app's page is plain HTTP.** Someone who can change traffic on the network at the moment you open it
+  could change the page and take the code. Scanning from inside the Medusa app skips the page, so the desktop asks for that.
+- **A typed code is short.** Its 30 bits are protected by the 600 000 rounds and the five minutes it lives. Working it
+  out in time would take more than a hundred of today's fastest graphics cards; scanning has no such limit.
 
 Each pairing returns a token for that phone alone (48 hex characters, like the manual token). It works for 30 days
 from pairing, and the PC can sign one phone out under Paired phones in settings, which also closes its open

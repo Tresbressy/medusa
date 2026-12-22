@@ -280,33 +280,26 @@ it('compares codes with timingSafeEqual on equal-length buffers', () => {
   for (const [a, b] of spy.mock.calls) expect((a as Buffer).length).toBe((b as Buffer).length)
 })
 
-it('GET /pair is a no-store landing page that never leaks the token or checks the code', async () => {
+it('GET /pair is a no-store page that is the same for everyone and does not use up the code', async () => {
   const { r, base } = await serve()
   try {
     const { code } = r.issuePair()
-    const pages = await Promise.all([code, wrong(code)].map((c) => fetch(base + '/pair?code=' + c)))
-    const [right, guess] = await Promise.all(pages.map((p) => p.text()))
-    for (const p of pages) {
-      expect(p.status).toBe(200)
-      expect(p.headers.get('content-type')).toBe('text/html; charset=utf-8')
-      expect(p.headers.get('cache-control')).toBe('no-store')
-      expect(p.headers.get('referrer-policy')).toBe('no-referrer')
-      expect(p.headers.get('content-security-policy')).toContain("default-src 'none'")
-    }
-    expect(right).not.toContain(TOKEN)
-    expect(right.replaceAll(code, '')).toBe(guess.replaceAll(wrong(code), ''))
-    expect(right).toContain('intent://pair?host=127.0.0.1:' + new URL(base).port + '&amp;code=' + code)
-    expect((await fetch(base + '/pair?code=bad')).status).toBe(400)
-    expect((await fetch(base + '/pair?code=' + code + '&code=' + code)).status).toBe(400)
-    expect((await fetch(base + '/pair')).status).toBe(400)
+    const page = await fetch(base + '/pair')
+    const text = await page.text()
+    expect(page.status).toBe(200)
+    expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8')
+    expect(page.headers.get('cache-control')).toBe('no-store')
+    expect(page.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(page.headers.get('content-security-policy')).toContain("default-src 'none'")
+    expect(text).not.toContain(TOKEN)
+    expect(text).not.toContain(code)
     const spoofed = await new Promise<string>((ok) =>
-      get(base + '/pair?code=' + code, { headers: { host: 'evil.example:80' } }, (res) => {
-        let text = ''
-        res.on('data', (d) => (text += d)).on('end', () => ok(text))
+      get(base + '/pair', { headers: { host: 'evil.example:80' } }, (res) => {
+        let body = ''
+        res.on('data', (d) => (body += d)).on('end', () => ok(body))
       }),
     )
-    expect(spoofed).not.toContain('evil')
-    expect(spoofed).toContain('host=127.0.0.1:')
+    expect(spoofed).toBe(text)
     // The page did not consume the code, and authenticated routes still need the token.
     expect(r.consumePair(code).status).toBe(200)
     expect((await fetch(base + '/api/state')).status).toBe(401)

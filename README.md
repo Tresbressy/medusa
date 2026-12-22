@@ -145,7 +145,7 @@ Press **Ctrl+K** for the command palette: go to any page (such as **Go to Team w
 
 ## Phone remote
 
-Open **Settings > Phone remote** and turn it on. Medusa listens on port 47821 of your local network. Pair the Android app in [mobile](mobile/README.md) with the address and token shown there. The phone sees runs of the selected repository only, with the same live checklist (each step reaches it within about a quarter second of changing), and can start, pause, resume, cancel and merge them. It is plain HTTP: use it only on a network you trust. A new token disconnects paired phones. The API is documented in [mobile/API.md](mobile/API.md).
+Open **Settings > Phone remote** and turn it on. Medusa listens on port 47821 of your local network. Pair the Android app in [mobile](mobile/README.md) with the address and token shown there. The phone sees runs of the selected repository only, with the same live checklist (each step reaches it within about a quarter second of changing), and can start, pause, resume, cancel and merge them. The link is encrypted, and each phone trusts only the PC it paired with (the QR code carries the fingerprint of its certificate). A new token disconnects paired phones. The API is documented in [mobile/API.md](mobile/API.md).
 
 ## Development
 

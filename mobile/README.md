@@ -13,10 +13,13 @@ The window is phone-sized. Pair one of three ways:
 
 1. **QR (phone):** on the pair screen pick **Scan QR**, tap **Scan QR code** and point the phone at the QR code in **Medusa > Settings >
    Phone remote**. The in-app scanner (`src/scanner.rs`) reads it and pairs right away; it asks for the camera the
-   first time. Scanning with the phone's own camera app still works: open the page and tap **Open Medusa**. The app gets `medusa://pair?host=IP:PORT&code=XXXXXX` and trades the code for the token
+   first time. Scanning with the phone's own camera app still works: open the page and tap **Open Medusa**. The app gets
+   `medusa://pair?host=IP:PORT&code=XXXXXX&pin=...`, checks the PC's certificate against the pin and trades the code for the token
    (`POST /api/pair`, see [API.md](API.md#pairing)). If the phone is already paired it asks before replacing.
 2. **Code:** pick **Enter code** and type the desktop IP, port and the 6-character code under the QR.
 3. **Token:** under **Enter code**, **Use a token instead** takes the IP plus the token from the same settings page.
+
+The link is encrypted (TLS 1.3, `src/tls.rs`), and the phone trusts only the certificate it paired with.
 
 Host and token are saved, so the next start connects on its own. Settings has **Pair with a QR code** (keeps the
 current desktop until the new one says yes) and **Unpair** (stops the link and forgets the saved host and token).
@@ -28,14 +31,15 @@ node mock_server.mjs            # http://0.0.0.0:47821, token "test-token"
 PORT=47900 TOKEN=abc node mock_server.mjs
 ```
 
-Pair with host `127.0.0.1`, token `test-token` (Advanced), or with the code the mock prints and this PC's LAN IP
-(codes only pair with private LAN addresses, not `127.0.0.1`). The mock has two runs; the active one moves a task
+Pair with host `127.0.0.1`, token `test-token` (Advanced). The mock speaks plain HTTP, which the app uses only with
+`127.0.0.1`; on a phone or emulator, run `adb reverse tcp:47821 tcp:47821` first. `node link.mjs` tests the encrypted
+link, pairing included, against the desktop's real server. The mock has two runs; the active one moves a task
 forward every 2 s, appends events and ends `ready`. Start, pause, resume, cancel, merge and refresh all work and
 return API.md's errors.
 
 Pairing in the mock follows API.md: one code, 300 s, single use, 5 wrong tries then `429` and `410`. Type `r` +
 Enter in the mock's window for a new code. `CODE=K7MW3P` fixes the code, `PAIR_TTL=5` makes it expire in 5 s.
-`GET /pair?code=...` serves the landing page with the **Open Medusa** intent link.
+`GET /pair` serves a stand-in for the landing page.
 
 Debug builds only (not in release):
 
@@ -48,7 +52,7 @@ Debug builds only (not in release):
   state, a blocked one, one ready to merge, a merged one, two agents) instead of connecting, for screenshots.
 - `MEDUSA_SIZE=360x740` opens that window size instead of 440x860 (and does not restore the saved size), for layout
   checks on small and large phones. `MEDUSA_GOAL=...` prefills the composer.
-- `MEDUSA_LINK=medusa://pair?host=192.168.1.20:47821&code=K7MW3P` acts like a deep link at startup.
+- `MEDUSA_LINK='medusa://pair?host=192.168.1.20:47821&code=K7MW3P&pin=<43 characters>'` acts like a deep link at startup.
 - `MEDUSA_SCREEN=scan` opens the QR scanner (the desktop has no camera, so it shows "No camera available");
   add `MEDUSA_SCAN=photo.ppm` (binary PPM or PGM) to play that still image as the camera, QR decoding included.
 - `MEDUSA_REDUCED=1` acts like Android's "remove animations".
@@ -171,7 +175,7 @@ cargo test     # API.md Snapshot example, deep-link and code validation, pairing
 
 Uses [cargo-apk](https://github.com/rust-mobile/cargo-apk), the tool egui's own Android example uses. The manifest
 settings are in `Cargo.toml` under `[package.metadata.android]` (package `dev.medusa.remote`, INTERNET permission,
-cleartext HTTP allowed, portrait, min SDK 26, arm64).
+cleartext HTTP off, portrait, min SDK 26, arm64).
 
 1. Install a JDK 17 and the Android SDK (Android Studio, or the command-line tools). In the SDK Manager install
    **Platform 34**, **Build-Tools 34**, **Platform-Tools**, **NDK (Side by side)** 26 or newer and **CMake** (it builds

@@ -1,6 +1,7 @@
 // One command that checks everything: `npm run verify` (or `node verify.mjs`).
 // Desktop: typecheck, Rust lint and tests for the team service and voice typing, every vitest suite, the production bundle.
-// Phone: Rust lint, unit tests, release build, and the mock server's API contract.
+// Phone: Rust lint, unit tests, release build, the mock server's API contract, and the
+// phone's network code against the desktop's own server.
 // Exits non-zero when any step fails and prints a summary. `--only desktop` or `--only phone` runs one app.
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, copyFileSync, symlinkSync, rmSync, statSync } from 'node:fs'
@@ -52,6 +53,7 @@ if (targets.includes('aarch64-linux-android'))
   step('phone', 'Phone Android check', 'cargo', ['clippy', '--locked', '--manifest-path', phone, '--lib', '--target', 'aarch64-linux-android', '--', '-D', 'warnings'])
 step('phone', 'Phone tests', 'cargo', ['test', '--locked', '--manifest-path', phone])
 step('phone', 'Phone API contract (mock server)', process.execPath, ['mobile/contract.mjs'])
+step('phone', 'Phone link (phone against the PC\'s server)', process.execPath, ['mobile/link.mjs'])
 step('phone', 'Phone release build', 'cargo', ['build', '--locked', '--release', '--manifest-path', phone], root, () => {
   const exe = join(root, 'mobile', 'target', 'release', win ? 'medusa-desktop.exe' : 'medusa-desktop')
   if (existsSync(exe)) return `binary ${(statSync(exe).size / 1048576).toFixed(1)} MB`

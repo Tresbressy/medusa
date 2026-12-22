@@ -1,5 +1,6 @@
-import { createServer, type Server, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
+import type { Server as SecureServer } from 'node:https'
 import { networkInterfaces } from 'node:os'
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
@@ -7,6 +8,7 @@ import { reasonUnavailable, type State } from './types'
 import { progress, step } from './checklist'
 import { fromInt16, hearLimit } from './hear'
 import { lines } from './savings'
+import { proofKey, proofOf, secureServer, type Identity } from './phone-tls'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
@@ -203,6 +205,7 @@ export const pairLife = 300_000
 let challenges = 0
 export type PairEvent = { id: number; status: 'paired' | 'locked' }
 type Reply = { status: number; body: Record<string, string> }
+type Challenge = { id: number; code: string; expires: number; misses: number; key?: Promise<Buffer> }
 // Each phone that pairs gets a token of its own (checklist #9), which works for 30 days and can be revoked alone.
 // Only its SHA-256 is kept, so the saved list can't be used to sign in. The manual token in settings stays one
 // shared token, for a phone set up by hand.
@@ -210,8 +213,22 @@ export type Device = { id: string; hash: string; created: number; expires: numbe
 export const deviceLife = 30 * 86_400_000
 const digest = (token: string) => createHash('sha256').update(token).digest()
 
-// Validated inputs only: code matches codeShape and host comes from the socket.
-const landing = (host: string, code: string) => `<!doctype html>
+// The page a QR code opens in the phone's browser. The code and the certificate's pin sit after the # of the address,
+// which a browser never sends, so they don't cross the network; this script turns them into the app's link. The
+// app checks every value again. The page itself comes over plain HTTP, since a browser would refuse the PC's own
+// certificate: someone altering traffic on the network at that moment could change it, so the app's scanner, which
+// skips the page, is the way the PC recommends.
+const landingScript = `
+const q = new URLSearchParams(location.hash.slice(1)), code = q.get('code') || '', pin = q.get('pin') || ''
+if (/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/.test(code) && /^[A-Za-z0-9_-]{43}$/.test(pin) && /^[0-9.]+:[0-9]+$/.test(location.host)) {
+  document.getElementById('host').textContent = 'Desktop ' + location.host
+  document.getElementById('code').textContent = code
+  document.getElementById('open').href = 'intent://pair?host=' + location.host + '&code=' + code + '&pin=' + pin + '#Intent;scheme=medusa;package=dev.medusa.remote;end'
+  document.getElementById('ready').hidden = false
+  document.getElementById('scan').hidden = true
+}
+`
+const landing = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pair with Medusa</title><style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080e0b;color:#fff;font:16px/1.5 system-ui,sans-serif}
@@ -219,9 +236,19 @@ main{width:min(360px,100% - 48px);text-align:center}h1{font:400 28px/1.2 Georgia
 code{display:block;margin:0 0 16px;font:600 32px/1.2 ui-monospace,monospace;letter-spacing:.2em}
 a{display:block;padding:14px;border-radius:12px;background:#b2f0cb;color:#080e0b;font-weight:600;text-decoration:none}
 small{display:block;margin-top:16px;color:#c4c5c4}</style></head>
-<body><main><h1>Pair with Medusa</h1><p>Desktop ${host}</p><code>${code}</code>
-<a href="intent://pair?host=${host}&amp;code=${code}#Intent;scheme=medusa;package=dev.medusa.remote;end">Open Medusa</a>
-<small>No button? Open the Medusa app, choose Pair, and enter the address and code above.</small></main></body></html>`
+<body><main><h1>Pair with Medusa</h1>
+<div id="ready" hidden><p id="host"></p><code id="code"></code><a id="open">Open Medusa</a>
+<small>No button? Open the Medusa app, choose Pair, and enter the address and code above.</small></div>
+<p id="scan">Open the Medusa app and scan the QR code on your PC from there.</p></main><script>${landingScript}</script></body></html>`
+const landingHeaders = {
+  'content-type': 'text/html; charset=utf-8',
+  'cache-control': 'no-store',
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+  'content-security-policy': `default-src 'none'; script-src 'sha256-${createHash('sha256').update(landingScript).digest('base64')}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+}
+// An app from before the link was encrypted: it gets no data, and is told what to do.
+export const oldPhone = 'Update the Medusa app on your phone, then pair it again'
 
 // How long GET /api/state?since=<rev> holds a request open when nothing has changed.
 export const holdFor = 25_000
@@ -234,7 +261,9 @@ const hearBytes = hearLimit * 2
 export const diffLimit = 60_000
 
 export class Remote {
-  server?: Server
+  server?: Server | SecureServer
+  // The PC's certificate (phone-tls.ts). The app always sets it; without one the link is plain HTTP, for tests.
+  identity?: Identity
   // Open event streams, each with the `rev` it last received.
   clients = new Map<ServerResponse, number>()
   // Long-polls (GET /api/state?since=<rev>) waiting for the next change: called on every push, on timeout and with
@@ -246,7 +275,7 @@ export class Remote {
   // the new count and is answered at once rather than held with stale data.
   rev = Date.now()
   last = ''
-  challenge?: { id: number; code: string; expires: number; misses: number }
+  challenge?: Challenge
   // Paired phones, and a callback that saves the list whenever it changes (a pairing, a revoke, a day's first use).
   devices: Device[] = []
   onDevices: (d: Device[]) => void = () => {}
@@ -268,15 +297,28 @@ export class Remote {
     this.challenge = { id: ++challenges, code, expires: Date.now() + pairLife, misses: 0 }
     return { id: this.challenge.id, code, expires: this.challenge.expires }
   }
-  // Synchronous from check to consume, so two exchanges can never both succeed.
+  // A phone that scanned the QR code already checked the certificate, so it sends the code itself.
   consumePair(code: unknown): Reply {
     if (typeof code !== 'string' || !codeShape.test(code)) return { status: 400, body: { error: 'invalid_request' } }
+    return this.redeem((c) => timingSafeEqual(Buffer.from(code), Buffer.from(c.code)))
+  }
+  // A phone whose owner typed the code sends proof of it instead, and gets the PC's own proof back (phone-tls.ts).
+  async consumeProof(proof: unknown): Promise<Reply> {
+    if (typeof proof !== 'string' || !/^[0-9a-f]{64}$/.test(proof)) return { status: 400, body: { error: 'invalid_request' } }
+    const c = this.challenge
+    const key = c && (await (c.key ??= proofKey(c.code, this.identity?.pin ?? '')))
+    // Another phone may have used the code, or a new one replaced it, while the key was worked out.
+    const r = this.redeem((now) => now === c && timingSafeEqual(Buffer.from(proof), Buffer.from(proofOf(key!, 'phone'))))
+    return r.status === 200 ? { status: 200, body: { ...r.body, proof: proofOf(key!, 'desktop') } } : r
+  }
+  // Synchronous from check to consume, so two exchanges can never both succeed.
+  redeem(right: (c: Challenge) => boolean): Reply {
     const c = this.challenge
     if (!c || Date.now() >= c.expires) {
       this.challenge = undefined
       return { status: 410, body: { error: 'code_expired' } }
     }
-    if (timingSafeEqual(Buffer.from(code), Buffer.from(c.code))) {
+    if (right(c)) {
       this.challenge = undefined
       const token = randomBytes(24).toString('hex')
       const now = Date.now()
@@ -328,7 +370,7 @@ export class Remote {
   }
   start(on = port) {
     if (this.server) return Promise.resolve()
-    const server = createServer((req, res) => {
+    const answer = (req: IncomingMessage, res: ServerResponse) => {
       const send = (code: number, body: unknown, headers = {}) => {
         res.writeHead(code, { 'content-type': 'application/json', ...headers })
         res.end(JSON.stringify(body))
@@ -342,21 +384,10 @@ export class Remote {
         return send(400, { error: 'Bad request' }, { connection: 'close' })
       }
       const fresh = { 'cache-control': 'no-store' }
-      // Public pairing routes. GET never checks the code, so link previews can't redeem or probe it.
+      // Public pairing routes. The page is the same for everyone and holds no code, so a link preview learns nothing.
       if (req.method === 'GET' && url.pathname === '/pair') {
-        const codes = url.searchParams.getAll('code')
-        if (codes.length !== 1 || !codeShape.test(codes[0]))
-          return send(400, { error: 'invalid_request' }, fresh)
-        const host = req.socket.localAddress?.replace(/^::ffff:/, '') + ':' + req.socket.localPort
-        res.writeHead(200, {
-          'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'no-store',
-          'referrer-policy': 'no-referrer',
-          'x-content-type-options': 'nosniff',
-          'content-security-policy':
-            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        })
-        return res.end(landing(host, codes[0]))
+        res.writeHead(200, landingHeaders)
+        return res.end(landing)
       }
       if (req.method === 'POST' && url.pathname === '/api/pair') {
         if ((req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json')
@@ -370,13 +401,13 @@ export class Remote {
           if (size <= 1024) chunks.push(d)
           else if (size > 65536) req.destroy()
         })
-        req.on('end', () => {
+        req.on('end', async () => {
           if (size > 1024) return send(413, { error: 'body_too_large' }, fresh)
-          let code: unknown
+          let body: { code?: unknown; proof?: unknown } | null = null
           try {
-            code = JSON.parse(Buffer.concat(chunks).toString('utf8'))?.code
+            body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
           } catch {}
-          const r = this.consumePair(code)
+          const r = body?.proof === undefined ? this.consumePair(body?.code) : await this.consumeProof(body.proof)
           send(r.status, r.body, fresh)
         })
         return
@@ -525,9 +556,16 @@ export class Remote {
         return
       }
       send(404, { error: 'Not found' })
-    })
+    }
+    // Without TLS only the pairing page answers.
+    const plain = (req: IncomingMessage, res: ServerResponse) => {
+      if (req.method === 'GET' && req.url === '/pair') return answer(req, res)
+      res.writeHead(426, { 'content-type': 'application/json', 'cache-control': 'no-store', upgrade: 'TLS/1.3', connection: 'close' })
+      res.end(JSON.stringify({ error: oldPhone }))
+    }
+    const server: Server | SecureServer = this.identity ? secureServer(this.identity, answer, plain) : createServer(answer)
     // Before any byte is read: a peer outside the private network, or one that came in on a Public network, is cut.
-    server.on('connection', (socket) => {
+    server.prependListener('connection', (socket: Socket) => {
       if (!reaches(socket.remoteAddress, socket.localAddress)) socket.destroy()
     })
     this.server = server
