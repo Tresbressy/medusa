@@ -96,13 +96,13 @@ impl App {
             }
             Some((_, Err(e))) => {
                 p.rect(pic, R_CONTROL, RAISED, edge, StrokeKind::Inside);
-                widgets::centered(ui, pic.shrink(12.0), e, body(), MUTED, 8);
+                said(ui, pic, e);
             }
             None => {
                 // like every wait: nothing for the first 0.3 s, then the shape
                 if time - asked > crate::CONNECTING_AFTER {
                     p.rect(pic, R_CONTROL, RAISED, edge, StrokeKind::Inside);
-                    widgets::centered(ui, pic.shrink(12.0), "Your PC is drawing it", body(), MUTED, 3);
+                    said(ui, pic, "Your PC is drawing it");
                 } else {
                     ctx.request_repaint_after(std::time::Duration::from_secs_f64(crate::CONNECTING_AFTER));
                 }
@@ -141,6 +141,13 @@ impl App {
             });
         });
     }
+}
+
+/// Words in the middle of the picture's place, while there is no picture.
+fn said(ui: &Ui, pic: Rect, text: &str) {
+    let room = pic.shrink(12.0);
+    let h = widgets::wrapped(ui, text, body(), MUTED, room.width(), 8).size().y;
+    widgets::centered(ui, Rect::from_center_size(room.center(), vec2(room.width(), h)), text, body(), MUTED, 8);
 }
 
 /// The picture's bytes from the PC's answer, and the texture the sheet shows them with. None when either can't be read.
