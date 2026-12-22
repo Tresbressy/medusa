@@ -578,6 +578,7 @@ export class Engine {
     }
   }
   merging = false
+  benching?: AbortController // the benchmark under way (bench.ts), on an engine of its own
   racing?: AbortController // the race under way (racing.ts), which works beside the engine's own runs
   // `credit`: the person ticked the box for Medusa's line, which needs a merge commit to stand on (CREDIT).
   async merge(r: Run, credit = false) {

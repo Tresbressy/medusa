@@ -28,7 +28,7 @@ Medusa runs the coding agent CLIs you already use (Claude Code, Codex, Cursor an
 - **Works with your editor and other agents:** ask for a run from VS Code, OpenCode, Claude Code or another app that supports MCP, and let agents such as OpenCode or Gemini CLI work in your runs. See [what is tested and what isn't](docs/CONNECTIONS.md).
 - **Usage at a glance:** a ring beside each agent in the sidebar corner shows how much of its 5-hour limit is left. The taskbar button fills as tasks finish and flashes when a run needs you.
 - **Keyboard shortcuts:** Ctrl+N starts a run, Ctrl+1 to Ctrl+4 switch pages, Ctrl+U shows account usage, and Ctrl+/ lists the rest.
-- **A benchmark you can rerun:** compare Medusa with a single agent on cost and on hidden checks, on your own machine.
+- **A benchmark you can rerun:** compare Medusa with a single agent on cost and on hidden checks, on 30 tasks and your own machine.
 - **Phone companion:** follow a run's live checklist and pause, resume, merge or share a recap from your Android phone over your local network.
 - **Team workspace:** ask teammates for help, borrow a teammate's local model, or share an organization's API budget, with signed messages through a folder your team already syncs.
 - **Local voice typing:** speak your goal. Speech is transcribed on your own computer.

@@ -50,7 +50,8 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
   - Workers are told to make the smallest change that fully does the task, the planner to use the fewest tasks, and the lead fails a patch that adds a dependency or feature the task did not ask for.
   - Claude Code calls keep the same system prompt in every worktree, so later calls read the prompt cache. Planning and review calls get only the read tools, none of your own MCP servers, and at most 40 turns. An older Claude Code that refuses these flags runs the call without them.
   - The planning prompt carries at most 12,000 characters of AGENTS.md and TASKS.md, and says when the file list is cut. The reviewer no longer gets a patch the worker pasted into its summary, and only workers get the shared browser.
-- The run's cost and the benchmark split tokens into full-price input, cache writes, cache reads and output, and by planning, workers and reviews. Cursor's usage is now counted, and the benchmark has a fourth task that changes several files.
+- The run's cost and the benchmark split tokens into full-price input, cache writes, cache reads and output, and by planning, workers and reviews. Cursor's usage is now counted.
+- The benchmark has 30 tasks. Four are the short benchmark, and the other 26 are changes Medusa itself needed, cut down to a few files each. You choose the short one or all 30, and **Stop** keeps what is already measured.
 - Each release on the update feed includes a `SHA256SUMS` file, so you can check the installer you downloaded. The next version number comes from the titles of the merged pull requests.
 - CI checks every pull request for a sign-off, leaked secrets, dependency licences and known security advisories.
 

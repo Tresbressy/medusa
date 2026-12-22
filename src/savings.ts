@@ -133,7 +133,7 @@ export function report(b: Bench, meta: Meta) {
     '',
     '## How to repeat it',
     '',
-    "In Medusa, open Intelligence, choose Run benchmark, then Export results. The tasks and their hidden checks are in `src/bench.ts`, and the method is in `docs/BENCHMARK.md`. The files next to this report are each task's raw record: the plain call's output (`*-plain.log`) and the Medusa run as it was saved (`*-medusa.json`).",
+    "In Medusa, open Intelligence, choose Run benchmark, then Export results. The tasks and their hidden checks are in `src/bench-tasks.ts`, and the method is in `docs/BENCHMARK.md`. The files next to this report are each task's raw record: the plain call's output (`*-plain.log`) and the Medusa run as it was saved (`*-medusa.json`).",
     '',
   )
   return out.join('\n')
