@@ -1,0 +1,11 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "node",
+  "include-component-in-tag": false,
+  "skip-changelog": true,
+  "skip-github-release": true,
+  "signoff": "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+  "pull-request-title-pattern": "chore: release Medusa ${version}",
+  "pull-request-header": "Merging this sets the version for the next release. Then run the `release` workflow (see RELEASING.md).",
+  "packages": { ".": {} }
+}

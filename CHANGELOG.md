@@ -21,7 +21,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Changed
 
-- Releases now need an approval before they publish, and each one includes a `SHA256SUMS` file.
+- Releases now need an approval before they publish, and each one includes a `SHA256SUMS` file. The next version number comes from the titles of the merged pull requests.
 - CI checks every pull request for a sign-off, leaked secrets, dependency licences and known security advisories.
 
 ## 1.2.1
