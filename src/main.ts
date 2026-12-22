@@ -8,6 +8,7 @@ import {
   shell,
   screen,
   clipboard,
+  ClipboardItem,
   nativeImage,
   Notification,
 } from 'electron'
@@ -71,7 +72,7 @@ const alerts: Record<string, string> = {
 import { freshPath } from './providers'
 import { Store } from './store'
 import { repoUrl } from './star'
-import type { Provider } from './types'
+import type { Provider, Run } from './types'
 const smoke = !app.isPackaged && process.env.MEDUSA_SMOKE
 if (smoke) app.setPath('userData', smoke)
 // Preserve existing encrypted credentials, Git worktree paths and single-instance lock.
@@ -375,7 +376,8 @@ async function shareCard(svg: string, text: string, name: string, to: ShareTo) {
     writeFileSync(picked.filePath, await cardPng(svg))
     return shell.showItemInFolder(picked.filePath)
   }
-  clipboard.writeImage(nativeImage.createFromBuffer(await cardPng(svg)))
+  const png = new Blob([new Uint8Array(await cardPng(svg))], { type: 'image/png' })
+  await clipboard.write([new ClipboardItem({ 'image/png': png })])
   if (to !== 'copy') await shell.openExternal(posts[to](text))
 }
 async function action(op: string, data: any) {
