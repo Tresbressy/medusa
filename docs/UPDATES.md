@@ -19,7 +19,7 @@ The `sha512` comes from the same release as the installer. Anyone who can publis
 ## Done in this change
 
 - The release workflow now runs in a `release` environment. Add yourself under **Settings > Environments > release > Required reviewers** so nothing publishes without your click.
-- Each feed release gets a `SHA256SUMS` file, and once the repository is public, a build provenance attestation users can check with `gh attestation verify Medusa-Setup-<version>.exe --repo agnsha/medusa`.
+- Each feed release gets a `SHA256SUMS` file, and once the repository is public, a build provenance attestation users can check with `gh attestation verify Medusa-Setup-<version>.exe --repo Tresbressy/medusa`.
 
 ## Next steps, in order
 

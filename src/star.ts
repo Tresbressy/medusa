@@ -3,7 +3,7 @@
 // The repository address lives here alone so a rename is one line.
 import type { Run } from './types'
 
-export const repoUrl = 'https://github.com/agnsha/medusa'
+export const repoUrl = 'https://github.com/Tresbressy/medusa'
 export const starKey = 'starPrompt'
 
 // True when some run that was already known turned `merged` between two states. Runs that load already
