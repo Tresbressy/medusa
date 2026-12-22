@@ -1,5 +1,6 @@
 // Fake Medusa LAN API (API.md) for testing the phone remote. No deps.
 // Run: node mock_server.mjs   (env: PORT=47821, TOKEN=test-token)
+import crypto from 'node:crypto';
 import http from 'node:http';
 
 const PORT = Number(process.env.PORT || 47821);
@@ -157,26 +158,25 @@ let pair = null;
 function regen(code) {
   code ||= Array.from({ length: 6 }, () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join('');
   pair = { code, expires: now() + TTL, wrong: 0 };
-  console.log(`pairing code ${code} (valid ${TTL / 1000} s)  link: medusa://pair?host=<this PC's LAN IP>:${PORT}&code=${code}`);
+  console.log(`pairing code ${code} (valid ${TTL / 1000} s)`);
 }
 regen(process.env.CODE);
 process.stdin.on('data', (d) => { if (String(d).trim() === 'r') regen(); });
 const validCode = (c) => typeof c === 'string' && c.length === 6 && [...c].every((x) => ALPHABET.includes(x));
 const noStore = { 'Cache-Control': 'no-store' };
 
-function pairPage(req, res, url) {
-  const codes = url.searchParams.getAll('code'); // exactly one, like the desktop
-  const code = codes.length === 1 ? codes[0] : null;
-  if (!validCode(code)) { res.writeHead(400, { 'Content-Type': 'text/plain', ...noStore }); return res.end('bad code'); }
-  const host = `${req.socket.localAddress.replace(/^::ffff:/, '')}:${req.socket.localPort}`;
-  const intent = `intent://pair?host=${host}&code=${code}#Intent;scheme=medusa;package=dev.medusa.remote;end`;
+// The same page for everyone: the code and pin stay after the # of the address, which a browser never sends.
+function pairPage(res) {
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", ...noStore });
-  res.end(`<!doctype html><meta name=viewport content="width=device-width"><body style="font:18px sans-serif;background:#262624;color:#faf9f5;padding:24px">
-<h1>Pair Medusa</h1><p>Desktop ${host}, code <b>${code}</b></p>
-<p><a href="${intent}" style="display:inline-block;background:#d97757;color:#262624;padding:14px 22px;border-radius:24px;text-decoration:none">Open Medusa</a></p>
-<p>Or type the IP, port and code in the app.</p></body>`);
+  res.end('<!doctype html><meta name=viewport content="width=device-width"><h1>Pair Medusa</h1><p>Scan the QR code from the Medusa app.</p>');
 }
+
+// Pairing by a typed code (API.md): the mock has no certificate, so its pin is empty.
+const proofs = (code) => {
+  const key = crypto.pbkdf2Sync(code, 'medusa-pair-1:', 600000, 32, 'sha256');
+  return ['phone', 'desktop'].map((who) => crypto.createHmac('sha256', key).update(who).digest('hex'));
+};
 
 function exchange(req, res) {
   // media type compared like the desktop: before any parameters, case-insensitive
@@ -187,16 +187,17 @@ function exchange(req, res) {
   req.on('data', (c) => { size += c.length; if (size <= 1024) chunks.push(c); });
   req.on('end', () => {
     if (size > 1024) return send(res, 413, { error: 'body_too_large' }, noStore);
-    let code;
-    try { code = JSON.parse(Buffer.concat(chunks).toString('utf8')).code; } catch { /* fall through */ }
-    if (!validCode(code)) return send(res, 400, { error: 'invalid_request' }, noStore);
+    let code, proof;
+    try { ({ code, proof } = JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { /* fall through */ }
+    if (proof === undefined ? !validCode(code) : !/^[0-9a-f]{64}$/.test(proof)) return send(res, 400, { error: 'invalid_request' }, noStore);
     if (!pair || now() >= pair.expires) return send(res, 410, { error: 'code_expired' }, noStore);
-    if (code !== pair.code) {
+    const [phone, desktop] = proof === undefined ? [] : proofs(pair.code);
+    if (proof === undefined ? code !== pair.code : proof !== phone) {
       if (++pair.wrong >= 5) { pair = null; return send(res, 429, { error: 'too_many_attempts' }, noStore); }
       return send(res, 401, { error: 'invalid_code' }, noStore);
     }
     pair = null; // single use
-    send(res, 200, { token: TOKEN }, noStore);
+    send(res, 200, { token: TOKEN, proof: desktop }, noStore);
   });
 }
 
@@ -274,7 +275,7 @@ function act({ op, run: id, goal, level, at, daily, id: scheduleId }) {
 
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
-  if (req.method === 'GET' && url.pathname === '/pair') return pairPage(req, res, url); // the only public routes
+  if (req.method === 'GET' && url.pathname === '/pair') return pairPage(res); // the only public routes
   if (req.method === 'POST' && url.pathname === '/api/pair') return exchange(req, res);
   if (!authed(req, url)) return send(res, 401, { error: 'unauthorized' });
   if (req.method === 'GET' && url.pathname === '/api/state') {

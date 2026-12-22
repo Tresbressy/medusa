@@ -1,5 +1,5 @@
 import type { Decision } from './decisions'
-export const providers = ['Codex', 'Claude Code', 'Antigravity', 'Cursor', 'ChatGPT'] as const
+export const providers = ['Codex', 'Claude Code', 'Antigravity', 'Cursor', 'ChatGPT', 'Open model'] as const
 export type Provider = (typeof providers)[number]
 export type Limit = { name: string; left: number | null; reset?: number; detail?: string }
 // What agent calls cost: dollars as the CLI reports them (Claude Code does; Codex reports tokens only) and tokens.
@@ -24,6 +24,9 @@ export type Probe = {
   status: string
   updated: number
 }
+// Open model shows only once a friend's PC or a team key is connected (open-models.ts).
+export const offered = (provider: Provider, probes: State['probes']) =>
+  provider !== 'Open model' || (!!probes[provider] && probes[provider]!.status !== 'Not connected')
 export type Profile = {
   id: string
   provider: Provider
@@ -174,11 +177,12 @@ export const percentLeft = (limits: Limit[]) => {
 }
 export const reasonUnavailable = (p: Profile, q: Probe | undefined, reserve: number) => {
   if (p.monitor || p.provider === 'ChatGPT') return 'Monitor only'
+  if (q?.status === 'Not connected') return q.status
   if (!q?.installed) return 'CLI unavailable'
   if (!p.identity && !p.confirmed) return 'Confirm native profile'
   if (p.identity && p.identity !== q.identity) return 'Switch native account'
   if (!p.identity && q.identity) return 'Link detected account'
-  if (['Signed out', 'API billing', 'Usage limit reached'].includes(q.status)) return q.status
+  if (['Signed out', 'API billing', 'Usage limit reached', 'Offline', 'Access removed', 'Nothing shared'].includes(q.status)) return q.status
   const left = remaining(q.limits)
   if (left !== null && left <= reserve) return 'Quota reserve'
   // Claude Code reports usage only while it works, so waiting for a reading first would block it for good.

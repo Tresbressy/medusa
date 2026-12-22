@@ -1,6 +1,7 @@
 // One command that checks everything: `npm run verify` (or `node verify.mjs`).
 // Desktop: typecheck, Rust lint and tests for the team service and voice typing, every vitest suite, the production bundle.
-// Phone: Rust lint, unit tests, release build, and the mock server's API contract.
+// Phone: Rust lint, unit tests, release build, the mock server's API contract, and the
+// phone's network code against the desktop's own server.
 // Exits non-zero when any step fails and prints a summary. `--only desktop` or `--only phone` runs one app.
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, copyFileSync, symlinkSync, rmSync, statSync } from 'node:fs'
@@ -46,12 +47,28 @@ step('website', 'Website tests (node:test)', process.execPath, ['--test', 'websi
 step('website', 'Launch metrics tests (node:test)', process.execPath, ['--test', '.github/scripts/metrics.test.mjs'])
 step('phone', 'Phone lint (clippy)', 'cargo', ['clippy', '--locked', '--manifest-path', phone, '--all-targets', '--', '-D', 'warnings'])
 // The Android glue (JNI, haptics, deep links) only compiles for Android. Type-check it when the target is
-// installed (`rustup target add aarch64-linux-android`); building the APK itself needs the Android SDK.
+// installed (`rustup target add aarch64-linux-android`) and the Android NDK is too: the encrypted link's crypto
+// (ring) is partly C and assembly, so the check needs the NDK's compiler. The APK itself needs the whole SDK.
 const targets = spawnSync('rustup', ['target', 'list', '--installed'], { encoding: 'utf8' }).stdout || ''
-if (targets.includes('aarch64-linux-android'))
+function androidClang() {
+  const { ANDROID_NDK_ROOT, ANDROID_NDK_HOME, ANDROID_NDK_LATEST_HOME, ANDROID_NDK } = process.env
+  const host = { win32: 'windows-x86_64', darwin: 'darwin-x86_64' }[process.platform] ?? 'linux-x86_64'
+  for (const ndk of [ANDROID_NDK_ROOT, ANDROID_NDK_HOME, ANDROID_NDK_LATEST_HOME, ANDROID_NDK]) {
+    const bin = ndk && join(ndk, 'toolchains', 'llvm', 'prebuilt', host, 'bin')
+    const [clang, ar] = bin ? [join(bin, 'clang' + (win ? '.exe' : '')), join(bin, 'llvm-ar' + (win ? '.exe' : ''))] : []
+    if (clang && existsSync(clang)) return { clang, ar }
+  }
+}
+const ndk = androidClang()
+if (targets.includes('aarch64-linux-android') && !ndk) console.log('Phone Android check skipped: set ANDROID_NDK_ROOT to your Android NDK to run it.')
+if (targets.includes('aarch64-linux-android') && ndk) {
+  // `--target` carries the oldest Android version the app supports, as android/build.sh does.
+  Object.assign(env, { CC_aarch64_linux_android: ndk.clang, AR_aarch64_linux_android: ndk.ar, CFLAGS_aarch64_linux_android: '--target=aarch64-linux-android26' })
   step('phone', 'Phone Android check', 'cargo', ['clippy', '--locked', '--manifest-path', phone, '--lib', '--target', 'aarch64-linux-android', '--', '-D', 'warnings'])
+}
 step('phone', 'Phone tests', 'cargo', ['test', '--locked', '--manifest-path', phone])
 step('phone', 'Phone API contract (mock server)', process.execPath, ['mobile/contract.mjs'])
+step('phone', 'Phone link (phone against the PC\'s server)', process.execPath, ['mobile/link.mjs'])
 step('phone', 'Phone release build', 'cargo', ['build', '--locked', '--release', '--manifest-path', phone], root, () => {
   const exe = join(root, 'mobile', 'target', 'release', win ? 'medusa-desktop.exe' : 'medusa-desktop')
   if (existsSync(exe)) return `binary ${(statSync(exe).size / 1048576).toFixed(1)} MB`

@@ -16,6 +16,7 @@ mod paint;
 mod scanner;
 mod screens;
 mod theme;
+mod tls;
 mod usage;
 mod voice;
 mod widgets;
@@ -1147,7 +1148,8 @@ impl App {
     }
 
     fn base(&self) -> String {
-        format!("http://{}:{}", self.host.trim(), self.port.trim())
+        let scheme = if tls::split(self.token.trim()).1.is_some() { "https" } else { "http" };
+        format!("{scheme}://{}:{}", self.host.trim(), self.port.trim())
     }
 
     fn connect(&mut self, ctx: &egui::Context) {

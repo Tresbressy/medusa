@@ -1,5 +1,5 @@
 import React from 'react'
-import { Boxes, Command, Orbit } from 'lucide-react'
+import { Boxes, Command, Orbit, Server } from 'lucide-react'
 import { providers, type Provider } from './types'
 
 // Each agent's mark, as the Accounts page and the usage rings show it.
@@ -32,6 +32,8 @@ export function Logo({ name }: { name: Provider }) {
         <Boxes />
       ) : name === 'Codex' ? (
         <Command />
+      ) : name === 'Open model' ? (
+        <Server />
       ) : (
         <Orbit />
       )}

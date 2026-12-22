@@ -52,7 +52,7 @@ export const reviewBar = {
   full: 'Pass when it does the task. Fail only if it is wrong, misses the requirement, or adds a dependency or feature the task did not ask for.',
 }
 const limited = (s: string) =>
-  /rate.limit|quota exceeded|usage limit|too many requests|\b(?:status|code|error|http)\W{0,3}429\b/i.test(s)
+  /rate.limit|quota exceeded|usage limit|too many requests|key limit|budget limit|\b(?:status|code|error|http)\W{0,3}(?:429|402)\b/i.test(s)
 // What a worker left in its worktree when its usage ran out: the patch so far, if it is one a review could take.
 async function unfinished(t: Task, base: string): Promise<Task['handoff']> {
   if (!t.path || !existsSync(t.path)) return undefined
@@ -124,7 +124,7 @@ export class Engine {
     // The same line twice in a row for one run (a quick resume, a double start) is one event.
     const last = message && this.state.events.find((e) => e.run === run.id)
     if (message && !(last && last.message === redact(message) && Date.now() - last.at < 60000)) {
-      // Events are kept, listed on the desktop and sent to the phone over plain HTTP: never with a credential in them.
+      // Events are kept, listed on the desktop and sent to the phone: never with a credential in them.
       const event = { at: Date.now(), run: run.id, message: redact(message) }
       this.state.events.unshift(event)
       this.state.events.length = Math.min(200, this.state.events.length)
@@ -224,6 +224,22 @@ export class Engine {
     else s.profiles.push(p)
     this.store.put('accounts', p.id, p)
     this.notify()
+  }
+  // A shared model was connected (its name), or the one there was is gone: the Open model profile follows, and the
+  // project on screen may use it from the next run.
+  async opened(model = '') {
+    if (this.controller) throw Error('Finish the current run before changing the shared model')
+    const s = this.state,
+      p = s.profiles.find((x) => x.id === 'Open model')!
+    Object.assign(p, { model, identity: undefined })
+    this.store.put('accounts', p.id, p)
+    if (model && s.root && !s.settings.enabled.includes(p.id)) {
+      s.settings = { ...s.settings, enabled: [...s.settings.enabled, p.id] }
+      this.store.put('projects', s.root, s.settings)
+    }
+    delete s.probes['Open model']
+    await this.refreshing // a check already under way read the old connection
+    await this.refresh()
   }
   async project(dir: string) {
     if (this.controller) throw Error('Pause the active run first')
@@ -463,6 +479,7 @@ export class Engine {
     }
   }
   merging = false
+  benching?: AbortController // the benchmark under way (bench.ts), on an engine of its own
   racing?: AbortController // the race under way (racing.ts), which works beside the engine's own runs
   // `credit`: the person ticked the box for Medusa's line, which needs a merge commit to stand on (CREDIT).
   async merge(r: Run, credit = false) {

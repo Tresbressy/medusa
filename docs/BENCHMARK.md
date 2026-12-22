@@ -4,7 +4,12 @@ Medusa's benchmark answers one question: on the same task, is a Medusa run bette
 
 ## What it does
 
-The benchmark runs four small JavaScript tasks from [`src/bench.ts`](../src/bench.ts): write a module, fix a bug, add a feature and change several files. Each task runs twice, in a fresh Git repository in a temporary folder:
+The tasks are in [`src/bench-tasks.ts`](../src/bench-tasks.ts), and there are two sizes:
+
+- **4 tasks:** write a module, fix a bug, add a feature and change several files. This is a first look that costs little.
+- **All 30 tasks:** those four and 26 more. Each of the 26 is a change Medusa itself needed, such as telling a rate limit from a line number or keeping the phone link on the private network, cut down to one to four plain JavaScript files. Its `from` line names the original code or commit. Expect hours, and a lot of usage.
+
+Each task runs twice, in a fresh Git repository in a temporary folder:
 
 1. **Plain call:** the task's goal goes to one agent once, on the CLI's default model, with full access.
 2. **Medusa run:** the same goal goes through a full Medusa run (plan, workers, review) at the thinking power you have set.
@@ -23,7 +28,7 @@ For each side the benchmark records:
 ## Run it
 
 1. Open Medusa and go to **Intelligence**.
-2. Choose **Run benchmark**. Medusa asks first, because the benchmark uses your agents' paid usage.
+2. Choose **Run benchmark**, then 4 tasks or all 30. Medusa asks first, because the benchmark uses your agents' paid usage. **Stop** ends it early and keeps the tasks already measured both ways.
 3. When it finishes, choose **Export results** and pick a folder.
 
 The export creates a `medusa-bench-<date>` folder that holds:
@@ -41,12 +46,13 @@ A benchmark only builds trust if a reader can check it. Before you quote a numbe
 - **Keep the "Where Medusa loses" section,** even when it is short. If it is empty, say that it was one run.
 - **Run it at least three times** on the same agent and power, and report every run, not the best one.
 - **Name the agent, the model, the thinking power and the Medusa version.** These all change the result.
-- **Say what it doesn't cover:** four small JavaScript tasks, one agent at a time, and costs as the CLIs report them.
+- **Say what it doesn't cover:** small JavaScript tasks, one agent at a time, and costs as the CLIs report them. Say whether it was 4 tasks or all 30.
 
 ## What it doesn't tell you
 
-- How Medusa does on a large codebase, or on languages other than JavaScript.
+- How Medusa does on a large codebase, or on languages other than JavaScript. The tasks come from real work, but each fits in a few small files.
+- How it does on code that agents have never seen. The tasks and their checks are public, so a model may meet them in training.
 - How the different agents compare with each other. Each benchmark run uses one agent for both sides.
 - Anything about quality beyond the five hidden checks per task.
 
-To add a task, add it to `tasks` in `src/bench.ts` with its starting files and hidden checks, and make sure `tests/bench.test.ts` still passes.
+To add a task, add it to `tasks` in `src/bench-tasks.ts` with its starting files and hidden checks, and a right answer in `tests/bench-answers.ts`. `tests/bench-tasks.test.ts` checks that the right answer passes all five checks and that the starting files don't.

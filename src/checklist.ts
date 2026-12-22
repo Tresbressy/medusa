@@ -36,7 +36,7 @@ const bare: Record<string, string> = {
   'todo list': 'Planning the steps',
 }
 // Obvious credentials an agent may echo (a command line, an error, a summary). Every line the checklist sends to the
-// desktop, the event log and the phone goes through this, since the phone reads it over plain HTTP.
+// desktop, the event log and the phone goes through this, since it leaves the PC for the phone.
 const secrets: [RegExp, string][] = [
   // NAME=value where the name says what it is (API_KEY, GITHUB_TOKEN, db_password …); with a colon only when the
   // value has a digit, so "the token: refreshHandler" stays readable.

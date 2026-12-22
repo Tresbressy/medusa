@@ -115,7 +115,7 @@ it('a store from before a provider was added gets a profile for it, and keeps th
   old.put('accounts', 'work', { id: 'work', provider: 'Codex', label: 'Work', model: '', monitor: false, allowUnknown: false })
   old.db.close()
   const profiles = new Store(file).load().profiles
-  expect(profiles.map((p) => p.provider).sort()).toEqual(['Antigravity', 'ChatGPT', 'Claude Code', 'Codex', 'Cursor'])
+  expect(profiles.map((p) => p.provider).sort()).toEqual(['Antigravity', 'ChatGPT', 'Claude Code', 'Codex', 'Cursor', 'Open model'])
   expect(profiles.filter((p) => p.provider === 'Codex').map((p) => p.label)).toEqual(['Work'])
 })
 

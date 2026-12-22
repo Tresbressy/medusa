@@ -145,14 +145,14 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 176px;
-  height: 176px;
+  width: 200px;
+  height: 200px;
 }
 .qr-frame {
   display: grid;
   place-items: center;
-  width: 176px;
-  height: 176px;
+  width: 200px;
+  height: 200px;
   border-radius: var(--r3);
   background: #fff;
   box-shadow: 0 0 0 1px var(--line);

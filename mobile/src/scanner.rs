@@ -813,9 +813,9 @@ pub(crate) mod tests {
 
     #[test]
     fn decodes_the_desktop_qr_into_a_pairing_target() {
-        let url = "http://192.168.1.20:47821/pair?code=K7MW3P";
+        let url = &format!("http://192.168.1.20:47821/pair#code=K7MW3P&pin={}", crate::tls::tests::PIN);
         let (w, h) = (640, 480);
-        for (pos, scale, angle) in [((180.0, 100.0), 6.0, 0.0), ((150.0, 90.0), 5.0, 0.35), ((60.0, 40.0), 9.0, -0.6)] {
+        for (pos, scale, angle) in [((180.0, 100.0), 6.0, 0.0), ((150.0, 90.0), 5.0, 0.35), ((130.0, 60.0), 7.0, -0.6)] {
             let img = qr_image(url, w, h, pos, scale, angle, 18);
             let texts = decode(&img, w, h);
             assert_eq!(texts, vec![url.to_string()], "at {pos:?} x{scale} turned {angle}");

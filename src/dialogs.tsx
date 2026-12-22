@@ -8,6 +8,7 @@ import {
 import { useMotion, enter, leave } from './motion'
 import {
   providers,
+  offered,
   reasonUnavailable,
   modelKey,
   tests,
@@ -168,7 +169,7 @@ export function ProfileForm({
             edit({ ...editing, provider: e.target.value as Provider, model: '', effort: '' })
           }
         >
-          {providers.map((n) => (
+          {providers.filter((n) => offered(n, state.probes)).map((n) => (
             <option key={n}>{n}</option>
           ))}
         </select>
@@ -301,7 +302,7 @@ export function RunForm({
               <p>{state.root || 'Choose a repository to save project defaults.'}</p>
               <b>Allowed profiles</b>
               {state.profiles
-                .filter((p) => !p.monitor)
+                .filter((p) => !p.monitor && offered(p.provider, state.probes))
                 .map((p) => (
                   <label className="row" key={p.id}>
                     <input
@@ -324,7 +325,7 @@ export function RunForm({
                 <select value={form.lead} onChange={(e) => update({ lead: e.target.value })}>
                   <option value="">Automatic · planning and review</option>
                   {state.profiles
-                    .filter((p) => form.enabled.includes(p.id) && !p.monitor)
+                    .filter((p) => form.enabled.includes(p.id) && !p.monitor && offered(p.provider, state.probes))
                     .map((p) => (
                       <option value={p.id} key={p.id}>
                         {modelKey(p)} · {p.label}

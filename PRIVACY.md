@@ -33,15 +33,18 @@ Your project files stay where they are. Medusa works in git worktrees inside you
 | Update check | GitHub, the `agnsha/medusa-releases` release feed | When the app starts, then every 4 hours | A normal request for the release list. Downloads start only when you choose to update. |
 | Voice typing model | Hugging Face, a pinned revision of `lmz/candle-whisper` | The first time you use voice typing | A download request. Your voice is transcribed on your own computer and never leaves it. |
 | Agent CLIs | The service each agent CLI that you set up uses, such as Anthropic, OpenAI, Cursor or Google | During a run | Your task, project files and prompts, sent **by that CLI** under your own account and its maker's terms. Medusa adds nothing of its own. |
-| Phone link | Your phone, on your local network only | While the phone link is on | Run status and the actions you take. The desktop only answers private network addresses and refuses Windows "Public" networks. The link uses plain HTTP on your local network, protected by a token for each phone. |
+| Phone link | Your phone, on your local network only | While the phone link is on | Run status and the actions you take. The desktop only answers private network addresses and refuses Windows "Public" networks. The link is encrypted (TLS 1.3). Your phone checks your PC's certificate, and each phone has its own token. |
 | Local model (team compute) | Ollama on your own computer (`127.0.0.1:11434`) | Only if you offer local compute to your team | The task text and shared project context |
+| Share my GPU | Friends you invite, over Tailscale only | While you have sharing switched on | Their prompts arrive, and your Ollama's answers go back. Medusa keeps a count of requests per friend and none of the text. It listens on your Tailscale address and nowhere else. |
+| A model shared with you | Your friend's PC over Tailscale, or `openrouter.ai` with your team's key | During a run, once you connect an invite, and every few minutes to read what is left | Your task, project files and prompts, sent by the Codex CLI. Your friend's PC or OpenRouter and the model's host can read them. |
+| Team key pool | `openrouter.ai`, with the team owner's management key | When the owner opens Accounts, or gives, limits or takes away a key | Each member's name and monthly limit |
 | Team workspace | The shared folder your team chose, synced by your own sync service | When you sync | Signed requests, offers and results. Everyone with access to that folder can read them. |
 | Organization API calls | `api.anthropic.com` or `api.openai.com`, with your organization's key | Only after an owner or manager approves a paid request | The approved task |
 | Shared browser | The web pages your agents ask it to open, from your own computer | During a run, when an agent opens a page (you can switch it off on the Browser page) | A normal page request, like any browser. Its cookies are kept only until Medusa closes, it downloads nothing, and it refuses camera, microphone, location and notification requests. Its tools answer only on `127.0.0.1`, to the agents of your run. |
 | Post on X or Bluesky | `x.com` or `bsky.app`, in your web browser | When you choose Post on X or Post on Bluesky while sharing a recap or a race | A draft post you can edit, in the address: agent names, task counts, times and tokens, never your goal. The picture is copied to your clipboard and goes nowhere until you paste it. |
 | Links you click | Your web browser | When you click a link, such as a usage page | Nothing beyond opening the page |
 
-Like any internet request, these let the service at the other end see your IP address. GitHub, Hugging Face and your agent providers handle that under their own privacy policies.
+Like any internet request, these let the service at the other end see your IP address. GitHub, Hugging Face, OpenRouter and your agent providers handle that under their own privacy policies.
 
 ## The Android app
 

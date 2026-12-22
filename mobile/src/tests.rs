@@ -1,5 +1,6 @@
 use super::*;
 use api::Task;
+use crate::tls::tests::PIN;
 
 fn task(status: &str) -> Task {
     Task { status: status.into(), title: format!("{status} task"), ..Default::default() }
@@ -35,11 +36,11 @@ fn links_ask_before_replacing_a_paired_desktop() {
     let mut app = App::blank();
     (app.paired, app.token) = (true, "old-token-123".into());
     app.sheet = Some(Sheet::Cancel("r1".into()));
-    app.on_link(&ctx, "medusa://pair?host=192.168.1.20:47821&code=K7MW3P", 0.0);
+    app.on_link(&ctx, &format!("medusa://pair?host=192.168.1.20:47821&code=K7MW3P&pin={PIN}"), 0.0);
     assert!(app.pair_open && app.pair_to.is_none(), "waits for a tap, sends nothing yet");
     assert!(app.sheet.is_none(), "a sheet over the old desktop's run closes");
     assert_eq!((app.pair_host.as_str(), app.code.as_str()), ("192.168.1.20", "K7MW3P"));
-    app.on_link(&ctx, "medusa://pair?host=8.8.8.8:47821&code=K7MW3P", 0.0);
+    app.on_link(&ctx, &format!("medusa://pair?host=8.8.8.8:47821&code=K7MW3P&pin={PIN}"), 0.0);
     assert!(app.toast.is_some() && app.pair_host == "192.168.1.20", "a bad link only shows a toast");
 }
 
@@ -802,7 +803,7 @@ fn the_toggle_switches_between_scanning_and_typing_the_code() {
     // a link that would replace a paired desktop opens on the code half, where "Replace and pair" is
     (phone.app.paired, phone.app.token) = (true, "old".into());
     let ctx = phone.ctx.clone();
-    phone.app.on_link(&ctx, "medusa://pair?host=192.168.1.20:47821&code=K7MW3P", phone.time);
+    phone.app.on_link(&ctx, &format!("medusa://pair?host=192.168.1.20:47821&code=K7MW3P&pin={PIN}"), phone.time);
     assert_eq!(phone.app.pair_mode, PairMode::Code);
 }
 
@@ -1035,7 +1036,7 @@ fn the_scanner_opens_over_the_pair_screen_and_back_closes_it_and_the_camera() {
 fn a_scanned_pairing_code_closes_the_scanner_and_starts_pairing() {
     let (mut phone, cam) = Phone::scanning(false, scanner::CamState::Running);
     let at = phone.time;
-    phone.app.on_scanned(&phone.ctx.clone(), &["WIFI:S:x;;".into(), "http://10.255.255.1:47821/pair?code=K7MW3P".into()], at);
+    phone.app.on_scanned(&phone.ctx.clone(), &["WIFI:S:x;;".into(), format!("http://10.255.255.1:47821/pair#code=K7MW3P&pin={PIN}")], at);
     assert!(phone.app.scanner.is_none(), "a usable code closes the scanner");
     assert_eq!(cam.calls(), ["start", "stop"]);
     assert_eq!(phone.app.pair, PairState::Pairing);
@@ -1045,14 +1046,14 @@ fn a_scanned_pairing_code_closes_the_scanner_and_starts_pairing() {
     // over a paired app it pairs right away too, and the pair screen stays up while it does
     let (mut phone, _) = Phone::scanning(true, scanner::CamState::Running);
     let at = phone.time;
-    phone.app.on_scanned(&phone.ctx.clone(), &["medusa://pair?host=10.255.255.1:47821&code=ABCDEF".into()], at);
+    phone.app.on_scanned(&phone.ctx.clone(), &[format!("medusa://pair?host=10.255.255.1:47821&code=ABCDEF&pin={PIN}")], at);
     assert!(phone.app.pair_open && phone.app.pair == PairState::Pairing && phone.app.token == "t", "the old token stays until it succeeds");
 }
 
 #[test]
 fn a_real_qr_frame_from_the_camera_is_decoded_and_starts_pairing() {
     let (mut phone, cam) = Phone::scanning(false, scanner::CamState::Running);
-    cam.frames.lock().unwrap().push(qr_frame("http://10.255.255.1:47821/pair?code=K7MW3P"));
+    cam.frames.lock().unwrap().push(qr_frame(&format!("http://10.255.255.1:47821/pair#code=K7MW3P&pin={PIN}")));
     let started = std::time::Instant::now();
     while phone.app.scanner.is_some() && started.elapsed() < Duration::from_secs(20) {
         phone.frame(vec![]);
@@ -1074,7 +1075,7 @@ fn a_code_that_is_not_for_medusa_shows_a_message_and_keeps_scanning() {
     assert_eq!(cam.calls(), ["start"], "the camera keeps running");
     assert_eq!(phone.app.pair, PairState::Idle, "nothing is sent");
     let at = phone.time;
-    phone.app.on_scanned(&phone.ctx.clone(), &["http://8.8.8.8:47821/pair?code=K7MW3P".into()], at);
+    phone.app.on_scanned(&phone.ctx.clone(), &[format!("http://8.8.8.8:47821/pair#code=K7MW3P&pin={PIN}")], at);
     assert_eq!(phone.app.scanner.as_ref().and_then(|s| s.message()), Some(api::SCAN_OUTSIDE), "says why this one can't be used");
     // the message goes away a few seconds after the code leaves the view, and the scanner stays open
     phone.idle(5.0);
@@ -1096,7 +1097,7 @@ fn closing_the_scanner_any_way_stops_the_camera_once() {
     // a pairing link arriving while it is open wins
     phone.app.open_scanner();
     let ctx = phone.ctx.clone();
-    phone.app.on_link(&ctx, "medusa://pair?host=10.255.255.1:47821&code=K7MW3P", phone.time);
+    phone.app.on_link(&ctx, &format!("medusa://pair?host=10.255.255.1:47821&code=K7MW3P&pin={PIN}"), phone.time);
     assert!(phone.app.scanner.is_none());
     assert_eq!(cam.calls().last(), Some(&"stop"));
 }
@@ -1684,7 +1685,7 @@ fn a_good_scan_shrinks_back_without_the_last_camera_frame() {
     phone.idle(0.1);
     assert!(phone.app.scanner.as_ref().is_some_and(|s| s.has_picture()), "the camera shows");
     let at = phone.time;
-    phone.app.on_scanned(&phone.ctx.clone(), &["medusa://pair?host=10.255.255.1:47821&code=ABCDEF".into()], at);
+    phone.app.on_scanned(&phone.ctx.clone(), &[format!("medusa://pair?host=10.255.255.1:47821&code=ABCDEF&pin={PIN}")], at);
     assert!(phone.app.scanner.is_none());
     assert!(phone.app.scan_last.as_ref().is_some_and(|s| !s.has_picture()), "the morph back carries no camera picture");
     // closed by hand, the scanner still shrinks away over its last frame
