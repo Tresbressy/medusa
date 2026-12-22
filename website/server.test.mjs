@@ -160,3 +160,29 @@ test('the privacy policy and terms are served and match the repository files', a
   assert.match(home, /href="\/privacy"/);
   assert.match(home, /href="\/terms"/);
 });
+
+test('the Cloudflare Pages build carries the headers, pages and downloads the server would send', async (t) => {
+  const { buildPages } = await import('./pages.mjs');
+  const { securityHeaders } = await import('./server.mjs');
+  const { readFile, truncate } = await import('node:fs/promises');
+  const downloadsDir = await mkdtemp(join(tmpdir(), 'medusa-pages-dl-'));
+  const outDir = await mkdtemp(join(tmpdir(), 'medusa-pages-out-'));
+  t.after(() => Promise.all([rm(downloadsDir, { recursive: true, force: true }), rm(outDir, { recursive: true, force: true })]));
+  await writeFile(join(downloadsDir, 'Medusa.apk'), 'android build');
+  await writeFile(join(downloadsDir, 'Medusa-Setup.exe'), '');
+  await truncate(join(downloadsDir, 'Medusa-Setup.exe'), 26 * 1024 * 1024); // over Pages' 25 MiB limit
+
+  await assert.rejects(buildPages({ outDir, downloadsDir }), /25 MiB/, 'a build too big for Pages needs somewhere else to live');
+  await buildPages({ outDir, downloadsDir, downloadBase: 'https://example.com/v1/' });
+  const read = (p) => readFile(join(outDir, p), 'utf8');
+  const headers = await read('_headers');
+  for (const [k, v] of Object.entries(securityHeaders)) assert.ok(headers.includes(`  ${k}: ${v}\n`), k);
+  for (const [file] of pages) assert.equal(await read(file), readFileSync(new URL(file, import.meta.url), 'utf8')); // Pages serves privacy.html at /privacy
+  assert.match(await read('sand/index.html'), /<body class="sand-theme">/);
+  assert.equal(await read('downloads/Medusa.apk'), 'android build');
+  assert.equal(await read('_redirects'), '/downloads/Medusa-Setup.exe https://example.com/v1/Medusa-Setup.exe 302\n');
+  const { releases } = JSON.parse(await read('downloads/latest.json'));
+  assert.equal(releases.find((r) => r.platform === 'android').sha256, checksum('android build'));
+  assert.equal(releases.find((r) => r.platform === 'windows').bytes, 26 * 1024 * 1024);
+  assert.ok((await read('anime.js')).includes('Anime.js'));
+});
