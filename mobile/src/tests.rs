@@ -309,14 +309,59 @@ fn a_toast_waiting_to_fade_does_not_keep_the_app_repainting() {
 
 #[test]
 fn system_bar_insets_survive_odd_screen_sizes() {
-    assert_eq!(bars(30.0, 760.0, 800.0), (30.0, 40.0));
-    assert_eq!(bars(30.0, 300.0, 800.0).1.round(), 480.0, "a keyboard taller than 60 % of the screen is capped");
+    let none = Safe::default();
+    assert_eq!(bars(none, 30.0, 760.0, 800.0), (30.0, 40.0));
+    assert_eq!(bars(none, 30.0, 300.0, 800.0).1.round(), 480.0, "a keyboard taller than 60 % of the screen is capped");
     // a window shrunk to almost nothing (split screen, a resize mid-way) leaves less than 16 pt for the cap
-    let (top, bottom) = bars(30.0, 10.0, 20.0);
+    let (top, bottom) = bars(none, 30.0, 10.0, 20.0);
     assert!(top.is_finite() && (0.0..=20.0).contains(&bottom), "{bottom}");
-    for (t, b, h) in [(f32::NAN, f32::NAN, f32::NAN), (30.0, 700.0, f32::NAN), (f32::INFINITY, 0.0, 0.0), (30.0, f32::NAN, 800.0)] {
-        let (top, bottom) = bars(t, b, h);
-        assert!(top.is_finite() && bottom.is_finite() && bottom >= 0.0, "{t} {b} {h} gave {top} {bottom}");
+    let odd = [Safe::default(), Safe { top: Some(f32::NAN), bottom: Some(-3.0) }, Safe { top: Some(f32::INFINITY), bottom: None }];
+    for safe in odd {
+        for (t, b, h) in [(f32::NAN, f32::NAN, f32::NAN), (30.0, 700.0, f32::NAN), (f32::INFINITY, 0.0, 0.0), (30.0, f32::NAN, 800.0)] {
+            let (top, bottom) = bars(safe, t, b, h);
+            assert!(top.is_finite() && bottom.is_finite() && top >= 0.0 && bottom >= 0.0, "{t} {b} {h} gave {top} {bottom}");
+        }
+    }
+}
+
+#[test]
+fn the_header_sits_right_under_each_phones_own_status_bar() {
+    // (name, screen in points, status bar with any cutout, navigation bar, where the content view used to start
+    // with the default theme's invisible action bar under the status bar)
+    let phones = [
+        ("small 16:9", vec2(360.0, 640.0), 24.0, 48.0),
+        ("tall 20:9, punch-hole", vec2(412.0, 915.0), 52.0, 24.0),
+        ("notch", vec2(393.0, 852.0), 47.0, 34.0),
+        ("narrow 21:9", vec2(360.0, 840.0), 31.0, 16.0),
+        ("tablet", vec2(800.0, 1280.0), 24.0, 48.0),
+        ("foldable inner", vec2(673.0, 841.0), 40.0, 20.0),
+    ];
+    for (name, size, status, nav) in phones {
+        let safe = Safe { top: Some(status), bottom: Some(nav) };
+        let action_bar = status + 56.0;
+        let (top, bottom) = bars(safe, action_bar, size.y - nav, size.y);
+        assert_eq!(top, status, "{name}: the header starts under the status bar, not under a hidden action bar");
+        assert_eq!(bottom, nav, "{name}: the tabs sit on the navigation bar");
+        // no keyboard: the content view ends at the navigation bar; with one it ends above it
+        let (_, kb) = bars(safe, status, size.y - 300.0, size.y);
+        assert_eq!(kb, 300.0, "{name}: the keyboard is the bottom inset while it is up");
+        // the phone hasn't measured its bars yet: the content view decides, the header still under the status bar
+        assert_eq!(bars(Safe::default(), status, size.y - nav, size.y), (status.max(24.0), nav.max(16.0)), "{name}");
+
+        // and on screen: the header's round button is the capsule row's first piece, right under the status bar
+        let mut phone = Phone::paired();
+        phone.size = size;
+        phone.ctx.data_mut(|d| d.insert_temp(Id::unique("test-insets"), (top, bottom)));
+        phone.idle(0.6);
+        let left = Phone::spot("header-left");
+        let want = status + (BAR_H - CAPSULE_H) / 2.0;
+        assert!((left.top() - want).abs() < 0.5, "{name}: the header's button starts at {} (want {want})", left.top());
+        assert!(left.top() < size.y * 0.1, "{name}: the header is in the top tenth of the screen, at {}", left.top());
+        let composer = Phone::spot("composer");
+        assert!(composer.bottom() <= size.y - nav - TAB_H, "{name}: the composer clears the tabs and the navigation bar");
+        assert!(composer.left() >= 0.0 && composer.right() <= size.x, "{name}: the composer spans the screen inside its edges");
+        let want_w = size.x.min(CHROME_W) - 24.0;
+        assert!((composer.width() - want_w).abs() < 1.0 && (composer.center().x - size.x / 2.0).abs() < 1.0, "{name}: the composer is {} wide, centred (want {want_w})", composer.width());
     }
 }
 
@@ -3359,7 +3404,8 @@ fn rows_scrolled_under_the_header_never_peek_out_between_its_capsules() {
         phone.app.snap = Some(devshot::long(crate::demo::demo(now_ms()), now_ms()));
         phone.app.run = Some("r1".into());
         phone.idle(1.5); // a run opens at its newest, so its checklist has scrolled up under the header
-        let row = 30.0; // the capsules' middle
+        // across the capsules' height, so some row of words always lies under them, whatever the type sizes
+        let rows = [12.0, 18.0, 24.0, 30.0, 36.0, 42.0, 48.0];
         phone.time += 1.0 / 60.0;
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
         let mut frame = eframe::Frame::_new_kittest();
@@ -3371,10 +3417,12 @@ fn rows_scrolled_under_the_header_never_peek_out_between_its_capsules() {
         for (i, c) in out.shapes.iter().enumerate().take(header) {
             let egui::Shape::Text(t) = &c.shape else { continue };
             let r = t.galley.rect.translate(t.pos.to_vec2());
-            if r.top() <= row && r.bottom() >= row && c.clip_rect.contains(pos2(r.center().x, row)) && !t.galley.text().trim().is_empty() {
-                seen += 1;
-                let k = (0..=8).map(|n| pos2(r.left() + r.width() * n as f32 / 8.0, row)).map(|p| cover_after(&out.shapes, i, p)).fold(1.0, f32::min);
-                assert!(k >= 0.9, "{size:?}: \"{}\" shows between the header's capsules ({k:.2} covered)", t.galley.text());
+            for row in rows {
+                if r.top() <= row && r.bottom() >= row && c.clip_rect.contains(pos2(r.center().x, row)) && !t.galley.text().trim().is_empty() {
+                    seen += 1;
+                    let k = (0..=8).map(|n| pos2(r.left() + r.width() * n as f32 / 8.0, row)).map(|p| cover_after(&out.shapes, i, p)).fold(1.0, f32::min);
+                    assert!(k >= 0.9, "{size:?}: \"{}\" shows between the header's capsules at {row} ({k:.2} covered)", t.galley.text());
+                }
             }
         }
         assert!(seen > 0, "{size:?}: a row lies under the header (the test checks something)");

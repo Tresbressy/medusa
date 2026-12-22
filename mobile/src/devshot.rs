@@ -10,6 +10,8 @@
 //! `MEDUSA_DT=0.0167` runs egui's clock at that many seconds per frame, however long a frame takes to draw, so shots
 //! (`MEDUSA_SHOT_AT`) and scripted acts land on the same animation frames on any machine, even under a slow
 //! software renderer.
+//! `MEDUSA_INSETS=top,bottom` draws the screen under a phone's status bar and navigation bar of those heights (points),
+//! as Android reports them, so shots show where the header and tabs sit on a given phone.
 //! `MEDUSA_DEMO=1` shows the made-up desktop in [`demo`] instead of connecting, for screenshots of every state.
 use eframe::egui::{Context, Pos2, ViewportCommand, pos2};
 use std::sync::OnceLock;
@@ -53,6 +55,14 @@ pub fn touch(ctx: &Context, raw: &mut eframe::egui::RawInput) {
         raw.events.push(Event::PointerGone);
     }
     TOUCHED.store(n + 1, Ordering::SeqCst);
+}
+
+/// `MEDUSA_INSETS=top,bottom`: a phone's system bars, in points (see the module's notes). Android measures its own.
+#[cfg(not(target_os = "android"))]
+pub fn insets() -> Option<(f32, f32)> {
+    let spec = std::env::var("MEDUSA_INSETS").ok()?;
+    let (t, b) = spec.split_once(',')?;
+    Some((t.trim().parse().ok()?, b.trim().parse().ok()?))
 }
 
 /// With `MEDUSA_DT` set, the clock advances that much per frame (see the module's notes).

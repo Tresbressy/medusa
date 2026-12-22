@@ -38,6 +38,8 @@ const COMPOSER: &str = "composer";
 const SPLASH: f64 = 0.95;
 /// How long the green check stays up after a pairing succeeds, before Home.
 const PAIRED_HOLD: f64 = 1.3;
+/// The widest the floating composer and tab bar grow (points): a tablet keeps them to a phone-like column.
+const CHROME_W: f32 = 640.0;
 /// Height of the floating tab bar (its capsule, and the round Desktop button beside it).
 const TAB_H: f32 = 60.0;
 /// Height of the floating header under the status bar: its capsules and the room around them.
@@ -1795,12 +1797,16 @@ impl App {
         let suggest = *s == Screen::Home && self.goal.is_empty() && self.pending.is_none() && !keyboard && full.height() > 560.0;
         let composer_top = composer_bottom - if home { self.composer_h } else { 0.0 };
         let content_bottom = composer_top - if suggest { SUGGEST_H + 10.0 } else { 0.0 };
+        // on a tablet or an unfolded phone the composer and the tabs keep to a centred column instead of
+        // stretching across the whole screen (on a phone the column is the screen)
+        let half = full.width().min(CHROME_W) / 2.0;
+        let (left, right) = (full.center().x - half, full.center().x + half);
         Lay {
             pad: Pad { top: bar_bottom - full.top() + 4.0 + 60.0 * banner, bottom: full.bottom() - content_bottom + 16.0 },
             bar: Rect::from_min_max(full.min, pos2(full.right(), bar_bottom)),
-            tabs: Rect::from_min_max(pos2(full.left(), tabs_top), pos2(full.right(), tabs_top + TAB_H)),
-            composer: Rect::from_min_max(pos2(full.left() + 12.0, composer_top), pos2(full.right() - 12.0, composer_bottom)),
-            suggest: suggest.then(|| Rect::from_min_max(pos2(full.left(), composer_top - 10.0 - SUGGEST_H), pos2(full.right(), composer_top - 10.0))),
+            tabs: Rect::from_min_max(pos2(left, tabs_top), pos2(right, tabs_top + TAB_H)),
+            composer: Rect::from_min_max(pos2(left + 12.0, composer_top), pos2(right - 12.0, composer_bottom)),
+            suggest: suggest.then(|| Rect::from_min_max(pos2(left, composer_top - 10.0 - SUGGEST_H), pos2(right, composer_top - 10.0))),
             fade_top: if home { content_bottom - 28.0 } else { tabs_top - 28.0 },
             keyboard,
         }
@@ -2108,7 +2114,7 @@ impl App {
         let back = matches!(shown, Screen::Page(..));
         capsule(ui.painter(), left);
         scaled(ui, left, lk, &mut |ui, r| {
-            let resp = widgets::icon_button(ui, r, if back { "back" } else { "menu" }, if back { Icon::Back } else { Icon::Menu }, TEXT);
+            let resp = widgets::icon_button(ui, r, if back { "back" } else { "menu" }, if back { Icon::Back } else { Icon::Menu }, MUTED); // the PC's round buttons are muted
             screens::spot("header-left", r);
             if tapped(&resp) {
                 if back {
@@ -2181,7 +2187,7 @@ impl App {
         let (title, sub, always) = self.bar_text(shown);
         // the project's capsule: stretched between the buttons in the chat, hugging the mark and name on Tasks
         let hug = |ui: &Ui, title: &str| {
-            let g = elided(ui, title, semibold(17.0), TEXT, band.width() - CAPSULE_H - 18.0);
+            let g = elided(ui, title, capsule_title(), TEXT, band.width() - CAPSULE_H - 18.0);
             let w = (CAPSULE_H + g.size().x + 20.0).min(band.width());
             Rect::from_center_size(row.center(), vec2(w, CAPSULE_H))
         };
@@ -2326,20 +2332,20 @@ impl App {
         // new words (another screen's, or the run's status moving on: "3 of 7 done" to "4 of 7 done") cross-fade
         let titles = crossfade(ui.ctx(), "bar-title", &title, time);
         let subs = crossfade(ui.ctx(), "bar-sub", &sub, time);
-        let g = fit(&title, semibold(17.0), TEXT);
-        let sh = fit("Ag", medium(13.0), color).size().y;
+        let g = fit(&title, capsule_title(), TEXT);
+        let sh = fit("Ag", capsule_sub(), color).size().y;
         let c = c.clamp(0.0, 1.0);
         let y = text.center().y - (g.size().y + sh * c) / 2.0;
         let under = y + g.size().y;
         let sub_y = under + (text.bottom() + 1.0 - under).max(0.0) * motion::ease(1.0 - c); // over the whole morph, no one-frame drop
         for (t, o) in titles {
-            let g = fit(&t, semibold(17.0), TEXT);
+            let g = fit(&t, capsule_title(), TEXT);
             let mut tp = p.clone();
             tp.multiply_opacity(o);
             tp.galley(pos2(text.left(), y), g, TEXT);
         }
         for (t, o) in subs.into_iter().filter(|(t, _)| !t.is_empty()) {
-            let sg = fit(&t, medium(13.0), color);
+            let sg = fit(&t, capsule_sub(), color);
             let mut sp = p.clone();
             sp.multiply_opacity(o);
             sp.galley(pos2(text.left(), sub_y), sg, color);
@@ -2409,13 +2415,13 @@ impl App {
     }
 
     /// The floating tab bar: a capsule of icon-only tabs (Chat, Tasks, Outputs) whose selected one sits in a
-    /// darker pill that springs between them, and the round Desktop button at its right end.
+    /// mint pill that springs between them, and the round Desktop button at its right end.
     fn tab_bar(&mut self, ui: &mut Ui, strip: Rect, x: f32, time: f64) {
         let (rect, round) = tab_capsules(strip);
         let p = ui.painter().clone();
         for r in [rect, round] {
             paint::shadow(&p, r, TAB_H / 2.0, 18.0, 0.5);
-            p.rect(r, TAB_H / 2.0, SURFACE, Stroke::new(1.0, LINE_STRONG), egui::StrokeKind::Inside);
+            p.rect(r, TAB_H / 2.0, RAISED, Stroke::new(1.0, LINE), egui::StrokeKind::Inside); // as the header's capsules
             let _ = ui.interact(r, Id::unique(("tabs-blocker", r.left() as i32)), Sense::click());
         }
         let inner = rect.shrink(5.0);
@@ -2425,12 +2431,13 @@ impl App {
         let pill_k = (3.0 - x).clamp(0.0, 1.0);
         let pill_rect = Rect::from_center_size(pos2(inner.left() + cw * (x.min(2.0) + 0.5), inner.center().y), vec2(cw - 2.0, inner.height()));
         if pill_k > 0.0 {
-            p.rect(pill_rect, pill_rect.height() / 2.0, RAISED.gamma_multiply(pill_k), Stroke::new(1.0, LINE_STRONG.gamma_multiply(pill_k)), egui::StrokeKind::Inside);
+            // the selected tab is a flat mint pill, as the PC's selected place
+            p.rect_filled(pill_rect, pill_rect.height() / 2.0, ACCENT.gamma_multiply(pill_k));
         }
         let round_k = (x - 2.0).clamp(0.0, 1.0);
         if round_k > 0.0 {
             let r = round.shrink(5.0);
-            p.rect(r, r.height() / 2.0, RAISED.gamma_multiply(round_k), Stroke::new(1.0, LINE_STRONG.gamma_multiply(round_k)), egui::StrokeKind::Inside);
+            p.rect_filled(r, r.height() / 2.0, ACCENT.gamma_multiply(round_k));
         }
         let cells = tab_cells(strip);
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
@@ -2442,10 +2449,10 @@ impl App {
             screens::spot(tab.spot(), cell);
             // the selection colour follows the pill, so icons cross-fade as it passes
             let near = (1.0 - (x - i as f32).abs()).clamp(0.0, 1.0);
-            let color = MUTED.lerp_to_gamma(TEXT, near);
+            let color = MUTED.lerp_to_gamma(ON_ACCENT, near); // ink on mint
             let s = widgets::press(&resp, cell).height() / cell.height();
             if near > 0.5 {
-                icon_filled(&p, tab.icon(), cell.center(), 24.0 * s, color, RAISED);
+                icon_filled(&p, tab.icon(), cell.center(), 24.0 * s, color, ACCENT);
             } else {
                 icon(&p, tab.icon(), cell.center(), 24.0 * s, color);
             }
@@ -2456,8 +2463,8 @@ impl App {
         }
     }
 
-    /// The pill composer: + (goals to start from), the text, the mic and the round send button (a near-white disc
-    /// with a dark arrow once there is something to send). A sent goal leaves at once (it shows as the run's first
+    /// The pill composer: + (goals to start from), the text, the mic and the round send button (a mint disc
+    /// with a dark arrow once there is something to send, as on the PC). A sent goal leaves at once (it shows as the run's first
     /// message). Enter (the keyboard's Send key on a phone) sends, Shift+Enter breaks the line. The mic records
     /// (tap again to stop) and the speech model in the app (or, without one, the PC's) writes it into the composer.
     fn composer(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, time: f64) {
@@ -2507,7 +2514,7 @@ impl App {
         let ke = ctx.animate_bool_with_time_and_easing(id.with("can"), can, 0.2, motion::ease);
         let down = send_resp.is_pointer_button_down_on();
         let r = 18.0 * if down { 0.92 } else { 1.0 };
-        p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { MUTED } else { TEXT }, ke));
+        p.circle_filled(send.center(), r, RAISED.lerp_to_gamma(if down { ACCENT_DOWN } else { ACCENT }, ke)); // flat mint, as the PC's send
         icon(&p, Icon::Send, send.center(), 18.0, FAINT.lerp_to_gamma(ON_ACCENT, ke));
         let mic_color = if self.listening { ACCENT } else if self.writing { FAINT } else { MUTED };
         // listening: a glow that grows with the voice (speech sits around 0.02 to 0.2 loudness, so the root spreads it)
@@ -2559,7 +2566,7 @@ impl App {
                     .id(id)
                     // a custom frame replaces the theme's, so the padding lives on the frame
                     .frame(Frame::NONE.inner_margin(Margin { left: 0, right: 4, top: 15, bottom: 13 }))
-                    .hint_text(RichText::new(hint).color(FAINT))
+                    .hint_text(RichText::new(hint).color(MUTED))
                     .font(egui::FontId::proportional(16.0))
                     .desired_rows(1)
                     .desired_width(text_rect.width() - 4.0)
@@ -2683,7 +2690,7 @@ impl App {
                     ui.add_space(16.0);
                     ui.spacing_mut().item_spacing.x = 10.0;
                     for (i, (kind, title, goal)) in ITEMS.into_iter().enumerate() {
-                        let k = motion::stagger(time, at, i, 0.35);
+                        let k = motion::stagger(time, at, i, motion::ENTER);
                         let resp = widgets::rise(ui, k, |ui| suggestion_card(ui, kind, title, goal));
                         if resp.clicked() {
                             android::haptic(android::Haptic::Select);
@@ -2961,7 +2968,7 @@ impl App {
             morph::Shape::new(Rect::from_center_size(pos2(rest.center().x, rest.bottom() - 40.0), vec2(160.0, 48.0)), 24.0),
             |s| s.shape,
         );
-        let grow = morph::Grow::new(from, morph::Shape::new(rest, 28.0));
+        let grow = morph::Grow::new(from, morph::Shape::new(rest, R_SHEET));
         let shape = grow.at(m);
         // closing, its words and buttons blend into the sheet's colour before it lands on the button (they are
         // never left to be cut away by the shrinking shape); reopening mid-way brings them back over a few frames
@@ -3137,7 +3144,7 @@ impl App {
                 if hide > 0.001 {
                     let k = motion::ease(m);
                     let fill = morph::blend(RAISED, SURFACE, k).gamma_multiply(hide.min(1.0));
-                    paint::fill_outline(ui.painter(), &paint::rounded_outline(rest, [28.0; 4]), |_| fill);
+                    paint::fill_outline(ui.painter(), &paint::rounded_outline(rest, [R_SHEET; 4]), |_| fill);
                 }
             });
             if displaced(tf, rest) {
@@ -3217,21 +3224,21 @@ impl App {
         egui::Area::new(Id::unique("toast")).fade_in(false).order(egui::Order::Tooltip).anchor(align, at).interactable(false).show(ctx, |ui| {
             let max = (ctx.content_rect().width() - 48.0).max(120.0);
             let g = widgets::wrapped(ui, &msg, medium(14.0), TEXT, max - 56.0, 3);
-            let size = vec2(g.size().x + 56.0, (g.size().y + 22.0).max(44.0));
+            let size = vec2(g.size().x + 56.0, (g.size().y + 24.0).max(48.0)); // the PC's toast: 48 at least
             let (r, _) = ui.allocate_exact_size(size, Sense::hover());
             screens::spot("toast", r);
             let a = motion::ease(k / 0.4);
             let b = motion::ease((k - 0.3) / 0.7);
             let dot = Rect::from_center_size(r.center(), Vec2::splat(r.height() * a));
-            let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(r, 22.0), b);
+            let shape = morph::Shape::new(dot, dot.height() / 2.0).lerp(&morph::Shape::new(r, R_CARD), b); // the PC's toast corners (16)
             let p = ui.painter();
             paint::shadow(p, shape.rect, shape.radius, 18.0, 0.5 * a);
-            paint::fill_outline(p, &shape.outline(), |_| RAISED);
-            paint::stroke_outline(p, &shape.outline(), 1.0, |_| LINE);
+            paint::fill_outline(p, &shape.outline(), |_| SURFACE);
+            paint::stroke_outline(p, &shape.outline(), 1.0, |_| LINE_STRONG);
             // the icon rides the left edge as the pill opens
             let ic = pos2((shape.rect.left() + 24.0).min(shape.rect.center().x), r.center().y);
             p.circle_filled(ic, 11.0 * a, color.gamma_multiply(0.18));
-            icon(p, kind, ic, 14.0 * a, color);
+            icon(p, kind, ic, 16.0 * a, color);
             p.with_clip_rect(shape.rect.shrink(2.0)).galley(pos2(r.left() + 42.0, r.center().y - g.size().y / 2.0), g, TEXT);
         });
     }
@@ -3380,7 +3387,16 @@ fn capsule(p: &egui::Painter, r: Rect) {
 fn project_mark(p: &egui::Painter, c: Pos2, r: f32, name: &str) {
     p.circle_filled(c, r, PROJECT_GROUND);
     let letter: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "M".into());
-    p.text(c, Align2::CENTER_CENTER, letter, semibold(r * 0.95), ACCENT);
+    p.text(c, Align2::CENTER_CENTER, letter, semibold(14.0), ACCENT); // the PC's initial: 14 / 600 in a 36 disc
+}
+
+/// The project's name in the header capsule: 14 / 600, as on the PC.
+fn capsule_title() -> egui::FontId {
+    semibold(14.0)
+}
+/// The live status line under it: 12 / 400, as on the PC.
+fn capsule_sub() -> egui::FontId {
+    egui::FontId::proportional(12.0)
 }
 
 /// The flat ground of the project's mark.
@@ -3460,8 +3476,8 @@ fn presets(now: f64) -> Vec<(&'static str, String, f64, bool)> {
 
 /// Height of one row in the + sheet.
 const STARTER_H: f32 = 56.0;
-/// A pressed starter row's corners: the sheet's (28) less the list's inset (12).
-const STARTER_R: f32 = 16.0;
+/// A pressed starter row's corners: the sheet's (22) less the list's inset (12).
+const STARTER_R: f32 = R_SHEET - 12.0;
 
 /// One row of the + sheet: icon, name and the words it starts the goal with.
 fn starter_row(ui: &mut Ui, kind: Icon, title: &str, start: &str) -> egui::Response {
@@ -3734,16 +3750,23 @@ fn fit_zoom(ctx: &egui::Context) {
 fn insets(ctx: &egui::Context) -> (f32, f32) {
     #[cfg(target_os = "android")]
     {
-        // NativeActivity resizes its content view for the system bars and the keyboard, the surface stays full screen
+        // NativeActivity resizes its content view for the system bars and the keyboard, the surface stays full
+        // screen; MedusaActivity also measures the bars themselves (with a notch or punch-hole), which every phone
+        // sizes differently
+        let (safe_top, safe_bottom) = android::safe_insets(ctx);
+        let h = ctx.viewport_rect().height();
+        let (mut top, mut bottom) = (f32::NAN, f32::NAN);
         if let Some(app) = ANDROID.get() {
             let r = app.content_rect();
             let ppp = ctx.pixels_per_point();
-            let h = ctx.viewport_rect().height();
             if r.bottom > r.top {
-                return bars(r.top as f32 / ppp, r.bottom as f32 / ppp, h);
+                (top, bottom) = (r.top as f32 / ppp, r.bottom as f32 / ppp);
             }
         }
-        (32.0, 24.0)
+        if safe_top.is_none() && !top.is_finite() {
+            return (32.0, 24.0);
+        }
+        bars(Safe { top: safe_top, bottom: safe_bottom }, top, bottom, h)
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -3751,19 +3774,48 @@ fn insets(ctx: &egui::Context) -> (f32, f32) {
         if let Some(i) = ctx.data(|d| d.get_temp::<(f32, f32)>(Id::unique("test-insets"))) {
             return i; // a test's status bar and keyboard
         }
+        #[cfg(debug_assertions)]
+        if let Some(i) = devshot::insets() {
+            return i; // a screenshot's phone
+        }
         let _ = ctx;
         (0.0, 0.0)
     }
 }
 
-/// The top and bottom insets from where the content view starts and ends on a screen `h` points tall.
-/// Never panics: the keyboard cap (60 % of the screen) is at least the 16 pt floor even on a tiny window, and
-/// a NaN from a size Android has not reported yet falls back to the same insets as no content rect at all.
+/// The system bars as the phone measured them (points), when it has.
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+struct Safe {
+    top: Option<f32>,
+    bottom: Option<f32>,
+}
+
+/// The top and bottom insets on a screen `h` points tall, from the measured system bars (`safe`) and where the
+/// content view starts and ends (it ends above the soft keyboard). Every limit is a share of the screen, so a small
+/// phone, a tall one and a tablet each keep their own status bar: the header sits right under it, never lower.
+/// Never panics: the keyboard cap (60 % of the screen) is at least the 16 pt floor even on a tiny window, and a NaN
+/// from a size Android has not reported yet falls back to the same insets as no content rect at all.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))] // only Android has system bars; tests call it everywhere
-fn bars(content_top: f32, content_bottom: f32, h: f32) -> (f32, f32) {
-    let top = if !content_top.is_finite() { 32.0 } else { content_top.clamp(24.0, 64.0) };
-    let gap = h - content_bottom;
-    let bottom = if !gap.is_finite() { 24.0 } else { gap.clamp(16.0, (h * 0.6).max(16.0)) };
+fn bars(safe: Safe, content_top: f32, content_bottom: f32, h: f32) -> (f32, f32) {
+    let h = if h.is_finite() && h > 0.0 { h } else { 0.0 };
+    let measured = |v: Option<f32>| v.filter(|v| v.is_finite() && *v >= 0.0);
+    // the status bar the phone measured; without it, the content view's top (24 pt at least, for the clock)
+    let top = match measured(safe.top) {
+        Some(t) => t,
+        None if content_top.is_finite() => content_top.max(24.0),
+        None => 32.0,
+    }
+    .min((h * 0.2).max(24.0));
+    // the navigation bar, or the keyboard when the content view ends above it, whichever is taller
+    let gap = if content_bottom.is_finite() && h > 0.0 { h - content_bottom } else { f32::NAN };
+    let bottom = match (measured(safe.bottom), gap.is_finite()) {
+        (Some(b), true) => b.max(gap),
+        (Some(b), false) => b,
+        (None, true) => gap,
+        (None, false) => 24.0,
+    }
+    .clamp(16.0, (h * 0.6).max(16.0));
     (top, bottom)
 }
 
@@ -3884,7 +3936,8 @@ fn run_color(status: &str) -> Color32 {
     match status {
         "active" | "testing" => LIME,
         "ready" | "merged" => OK,
-        "paused" | "planning" => WARN,
+        "planning" => LIME, // live, as the PC shows it
+        "paused" => TEXT,   // full-strength text, with its word, as on the PC
         "blocked" => ERR,
         _ => MUTED,
     }

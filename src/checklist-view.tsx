@@ -49,7 +49,7 @@ export function Checklist({ run, detail }: { run: Run; detail?: (t: Task) => Rea
       const row = list.current.querySelector<HTMLElement>(`[data-step="${CSS.escape(t.id)}"]`)
       const mark = row?.querySelector('.check-mark')
       const line = row?.querySelector('.step-line')
-      if (mark) gsap.fromTo(mark, { scale: 0.7 }, { scale: 1, duration: ms.enter, ease, clearProps: 'transform' })
+      if (mark) gsap.fromTo(mark, { scale: 0.85 }, { scale: 1, duration: ms.enter, ease, clearProps: 'transform' })
       if (line)
         gsap.fromTo(line, { opacity: 0, y: 4 }, { opacity: 1, y: 0, duration: ms.enter, delay: 0.06, ease, clearProps: 'opacity,transform' })
     }

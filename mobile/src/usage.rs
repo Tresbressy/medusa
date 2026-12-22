@@ -1,6 +1,6 @@
 //! Usage windows on the Agents screen: each agent's 5-hour and weekly bars, and when each resets.
 use crate::api::{Agent, Window};
-use crate::theme::{ERR, FAINT, MUTED, OK, TEXT, WARN, caption, semibold};
+use crate::theme::{FAINT, MUTED, OK, TEXT, caption, semibold};
 use crate::widgets::{bar_in, elided};
 use eframe::egui::{Id, Rect, Sense, Ui, pos2, vec2};
 
@@ -73,20 +73,17 @@ fn local(ms: f64) -> Option<[i32; 16]> {
     ok.then_some(tm.0)
 }
 
-/// Green above half, amber above a fifth, red below: the same steps as the ring.
-pub fn level(left: f32) -> eframe::egui::Color32 {
-    if left > 50.0 {
-        OK
-    } else if left > 20.0 {
-        WARN
-    } else {
-        ERR
-    }
-}
+/// The fill of every usage bar and ring: one colour however much is left, as on the PC. A fifth or less left
+/// says "Low" in words (`value`), never by colour alone.
+pub const FILL: eframe::egui::Color32 = OK;
+
+/// At or under this share left, a window reads "Low".
+pub const LOW: f32 = 20.0;
 
 /// "64% left", or a quiet "—" when the window is unknown.
 pub fn value(w: Option<&Window>) -> String {
     match w.and_then(|w| w.left) {
+        Some(l) if l <= LOW => format!("{:.0}% left · Low", l.floor()),
         Some(l) => format!("{:.0}% left", l.floor()),
         None => "—".into(),
     }
@@ -130,8 +127,8 @@ pub fn windows(ui: &mut Ui, a: &Agent, now: f64) {
         p.galley(pos2(cell.left(), cell.top() + 1.0), l, MUTED);
         let left = win.and_then(|w| w.left);
         let frac = ui.ctx().animate_value_with_time(Id::unique(("window", &a.id, *kind)), left.unwrap_or(0.0) / 100.0, 0.7);
-        let track = Rect::from_min_size(pos2(cell.left(), cell.top() + 21.0), vec2(col, 5.0));
-        bar_in(p, track, if left.is_some() { frac } else { 0.0 }, left.map_or(FAINT, level));
+        let track = Rect::from_min_size(pos2(cell.left(), cell.top() + 21.0), vec2(col, crate::theme::PROGRESS_H));
+        bar_in(p, track, if left.is_some() { frac } else { 0.0 }, left.map_or(FAINT, |_| FILL));
         if let Some(reset) = win.and_then(|w| w.reset) {
             let g = elided(ui, &resets(reset, now), caption(), FAINT, col);
             ui.painter().galley(pos2(cell.left(), cell.top() + 31.0), g, FAINT);
@@ -190,6 +187,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(others(&a, 1000.0), "Opus weekly 70% left, resets in 47m · Credits —");
-        assert_eq!((level(51.0), level(50.0), level(20.0)), (OK, WARN, ERR));
+        let at = |left: f32| value(Some(&w("five_hour", "5-hour", Some(left), None)));
+        assert_eq!((at(51.0), at(21.0), at(20.0), at(3.4)), ("51% left".into(), "21% left".into(), "20% left · Low".into(), "3% left · Low".into()));
     }
 }
