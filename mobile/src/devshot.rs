@@ -57,7 +57,8 @@ pub fn touch(ctx: &Context, raw: &mut eframe::egui::RawInput) {
     TOUCHED.store(n + 1, Ordering::SeqCst);
 }
 
-/// `MEDUSA_INSETS=top,bottom`: a phone's system bars, in points (see the module's notes).
+/// `MEDUSA_INSETS=top,bottom`: a phone's system bars, in points (see the module's notes). Android measures its own.
+#[cfg(not(target_os = "android"))]
 pub fn insets() -> Option<(f32, f32)> {
     let spec = std::env::var("MEDUSA_INSETS").ok()?;
     let (t, b) = spec.split_once(',')?;
