@@ -606,6 +606,13 @@
 .race-pick {
   align-items: center;
 }
+.race textarea {
+  height: auto;
+  min-height: 68px;
+  padding: 10px var(--s3);
+  resize: vertical;
+  line-height: 1.5;
+}
 .race-lane {
   display: grid;
   grid-template-columns: 1fr auto;
