@@ -21,9 +21,9 @@ Every member uses multi-factor authentication on GitHub and SignPath.
 
 | Role | What they may do | Members |
 | --- | --- | --- |
-| Authors | Commit to the repository. Changes from anyone else need review first. | [GitHub usernames] |
-| Reviewers | Review every pull request from people who aren't authors before it merges. | [GitHub usernames] |
-| Approvers | Approve each release and each signing request. | [GitHub username] |
+| Authors | Commit to the repository. Changes from anyone else need review first. | @agnsha, @advikrohella9-bit, @ojassrivastava2009-creator |
+| Reviewers | Review every pull request from people who aren't authors before it merges. | @agnsha, @advikrohella9-bit, @ojassrivastava2009-creator |
+| Approvers | Approve each release and each signing request. | @agnsha |
 
 ## Privacy
 
