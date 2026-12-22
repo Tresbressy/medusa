@@ -97,6 +97,12 @@ export const FEWEST = 'Use the fewest tasks that cover the objective: one task w
 // Told to every agent that has the shared browser for a call (browser-mcp.ts).
 export const BROWSER_NOTE =
   'A web browser is shared by every agent on this run (the medusa-browser tools). To look at a web page, use browser_open and browser_read there instead of fetching it yourself: the others see the same page, and a page you already read comes back as one line. Use browser_find to look for something on a long page.'
+// The one line Medusa may add to the history, only to a merge commit it makes itself and only when the person asks for
+// it in the merge question. Workers' commits and everyone else's are never touched.
+export const CREDIT = 'Orchestrated-by: Medusa'
+// The merge is the person's own act, so it carries their Git name; Medusa's stands in only where Git has none.
+const committer = async (root: string) =>
+  (await git(root, 'config', 'user.email').catch(() => '')).trim() ? [] : ['-c', 'user.name=Medusa', '-c', 'user.email=medusa@localhost']
 export class Engine {
   state: State
   readonly attachments: AttachmentFiles
@@ -457,7 +463,9 @@ export class Engine {
     }
   }
   merging = false
-  async merge(r: Run) {
+  racing?: AbortController // the race under way (racing.ts), which works beside the engine's own runs
+  // `credit`: the person ticked the box for Medusa's line, which needs a merge commit to stand on (CREDIT).
+  async merge(r: Run, credit = false) {
     this.mine(r)
     if (this.controller || this.merging || r.status !== 'ready') throw Error('Run is not ready')
     // Held across the awaits below so no second merge, start, resume or cancel interleaves.
@@ -470,7 +478,10 @@ export class Engine {
       if (branch !== r.branchBase) throw Error('Switch back to ' + r.branchBase)
       // Uncommitted changes in the project stay put: git refuses, changing nothing, only when the merge would
       // overwrite one of them.
-      await git(r.root, 'merge', '--ff-only', r.head).catch((e) => {
+      const how = credit
+        ? [...(await committer(r.root)), 'merge', '--no-ff', '--no-gpg-sign', '-m', 'Merge Medusa run ' + r.id, '-m', CREDIT, r.head]
+        : ['merge', '--ff-only', r.head]
+      await git(r.root, ...how).catch((e) => {
         if (/would be overwritten|untracked working tree files/.test(msg(e)))
           throw Error('Your uncommitted changes touch files this run changed. Commit or move them, then merge again.')
         throw e
@@ -491,13 +502,14 @@ export class Engine {
     this.store.put('model_scores', id, s)
   }
   // `task` is the checklist step the call works on: its meaningful progress lines become the step's live line.
-  async ask(r: Run, p: Profile, path: string, prompt: string, read: boolean, signal: AbortSignal, task?: Task, role: CallRole = read ? 'review' : 'work') {
+  // `web` says whether a worker gets the shared browser.
+  async ask(r: Run, p: Profile, path: string, prompt: string, read: boolean, signal: AbortSignal, task?: Task, role: CallRole = read ? 'review' : 'work', web = !read) {
     signal.throwIfAborted()
     const q = this.state.probes[p.provider]
     const reason = reasonUnavailable(p, q, r.settings.reserve)
     if (reason) throw Error(p.provider + ' · ' + reason)
     // Only workers get the shared browser: planning and review read the repository, and its tools would cost tokens.
-    const link = !read && browsable(p.provider) ? this.browser?.(p.label || p.provider) : undefined
+    const link = web && browsable(p.provider) ? this.browser?.(p.label || p.provider) : undefined
     if (link) {
       p = { ...p, browser: link }
       prompt += '\n\n' + BROWSER_NOTE
@@ -708,6 +720,7 @@ export class Engine {
             const carried = t.handoff ? await carry(dir, this.home, t.handoff) : ''
             t.handoff = undefined
             t.relay = carried ? from : undefined
+            t.relayFix = carried && why ? true : undefined
             if (carried) {
               t.step = why ? `Fixing ${from}'s turned-down patch` : `Continuing ${from}'s unfinished work`
               this.save(r, why ? `${p.provider} fixes ${from}'s turned-down patch · ${t.title}` : `${p.provider} picks up ${from}'s unfinished work · ${t.title}`)

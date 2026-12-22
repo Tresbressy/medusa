@@ -20,7 +20,7 @@ export type Place = 'Chat' | 'Tasks' | 'Outputs' | 'Desktop'
 export type DesktopPage = 'Agents' | 'Accounts' | 'Browser' | 'History' | 'Intelligence' | 'Team settings' | 'Team workspace'
 export type Page = Place | DesktopPage
 
-export type ModalName = '' | 'profile' | 'config' | 'start' | 'phone' | 'schedule' | 'shortcuts'
+export type ModalName = '' | 'profile' | 'config' | 'start' | 'phone' | 'schedule' | 'shortcuts' | 'share' | 'shareRace'
 export type MenuName = '' | 'more' | 'tools' | 'access' | 'power'
 export type PanelMode = '' | 'nav' | 'settings'
 

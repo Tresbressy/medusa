@@ -13,7 +13,8 @@ import {
   Play,
   RotateCw,
   RotateCcw,
-  ImageDown,
+  Share2,
+  FileDown,
 } from 'lucide-react'
 import { Feed, elapsed } from './feed'
 import { Checklist } from './checklist-view'
@@ -260,8 +261,8 @@ function Reply({ run, show }: { run: Run; show: (task: string) => void }) {
   )
 }
 
-export function RunView(props: RunProps) {
-  const { run, state, send } = props
+export function RunView(props: RunProps & { share?: () => void }) {
+  const { run, state, send, share } = props
   const view = useRef<HTMLElement>(null)
   // Opens a step's row from the reply's link: in view, focused and lit for a moment.
   const show = (task: string) => {
@@ -284,9 +285,14 @@ export function RunView(props: RunProps) {
           </small>
           <Reply run={run} show={show} />
           {(run.status === 'ready' || run.status === 'merged') && run.tasks.some((t) => t.status === 'accepted') && (
-            <button className="border recap" onClick={() => send('recap', { run: run.id })}>
-              <ImageDown /> Save a recap image
-            </button>
+            <div className="row wrap recap">
+              <button className="border" onClick={share}>
+                <Share2 /> Share a recap
+              </button>
+              <button className="border" title="One file with the plan and every diff, to attach to a pull request" onClick={() => send('replay', { run: run.id })}>
+                <FileDown /> Save a replay for reviewers
+              </button>
+            </div>
           )}
         </section>
         <div className="run-side">

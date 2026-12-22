@@ -96,6 +96,7 @@ export type Task = {
   // The unfinished change of an agent that ran out of usage partway, applied for the next agent to finish.
   handoff?: { from: string; diff: string; why?: string } // why: the review that turned the change down, if it was
   relay?: string // the agent whose unfinished change this step's latest attempt picked up
+  relayFix?: boolean // that change was one the review turned down, not one cut off by a usage limit
   // Checklist (checklist.ts): who has the step, what it is doing now, and what it delivered.
   agent?: string // human label of the assigned agent, e.g. "Codex" or "Codex · Work"
   step?: string // latest meaningful progress line while running or reviewing
@@ -140,6 +141,7 @@ export type State = {
   history: { provider: Provider; at: number; limits: Limit[]; identity?: string }[]
   refreshing: boolean
   bench?: import('./savings').Bench // the last benchmark (bench.ts), or the one running
+  race?: import('./race').Race // the last race between two agents (racing.ts), or the one running
   browser?: import('./browser-hub').BrowserState & { on: boolean; visible: boolean } // the shared browser, set by main
 }
 export const defaults = (profiles: Profile[]): Settings => ({

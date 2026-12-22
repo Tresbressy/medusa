@@ -29,6 +29,7 @@ import { moving as morphing } from './morph'
 import { leftLabel } from './history'
 import { suggestions } from './shell'
 import { RunMark } from './run-view'
+import { RacePanel } from './race-view'
 import { Logo } from './logo'
 import { currentPlan } from './plan'
 import { lines } from './savings'
@@ -713,11 +714,12 @@ function Benchmark({ bench, start, save }: { bench?: State['bench']; start: () =
     </section>
   )
 }
-export function Intelligence({ state, send }: { state: State; send: (op: string) => void }) {
+export function Intelligence({ state, send, shareRace, review }: { state: State; send: Send; shareRace: () => void; review: () => void }) {
   return (
     <>
       <Title page="Intelligence" />
-      <Benchmark bench={state.bench} start={() => send('bench')} save={() => send('benchExport')} />
+      <RacePanel state={state} send={send} share={shareRace} review={review} />
+      <Benchmark bench={state.bench} start={() => void send('bench')} save={() => void send('benchExport')} />
       <section className="panel card section">
         <h2>Model outcomes</h2>
         <p>
