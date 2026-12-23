@@ -21,6 +21,7 @@ import { Checklist } from './checklist-view'
 import { progress, step } from './checklist'
 import { moving } from './motion'
 import { runActions, taskMeta, type RunOp } from './labels'
+import { hasRecap } from './recap'
 import { isWorking, statusWords, type RunProps, type Send } from './navigation'
 import type { Run, Task } from './types'
 import './run.css'
@@ -284,7 +285,7 @@ export function RunView(props: RunProps & { share?: () => void }) {
             Started {new Date(run.created).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
           </small>
           <Reply run={run} show={show} />
-          {(run.status === 'ready' || run.status === 'merged') && run.tasks.some((t) => t.status === 'accepted') && (
+          {hasRecap(run) && (
             <div className="row wrap recap">
               <button className="border" onClick={share}>
                 <Share2 /> Share a recap

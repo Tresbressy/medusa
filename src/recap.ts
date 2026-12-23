@@ -7,6 +7,8 @@ import { repoUrl } from './star'
 import type { Run } from './types'
 
 export type RecapShow = { goal?: boolean; cost?: boolean }
+// A run has a recap once it is finished and something in it was done.
+export const hasRecap = (run: Run) => ['ready', 'merged'].includes(run.status) && run.tasks.some((t) => t.status === 'accepted')
 
 // "Codex · Work · high" is an agent, the person's own name for the account and its settings: only the first is shown.
 const provider = (agent: string) => agent.split(' · ')[0]

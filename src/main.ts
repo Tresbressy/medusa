@@ -16,7 +16,7 @@ import { join, dirname } from 'node:path'
 import { existsSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { CREDIT, Engine } from './engine'
-import { recap, recapText, type RecapShow } from './recap'
+import { hasRecap, recap, recapText, type RecapShow } from './recap'
 import { raceCard, raceText, type RaceShow } from './race'
 import { race, takeLane } from './racing'
 import { replay } from './replay'
@@ -234,6 +234,7 @@ async function setRemote(on: boolean, reset = false) {
     )
     next.devices = devices()
     next.onDevices = saveDevices
+    next.picture = async (run, show) => ({ png: await cardPng(recap(run, show, mark())), text: recapText(run) })
     try {
       await refreshNetworks()
       await next.start()
@@ -643,7 +644,7 @@ async function action(op: string, data: any) {
       return openIDE(t?.path || r.path, r.profiles.find((p) => p.id === t?.worker)?.provider)
     // A finished run as a vertical picture, sized for a phone story or a short video.
     case 'recap': {
-      if (!['ready', 'merged'].includes(r.status)) throw Error('The recap is ready once the run is')
+      if (!hasRecap(r)) throw Error('The recap is ready once the run is')
       const show: RecapShow = { goal: data.show?.goal === true, cost: data.show?.cost !== false }
       return shareCard(recap(r, show, mark()), recapText(r), 'medusa-run-' + day(r.created), data.to)
     }

@@ -150,7 +150,7 @@ export const defaults = (profiles: Profile[]): Settings => ({
   enabled: profiles.filter((p) => !p.monitor).map((p) => p.id),
   lead: '',
   test: 'Manual review',
-  parallel: 4,
+  parallel: 3, // more than 2 or 3 workers mostly adds token cost; the plan still allows more (plan.ts)
   reserve: 10,
 })
 export const tests = [

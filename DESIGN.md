@@ -123,7 +123,11 @@ split by hairlines (the overview's Agents & usage / Settings / History; Desktop'
 About; Settings: Desktop and Pairing), never cards inside cards. Inner corners follow the outer ones: inner radius =
 outer radius − padding (the composer is 26 = the send button's 18 + its 8 inset; the banner's button 8 = 16 − 8; a
 pressed row in a sheet 10 = 22 − 12). Confirmations are bottom sheets with a title, one line on what happens and two
-answers named for the act ("Cancel run" / "Keep running", "Merge run" / "Not now"). Button labels say what pressing
+answers named for the act ("Cancel run" / "Keep running", "Merge run" / "Not now"). A finished run's **Share a recap**
+opens a sheet with the picture in its own 9:16 shape (as tall as the screen has room for), a switch row each for the goal
+(off) and tokens and cost (on), the line on what is never in the picture, and one mint button, "Share picture", which
+hands over to Android's own share sheet. A switch row is 52 pt and all of it is the target; the switch is a 46 × 26 pill,
+`high` with a `muted` knob when off, mint with an `on-accent` knob at its right end when on. Button labels say what pressing
 does: "Scan QR code", "Pair again", "Keep the current desktop", "Reconnect", "Restart camera", "Pause run".
 
 **The shell.** Everything floats over the content in rounded capsules (`raised`, a hairline and a soft shadow; the

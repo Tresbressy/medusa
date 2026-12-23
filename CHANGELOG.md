@@ -9,6 +9,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 - When an agent runs out of usage partway through a task, Medusa hands its unfinished change to the next available agent, which picks up where it stopped. The cut-off attempt no longer counts against the task, and the checklist shows which agent's work was picked up.
 - Agents share decisions. A worker can note a decision, such as a name, an interface or a library, and once the lead accepts its change every later worker is told to follow it. The run page lists them under "Decisions the agents share".
 - **Share a recap** on a finished run makes a 1080 × 1920 picture of what the agents did, sized for a story or a short video, with the project's address inside the picture. Post on X or Bluesky opens a draft in your browser with the picture copied, or copy or save it. The goal is left out until you turn it on, and repository, branch, file and account names are never drawn.
+- **Share a recap from the phone:** a finished run opens the same picture on the phone, with the goal off until you turn it on, and one tap hands it to Android's own share sheet.
 - When one agent finishes work after another hits its usage limit, the recap leads with it ("Codex finished 2 tasks after Claude Code hit its usage limit").
 - **Race two agents** on the Intelligence page gives two agents the same goal at the same time, each in its own worktree. It compares time, tokens, cost and test results, and another call compares the two changes without knowing whose they are. You can share the result as a picture, or review either change in Outputs and merge it from there.
 - **Save a replay for reviewers** writes a run to one HTML file with the plan, every diff and the agents' decisions, to attach to a pull request. It runs no script, loads nothing, and leaves out credentials and your PC's folder paths.
@@ -25,6 +26,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Changed
 
+- New runs use 3 workers unless you pick another number, instead of 4, because more than 2 or 3 mostly adds token cost. Repositories with saved run settings keep theirs, and **Max workers** in Run settings still goes up to 4.
 - Runs use fewer tokens:
   - The lead reviews a small patch (up to 6,000 characters in at most 3 files) on a lighter model at medium effort. Large patches, Max power and a model you chose on the account still get the lead's own model.
   - A patch the lead turns down goes to the retry, which fixes it instead of starting over.

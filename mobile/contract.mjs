@@ -140,6 +140,22 @@ test('saved goals, schedules and a step\'s changes', async () => {
   assert.equal((await fetch(`${base}/api/diff?run=${run.id}&task=${run.tasks[0].id}`)).status, 401)
 })
 
+test('a finished run has a recap: a PNG and the words to post with it', async () => {
+  const { runs } = await (await fetch(base + '/api/state', { headers: auth })).json()
+  const recap = (run, headers = auth) => fetch(`${base}/api/recap?run=${run}&goal=0&cost=1`, { headers })
+  const ready = runs.find((r) => r.status === 'ready')
+  const got = await recap(ready.id)
+  assert.equal(got.status, 200)
+  assert.equal(got.headers.get('cache-control'), 'no-store')
+  const { png, text } = await got.json()
+  assert.deepEqual([...Buffer.from(png, 'base64').subarray(1, 4)], [...Buffer.from('PNG')])
+  assert.ok(text.length > 0 && !text.includes(ready.goal), 'the words never hold the goal')
+  assert.equal((await recap(runs.find((r) => r.status === 'active').id)).status, 409)
+  const none = await recap('nope')
+  assert.deepEqual([none.status, await none.json()], [404, { error: 'Run not found' }])
+  assert.equal((await recap(ready.id, {})).status, 401)
+})
+
 test('events stream a snapshot right away, also with ?token=', async () => {
   const ctl = new AbortController()
   const res = await fetch(`${base}/api/events?token=${token}`, { signal: ctl.signal })

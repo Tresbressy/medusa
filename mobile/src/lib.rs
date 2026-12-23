@@ -4,6 +4,7 @@
 mod android;
 mod api;
 mod backdrop;
+mod base64;
 mod demo;
 #[cfg(debug_assertions)]
 mod devshot;
@@ -13,6 +14,7 @@ mod ime;
 mod morph;
 mod motion;
 mod paint;
+mod recap;
 mod scanner;
 mod screens;
 mod theme;
@@ -126,6 +128,8 @@ enum Sheet {
     Schedule,
     /// Removing a scheduled goal (its id).
     Unschedule(String),
+    /// Sharing the recap of the run in `App::share`.
+    Share,
 }
 
 /// A row of the + sheet.
@@ -328,6 +332,8 @@ struct App {
     asked_alerts: bool,
     /// The task whose changes are open under its row on the run screen (run, task), and what the desktop sent.
     changes: Option<(String, String, Option<api::Diff>)>,
+    /// The share sheet's run, switches and pictures (recap.rs), kept until the sheet has slid away.
+    share: Option<recap::Share>,
     /// The same one level up: the pair screen or the paired app.
     root_shown: Root,
     root_nav: Option<Nav<Root>>,
@@ -743,6 +749,7 @@ impl App {
             last_tabs: Vec::new(),
             asked_alerts: false,
             changes: None,
+            share: None,
             root_shown: Root::Pair,
             root_nav: None,
             anchors: Default::default(),
@@ -1236,7 +1243,7 @@ impl App {
             "" => "Look at the attached files.".to_string(),
             g => g.to_string(),
         };
-        let files: Vec<_> = self.files.drain(..).map(|(name, data)| serde_json::json!({ "name": name, "data": base64(&data) })).collect();
+        let files: Vec<_> = self.files.drain(..).map(|(name, data)| serde_json::json!({ "name": name, "data": base64::encode(&data) })).collect();
         // optimistic: the goal is the user's message at once, and the composer is free again; sent from the Tasks
         // tab, the chat comes forward to show it
         self.pending = Some(goal.clone());
@@ -1352,7 +1359,7 @@ impl App {
                 }
                 return;
             }
-            Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule => return,
+            Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule | Sheet::Share => return,
         };
         self.act(ctx, serde_json::json!({ "op": op, "run": id }));
     }
@@ -1457,6 +1464,7 @@ impl App {
                         *got = Some(r);
                     }
                 }
+                Msg::Recap(run, show, r) => self.on_recap(&run, show, r, now),
                 Msg::Done(op, r) => {
                     // each result is its own action's: a cancel confirmed while a start is on its way neither
                     // speaks for the start nor sends its goal back
@@ -2890,7 +2898,11 @@ impl App {
             _ => 0,
         };
         let prompts = rows > 0;
-        let h = if prompts { 76.0 + STARTER_H * rows as f32 + 12.0 } else { CONFIRM_H };
+        let h = match self.sheet.as_ref().or(self.sheet_last.as_ref()) {
+            Some(Sheet::Share) => recap::height(ctx.content_rect().height(), bottom),
+            _ if prompts => 76.0 + STARTER_H * rows as f32 + 12.0,
+            _ => CONFIRM_H,
+        };
         self.sheet_m.set(self.sheet.is_some() as u8 as f32);
         let m = self.sheet_m.step(time);
         // the finger's pull: followed exactly while dragging, easing back once let go
@@ -2908,6 +2920,7 @@ impl App {
         }
         if m <= 0.0 && !self.sheet_m.moving() {
             motion::follow_set(ctx, off_id, 0.0, time);
+            self.share = None; // and its pictures
             return 0.0;
         }
         let Some(sheet) = self.sheet_last.clone() else { return 0.0 };
@@ -2927,6 +2940,7 @@ impl App {
             Sheet::Access => ("Approvals", String::new(), "", "", Kind::Primary),
             Sheet::Power => ("Thinking power", String::new(), "", "", Kind::Primary),
             Sheet::Schedule => ("Start it", String::new(), "", "", Kind::Primary),
+            Sheet::Share => ("Share this run", String::new(), "", "", Kind::Primary),
             Sheet::Unschedule(ref id) => {
                 let s = self.snap.as_ref().and_then(|s| s.schedules.iter().find(|x| &x.id == id));
                 let what = s.map_or("This goal".to_string(), |x| format!("“{}”", clip(&x.goal, 60)));
@@ -3122,25 +3136,29 @@ impl App {
                 }
                 // the question, what it does, and the two answers: no icon (the title says it)
                 widgets::text_at(&p, pos2(rest.center().x, rest.top() + 34.0), Align2::CENTER_TOP, title, title_font(), TEXT, -0.01);
-                let inner = Rect::from_min_max(pos2(rest.left() + 24.0, rest.top() + 72.0), rest.max - vec2(24.0, 20.0));
-                ui.scope_builder(UiBuilder::new().max_rect(inner).id_salt("sheet-body"), |ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
-                    widgets::centered(ui, r, &text, body(), MUTED, 3);
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let bw = (ui.available_width() - 8.0) / 2.0;
-                        let keep = pill(ui, no, None, Kind::Secondary, bw);
-                        screens::spot("sheet-no", keep.rect);
-                        if tapped(&keep) {
-                            self.sheet = None;
-                        }
-                        let yes_btn = pill(ui, yes, None, yes_kind, bw);
-                        screens::spot("sheet-yes", yes_btn.rect);
-                        if tapped(&yes_btn) {
-                            self.confirm_sheet(ctx);
-                        }
+                if sheet == Sheet::Share {
+                    self.share_body(ui, ctx, rest, time);
+                } else {
+                    let inner = Rect::from_min_max(pos2(rest.left() + 24.0, rest.top() + 72.0), rest.max - vec2(24.0, 20.0));
+                    ui.scope_builder(UiBuilder::new().max_rect(inner).id_salt("sheet-body"), |ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
+                        widgets::centered(ui, r, &text, body(), MUTED, 3);
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let bw = (ui.available_width() - 8.0) / 2.0;
+                            let keep = pill(ui, no, None, Kind::Secondary, bw);
+                            screens::spot("sheet-no", keep.rect);
+                            if tapped(&keep) {
+                                self.sheet = None;
+                            }
+                            let yes_btn = pill(ui, yes, None, yes_kind, bw);
+                            screens::spot("sheet-yes", yes_btn.rect);
+                            if tapped(&yes_btn) {
+                                self.confirm_sheet(ctx);
+                            }
+                        });
                     });
-                });
+                }
                 if hide > 0.001 {
                     let k = motion::ease(m);
                     let fill = morph::blend(RAISED, SURFACE, k).gamma_multiply(hide.min(1.0));
@@ -3405,7 +3423,7 @@ const PROJECT_GROUND: Color32 = HIGH;
 fn sheet_run(s: &Sheet) -> Option<&String> {
     match s {
         Sheet::Cancel(id) | Sheet::Merge(id) => Some(id),
-        Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule | Sheet::Unschedule(_) | Sheet::Pool { .. } => None,
+        Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule | Sheet::Share | Sheet::Unschedule(_) | Sheet::Pool { .. } => None,
     }
 }
 
@@ -4014,16 +4032,3 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
 
 #[cfg(test)]
 mod tests;
-
-/// Standard base64 with padding, for files sent with a goal.
-fn base64(b: &[u8]) -> String {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
-    for c in b.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            s.push(if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-        }
-    }
-    s
-}

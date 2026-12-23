@@ -93,7 +93,7 @@ and the pulses, dots, the halo and its drops stop.
 | Checklist | a step's mark turns only while it runs or is reviewed; when the desktop accepts it, its tick draws in with a short pop (at once with reduced motion), the bar under "3 of 7 done" eases to the new count and the header's status line cross-fades |
 | Tab bar | a floating capsule of Chat, Tasks and Outputs with the Desktop's round button at its end; the pages morph between the tabs as shapes: the page left shrinks into its own tab button while the tapped tab's page grows out of its button (rising out of the bar, its corners going from the pill's round ends to a card's and squaring off onto the screen), each with its real content scaled inside it, never an empty box and never a fade or a slide. The selected pill moves in step with the pages (onto the round button too), and the header's pieces morph between the two pages' (capsules change width, icons shrink away and grow back, the project capsule stretches into the chat's). A page opened from the header (the avatar opens Desktop, the project capsule Tasks) grows out of that instead. Tapping another tab mid-way turns every page round from where it is, three at once if need be; a page is wholly in its button for the last few percent, so nothing lingers over the bar |
 | Drawer | follows a swipe from the left edge (just inside Android's back-gesture strip, see below; or the menu button) and settles by flick speed, else by halfway; swipe left or tap the scrim to close |
-| Sheets | Cancel and Merge confirmations, and the composer's + (goals to start from), grow out of the button that asked, over a dimmed screen, and shrink back into it (their words blend into the sheet and its hairline thins out before it lands on the button); drag down to dismiss |
+| Sheets | Cancel and Merge confirmations, the composer's + (goals to start from) and Share a recap grow out of the button that asked, over a dimmed screen, and shrink back into it (their words blend into the sheet and its hairline thins out before it lands on the button); drag down to dismiss. The recap's picture fades in once the PC has drawn it; its switches slide |
 | Pull to refresh | on Desktop, pull down past the threshold to refresh usage (the only way: no refresh button); on Runs, Activity and History it reconnects when offline; the arrow turns with the pull, then spins until the desktop answers |
 | Loading | a fast connection shows nothing; after 300 ms the screen shows its shape in still blocks (no shimmer, no spinner) and says "Connecting to your desktop…"; offline it says it can't reach the desktop, with **Reconnect** |
 | Navigation | no fades or slides: a run grows out of its card or row (from Home, the overview, Outputs or a list; Back shrinks it back there), a page out of its row with its first rows in view from the first frame, the pair screen out of the row that opened it, Tasks' search results out of the search button (the field sliding out of the button's side; closing shrinks them back with the words searched still in them); tabs switch by the morph above. The run grows out of the very row or card tapped, even when another card stands for the same run, and a screen leaving into a small button is tucked into it for the last few percent. The container is opaque with no outline, its colour turns from the card's into the background, and the content shows through an opening that spreads from the card's middle; Back reverses it from wherever it is. The screen left behind blends into the background as the container grows; going back, the outgoing screen blends into its container before the container cuts it, so nothing of the old screen shows past about 80 % of the time and nothing pops out at the end. The header shows one screen's title at a time; pieces that change between screens morph (capsules change width and shape, icons shrink away and grow back in their place) and none fades; its words (the project's status line too) cross-fade when they change in place. The background is one gradient that blends to each screen's palette as the screen changes, and holds still at rest. Banner and toasts grow out of their own icon; toasts float just above the composer or the tab bar |
@@ -187,15 +187,16 @@ cleartext HTTP allowed, portrait, min SDK 26, arm64).
    rustup target add aarch64-linux-android
    cargo install cargo-apk
    ```
-4. Build with the script (cargo-apk cannot compile Java, and the app has one small activity class,
-   `android/MedusaActivity.java`, that receives `medusa://pair` links on cold and warm starts):
+4. Build with the script (cargo-apk cannot compile Java or declare a provider, and the app has two small classes:
+   `android/MedusaActivity.java`, which receives `medusa://pair` links on cold and warm starts, and
+   `android/ShareProvider.java`, which lends a recap picture to the app picked in Android's share sheet):
    ```
    powershell -ExecutionPolicy Bypass -File android\build.ps1          # release
    powershell -ExecutionPolicy Bypass -File android\build.ps1 -Debug   # debug, SDK debug key
    adb install -r target\release\apk\medusa-remote.apk
    ```
-   It runs `cargo apk build --lib`, compiles the activity (`javac --release 11` against `android.jar`, then `d8`),
-   adds `classes.dex` to the APK, zipaligns and signs it again, then prints the certificate.
+   It runs `cargo apk build --lib`, compiles the Java (`javac --release 11` against `android.jar`, then `d8`),
+   adds `classes.dex` to the APK, puts `android/provider.xml` into its manifest, zipaligns and signs it again, then prints the certificate.
    The APK lands in `target/release/apk/medusa-remote.apk` (or `target/debug/apk/`).
    `cargo apk run` alone would install an APK without the activity class, which crashes on start.
 
@@ -231,6 +232,8 @@ Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound 
   ticks off: each step's mark, agent, live step, result or reason, and "3 of 7 done"); Tasks (Important, All runs,
   Made here, a grouped list, and search); Outputs (result cards); Desktop (the link, the agents with their 5-hour and
   weekly windows, and its pages: Settings, Activity, History, About); Runs; and the offline and loading states.
+- `src/recap.rs`: sharing a finished run's recap: the sheet, its switches, and the picture the PC draws
+  (`GET /api/recap`). `src/base64.rs`: that picture, and files sent with a goal.
 - `src/usage.rs`: an agent's usage windows on Desktop: the 5-hour and weekly bars side by side (a quiet "—" when a
   window is unknown) and when each resets ("resets in 2h 10m", "resets Mon").
 - `src/theme.rs`: DESIGN.md's tokens (the desktop's Grove palette, dark; radii, the 44 pt target) and type scale. Inter is bundled
@@ -245,7 +248,8 @@ Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound 
   (`rqrr`) fed only the newest frame, the viewfinder UI, and what a scanned code does (`api::parse_scanned`).
 - `src/android.rs`: JNI callbacks from `MedusaActivity.java` (deep links into one slot the UI drains, the
   "remove animations" switch, haptics, the scanner's Camera2 frames and camera state, the keyboard's edits and action
-  key, the back gesture's strip, Back at the root). `android/`: the activity and `build.ps1`.
+  key, the back gesture's strip, Back at the root) and calls into it, Android's share sheet among them. `android/`: the
+  activity, the share provider with its manifest line, `build.ps1` and `build.sh`.
 - `src/ime.rs`: the bridge between egui's text fields and the activity's EditText the keyboard types into (see
   Text input and Back on Android).
 - `src/main.rs`: desktop entry. `src/devshot.rs`: debug-only screenshot hook. `src/tests.rs`: app-level tests.

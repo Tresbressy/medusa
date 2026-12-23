@@ -49,6 +49,7 @@ pub enum Icon {
     Laptop,
     Search,
     Mic,
+    Share,
 }
 
 /// Draws `kind` centred on `c`, `size` points tall, as lines.
@@ -157,6 +158,14 @@ pub fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
             line(&[(-5.5, -4.7), (-5.5, 5.2)]);
             let pts = quad(at(-5.5, -4.5), at(-5.0, 1.5), at(3.7, 1.5));
             round_line(p, &pts, s);
+        }
+        Icon::Share => {
+            // the PC's share icon (lucide share-2): one point out to two
+            ring(6.0, -7.0, 3.0);
+            ring(-6.0, 0.0, 3.0);
+            ring(6.0, 7.0, 3.0);
+            line(&[(-3.4, 1.5), (3.4, 5.5)]);
+            line(&[(3.4, -5.5), (-3.4, -1.5)]);
         }
         Icon::Branch => {
             ring(-5.0, 7.0, 2.3);
@@ -372,7 +381,7 @@ fn rrect_rot(p: &Painter, c: Pos2, len: f32, w: f32, s: Stroke) {
 
 /// Every icon, for the icon test.
 #[cfg(test)]
-const ALL: [Icon; 39] = [
+const ALL: [Icon; 40] = [
     Icon::Menu,
     Icon::Compose,
     Icon::Agents,
@@ -412,6 +421,7 @@ const ALL: [Icon; 39] = [
     Icon::Laptop,
     Icon::Search,
     Icon::Mic,
+    Icon::Share,
 ];
 
 #[cfg(test)]

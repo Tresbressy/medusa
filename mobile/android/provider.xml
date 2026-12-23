@@ -1,0 +1,1 @@
+<provider android:name="dev.medusa.remote.ShareProvider" android:authorities="dev.medusa.remote.share" android:exported="false" android:grantUriPermissions="true"/>
