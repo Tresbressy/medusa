@@ -24,6 +24,7 @@ node verify.mjs --only desktop
 ## Pull requests
 
 - Keep each pull request to one change. Small pull requests get reviewed faster.
+- Start the title with what kind of change it is: `feat:` for something new, `fix:` for a bug, or `docs:`, `test:`, `ci:`, `refactor:` or `chore:` for the rest. We squash each pull request into one commit with its title, and [release-please](https://github.com/googleapis/release-please) reads those titles to pick the next version number.
 - Add or update a test for any behaviour you change.
 - Describe what a user sees before and after the change, and how you tested it.
 - Don't commit secrets, tokens, pairing codes or private machine paths.
@@ -50,7 +51,7 @@ Medusa is a tool for working with coding agents, so AI-assisted contributions ar
 ## How fast we respond
 
 - We aim to give every new issue and pull request a first human reply within **48 hours**.
-- One maintainer is on triage each day. They label new issues, ask for missing details and point questions to Discussions.
+- One maintainer is on triage each day ([the rota](docs/TRIAGE.md)). They label new issues, ask for missing details and point questions to Discussions.
 - If you've waited longer than 48 hours, a polite comment on the issue is welcome.
 
 ## Where to ask

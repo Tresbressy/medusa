@@ -21,6 +21,8 @@ jobs:
       contents: read
       id-token: write
       attestations: write
+      issues: write # the release pull request's label
+      pull-requests: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -30,6 +32,19 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Without a tag, electron-builder would tag whatever main points at when the upload ends. Tag the commit being built.
+      - name: Tag this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases are built from main, not $GITHUB_REF"; exit 1; }
+          tag="v$(node -p "require('./package.json').version")"
+          if at=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null); then
+            [ "$at" = "$GITHUB_SHA" ] || { echo "::error::$tag already points at $at. Merge the release pull request first, so the version is new."; exit 1; }
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+          fi
       - run: npm run release
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
@@ -49,6 +64,16 @@ jobs:
         if: ${{ !github.event.repository.private }}
         with:
           subject-path: release/*.exe
+      # release-please opens no new release pull request until the last one is marked as released.
+      - name: Mark the release pull request as released
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create "autorelease: tagged" --force
+          for pr in $(gh pr list --state merged --label "autorelease: pending" --json number --jq '.[].number'); do
+            gh pr edit "$pr" --add-label "autorelease: tagged" --remove-label "autorelease: pending"
+          done
   check:
     needs: publish
     uses: ./.github/workflows/updates.yml

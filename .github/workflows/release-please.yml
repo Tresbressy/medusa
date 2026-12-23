@@ -1,0 +1,45 @@
+name: release-please
+
+# Keeps one pull request open that sets the next version, worked out from the feat: and fix: titles merged since the
+# last release. It never tags or publishes: the release workflow does that, after an approval (see RELEASING.md).
+# Needs Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    paths: [release-please-config.json, .release-please-manifest.json, .github/workflows/release-please.yml]
+
+permissions:
+  contents: read
+
+concurrency: release-please-${{ github.ref }}
+
+jobs:
+  release-pr:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write # labels
+    steps:
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5
+        with:
+          skip-github-release: true
+
+  # A pull request that changes this setup shows the release pull request it would open, without opening it.
+  dry-run:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - run: npx --yes release-please@17.13.1 release-pr --dry-run --token "$GH_TOKEN" --repo-url "$GITHUB_REPOSITORY" --target-branch "$BRANCH"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}

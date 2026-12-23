@@ -4,11 +4,11 @@ We ship a release every one to two weeks, even when it is small. A steady rhythm
 
 ## Every release
 
-1. **Pick the version.** The version is in `package.json`. Bump the patch number for fixes and the minor number for new features. See [Versions](#versions) before the first public release.
-2. **Write the changelog.** Move everything under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) into a new section with the version and date. Write each line for someone who uses Medusa, not for someone who reads the diff. Link the pull request and thank outside contributors by their GitHub handle.
+1. **Find the version.** release-please keeps one pull request open, titled `chore: release Medusa X.Y.Z`. It works the number out from the titles merged since the last release: `fix:` bumps the patch number and `feat:` the minor number. To choose the number yourself, put `Release-As: X.Y.Z` on its own line at the end of any commit message you merge. See [Versions](#versions) before the first public release.
+2. **Write the changelog.** In a normal pull request, move everything under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) into a new section with that version and the date. Write each line for someone who uses Medusa, not for someone who reads the diff. Link the pull request and thank outside contributors by their GitHub handle.
 3. **Check it.** `node verify.mjs` must pass on `main`, and so must the `verify`, `licences`, `secrets` and `sign-off` checks in CI. If you changed dependencies, run `npm run notices` first.
-4. **Tag it.** Commit with the message `Release Medusa X.Y.Z`, then tag it `vX.Y.Z` on `main`.
-5. **Publish it.** Run the `release` workflow from the Actions tab. It waits for approval from a required reviewer in the `release` environment, then builds the Windows installer, publishes it to the update feed, and adds `SHA256SUMS`. Once the repository is public, it also adds a build provenance attestation. The full chain is described in [docs/UPDATES.md](docs/UPDATES.md).
+4. **Merge the release pull request.** It changes only the version. GitHub doesn't start checks on a pull request that a workflow opened, so close it and reopen it once to run them.
+5. **Publish it.** Run the `release` workflow from the Actions tab, on `main`. It waits for approval from a required reviewer in the `release` environment, then tags the commit `vX.Y.Z`, builds the Windows installer, publishes it to the update feed, and adds `SHA256SUMS`. Once the repository is public, it also adds a build provenance attestation. The full chain is described in [docs/UPDATES.md](docs/UPDATES.md).
 6. **Show it.** Paste the changelog section into the GitHub Release notes. Record a 60 to 90 second clip of the main change and attach it or link it.
 7. **Say it once.** Post the clip and one line in GitHub Discussions (Announcements) and the Discord announcements channel. Don't repost the same release to Hacker News or Reddit. Save those for big milestones.
 

@@ -34,7 +34,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
   - Claude Code calls keep the same system prompt in every worktree, so later calls read the prompt cache. Planning and review calls get only the read tools, none of your own MCP servers, and at most 40 turns. An older Claude Code that refuses these flags runs the call without them.
   - The planning prompt carries at most 12,000 characters of AGENTS.md and TASKS.md, and says when the file list is cut. The reviewer no longer gets a patch the worker pasted into its summary, and only workers get the shared browser.
 - The run's cost and the benchmark split tokens into full-price input, cache writes, cache reads and output, and by planning, workers and reviews. Cursor's usage is now counted, and the benchmark has a fourth task that changes several files.
-- Releases now need an approval before they publish, and each one includes a `SHA256SUMS` file.
+- Releases now need an approval before they publish, and each one includes a `SHA256SUMS` file. The next version number comes from the titles of the merged pull requests.
 - CI checks every pull request for a sign-off, leaked secrets, dependency licences and known security advisories.
 
 ### Fixed
