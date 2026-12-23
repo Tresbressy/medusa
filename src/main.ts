@@ -8,16 +8,21 @@ import {
   shell,
   screen,
   clipboard,
+  ClipboardItem,
   nativeImage,
   Notification,
 } from 'electron'
 import { join, dirname } from 'node:path'
-import { existsSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
-import { Engine } from './engine'
-import { recap } from './recap'
+import { CREDIT, Engine } from './engine'
+import { recap, recapText, type RecapShow } from './recap'
+import { raceCard, raceText, type RaceShow } from './race'
+import { race, takeLane } from './racing'
+import { replay } from './replay'
+import { posts, type ShareTo } from './card'
 import { taskbar } from './taskbar'
-import { recapPng } from './recap-image'
+import { cardPng } from './card-image'
 import { bench, exportBench } from './bench'
 import { release } from 'node:os'
 import { safeStorage } from 'electron'
@@ -67,7 +72,7 @@ const alerts: Record<string, string> = {
 import { freshPath } from './providers'
 import { Store } from './store'
 import { repoUrl } from './star'
-import type { Provider } from './types'
+import type { Provider, Run } from './types'
 const smoke = !app.isPackaged && process.env.MEDUSA_SMOKE
 if (smoke) app.setPath('userData', smoke)
 // Preserve existing encrypted credentials, Git worktree paths and single-instance lock.
@@ -242,16 +247,32 @@ async function setRemote(on: boolean, reset = false) {
 }
 // Asks at the PC before a phone's merge or new schedule goes ahead, and answers the phone at once: the phone reads
 // the result in the next snapshot. A closed or hidden window is brought forward first so the question is seen.
-function confirmAtPC(options: Electron.MessageBoxOptions, then: () => unknown) {
+function confirmAtPC(options: Electron.MessageBoxOptions, then: (answer: Electron.MessageBoxReturnValue) => unknown) {
   if (main.isMinimized()) main.restore()
   main.show()
   void dialog
     .showMessageBox(main, options)
     .then(async (r) => {
-      if (r.response === 1) await then()
+      if (r.response === 1) await then(r)
     })
     .catch((e) => console.warn('Phone request not done: ' + (e as Error).message))
   return { note: 'Confirm on your PC' }
+}
+// The merge question, on the PC for a phone's merge too. The box is off until the person ticks it, and the answer to
+// the last merge is what the next one starts from.
+const mergeQuestion = (r: Run, message: string): Electron.MessageBoxOptions => ({
+  type: 'question',
+  buttons: ['Keep in review', 'Merge changes'],
+  cancelId: 0,
+  defaultId: 0,
+  message,
+  detail: r.root + '\n' + r.settings.test + ' · ' + r.tasks.length + ' accepted tasks',
+  checkboxLabel: `Make a merge commit that says "${CREDIT}"`,
+  checkboxChecked: engine.store.get<{ on: boolean }>('projects', 'credit')?.on === true,
+})
+function mergeAnswered(r: Run, { checkboxChecked: on }: Electron.MessageBoxReturnValue) {
+  engine.store.put('projects', 'credit', { on })
+  return engine.merge(r, on)
 }
 // Phone actions, limited to the selected repository. Full access, merges and new schedules are decided at the PC.
 async function phone(op: string, data: any) {
@@ -308,15 +329,8 @@ async function phone(op: string, data: any) {
   if (op === 'merge') {
     if (r.status !== 'ready') throw Error('Run is not ready to merge')
     return confirmAtPC(
-      {
-        type: 'question',
-        buttons: ['Keep in review', 'Merge changes'],
-        cancelId: 0,
-        defaultId: 0,
-        message: 'Merge into ' + r.branchBase + '? Your phone asked.',
-        detail: r.root + '\n' + r.settings.test + ' · ' + r.tasks.length + ' accepted tasks',
-      },
-      () => r.status === 'ready' && engine.merge(r),
+      mergeQuestion(r, 'Merge into ' + r.branchBase + '? Your phone asked.'),
+      (answer) => r.status === 'ready' && mergeAnswered(r, answer),
     )
   }
   return action(op, { run: r.id })
@@ -345,6 +359,26 @@ const links: Record<Provider, string> = {
   Antigravity: 'https://antigravity.google/',
   Cursor: 'https://cursor.com/settings',
   ChatGPT: 'https://chatgpt.com/',
+}
+const day = (at: number) => new Date(at).toISOString().slice(0, 10)
+const mark = () => readFileSync(join(__dirname, 'medusa.svg'), 'utf8')
+// A picture (card.ts) as a PNG: saved, copied, or copied with a post ready to edit in the browser. Medusa posts
+// nothing itself, and the picture never leaves this PC until the person pastes or attaches it.
+async function shareCard(svg: string, text: string, name: string, to: ShareTo) {
+  if (!['copy', 'save', ...Object.keys(posts)].includes(to)) throw Error('Unknown command')
+  if (to === 'save') {
+    const picked = await dialog.showSaveDialog(main, {
+      title: 'Save picture',
+      defaultPath: join(app.getPath('pictures'), name + '.png'),
+      filters: [{ name: 'PNG image', extensions: ['png'] }],
+    })
+    if (picked.canceled || !picked.filePath) return
+    writeFileSync(picked.filePath, await cardPng(svg))
+    return shell.showItemInFolder(picked.filePath)
+  }
+  const png = new Blob([new Uint8Array(await cardPng(svg))], { type: 'image/png' })
+  await clipboard.write([new ClipboardItem({ 'image/png': png })])
+  if (to !== 'copy') await shell.openExternal(posts[to](text))
 }
 async function action(op: string, data: any) {
   const s = engine.state
@@ -477,6 +511,33 @@ async function action(op: string, data: any) {
       if (choice.response === 1) void bench(engine).catch((e) => console.error('Benchmark:', e.message))
       return
     }
+    // A race (racing.ts): real agent calls on the person's accounts, so it asks first.
+    case 'race': {
+      const choice = await dialog.showMessageBox(main, {
+        buttons: ['Cancel', 'Start race'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Race two agents on this goal?',
+        detail:
+          'Both do the whole goal, each in its own copy of your last commit, and a third call compares the results. That is about twice the usage of doing it once. Nothing is merged.',
+      })
+      if (choice.response === 1) void race(engine, data?.goal, data?.agents).catch((e) => console.error('Race:', e.message))
+      return
+    }
+    case 'raceStop':
+      return engine.racing?.abort()
+    case 'raceTake':
+      return takeLane(engine, data)
+    case 'raceOpen': {
+      const lane = data === 0 || data === 1 ? s.race?.lanes[data] : undefined
+      if (!lane?.path) throw Error('Workspace missing')
+      return openIDE(lane.path, s.profiles.find((p) => p.id === lane.profile)?.provider)
+    }
+    case 'raceCard': {
+      if (!s.race || s.race.running) throw Error('The picture is ready once the race is')
+      const show: RaceShow = { goal: data?.show?.goal === true, reason: data?.show?.reason === true }
+      return shareCard(raceCard(s.race, show, mark()), raceText(s.race), 'medusa-race-' + day(s.race.at), data?.to)
+    }
     // Saves the last benchmark's numbers, report and raw records to a folder the person picks.
     case 'benchExport': {
       if (!s.bench) throw Error('Run the benchmark first')
@@ -514,7 +575,7 @@ async function action(op: string, data: any) {
       if (data === 'check') await updater.check(true)
       if (data === 'download') await updater.download()
       if (data === 'restart') {
-        if (engine.controller || engine.merging || workspace.busy)
+        if (engine.controller || engine.racing || engine.merging || workspace.busy)
           throw Error('Pause or finish the active run before updating')
         updater.restart()
       }
@@ -580,17 +641,22 @@ async function action(op: string, data: any) {
   switch (op) {
     case 'open':
       return openIDE(t?.path || r.path, r.profiles.find((p) => p.id === t?.worker)?.provider)
-    // Saves a vertical picture of a finished run, sized for a phone story or a short video.
+    // A finished run as a vertical picture, sized for a phone story or a short video.
     case 'recap': {
       if (!['ready', 'merged'].includes(r.status)) throw Error('The recap is ready once the run is')
-      const day = new Date(r.created).toISOString().slice(0, 10)
+      const show: RecapShow = { goal: data.show?.goal === true, cost: data.show?.cost !== false }
+      return shareCard(recap(r, show, mark()), recapText(r), 'medusa-run-' + day(r.created), data.to)
+    }
+    // The same run as a page for the people who review it: plan, diffs and decisions in one file.
+    case 'replay': {
+      if (!r.tasks.length) throw Error('The replay is ready once the run has a plan')
       const picked = await dialog.showSaveDialog(main, {
-        title: 'Save run recap',
-        defaultPath: join(app.getPath('pictures'), `medusa-run-${day}.png`),
-        filters: [{ name: 'PNG image', extensions: ['png'] }],
+        title: 'Save a replay for reviewers',
+        defaultPath: join(app.getPath('documents'), `medusa-replay-${day(r.created)}.html`),
+        filters: [{ name: 'Web page', extensions: ['html'] }],
       })
       if (picked.canceled || !picked.filePath) return
-      writeFileSync(picked.filePath, await recapPng(recap(r)))
+      writeFileSync(picked.filePath, replay(r))
       shell.showItemInFolder(picked.filePath)
       return picked.filePath
     }
@@ -630,15 +696,8 @@ async function action(op: string, data: any) {
       engine.save(r, 'Assignment updated')
       return
     case 'merge': {
-      const result = await dialog.showMessageBox(main, {
-        type: 'question',
-        buttons: ['Keep in review', 'Merge changes'],
-        cancelId: 0,
-        defaultId: 0,
-        message: 'Merge into ' + r.branchBase + '?',
-        detail: r.root + '\n' + r.settings.test + ' · ' + r.tasks.length + ' accepted tasks',
-      })
-      if (result.response === 1) await engine.merge(r)
+      const answer = await dialog.showMessageBox(main, mergeQuestion(r, 'Merge into ' + r.branchBase + '?'))
+      if (answer.response === 1) await mergeAnswered(r, answer)
       return
     }
     default:
@@ -683,7 +742,7 @@ app.on('second-instance', () => {
   if (main) show()
 })
 app.on('before-quit', (e) => {
-  if ((engine?.controller || engine?.merging || workspace?.busy) && !quitting) {
+  if ((engine?.controller || engine?.racing || engine?.merging || workspace?.busy) && !quitting) {
     e.preventDefault()
     show()
     dialog.showErrorBox('Work in progress', 'Wait for the active operation to finish or pause the active run before quitting.')

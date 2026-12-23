@@ -8,7 +8,11 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 - When an agent runs out of usage partway through a task, Medusa hands its unfinished change to the next available agent, which picks up where it stopped. The cut-off attempt no longer counts against the task, and the checklist shows which agent's work was picked up.
 - Agents share decisions. A worker can note a decision, such as a name, an interface or a library, and once the lead accepts its change every later worker is told to follow it. The run page lists them under "Decisions the agents share".
-- **Save a recap image** on a finished run saves a 1080 × 1920 picture of what the agents did, sized for a story or a short video.
+- **Share a recap** on a finished run makes a 1080 × 1920 picture of what the agents did, sized for a story or a short video, with the project's address inside the picture. Post on X or Bluesky opens a draft in your browser with the picture copied, or copy or save it. The goal is left out until you turn it on, and repository, branch, file and account names are never drawn.
+- When one agent finishes work after another hits its usage limit, the recap leads with it ("Codex finished 2 tasks after Claude Code hit its usage limit").
+- **Race two agents** on the Intelligence page gives two agents the same goal at the same time, each in its own worktree. It compares time, tokens, cost and test results, and another call compares the two changes without knowing whose they are. You can share the result as a picture, or review either change in Outputs and merge it from there.
+- **Save a replay for reviewers** writes a run to one HTML file with the plan, every diff and the agents' decisions, to attach to a pull request. It runs no script, loads nothing, and leaves out credentials and your PC's folder paths.
+- The merge question has a box, off until you tick it, that makes a merge commit with the line `Orchestrated-by: Medusa`. Medusa remembers your answer, and never adds the line to any other commit.
 - Usage rings: the bottom-left corner shows each signed-in agent with a ring for how much of its 5-hour limit is left. Hover for the reset time, or select it to open Accounts.
 - Keyboard shortcuts for new runs, pages, settings, the sidebar and usage. Ctrl+/ lists them all, and the command palette shows each command's shortcut.
 - The taskbar button shows the progress of the work under way and flashes when a run is ready or needs you, and the window title shows how many tasks are done.
@@ -33,6 +37,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Fixed
 
+- The recap no longer counts a patch the review sent back as work picked up after a usage limit.
 - The shared browser told a new agent call a page was "unchanged since you last read it" when only an earlier call of the same agent had read it.
 
 ## 1.2.1

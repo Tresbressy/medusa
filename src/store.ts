@@ -70,6 +70,14 @@ export class Store {
     const b = this.get<import('./savings').Bench>('projects', 'bench')
     return b?.running ? { ...b, running: false, error: 'Stopped when Medusa closed' } : b
   }
+  // Nor does a race (racing.ts).
+  race() {
+    const r = this.get<import('./race').Race>('projects', 'race')
+    if (!r?.running) return r
+    const stopped = 'Stopped when Medusa closed'
+    for (const l of r.lanes) if (l.status === 'running') Object.assign(l, { status: 'failed', step: undefined, error: stopped })
+    return { ...r, running: false, stage: 'done' as const, error: stopped }
+  }
   load(): State {
     const profiles = this.list<Profile>('accounts')
     // every provider has a profile, also in a store from before that provider was added
@@ -112,6 +120,7 @@ export class Store {
       probes: {},
       refreshing: false,
       bench: this.bench(),
+      race: this.race(),
       events: this.db
         .prepare('SELECT * FROM events ORDER BY rowid DESC LIMIT 200')
         .all() as unknown as State['events'],

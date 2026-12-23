@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   Pause,
   GitBranch,
+  Flag,
   Smartphone,
   Settings as Gear,
 } from 'lucide-react'
@@ -27,6 +28,7 @@ import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
 import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles, noAgents } from './pages'
 import { SharedBrowser } from './browser-view'
+import { ShareRace, ShareRun } from './share-dialog'
 import { Layer, Modal, Toast, StarPrompt, ProfileForm, RunForm, ScheduleForm, ShortcutSheet } from './dialogs'
 import { keysFor, shortcutFor, shortcuts, type ShortcutId } from './shortcuts'
 import { firstMerge, starKey } from './star'
@@ -580,6 +582,7 @@ function App() {
     { id: 'repo', label: 'Select repository', hint: folder(s.root), icon: FolderOpen, run: choose },
     { id: 'refresh', label: 'Refresh usage', hint: keysFor('refresh'), icon: RefreshCw, run: () => send('refresh') },
     { id: 'config', label: 'Run settings', icon: SlidersHorizontal, run: () => open('config') },
+    { id: 'race', label: 'Race two agents', icon: Flag, run: () => navigate('Intelligence') },
     { id: 'phone', label: 'Phone remote', icon: Smartphone, run: () => open('phone') },
     {
       id: 'theme',
@@ -728,7 +731,9 @@ function App() {
         <Agents state={s} cfg={cfg} current={current} editProfile={editProfile} refresh={refresh} panel={panel} />
       )}
       {below === 'Accounts' && <Accounts state={s} send={send} editProfile={editProfile} refresh={refresh} />}
-      {below === 'Intelligence' && <Intelligence state={s} send={(op) => void send(op)} />}
+      {below === 'Intelligence' && (
+        <Intelligence state={s} send={send} shareRace={() => open('shareRace')} review={() => navigate('Outputs')} />
+      )}
       {below === 'Browser' && <SharedBrowser state={s} send={send} />}
       {below === 'History' && (
         <>
@@ -824,7 +829,7 @@ function App() {
           </div>
           {shown && (
             <div key={shown.id} ref={surface} tabIndex={-1} className="body run-layer">
-              <RunView run={shown} {...runProps} />
+              <RunView run={shown} share={() => open('share')} {...runProps} />
             </div>
           )}
         </div>
@@ -881,6 +886,8 @@ function App() {
               close={() => open('')}
             />
           )}
+          {modal === 'share' && shown && <ShareRun run={shown} send={send} close={() => open('')} />}
+          {modal === 'shareRace' && s.race && <ShareRace race={s.race} send={send} close={() => open('')} />}
           {modal === 'shortcuts' && <ShortcutSheet list={shortcuts} close={() => open('')} />}
           {modal === 'phone' && (
             <Modal side title="Phone remote" close={() => open('')}>

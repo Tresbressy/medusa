@@ -2,3 +2,6 @@
 d9965771a99041fdc17e5e8d383d301ea891a14a:hear/src/lib.rs:generic-api-key:17
 7170c7b6fca18bb0b68e0915d2ce11f97ad47de2:tests/regressions-review.test.ts:curl-auth-header:134
 38155d62068a7effc6529976c7d06fe2f636f1a5:tests/regressions-review.test.ts:curl-auth-header:134
+# Reviewed false positives (2026-12-22): made-up keys in the tests that check keys are taken out of shared files.
+0a7d22a3b53cc75928de636772f6ec70c6d4fe5b:tests/share.test.ts:stripe-access-token:83
+0a7d22a3b53cc75928de636772f6ec70c6d4fe5b:tests/recap.test.ts:stripe-access-token:92

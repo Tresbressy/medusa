@@ -38,6 +38,7 @@ Your project files stay where they are. Medusa works in git worktrees inside you
 | Team workspace | The shared folder your team chose, synced by your own sync service | When you sync | Signed requests, offers and results. Everyone with access to that folder can read them. |
 | Organization API calls | `api.anthropic.com` or `api.openai.com`, with your organization's key | Only after an owner or manager approves a paid request | The approved task |
 | Shared browser | The web pages your agents ask it to open, from your own computer | During a run, when an agent opens a page (you can switch it off on the Browser page) | A normal page request, like any browser. Its cookies are kept only until Medusa closes, it downloads nothing, and it refuses camera, microphone, location and notification requests. Its tools answer only on `127.0.0.1`, to the agents of your run. |
+| Post on X or Bluesky | `x.com` or `bsky.app`, in your web browser | When you choose Post on X or Post on Bluesky while sharing a recap or a race | A draft post you can edit, in the address: agent names, task counts, times and tokens, never your goal. The picture is copied to your clipboard and goes nowhere until you paste it. |
 | Links you click | Your web browser | When you click a link, such as a usage page | Nothing beyond opening the page |
 
 Like any internet request, these let the service at the other end see your IP address. GitHub, Hugging Face and your agent providers handle that under their own privacy policies.
