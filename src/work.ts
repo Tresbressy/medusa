@@ -30,6 +30,9 @@ export async function clean(path: string) {
 // refused: past the budget each keeps its start and end around a "[trimmed N characters]" marker, AGENTS.md first.
 // 12k keeps the rules and current assignments; the planner can read the files for the rest (the prompt says so).
 export const RULES_BUDGET = 12000
+// TASKS.md is mostly a log of finished work, so it gets no more than this. When it is cut, part of that goes to a
+// line for every path it gives to an owner: what the planner needs from it, wherever in the file it stands.
+export const TASKS_BUDGET = 4000
 // TASKS.md keeps at least this share of the budget when AGENTS.md alone would fill it.
 const TASKS_SHARE = 0.25
 export type Rules = { text: string; notes: string[] }
@@ -46,7 +49,8 @@ export function trim(s: string, limit: number) {
   if (next >= 0 && next < end.length / 2) end = end.slice(next + 1)
   return start + mark(s.length - start.length - end.length) + end
 }
-export function rules(root: string, budget = RULES_BUDGET): Rules {
+// `loaded`: the lead's CLI reads AGENTS.md by itself, so only its size counts here and its text isn't sent twice.
+export function rules(root: string, budget = RULES_BUDGET, loaded = false): Rules {
   const read = (name: string) => {
     const path = join(root, name)
     return existsSync(path) ? readFileSync(path, 'utf8') : ''
@@ -56,19 +60,50 @@ export function rules(root: string, budget = RULES_BUDGET): Rules {
   // Each section's heading line counts against the budget too.
   const room = Math.max(0, budget - files.reduce((n, f) => n + (f.s ? f.name.length + 2 : 0), 0))
   const agentRoom = Math.min(agents.s.length, tasks.s ? Math.max(room - tasks.s.length, Math.floor(room * (1 - TASKS_SHARE))) : room)
-  const limits = [agentRoom, room - Math.min(agents.s.length, agentRoom)]
+  const limits = [agentRoom, Math.min(TASKS_BUDGET, room - Math.min(agents.s.length, agentRoom))]
   const notes: string[] = []
   const text = files
     .map((f, i) => {
-      if (!f.s) return ''
-      const kept = trim(f.s, limits[i])
+      if (!f.s || (loaded && f === agents)) return ''
+      const own = f === tasks && f.s.length > limits[i] ? owners(f.s, limits[i] / 2) : ''
+      const kept = trim(f.s, limits[i] - own.length)
       if (kept !== f.s)
         notes.push(f.name + ' trimmed to ' + kept.length + ' of ' + f.s.length + ' characters for planning')
-      return f.name + '\n' + kept
+      return f.name + '\n' + kept + own
     })
     .filter(Boolean)
     .join('\n')
   return { text, notes }
+}
+// The repository's files for the planner, one line per folder so a long path is written once: "src/ a.ts, b.ts".
+// Pictures, fonts and the like are counted, not listed. When it is still too long, the longest folders become a count
+// ("icons/ 54 files"), so the planner always sees every folder of the repository, never only the first ones by name.
+const asset = /\.(?:png|jpe?g|gif|webp|ico|icns|svg|woff2?|ttf|otf|mp[34]|wav|mov|webm|pdf|zip|gz|snap|map)$/i
+export function tree(listing: string, limit: number) {
+  const folders = new Map<string, string[]>()
+  for (const f of listing.split('\n').filter(Boolean)) {
+    const at = f.lastIndexOf('/') + 1
+    const dir = f.slice(0, at)
+    folders.set(dir, [...(folders.get(dir) ?? []), f.slice(at)])
+  }
+  const lines = [...folders].map(([dir, names]) => {
+    const media = names.filter((n) => asset.test(n)).length
+    const shown = media > 2 ? names.filter((n) => !asset.test(n)) : names
+    const short = `${dir || './'} ${names.length} files`
+    return { full: `${dir || './'} ${[...shown, ...(media > 2 ? [`${media} media files`] : [])].join(', ')}`, short, cut: false }
+  })
+  const size = () => lines.reduce((n, l) => n + (l.cut ? l.short : l.full).length + 1, 0)
+  let over = size() - limit
+  for (const l of [...lines].sort((a, b) => b.full.length - a.full.length)) {
+    if (over <= 0) break
+    if (l.full.length <= l.short.length) continue
+    l.cut = true
+    over -= l.full.length - l.short.length
+  }
+  const text = lines.map((l) => (l.cut ? l.short : l.full)).join('\n')
+  if (text.length <= limit) return text
+  const kept = text.slice(0, text.lastIndexOf('\n', limit) + 1)
+  return `${kept}[${text.slice(kept.length).split('\n').length} more folders not listed; use Glob to find them]`
 }
 // Paths TASKS.md gives to an owner. Two shapes are read, nothing else, so a free-form TASKS.md yields nothing:
 // a Markdown table with an Owner (or Assignee) column and a Files (or Paths) column, and a line that names an owner
@@ -147,6 +182,15 @@ export function claimed(root: string, tasks: Pick<Task, 'id' | 'files'>[], goal 
     }
   return found.length > 5 ? [...found.slice(0, 5), 'and ' + (found.length - 5) + ' more'] : found
 }
+// Who has which paths in the whole of a TASKS.md that is sent trimmed, one line per owner.
+function owners(text: string, limit: number) {
+  const by = new Map<string, Set<string>>()
+  for (const { owner, paths } of assignments(text)) by.set(owner, new Set([...(by.get(owner) ?? []), ...paths]))
+  const lines = [...by].map(([owner, paths]) => `- ${owner}: ${[...paths].join(', ')}`)
+  if (!lines.length) return ''
+  const full = '\nPaths TASKS.md assigns, from the whole file:\n' + lines.join('\n') + '\n'
+  return full.length <= limit ? full : full.slice(0, full.lastIndexOf(',', limit)) + ' and more in TASKS.md\n'
+}
 export const parse = (s: string) =>
   JSON.parse(
     s
@@ -154,8 +198,9 @@ export const parse = (s: string) =>
       .replace(/^```(?:json)?\s*/i, '')
       .replace(/\s*```$/, ''),
   )
+// "." is the whole repository: the scope of a run's only task when no plan split the work (direct.ts).
 function owns(scope: string, f: string) {
-  return f.toLowerCase() === scope.toLowerCase() || f.toLowerCase().startsWith(scope.toLowerCase() + '/')
+  return scope === '.' || f.toLowerCase() === scope.toLowerCase() || f.toLowerCase().startsWith(scope.toLowerCase() + '/')
 }
 export function plan(text: string): Task[] {
   const data = parse(text).tasks

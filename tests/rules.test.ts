@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Store } from '../src/store'
 import { Engine } from '../src/engine'
-import { git, rules, trim, RULES_BUDGET } from '../src/work'
-import { promptLimit, type invoke, type probe } from '../src/providers'
+import { git, rules, trim, RULES_BUDGET, TASKS_BUDGET } from '../src/work'
+import { loadsRules, promptLimit, type invoke, type probe } from '../src/providers'
 
 // AGENTS.md and TASKS.md are context for the planner. A long file is normal and must never block a run.
 const repo = (files: Record<string, string>) => {
@@ -28,8 +28,8 @@ it('a huge TASKS.md is trimmed around a marker, keeping its start and end', () =
   const dir = repo({ 'TASKS.md': tasks })
   const { text, notes } = rules(dir)
   expect(tasks.length).toBeGreaterThan(150000)
-  expect(text.length).toBeLessThanOrEqual(RULES_BUDGET)
-  expect(text.length).toBeGreaterThan(RULES_BUDGET * 0.9)
+  expect(text.length).toBeLessThanOrEqual(TASKS_BUDGET + 'TASKS.md\n'.length)
+  expect(text.length).toBeGreaterThan(TASKS_BUDGET * 0.9)
   expect(text.startsWith('TASKS.md\n# Current work\n')).toBe(true)
   expect(text.endsWith('# Latest addition\n')).toBe(true)
   const cut = Number(text.match(/\n\[trimmed (\d+) characters\]\n/)![1])
@@ -47,12 +47,12 @@ it('AGENTS.md keeps priority over TASKS.md, and TASKS.md keeps a share', () => {
   expect(text.length).toBeLessThanOrEqual(RULES_BUDGET)
   expect(notes).toHaveLength(1)
   expect(notes[0]).toMatch(/^TASKS\.md trimmed/)
-  // Both huge: AGENTS.md gets most of the room, TASKS.md still gets a quarter.
+  // Both huge: AGENTS.md gets most of the room, TASKS.md still gets its own budget.
   const both = rules(repo({ 'AGENTS.md': lines('rule', 3000), 'TASKS.md': tasks }), 20000)
   const [a, t] = both.text.split('\nTASKS.md\n')
   expect(both.text.length).toBeLessThanOrEqual(20000)
   expect(a.length).toBeGreaterThan(t.length * 2.5)
-  expect(t.length).toBeGreaterThan(4500)
+  expect(t.length).toBeGreaterThan(TASKS_BUDGET * 0.9)
   expect(a).toContain('[trimmed ')
   expect(t).toContain('[trimmed ')
   expect(both.notes.map((n) => n.split(' ')[0])).toEqual(['AGENTS.md', 'TASKS.md'])
@@ -60,6 +60,29 @@ it('AGENTS.md keeps priority over TASKS.md, and TASKS.md keeps a share', () => {
   const short = rules(repo({ 'AGENTS.md': lines('rule', 3000), 'TASKS.md': 'tiny' }), 20000)
   expect(short.text.endsWith('\nTASKS.md\ntiny')).toBe(true)
   expect(short.text.length).toBeGreaterThan(19900)
+})
+
+it('a trimmed TASKS.md still names every path it gives to an owner, wherever it stands', () => {
+  const tasks = lines('log', 400) + '\n| Owner | Files |\n| --- | --- |\n| Ana | `src/a.ts`, `src/b/` |\n| Ben | `lib/c.py` |\n\n' + lines('log', 400)
+  const { text } = rules(repo({ 'TASKS.md': tasks }))
+  expect(text).toContain('Paths TASKS.md assigns, from the whole file:\n- Ana: src/a.ts, src/b\n- Ben: lib/c.py\n')
+  expect(text.length).toBeLessThanOrEqual(TASKS_BUDGET + 'TASKS.md\n'.length)
+})
+
+it('a lead that reads AGENTS.md itself is not sent it again, and TASKS.md gains nothing by that', () => {
+  const dir = repo({ 'AGENTS.md': 'Use tabs.\n', 'TASKS.md': lines('task', 3000) })
+  const sent = rules(dir),
+    loaded = rules(dir, RULES_BUDGET, true)
+  expect(loaded.text.startsWith('TASKS.md\n')).toBe(true)
+  expect(sent.text).toBe('AGENTS.md\nUse tabs.\n\n' + loaded.text)
+  // Codex reads up to 32 KiB of it, and an override takes its place.
+  expect(loadsRules('Codex', dir)).toBe(true)
+  expect(loadsRules('Claude Code', dir)).toBe(false)
+  writeFileSync(join(dir, 'AGENTS.md'), 'x'.repeat(40000))
+  expect(loadsRules('Codex', dir)).toBe(false)
+  writeFileSync(join(dir, 'AGENTS.md'), 'x')
+  writeFileSync(join(dir, 'AGENTS.override.md'), 'y')
+  expect(loadsRules('Codex', dir)).toBe(false)
 })
 
 it('trim keeps text within its limit and leaves short text alone', () => {
@@ -109,7 +132,7 @@ async function plannedWith(files: Record<string, string>, lead = '') {
 
 it('a run in a repository with a huge TASKS.md plans and finishes instead of blocking', async () => {
   const tasks = '# Shared work\n' + lines('task', 3000)
-  const { e, run, prompts } = await plannedWith({ 'AGENTS.md': 'Keep it simple.\n', 'TASKS.md': tasks })
+  const { e, run, prompts } = await plannedWith({ 'AGENTS.md': 'Keep it simple.\n', 'TASKS.md': tasks }, 'Claude Code')
   expect(run.status, run.note).toBe('ready')
   expect(prompts).toHaveLength(1)
   // Git on Windows checks the files out with CRLF line endings.

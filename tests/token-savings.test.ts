@@ -5,7 +5,8 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Store } from '../src/store'
-import { Engine, FEWEST, SMALLEST } from '../src/engine'
+import { Engine } from '../src/engine'
+import { FEWEST, SMALLEST } from '../src/prompts'
 import { git } from '../src/work'
 import { flags, READ_TURNS, usage, type invoke, type probe } from '../src/providers'
 import { reviewer, SMALL_PATCH, tune } from '../src/power'
@@ -24,6 +25,10 @@ describe('the usage meter tells cache reads and writes apart', () => {
   it('reads Codex, where cached input is part of input', () => {
     const u = { input_tokens: 9000, cached_input_tokens: 8000, output_tokens: 300 }
     expect(usage(u)).toEqual({ usd: 0, tokens: 9300, input: 1000, output: 300, cacheRead: 8000, cacheWrite: 0, calls: 1 })
+  })
+  it('reads the cache writes newer Codex versions report, also part of input', () => {
+    const u = { input_tokens: 1000, cached_input_tokens: 600, cache_write_input_tokens: 300, output_tokens: 50 }
+    expect(usage(u)).toEqual({ usd: 0, tokens: 1050, input: 100, output: 50, cacheRead: 600, cacheWrite: 300, calls: 1 })
   })
   it('adds readings, keeping parts a CLI did not report unset', () => {
     const a = addSpent(undefined, { usd: 1, tokens: 10, calls: 1 })
@@ -110,7 +115,7 @@ it('every prompt carries the smallest-change rules, and a turned-down patch goes
   const e = new Engine(new Store(join(home, 'db')), home, () => {}, agent, fake)
   await e.project(dir)
   await e.refresh()
-  e.start('Write a.txt', { ...e.state.settings, parallel: 1, access: 'auto' })
+  e.start('Write the first file', { ...e.state.settings, parallel: 1, access: 'auto' })
   while (e.controller) await new Promise((r) => setTimeout(r, 20))
   const run = e.state.runs[0]
   expect(run.status, run.note).toBe('ready')

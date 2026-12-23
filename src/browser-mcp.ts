@@ -7,32 +7,31 @@ import type { BrowserHub } from './browser-hub'
 
 export const SERVER = 'medusa-browser'
 const str = { type: 'string' } as const
+// Every agent call carries these words, and every turn of it reads them again: say only what picks the right tool.
 export const tools = [
   {
     name: 'browser_open',
-    description:
-      'Open a web page in the browser this run shares. Every agent sees the same page, so open it once and read it here instead of fetching it yourself. Returns the page text and its numbered links.',
-    inputSchema: { type: 'object', properties: { url: { ...str, description: 'http or https address' } }, required: ['url'] },
+    description: 'Open a web page in the browser all agents of this run share. Returns its text and numbered links.',
+    inputSchema: { type: 'object', properties: { url: str }, required: ['url'] },
   },
   {
     name: 'browser_read',
-    description:
-      'Read the page that is open in the shared browser, whoever opened it. If you already read it and it has not changed, you get a one-line answer instead of the page again.',
-    inputSchema: { type: 'object', properties: { part: { type: 'number', description: 'Part of a long page, from 1' } } },
+    description: 'Read the open page, whoever opened it. Long pages come in parts, from 1.',
+    inputSchema: { type: 'object', properties: { part: { type: 'number' } } },
   },
   {
     name: 'browser_find',
-    description: 'Look for text on the shared page and get only the lines and links that contain it. Cheaper than reading the page.',
+    description: 'Get only the lines and links of the open page that contain a text. Much shorter than reading it.',
     inputSchema: { type: 'object', properties: { text: str }, required: ['text'] },
   },
   {
     name: 'browser_click',
-    description: 'Open one of the numbered links of the shared page. The other agents see the new page too.',
+    description: 'Open a link of the open page by its number.',
     inputSchema: { type: 'object', properties: { link: { type: 'number' } }, required: ['link'] },
   },
   {
     name: 'browser_back',
-    description: 'Go back one page in the shared browser.',
+    description: 'Go back one page.',
     inputSchema: { type: 'object', properties: {} },
   },
 ]
@@ -50,7 +49,6 @@ export async function answer(hub: BrowserHub, agent: string, m: Rpc): Promise<ob
         protocolVersion: typeof m.params?.protocolVersion === 'string' ? m.params.protocolVersion : '2025-06-18',
         capabilities: { tools: {} },
         serverInfo: { name: SERVER, version: '1' },
-        instructions: 'One browser page shared by every agent of this Medusa run.',
       })
     case 'ping':
       return result(m.id, {})

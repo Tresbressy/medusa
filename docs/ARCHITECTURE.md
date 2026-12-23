@@ -28,6 +28,8 @@ Lead agent ──► plan (tasks, files, acceptance checks)
                                            You approve a fast-forward merge
 ```
 
+A short goal that names one or two files skips the plan and goes to one worker. The lead still reviews it.
+
 - **Agents are the CLIs you already use** (Claude Code, Codex, Cursor, Antigravity). Medusa launches them as separate processes under your own sign-in. It never calls model APIs for runs itself.
 - **Workers can't trample each other.** Each one works in a separate git worktree on its own branch. Only patches the lead accepts reach the integration worktree, and nothing touches your branch until you approve the merge.
 - **You choose how much agents may do** with the access level on each project: ask before acting, run automatically, or full access.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { extract, record, section } from '../src/decisions'
+import { extract, record, section, settled } from '../src/decisions'
+import { REPORT } from '../src/prompts'
 
 describe('shared decisions', () => {
   it('reads DECISION: lines in the forms agents write them', () => {
@@ -28,11 +29,19 @@ describe('shared decisions', () => {
       { text: 'one file per route', by: 'Claude Code', task: 't2', at: 2 },
     ])
   })
-  it('tells every worker how to share a decision, and lists the ones already made', () => {
-    expect(section(undefined)).toMatch(/starts with DECISION:/)
-    expect(section(undefined)).not.toMatch(/already made/)
+  it('lists the decisions that bind every agent, and says nothing when there are none', () => {
+    expect(section(undefined)).toBe('')
+    expect(REPORT).toMatch(/line starting with DECISION:/)
     const text = section([{ text: 'ids are camelCase', by: 'Codex', task: 't1', at: 1 }])
-    expect(text).toMatch(/already made, accepted by the lead/)
+    expect(text).toMatch(/^Agreed for every agent on this goal/)
     expect(text).toMatch(/- ids are camelCase \(Codex\)/)
+  })
+  it("takes what the lead settled in the plan, and nothing that isn't a short line", () => {
+    expect(settled(undefined, 'Lead')).toEqual([])
+    expect(settled({ a: 1 }, 'Lead')).toEqual([])
+    expect(settled(['round2(x) in money.js,\n owned by t1', 'round2(x) in money.js, owned by t1', 7, ' '], 'Lead', 1)).toEqual([
+      { text: 'round2(x) in money.js, owned by t1', by: 'Lead', task: 'plan', at: 1 },
+    ])
+    expect(settled(Array.from({ length: 20 }, (_, i) => 'x'.repeat(300) + i), 'Lead')).toHaveLength(8)
   })
 })

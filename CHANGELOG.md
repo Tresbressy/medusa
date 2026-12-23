@@ -29,8 +29,14 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 - [PRIVACY.md](PRIVACY.md) lists every network connection Medusa makes, says plainly that your plans are never shared, and covers India's Digital Personal Data Protection Act, 2023. [TERMS.md](TERMS.md) and [TRADEMARKS.md](TRADEMARKS.md) cover use of the app and the name, and the website now has Privacy and Terms pages. [COMMITMENTS.md](COMMITMENTS.md) sets out the project's open source promises.
 - Contributor guides: [CONTRIBUTING.md](CONTRIBUTING.md), a code of conduct, a security policy, issue forms, and docs on [architecture](docs/ARCHITECTURE.md), [building](docs/BUILDING.md), [the benchmark](docs/BENCHMARK.md) and [updates](docs/UPDATES.md).
 
+- Agents know more about each other's work. The plan settles the names and formats that several tasks share, before anyone starts. Each worker sees what the agents beside it were asked for, and gets the files and names that the tasks before its own really delivered, read from their patches. The lead reviews against the shared decisions and against what it turned down before.
+- Each worker gets a short skill for its kind of task, such as reproducing a fault before fixing it.
+
 ### Changed
 
+- Every agent call opens smaller: a Claude Code worker with 56% fewer tokens and Codex with 21% fewer, because the tools and instructions nobody can use in a run are left out. Your own skills, memory and MCP servers stay. [docs/TOKENS.md](docs/TOKENS.md) has what was measured, what was tried and dropped, and what still needs a paid run.
+- A short goal that names one or two files goes straight to one worker, without a planning call. The lead still reviews the patch. Ask for approval, Max power and runs with attached files are always planned.
+- The planner sees every folder of the repository instead of the first files by name, and TASKS.md takes at most 4,000 characters, with every path it assigns kept in when it is cut.
 - A run started from a teammate's plan or answer always asks for your approval before any worker starts, even when the project is set to **Full access**. Running it again asks too. Goals you type yourself keep the project's setting.
 - The phone app fills the whole screen, with its header right under the status bar or notch. On a tablet, the composer and tab bar stay in a centred column. Its sizes and colours now match the PC.
 - Both apps use the Inter typeface, which now ships with the PC app, and the same calmer motion.
@@ -47,6 +53,9 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Fixed
 
+- A Claude Code worker could not open the files you attached to a run, because they lie outside its worktree. It may now read that folder and nothing else outside.
+- Planning and review calls on Claude Code ran in plan mode, which told the lead to write a plan file and ask you questions instead of answering. They now run with the read tools only.
+- The token meter counts the cache writes that newer Codex versions report.
 - The benchmark uses one agent for both sides. With two agents turned on, Medusa's side could look cheaper than it was. Its raw logs now hold everything the agent printed and the code it wrote, and leave out your account and folder names.
 - The phone app no longer flashes white while it opens, or leaves an empty band above its header.
 - The recap no longer counts a patch the review sent back as work picked up after a usage limit.

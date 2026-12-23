@@ -398,7 +398,7 @@ it('a decision one agent makes reaches the agents that work after it', async () 
   )
   expect(run.status, run.note).toBe('ready')
   // The first worker is asked to share decisions; the second is given the first one's.
-  expect(prompts['file0.txt']).toMatch(/starts with DECISION:/)
+  expect(prompts['file0.txt']).toMatch(/line starting with DECISION:/)
   expect(prompts['file0.txt']).not.toMatch(/every id is camelCase/)
   expect(prompts['file1.txt']).toMatch(/- every id is camelCase \(Codex/)
   expect(run.decisions?.map((d) => d.text)).toEqual(['every id is camelCase'])

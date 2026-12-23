@@ -34,6 +34,31 @@ export const allowed = (url: string) => {
   }
 }
 
+// Links as an agent reads them. It opens them by number, so the address only says where a link goes: links on the same
+// site show their path, others their site and path, without the query and cut when long. A link to a place on the page
+// itself or with the same address as one before it is left out, and the numbers stay those of the full list.
+const LINKS = 80
+export function listed(links: Link[], page: string, of = links.map((_, i) => i)) {
+  const here = new URL(page)
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const i of of) {
+    const l = links[i]
+    let to = l.href
+    try {
+      const u = new URL(l.href)
+      const same = u.origin === here.origin
+      if (same && u.pathname === here.pathname && u.search === here.search && u.hash) continue
+      to = (same ? '' : u.host) + (u.pathname === '/' && !same ? '' : u.pathname) + (u.search ? '?…' : '')
+      if (seen.has(u.origin + u.pathname + u.search)) continue
+      seen.add(u.origin + u.pathname + u.search)
+    } catch {}
+    out.push(`[${i + 1}] ${l.text} ${to.length > 60 ? to.slice(0, 59) + '…' : to}`.replace(/  +/g, ' '))
+    if (out.length === LINKS) break
+  }
+  return out
+}
+
 export class BrowserHub {
   state: BrowserState = { url: '', title: '', version: 0, reads: 0, saved: 0, log: [] }
   private page?: Reading & { hash: string }
@@ -99,7 +124,7 @@ export class BrowserHub {
     }
     if (n === 1) this.seen.set(agent, p.hash)
     this.state.reads++
-    const links = n === parts ? p.links.slice(0, 80).map((l, i) => `[${i + 1}] ${l.text || l.href} ${l.href}`) : []
+    const links = n === parts ? listed(p.links, p.url) : []
     return [
       `${p.title}\n${p.url}\nShared page version ${this.state.version}` + (parts > 1 ? `, part ${n} of ${parts}` : ''),
       p.text.slice((n - 1) * PART, n * PART),
@@ -146,11 +171,11 @@ export class BrowserHub {
       const hits: string[] = []
       for (let i = 0; i < lines.length && hits.length < 12; i++)
         if (lines[i].toLowerCase().includes(q)) hits.push(lines.slice(Math.max(0, i - 1), i + 2).join('\n'))
-      const links = p.links.map((l, i) => ({ ...l, n: i + 1 })).filter((l) => (l.text + ' ' + l.href).toLowerCase().includes(q))
+      const links = listed(p.links, p.url, p.links.flatMap((l, i) => ((l.text + ' ' + l.href).toLowerCase().includes(q) ? [i] : []))).slice(0, 20)
       const out = [
         `${p.title}\n${p.url}`,
         hits.length ? hits.join('\n---\n') : `No text on the page contains "${query}".`,
-        links.length ? 'Matching links:\n' + links.slice(0, 20).map((l) => `[${l.n}] ${l.text || l.href} ${l.href}`).join('\n') : '',
+        links.length ? 'Matching links:\n' + links.join('\n') : '',
       ]
         .filter(Boolean)
         .join('\n\n')
