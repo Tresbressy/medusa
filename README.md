@@ -6,7 +6,7 @@
 Free and open source desktop app for Windows, with an Android companion.</p>
 
 <p align="center">
-<a href="https://github.com/agnsha/medusa-releases/releases/latest">Download</a> ·
+<a href="https://github.com/Tresbressy/medusa-releases/releases/latest">Download</a> ·
 <a href="docs/FAQ.md">FAQ</a> ·
 <a href="docs/ARCHITECTURE.md">How it works</a> ·
 <a href="CONTRIBUTING.md">Contribute</a>
@@ -37,7 +37,7 @@ Medusa runs the coding agent CLIs you already use (Claude Code, Codex, Cursor an
 
 | Platform | Download | Notes |
 | --- | --- | --- |
-| Windows x64 | [Medusa-Setup.exe](https://github.com/agnsha/medusa-releases/releases/latest) | Not code-signed yet: choose **More info**, then **Run anyway**. |
+| Windows x64 | [Medusa-Setup.exe](https://github.com/Tresbressy/medusa-releases/releases/latest) | Not code-signed yet: choose **More info**, then **Run anyway**. |
 | Android | Build from source: see [mobile/README.md](mobile/README.md) | Pairs with the desktop app on your local network. A ready APK comes with the first public release. |
 
 The draft [code signing policy](docs/CODE_SIGNING.md) says how Windows releases will be signed.
@@ -60,6 +60,20 @@ The draft [code signing policy](docs/CODE_SIGNING.md) says how Windows releases 
 | Measured against a single agent | Built-in benchmark | No |
 
 Medusa isn't always better than one agent. Run the benchmark on your own machine and see, and read [how it works](docs/BENCHMARK.md). See the [FAQ](docs/FAQ.md) for more.
+
+We built Medusa so you can work with several coding agents in one app without opening a separate terminal for each one. When you work as a team, you can pool resources by sharing a local AI model or using your organization’s shared budget for AI requests.
+
+Plan tasks, review changes and choose what to merge. Each teammate controls what they contribute. Personal accounts and token balances stay separate.
+
+## Try Medusa
+
+Medusa is free to use. Coding providers may require accounts and charge for usage.
+
+**[Watch the 45-second walkthrough](docs/demo/Medusa-cart-walkthrough.mp4)** · [Captions](docs/demo/Medusa-cart-walkthrough.srt) · [Share feedback](https://github.com/Tresbressy/medusa/issues/new?template=feedback.yml)
+
+The walkthrough replays a Medusa run with scripted agents. The separate Git worktrees, code changes, tests and final merge prompt come from the actual run.
+
+**Try the [empty-cart example](examples/empty-cart/README.md).** Run it offline with Git and Node.js 22 or newer. The first test passes while the empty cart is still blank. The independent check shows what the test missed. You can try this part without an AI account.
 
 ## Team pooling
 
@@ -171,3 +185,11 @@ Open **Desktop → Team workspace → Business accounts** in a connected workspa
 4. Approved organization calls must satisfy daily call limits and monthly monetary limits. Changing prices requires reapproval of queued assessments. The owner reserves funds before calling a provider. A failed call can still cost money, so failed or interrupted dispatches retain reservations. Check the provider invoice independently.
 
 These are internal USD accounting limits. They do not issue credits, reconcile provider invoices, transfer personal allowances or import subscription balances. Use provider-side controls for actual financial limits. Project signatures authenticate members. Email invitations are not corporate single sign-on. Local computing and volunteer work remain separate.
+
+## Verify the sample and release
+
+From the repository root, run `node --test scripts/starter.test.mjs` to exercise the starting bug, the fix and a regression in a temporary copy. Run `python scripts/build-public-demo.py` with Python 3.10+ to create the standalone ZIP, walkthrough, captions, combined kit and checksums under `dist/public-demo/`.
+
+Run `node scripts/check-public-release.mjs` to check the latest stable release anonymously, or append a tag such as `v1.2.1`. It verifies Windows asset availability across GitHub and the configured update feed. It does not run the installer or verify its signature.
+
+The **Free GitHub launch** workflow builds the kit on relevant pull requests. A manual run checks an existing stable release. To attach the kit, run from main at the release commit with **attach** selected. It requires matching version, commit and public assets. It cannot create a release or replace previously attached files.

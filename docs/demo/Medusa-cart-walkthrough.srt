@@ -1,0 +1,39 @@
+1
+00:00:00,000 --> 00:00:05,000
+One test passes. The cart is blank.
+The starting test checks only carts with items.
+
+2
+00:00:05,000 --> 00:00:11,000
+One goal, two tasks
+The planner splits the label and the regression test into separate files.
+
+3
+00:00:11,000 --> 00:00:16,000
+Two worktrees
+Each worker edits its own copy. Neither changes your original branch.
+
+4
+00:00:16,000 --> 00:00:21,000
+Review each change
+The lead has accepted the label. The test still needs review.
+
+5
+00:00:21,000 --> 00:00:28,000
+Would the test catch a regression?
+The new assertion checks the exact message returned for an empty list.
+
+6
+00:00:28,000 --> 00:00:34,000
+Run both tests
+The integration worktree passes both tests. The separate check also passes.
+
+7
+00:00:34,000 --> 00:00:40,000
+You choose whether to merge
+Medusa stops here. The original branch is unchanged.
+
+8
+00:00:40,000 --> 00:00:45,000
+Try the empty-cart example
+Run the starter offline with Git and Node.js 22. No AI account needed.

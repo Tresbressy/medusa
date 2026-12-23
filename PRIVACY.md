@@ -30,7 +30,7 @@ Your project files stay where they are. Medusa works in git worktrees inside you
 
 | What | Where it goes | When | What is sent |
 | --- | --- | --- | --- |
-| Update check | GitHub, the `agnsha/medusa-releases` release feed | When the app starts, then every 4 hours | A normal request for the release list. Downloads start only when you choose to update. |
+| Update check | GitHub, the `Tresbressy/medusa-releases` release feed | When the app starts, then every 4 hours | A normal request for the release list. Downloads start only when you choose to update. |
 | Voice typing model | Hugging Face, a pinned revision of `lmz/candle-whisper` | The first time you use voice typing | A download request. Your voice is transcribed on your own computer and never leaves it. |
 | Agent CLIs | The service each agent CLI that you set up uses, such as Anthropic, OpenAI, Cursor or Google | During a run | Your task, project files and prompts, sent **by that CLI** under your own account and its maker's terms. Medusa adds nothing of its own. |
 | Phone link | Your phone, on your local network only | While the phone link is on | Run status, the actions you take, and a recap picture when you share one from the phone. The desktop only answers private network addresses and refuses Windows "Public" networks. The link uses plain HTTP on your local network, protected by a token for each phone. |

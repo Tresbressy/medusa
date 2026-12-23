@@ -1,0 +1,25 @@
+name: Feedback on Medusa
+description: Tell us what worked and where the workflow could improve.
+title: "[Feedback] "
+body:
+  - type: markdown
+    attributes:
+      value: Please leave out personal data, private project details and credentials. Do not report vulnerabilities publicly.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What were you trying to accomplish?
+      description: Mention the version, platform and whether you used the sample or your own project.
+    validations:
+      required: true
+  - type: textarea
+    id: experience
+    attributes:
+      label: What happened?
+      description: Which step was helpful or confusing? What did you need to know before approving a change?
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What would you change first?

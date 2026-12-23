@@ -1,0 +1,36 @@
+name: Installation or first run
+description: Report a problem downloading, installing or trying Medusa.
+title: "[First run] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use the empty-cart sample to reproduce the problem if possible. Remove private paths, account names, credentials, pairing invitations and private code. Never post security vulnerabilities here.
+  - type: input
+    id: environment
+    attributes:
+      label: Medusa version and operating system
+      placeholder: e.g. Windows 11 x64, version from the release page
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Which step failed?
+      options:
+        - GitHub download or update
+        - Install or launch
+        - Offline example
+        - Agent setup
+        - Plan or worker run
+        - Review, test or merge
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this?
+      description: Include the last working step, what you expected and what happened. Paste only the redacted error.
+    validations:
+      required: true

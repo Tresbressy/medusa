@@ -4,14 +4,14 @@ Audit of the desktop updater, 20 December 2026 (electron-builder 26.18.0, electr
 
 ## What happens today
 
-- The installed app checks the public `agnsha/medusa-releases` feed at start and every 4 hours (`src/update.ts`). It downloads only when you choose to.
+- The installed app checks the public `Tresbressy/medusa-releases` feed at start and every 4 hours (`src/update.ts`). It downloads only when you choose to.
 - electron-updater installs a download only if it matches the `sha512` in the release's `latest.yml`.
 - No token is stored in the app. `build.publish` in package.json has no token, which matters because the generated `app-update.yml` is readable by anyone who has the app. The feed is public, so the app needs no sign-in.
 - The `release` workflow builds the installer in CI, publishes it with the `RELEASES_TOKEN` secret, then runs the real updater against the new release (`updates.yml`).
 
 ## The gap
 
-The `sha512` comes from the same release as the installer. Anyone who can publish a release to `agnsha/medusa-releases` can ship an update that every installed copy accepts. Today that means anyone holding `RELEASES_TOKEN` or write access to that repository. Two protections that would close this are not active yet:
+The `sha512` comes from the same release as the installer. Anyone who can publish a release to `Tresbressy/medusa-releases` can ship an update that every installed copy accepts. Today that means anyone holding `RELEASES_TOKEN` or write access to that repository. Two protections that would close this are not active yet:
 
 1. **Code-signature check.** electron-updater checks the installer's Authenticode signature against `publisherName` when the app is signed. Medusa's builds are unsigned (`signExecutable: false`), so this check doesn't run.
 2. **Signed update manifests.** Newer electron-builder (v27) signs `latest.yml` with an Ed25519 key at publish time, and electron-updater refuses manifests that don't verify against the public key built into the app. This repository's versions predate that.

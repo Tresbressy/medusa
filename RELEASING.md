@@ -6,8 +6,8 @@ We ship a release every one to two weeks, even when it is small. A steady rhythm
 
 Set these up once. A release run stops before it tags anything if the feed isn't public or the token can't write to it.
 
-- **The feed.** `agnsha/medusa-releases` has to be public and hold at least one commit, such as a README. Every installed copy looks there for updates.
-- **The token.** Save a classic personal access token with the `repo` scope as the repository secret `RELEASES_TOKEN`. The account behind it needs write access to both `agnsha/medusa-releases` and `Tresbressy/medusa`. A fine-grained token can't be used, because it only reaches repositories of one owner.
+- **The feed.** `Tresbressy/medusa-releases` has to be public and hold at least one commit, such as a README. Each new 1.2.2 installation looks there for updates.
+- **The token.** Configure RELEASES_TOKEN with Contents write access to both Tresbressy repositories. Keep it out of the source tree.
 - **The release pull request.** Turn on **Settings > Actions > General > Allow GitHub Actions to create and approve pull requests**. Without it release-please fails. Then run the `release-please` workflow once from the Actions tab.
 - **The approval.** Add a required reviewer under **Settings > Environments > release**. On GitHub Free, Pro and Team plans this works only on a public repository. While this one is private, starting the `release` workflow publishes with no second question.
 

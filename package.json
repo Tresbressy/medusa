@@ -2,7 +2,7 @@
   "name": "medusa-desktop",
   "productName": "Medusa",
   "private": true,
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Local multi-agent workspace manager",
   "main": "dist/main.cjs",
   "scripts": {
@@ -54,7 +54,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "agnsha",
+        "owner": "Tresbressy",
         "repo": "medusa-releases",
         "releaseType": "release"
       },

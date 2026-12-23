@@ -27,7 +27,7 @@ it('checks, downloads, then restarts, and only in that order', async () => {
   await u.check(true)
   expect(u.state).toMatchObject({ status: 'available', next: '1.2.0' })
   // The public releases repository, with no token: any copy updates without a GitHub sign-in.
-  expect(lib.setFeedURL).toHaveBeenCalledWith({ provider: 'github', owner: 'agnsha', repo: 'medusa-releases' })
+  expect(lib.setFeedURL).toHaveBeenCalledWith({ provider: 'github', owner: 'Tresbressy', repo: 'medusa-releases' })
   await u.download()
   await u.check(false) // the timed check leaves a finished download alone
   u.restart()

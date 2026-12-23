@@ -1,5 +1,22 @@
 # Advik Rohella — Medusa work log
 
+## 2026-12-23 · Medusa 1.2.2 launch preparation · Codex for Advik Rohella
+
+Created [public downloads](https://github.com/Tresbressy/medusa-releases) with private source. Integrated current main into [#50](https://github.com/Tresbressy/medusa/pull/50) and [#51](https://github.com/Tresbressy/medusa/pull/51). Updated package metadata, src/update.ts, release workflows, docs, website/privacy.html and anonymous checks for the Windows feed and Medusa.apk. TypeScript, 7 website tests and 4 starter tests passed locally. Focused app tests passed 14 with 1 skipped. GitHub blocked new jobs for billing. No release exists yet. Restore Actions, verify both PRs and production signatures, then publish and verify anonymous downloads before completing #76.
+
+## 2026-12-22 · Founder launch copy #75 · Advik Rohella and Codex
+
+Advik supplied the founding story. Codex finalized the README opening and checked the team pooling claim against the documented sharing options. Personal subscriptions remain separate.
+
+## 2026-12-22 · Free GitHub launch implementation #74–82 · Advik Rohella and Codex
+
+Advik retired #73. Codex integrated the empty-cart sample, scripted Medusa replay and captions, README onboarding, first-run and feedback forms, public release checker and demo packaging. Antigravity Gemini Hydrogen XHigh drafted the regression test. Codex reviewed it, selected a stable test reporter and verified the changes.
+
+- Run `node --test scripts/starter.test.mjs` for the unchanged starter, the working fix and a deliberate regression. Run `python scripts/build-public-demo.py` to create only the allowlisted demo assets and checksums. Internal notes, outreach drafts and account information are excluded.
+- The Free GitHub launch workflow tests and packages the starter on relevant pull requests. A manual run verifies an existing stable release. Attaching the assets is opt-in and requires main, a matching tag and commit, anonymous access and the expected Windows assets. It creates no release and does not replace existing files.
+- Node 22 and 24 starter checks, seven mocked release checks, TypeScript, YAML parsing, shell syntax, repeatable builds, checksums and extracted ZIP checks passed locally.
+- **Public access blocked.** To reproduce, run `node scripts/check-public-release.mjs v1.2.1`. Both the source and configured updater returned anonymous HTTP 404. The source is private. The updater's public location needs confirmation. Decide distribution rights and which repositories should be public, verify installation and updates from a signed-out account, then approve the release. No new license, release, social post or external outreach was issued.
+
 See [AGENTS.md](AGENTS.md) for Advik's website assignments. Entries appear newest first.
 
 ## 2026-12-22 · PR #50 updater checks · Codex

@@ -1,5 +1,7 @@
 # Medusa team assignments
 
+**2026-12-23 · Launch #76** — Codex prepared 1.2.2 for public downloads with private source. GitHub Actions billing blocks verification. See [the log](AdvikRohellaChanges.md).
+
 ## Advik Rohella — Website
 
 **Assigned 2026-12-15 · Website implemented and verified locally**
@@ -41,6 +43,8 @@ Show how the mobile companion controls a desktop run, let visitors inspect simul
 ## Website source handoff · Verified locally
 
 Share the website source, assets, lockfile and tests with the team through GitHub. Keep release binaries in local staging.
+
+**2026-12-22 · GitHub launch integration** — Codex integrated the public demo kit and manual verification workflow. Public downloads remain blocked. See [the work log](AdvikRohellaChanges.md).
 
 ## Desktop migration branch · Active
 

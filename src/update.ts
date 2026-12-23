@@ -4,7 +4,7 @@ import type { Update } from './types'
 // Installers are published to a public repository of their own, apart from the private source, so any copy of
 // Medusa can update with no GitHub sign-in. package.json's build.publish lists the same one first, and a test
 // checks that both agree.
-export const feed = { provider: 'github', owner: 'agnsha', repo: 'medusa-releases' } as const
+export const feed = { provider: 'github', owner: 'Tresbressy', repo: 'medusa-releases' } as const
 // Plain words for the user. The library's own text can carry request details, so it is never passed on.
 function reason(err: any) {
   const code = err?.statusCode

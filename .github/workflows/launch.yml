@@ -1,0 +1,51 @@
+name: Free GitHub launch
+on:
+  pull_request:
+    paths: ['examples/empty-cart/**', 'docs/demo/**', 'scripts/*public*', 'scripts/starter.test.mjs', 'tests/public-release.test.ts', '.github/ISSUE_TEMPLATE/**', '.github/workflows/launch.yml', 'README.md']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable release to verify, e.g. v1.2.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test scripts/starter.test.mjs
+      - run: python3 scripts/build-public-demo.py
+      - name: Verify checksums and extracted starter
+        working-directory: dist/public-demo
+        run: |
+          sha256sum -c Medusa-demo-SHA256SUMS.txt
+          unzip -t Medusa-public-demo-kit.zip
+          unzip -q Medusa-empty-cart.zip -d "$RUNNER_TEMP/sample"
+          cd "$RUNNER_TEMP/sample"
+          node --test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medusa-public-demo
+          if-no-files-found: error
+          path: |
+            dist/public-demo/Medusa-empty-cart.zip
+            dist/public-demo/Medusa-cart-walkthrough.mp4
+            dist/public-demo/Medusa-cart-walkthrough.srt
+            dist/public-demo/Medusa-public-demo-kit.zip
+            dist/public-demo/Medusa-demo-SHA256SUMS.txt
+      - name: Verify anonymous access to the selected release and updater
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          node scripts/check-public-release.mjs "$TAG"
+          test "$TAG" = "v$(node -p 'require("./package.json").version')"
