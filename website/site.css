@@ -22,6 +22,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .brand{display:inline-flex;align-items:center;gap:10px;font-size:22px;font-weight:600;letter-spacing:-.06em}
 .brand img{display:block}
 .site-head nav,.site-foot nav{display:flex;align-items:center;gap:clamp(16px,3.2vw,44px);color:var(--site-muted);font-size:14px;font-weight:500}
+.site-foot nav{flex-wrap:wrap}
 .mobile-nav{display:none}
 .site-head nav a:hover,.site-foot nav a:hover,.platforms a:hover{color:var(--site-mint)}
 .site-head nav a[href^="#"]{position:relative;border-radius:4px;transition:color .24s cubic-bezier(.22,1,.36,1),transform .24s cubic-bezier(.22,1,.36,1)}
@@ -188,12 +189,13 @@ dialog .actions{margin-top:26px}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.pill,.site-head nav a[href^="#"],.site-head nav a[href^="#"]::after{transition:none}.pill:hover,.pill:active,.site-head nav a[href^="#"]:hover,.site-head nav a[href^="#"]:focus-visible,.site-head nav a[href^="#"]:active{transform:none}}
 
-/* Privacy policy and terms (legal.mjs) */
+/* Privacy policy, terms and code signing policy (legal.mjs) */
 .legal-head{padding-block:28px}
 .legal-body{max-width:760px;padding-bottom:40px}
 .legal-body h1{font-size:clamp(40px,6vw,64px);margin:12px 0 28px}
 .legal-body h2{font-size:28px;letter-spacing:-.03em;line-height:1.15;margin:44px 0 14px}
 .legal-body p,.legal-body li{color:var(--site-muted)}
+.legal-body blockquote{margin:0 0 28px;padding:4px 20px;border:1px solid var(--site-line);border-radius:12px}
 .legal-body strong{color:var(--site-text)}
 .legal-body a{color:var(--site-mint)}
 .legal-body code{font-size:.9em;color:var(--site-text)}

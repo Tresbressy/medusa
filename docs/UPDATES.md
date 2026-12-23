@@ -18,12 +18,12 @@ The `sha512` comes from the same release as the installer. Anyone who can publis
 
 ## Done in this change
 
-- The release workflow now runs in a `release` environment. Add yourself under **Settings > Environments > release > Required reviewers** so nothing publishes without your click.
+- The release workflow now runs in a `release` environment. Add yourself under **Settings > Environments > release > Required reviewers** so nothing publishes without your click. On GitHub Free, Pro and Team plans, required reviewers work only on public repositories.
 - Each feed release gets a `SHA256SUMS` file, and once the repository is public, a build provenance attestation users can check with `gh attestation verify Medusa-Setup-<version>.exe --repo Tresbressy/medusa`.
 
 ## Next steps, in order
 
-1. Make `RELEASES_TOKEN` a fine-grained token limited to the two release repositories with only "Contents: write", and keep write access to `medusa-releases` to the maintainers.
+1. Narrow `RELEASES_TOKEN`. The two release repositories have different owners, and a fine-grained token reaches only one owner's repositories, so today it has to be a classic token with the `repo` scope, which reaches everything its account can. Give it a short expiry and keep write access to `medusa-releases` to the maintainers. Moving the feed under the `Tresbressy` organization would allow one fine-grained token with only "Contents: write", but installed copies look for the feed at its current address.
 2. Upgrade to electron-builder 27 and electron-updater 7, generate the manifest signing key, keep its private half as a CI secret, and test an update from the current version to the upgraded one before switching.
 3. When SignPath signing is approved, set `win.signExecutable` back on and `win.publisherName` to the certificate's subject, keeping `verifyUpdateCodeSignature` at its default of `true`.
 
