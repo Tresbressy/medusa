@@ -9,33 +9,14 @@ It talks to the desktop's LAN API described in [API.md](API.md).
 cargo run --release
 ```
 
-The window is phone-sized. Pair one of three ways:
+### Connect to your PC
 
-1. **QR (phone):** on the pair screen pick **Scan QR**, tap **Scan QR code** and point the phone at the QR code in **Medusa > Settings >
-   Phone remote**. The in-app scanner (`src/scanner.rs`) reads it and pairs right away; it asks for the camera the
-   first time. Scanning with the phone's own camera app still works: open the page and tap **Open Medusa**. The app gets `medusa://pair?host=IP:PORT&code=XXXXXX` and trades the code for the token
-   (`POST /api/pair`, see [API.md](API.md#pairing)). If the phone is already paired it asks before replacing.
-2. **Code:** pick **Enter code** and type the desktop IP, port and the 6-character code under the QR.
-3. **Token:** under **Enter code**, **Use a token instead** takes the IP plus the token from the same settings page.
+1. Update both apps. Connect to the same trusted home or office network. On Windows open **Settings > Phone remote**, choose the network and allow the connection. Windows can stay on Public.
+2. Scan the QR inside Medusa. For manual setup, paste the entire invitation copied from the PC and enter the six characters shown on the PC. Treat the invitation as private.
+3. Compare the six digits on your phone with the desktop prompt. Approve only a matching request. This grants full run controls, including merges. Remove a phone from desktop Settings to revoke it.
+4. Enable the network again after sleep, restart or network changes. Pair again after upgrading from HTTP, a certificate change or credential expiry. If unreachable, check Wi-Fi isolation and inbound firewall policy on TCP 47821 with your administrator. Keep the firewall on.
 
-Host and token are saved, so the next start connects on its own. Settings has **Pair with a QR code** (keeps the
-current desktop until the new one says yes) and **Unpair** (stops the link and forgets the saved host and token).
-
-## Test without the desktop app
-
-```
-node mock_server.mjs            # http://0.0.0.0:47821, token "test-token"
-PORT=47900 TOKEN=abc node mock_server.mjs
-```
-
-Pair with host `127.0.0.1`, token `test-token` (Advanced), or with the code the mock prints and this PC's LAN IP
-(codes only pair with private LAN addresses, not `127.0.0.1`). The mock has two runs; the active one moves a task
-forward every 2 s, appends events and ends `ready`. Start, pause, resume, cancel, merge and refresh all work and
-return API.md's errors.
-
-Pairing in the mock follows API.md: one code, 300 s, single use, 5 wrong tries then `429` and `410`. Type `r` +
-Enter in the mock's window for a new code. `CODE=K7MW3P` fixes the code, `PAIR_TTL=5` makes it expire in 5 s.
-`GET /pair?code=...` serves the landing page with the **Open Medusa** intent link.
+For offline UI development, run the desktop debug client with MEDUSA_DEMO=1.
 
 Debug builds only (not in release):
 
@@ -48,7 +29,7 @@ Debug builds only (not in release):
   state, a blocked one, one ready to merge, a merged one, two agents) instead of connecting, for screenshots.
 - `MEDUSA_SIZE=360x740` opens that window size instead of 440x860 (and does not restore the saved size), for layout
   checks on small and large phones. `MEDUSA_GOAL=...` prefills the composer.
-- `MEDUSA_LINK=medusa://pair?host=192.168.1.20:47821&code=K7MW3P` acts like a deep link at startup.
+- Set MEDUSA_LINK to a fresh complete desktop invitation for a startup link test.
 - `MEDUSA_SCREEN=scan` opens the QR scanner (the desktop has no camera, so it shows "No camera available");
   add `MEDUSA_SCAN=photo.ppm` (binary PPM or PGM) to play that still image as the camera, QR decoding included.
 - `MEDUSA_REDUCED=1` acts like Android's "remove animations".
@@ -171,7 +152,7 @@ cargo test     # API.md Snapshot example, deep-link and code validation, pairing
 
 Uses [cargo-apk](https://github.com/rust-mobile/cargo-apk), the tool egui's own Android example uses. The manifest
 settings are in `Cargo.toml` under `[package.metadata.android]` (package `dev.medusa.remote`, INTERNET permission,
-cleartext HTTP allowed, portrait, min SDK 26, arm64).
+cleartext HTTP disabled, portrait, min SDK 26, arm64).
 
 1. Install a JDK 17 and the Android SDK (Android Studio, or the command-line tools). In the SDK Manager install
    **Platform 34**, **Build-Tools 34**, **Platform-Tools**, **NDK (Side by side)** 26 or newer and **CMake** (it builds
@@ -215,7 +196,9 @@ Keep that keystore: Android installs an update only when it is signed with the s
 CI builds the APK too (`.github/workflows/android-apk.yml`, using `android/build.sh` on Linux) for every change to
 `mobile/` on main or in a pull request, and on demand from the Actions tab. Download it from the run's
 **medusa-remote-apk** artifact. Those builds are signed with a key made for that run, so each one installs fresh but
-cannot update an app signed with another key; use `build.ps1` for builds you keep updating.
+cannot update an app signed with another key.
+
+For a release, dispatch **android-apk** from main with **release** selected. The android-release environment supplies the upload key. Check the certificate fingerprint and SHA-256 file hashes in the job summary. Download the signed APK and AAB from **medusa-android-release**. Keep debug builds separate from production installs.
 
 Phone and PC must be on the same Wi-Fi, and Windows Firewall must allow inbound TCP 47821 for Medusa.
 

@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Copy, RefreshCw, Eye, EyeOff, Check } from 'lucide-react'
+import { Copy, RefreshCw, Check } from 'lucide-react'
 import { toCanvas } from 'qrcode'
 import { useAfter, useMotion, enter } from './motion'
 import './remote.css'
 
 type Phone = { id: string; created: number; expires: number; used?: number }
-type Info = { on: boolean; token: string; addresses: string[]; port: number; publicNets?: string[]; devices?: Phone[] }
+type Info = { on: boolean; networks: import('./phone-network').Network[]; notice: string; port: number; devices: Phone[] }
 type Pair = { id: number; code: string; expires: number; status?: 'paired' | 'locked' }
 
 // A result for an older code (regenerated meanwhile) must not flip the QR panel.
@@ -25,10 +25,9 @@ const countdown = (ms: number) => {
 // Settings section that pairs the Android remote (mobile/) over the local network.
 export function RemoteSettings() {
   const [info, setInfo] = useState<Info>()
-  const [show, setShow] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [pair, setPair] = useState<Pair>()
+  const [pair, setPair] = useState<Pair & { invitation?: string }>()
   const [host, setHost] = useState('')
   const [now, setNow] = useState(Date.now())
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -38,6 +37,11 @@ export function RemoteSettings() {
     window.medusa.send('remote').then(setInfo, (e) => setError(e.message))
     return (
       window.medusa.listen('remote-pair', (e) => {
+        if (e.disconnected) {
+          setPair(undefined)
+          window.medusa.send('remote').then(setInfo, () => { setInfo(undefined); setError('Network unavailable. Reopen Settings.') })
+          return
+        }
         setPair((p) => pairEvent(p, e))
         // A new pairing adds a phone to the list below.
         if (e.status === 'paired') window.medusa.send('remote').then(setInfo, () => {})
@@ -52,11 +56,11 @@ export function RemoteSettings() {
       setError(e.message)
     }
   }
-  // Turning the remote on, or a new token, starts a fresh code; the old one died with the old server.
+  // Each approved session gets a fresh invitation.
   useEffect(() => {
     setPair(undefined)
     if (info?.on) void issue()
-  }, [info?.on, info?.token])
+  }, [info?.on])
   const expired = !!pair && !pair.status && now >= pair.expires
   const live = !!pair && !pair.status && !expired
   useEffect(() => {
@@ -64,12 +68,12 @@ export function RemoteSettings() {
     const id = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(id)
   }, [live, pair?.id])
-  const target = info?.addresses.includes(host) ? host : info?.addresses[0] || ''
-  const url = pair && target ? 'http://' + target + '/pair?code=' + pair.code : ''
+  const network = info?.networks.find(n => n.id === host) ?? info?.networks[0]
+  const url = pair?.invitation || ''
   useEffect(() => {
     if (canvas.current && url)
       toCanvas(canvas.current, url, {
-        width: 168,
+        width: 420,
         margin: 4,
         errorCorrectionLevel: 'M',
         color: { dark: '#080e0bff', light: '#ffffffff' },
@@ -78,11 +82,11 @@ export function RemoteSettings() {
   // Each new code, and the paired tick, fades in once; nothing loops.
   useMotion(frame, (el) => void enter(el, { y: 0, scale: 0.98 }), [pair?.id])
   useMotion(done, (el) => void enter(el, { y: 0, scale: 0.96 }), [pair?.status])
-  const change = async (on: boolean, reset = false) => {
+  const change = async (on: boolean) => {
     setBusy(true)
     setError('')
     try {
-      setInfo(await window.medusa.send('remote', { on, reset }))
+      setInfo(await window.medusa.send('remote', { on, network: network?.id }))
     } catch (e: any) {
       setError(e.message)
     }
@@ -120,8 +124,6 @@ export function RemoteSettings() {
         Starting the phone remote
       </p>
     ) : null
-  const pairing = (info.addresses[0] || '') + ' ' + info.token
-  const none = info.publicNets?.length ? 'No private network found' : 'No network found'
   return (
     <section className="remote">
       <div className="remote-head">
@@ -137,19 +139,23 @@ export function RemoteSettings() {
             type="checkbox"
             role="switch"
             checked={info.on}
-            disabled={busy}
+            disabled={busy || !network}
             aria-describedby="remote-about"
             onChange={(e) => change(e.target.checked)}
           />
           <span />
         </span>
       </div>
-      {!!info.publicNets?.length && (
-        <p className="remote-error" role="note">
-          Windows marks {info.publicNets.join(' and ')} as a public network, so your phone can't connect there. If you
-          trust it, set it to Private in Settings, Network and internet.
-        </p>
-      )}
+      <div className="pair-info">
+        {info.notice && <p className="remote-error" role="status">{info.notice}</p>}
+        <label htmlFor="remote-network">Trusted home or office network</label>
+        <select id="remote-network" value={network?.id || ''} disabled={busy || info.on}
+          onChange={e => setHost(e.target.value)}>
+          {info.networks.map(n => <option key={n.id} value={n.id}>{n.name} · {n.profile} · {n.address}</option>)}
+        </select>
+        {!network && <p>No verified network. Connect to trusted Wi-Fi and reopen Settings.</p>}
+        <small>Windows can stay on Public. Approval ends when the network changes, the PC sleeps or Medusa exits.</small>
+      </div>
       {info.on && (
         <div className="remote-body">
           {!pair && coding && (
@@ -181,25 +187,18 @@ export function RemoteSettings() {
                   <b>Your phone is connected</b>
                 ) : (
                   <>
-                    <b>Scan with your phone camera</b>
-                    <small>Or enter this code in the Medusa app</small>
+                    <b>Scan in Medusa on Android</b>
+                    <small>Use this code with a pasted invitation</small>
                     <code className="pair-code" aria-label={'Pairing code ' + pair.code.split('').join(' ')}>
                       {pair.code}
                     </code>
-                    {info.addresses.length > 1 ? (
-                      <select aria-label="Network address" value={target} onChange={(e) => setHost(e.target.value)}>
-                        {info.addresses.map((a) => (
-                          <option key={a}>{a}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      <code className="pair-host">{target || none}</code>
-                    )}
+                    <code className="pair-host">{network?.address}:{info.port}</code>
+                    {live && <button onClick={() => copy(url)}><Copy size={15}/>{copied ? 'Copied' : 'Copy secure invitation'}</button>}
                   </>
                 )}
                 <small>
                   {pair.status === 'paired'
-                    ? 'It stays paired until you make a new token. Each code works once.'
+                    ? 'Each invitation works once. Sign out a lost phone below.'
                     : pair.status === 'locked'
                       ? 'Too many wrong codes. Make a new code to try again.'
                       : expired
@@ -227,42 +226,9 @@ export function RemoteSettings() {
               ))}
             </div>
           )}
-          <details className="remote-advanced">
-            <summary>Manual token</summary>
-            <div className="remote-row">
-              <span>Address</span>
-              <code>{info.addresses.join('  ·  ') || none}</code>
-            </div>
-            <div className="remote-row">
-              <span>Token</span>
-              <code>{show ? info.token : '•'.repeat(16)}</code>
-              <button
-                aria-label={show ? 'Hide token' : 'Show token'}
-                title={show ? 'Hide token' : 'Show token'}
-                onClick={() => setShow(!show)}
-              >
-                {show ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-              <button
-                aria-label={copied ? 'Copied' : 'Copy address and token'}
-                title={copied ? 'Copied' : 'Copy address and token'}
-                onClick={() => copy(pairing)}
-              >
-                {copied ? <Check size={16} /> : <Copy size={16} />}
-              </button>
-              <button
-                aria-label="Make a new token and disconnect paired phones"
-                title="Make a new token and disconnect paired phones"
-                disabled={busy}
-                onClick={() => change(true, true)}
-              >
-                <RefreshCw size={16} />
-              </button>
-            </div>
-          </details>
           <p className="remote-note">
-            Plain HTTP: use it only on a network you trust. Each paired phone works for 30 days. A new token signs out
-            every phone.
+            Encrypted connection. Only share an invitation privately with your phone. Pairing lasts up to 30 days.
+            If your network blocks nearby devices, use another trusted network.
           </p>
         </div>
       )}

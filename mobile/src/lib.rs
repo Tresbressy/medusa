@@ -299,7 +299,7 @@ struct App {
     pair_open: bool,
     /// Which half of the pair screen's toggle is on: scan the QR, or type the address and code.
     pair_mode: PairMode,
-    advanced: bool,
+    verification: String,
     /// The pair screen's dash halo and the reversed drops a tap starts.
     halo: halo::Halo,
     /// The halo turns and breathes this frame (pair screen only, about 24 fps).
@@ -307,7 +307,6 @@ struct App {
     // Settings edits these drafts; Save and reconnect commits them, leaving Settings throws them away.
     edit_host: String,
     edit_port: String,
-    edit_token: String,
     // Motion clocks (egui time, seconds).
     splash: Option<f64>,
     /// When the screen last changed (the backdrop drifts for a while after).
@@ -732,12 +731,11 @@ impl App {
             pair_rx: None,
             pair_open: false,
             pair_mode: PairMode::Scan,
-            advanced: false,
+            verification: String::new(),
             halo: halo::Halo::default(),
             halo_idle: false,
             edit_host: String::new(),
             edit_port: String::new(),
-            edit_token: String::new(),
             splash: None,
             nav_at: 0.0,
             entered: 0.0,
@@ -784,10 +782,13 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::style(&cc.egui_ctx);
         android::register(&cc.egui_ctx);
+        #[cfg(target_os = "android")]
+        let saved = android::remote_secret(None).and_then(|s| serde_json::from_str::<Saved>(&s).ok());
+        #[cfg(not(target_os = "android"))]
         let saved: Option<Saved> = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY));
         let mut app = Self::blank();
         app.fit_zoom = true;
-        if let Some(s) = saved {
+        if let Some(s) = saved.filter(|s| s.token.contains('.') && api::pair_target(&s.host, &s.port, "AAAAAA").is_ok()) {
             (app.host, app.port, app.token) = (s.host, s.port, s.token);
         }
         // dev only, with devshot: MEDUSA_SCREEN=pair | pair-code | pair-new | pair-ok | home | new | tasks | search | outputs
@@ -833,7 +834,7 @@ impl App {
                 app.goal = g;
             }
         }
-        (app.pair_host, app.pair_port, app.pair_token) = (app.host.clone(), app.port.clone(), app.token.clone());
+        (app.pair_host, app.pair_port) = (app.host.clone(), app.port.clone());
         if !app.host.is_empty() && !app.token.is_empty() {
             app.connect(&cc.egui_ctx);
         }
@@ -846,8 +847,8 @@ impl App {
         app
     }
 
-    /// A `medusa://pair` link from the browser: pair right away, or ask first when it would replace a paired desktop.
-    fn on_link(&mut self, ctx: &egui::Context, uri: &str, now: f64) {
+    /// Deep links only prefill the invitation. Require the code from the trusted desktop.
+    fn on_link(&mut self, _ctx: &egui::Context, uri: &str, now: f64) {
         // a tapped alert: its run opens (an id it no longer has shows the run's own "not found")
         if let Some(id) = run_link(uri) {
             if self.paired {
@@ -862,18 +863,22 @@ impl App {
         self.cancel_pair(); // a newer link wins over an exchange still in flight
         self.close_scanner();
         (self.pair_host, self.pair_port, self.code) = (t.host.clone(), t.port.clone(), t.code.clone());
-        (self.advanced, self.drawer, self.sheet) = (false, false, None);
-        if self.paired {
-            (self.pair_open, self.pair_mode) = (true, PairMode::Code); // the pair screen shows "Replace and pair"
-        } else {
-            self.begin_pair(ctx, t);
-        }
+        (self.drawer, self.sheet) = (false, None);
+        self.pair_token = uri.into();
+        self.code.clear();
+        (self.pair_open, self.pair_mode) = (self.paired, PairMode::Code);
     }
 
     /// Exchanges the code for the token. No bearer token is sent; a newer attempt drops the older result.
     fn begin_pair(&mut self, ctx: &egui::Context, t: api::Target) {
         let (tx, rx) = channel();
-        api::spawn_pair(t.clone(), tx, ctx.clone());
+        let mut bytes = [0; 4];
+        if getrandom::getrandom(&mut bytes).is_err() {
+            self.pair = PairState::Error("Could not create a verification number.".into(), ctx.input(|i| i.time));
+            return;
+        }
+        self.verification = format!("{:06}", u32::from_ne_bytes(bytes) % 1_000_000);
+        api::spawn_pair(t.clone(), self.verification.clone(), tx, ctx.clone());
         (self.pair_to, self.pair_rx, self.pair) = (Some(t), Some(rx), PairState::Pairing);
     }
 
@@ -882,9 +887,10 @@ impl App {
         match res {
             Ok(token) => {
                 (self.host, self.port, self.token) = (t.host, t.port, token);
-                self.pair_token = self.token.clone();
+                self.remember_desktop(now);
+                self.pair_token.clear();
                 self.code.clear();
-                (self.pair_open, self.advanced, self.tab, self.page, self.run) = (false, false, Tab::Chat, None, None);
+                (self.pair_open, self.tab, self.page, self.run) = (false, Tab::Chat, None, None);
                 self.connect(ctx);
                 self.pair = PairState::Success(now);
                 android::haptic(android::Haptic::Confirm);
@@ -908,6 +914,8 @@ impl App {
         self.answering_job = None;
         self.host.clear();
         self.token.clear();
+        #[cfg(target_os = "android")]
+        android::remote_secret(Some(""));
         self.pair_token.clear();
         self.cancel_pair();
     }
@@ -1119,7 +1127,7 @@ impl App {
         self.scroll = 0.0;
         self.pull = Pull::default();
         // Settings opens on the desktop in use: an edit left there unsaved is gone
-        (self.edit_host, self.edit_port, self.edit_token) = (self.host.clone(), self.port.clone(), self.token.clone());
+        (self.edit_host, self.edit_port) = (self.host.clone(), self.port.clone());
     }
 
     /// The background for the moment: each screen's own, blended through every transition in flight.
@@ -1156,7 +1164,11 @@ impl App {
     }
 
     fn base(&self) -> String {
-        format!("http://{}:{}", self.host.trim(), self.port.trim())
+        #[cfg(test)]
+        if self.host == "127.0.0.1" && !self.token.contains('.') {
+            return format!("http://127.0.0.1:{}", self.port);
+        }
+        format!("https://{}:{}", self.host.trim(), self.port.trim())
     }
 
     fn connect(&mut self, ctx: &egui::Context) {
@@ -1184,11 +1196,27 @@ impl App {
         Some("Connecting to your desktop…")
     }
 
-    /// Settings › Save and reconnect: the edited address, port and token become the desktop in use.
+    /// Keep phone credentials out of eframe storage on Android.
+    fn remember_desktop(&mut self, _time: f64) {
+        #[cfg(target_os = "android")]
+        {
+            let saved = Saved { host: self.host.clone(), port: self.port.clone(), token: self.token.clone() };
+            let text = serde_json::to_string(&saved).unwrap_or_default();
+            if android::remote_secret(Some(&text)).as_deref() != Some("saved") {
+                self.say("Could not securely save pairing. Pair again after restart.", WARN, _time, 5.0);
+            }
+        }
+    }
+
     fn save_settings(&mut self, ctx: &egui::Context, time: f64) {
-        (self.host, self.port, self.token) = (self.edit_host.trim().into(), self.edit_port.trim().into(), self.edit_token.trim().into());
-        (self.edit_host, self.edit_port, self.edit_token) = (self.host.clone(), self.port.clone(), self.token.clone());
+        if api::pair_target(self.edit_host.trim(), self.edit_port.trim(), "AAAAAA").is_err() {
+            self.say("Use a local IPv4 address and port", ERR, time, 3.0);
+            return;
+        }
+        (self.host, self.port) = (self.edit_host.trim().into(), self.edit_port.trim().into());
+        (self.edit_host, self.edit_port) = (self.host.clone(), self.port.clone());
         self.connect(ctx);
+        self.remember_desktop(time);
         self.say("Connecting to the new address", WARN, time, 2.5);
     }
 
@@ -1729,6 +1757,9 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        #[cfg(target_os = "android")]
+        let s = Saved { host: String::new(), port: String::new(), token: String::new() };
+        #[cfg(not(target_os = "android"))]
         let s = Saved { host: self.host.clone(), port: self.port.clone(), token: self.token.clone() };
         eframe::set_value(storage, eframe::APP_KEY, &s);
     }

@@ -38,7 +38,7 @@ fn links_ask_before_replacing_a_paired_desktop() {
     app.on_link(&ctx, "medusa://pair?host=192.168.1.20:47821&code=K7MW3P", 0.0);
     assert!(app.pair_open && app.pair_to.is_none(), "waits for a tap, sends nothing yet");
     assert!(app.sheet.is_none(), "a sheet over the old desktop's run closes");
-    assert_eq!((app.pair_host.as_str(), app.code.as_str()), ("192.168.1.20", "K7MW3P"));
+    assert_eq!((app.pair_host.as_str(), app.code.as_str()), ("192.168.1.20", ""));
     app.on_link(&ctx, "medusa://pair?host=8.8.8.8:47821&code=K7MW3P", 0.0);
     assert!(app.toast.is_some() && app.pair_host == "192.168.1.20", "a bad link only shows a toast");
 }
@@ -697,10 +697,10 @@ fn the_keyboard_follows_the_focus_from_field_to_field_and_away() {
     assert!(phone.ctx.memory(|m| m.focused().is_none()));
     assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { serial: s }) if *s == serial));
     // the address field gets its own keyboard; an edit meant for the code field no longer lands anywhere
-    phone.ctx.memory_mut(|m| m.request_focus(Id::unique(("pair", "host"))));
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique("invite")));
     phone.idle(0.2);
     let host_serial = ime::serial(&phone.ctx);
-    assert!(host_serial > serial && matches!(phone.ime().last(), Some(ime::Cmd::Open { field: ime::Field::Address, .. })), "{:?}", phone.ime().last());
+    assert!(host_serial > serial && matches!(phone.ime().last(), Some(ime::Cmd::Open { field: ime::Field::Secret, .. })), "{:?}", phone.ime().last());
     ime::deliver(&phone.ctx, Some(ime::Edit { serial, version: 9, text: "zzz".into(), sel: (3, 3) }), vec![]);
     phone.idle(0.1);
     assert_eq!(phone.app.code, "K7M");
@@ -855,7 +855,7 @@ fn the_toggle_switches_between_scanning_and_typing_the_code() {
 fn typing_the_code_still_pairs() {
     let mut phone = Phone::unpaired();
     phone.app.pair_mode = PairMode::Code;
-    phone.app.pair_host = "192.168.1.20".into();
+    phone.app.pair_token = format!("medusa://pair?host=192.168.1.20:47821&code=K7MW3P&cert={}", "A".repeat(300));
     phone.idle(1.5);
     phone.ctx.memory_mut(|m| m.request_focus(Id::unique("pair-code")));
     phone.frame(vec![]);
@@ -952,10 +952,11 @@ fn settings_edits_wait_for_save_and_reconnect() {
     phone.idle(0.5);
     assert_eq!(phone.app.edit_host, "127.0.0.1");
     // Save and reconnect commits it
-    (phone.app.edit_host, phone.app.edit_token) = (" 192.168.1.9 ".into(), "new-token".into());
+    let original = phone.app.token.clone();
+    phone.app.edit_host = " 192.168.1.9 ".into();
     let ctx = phone.ctx.clone();
     phone.app.save_settings(&ctx, phone.time);
-    assert_eq!((phone.app.host.as_str(), phone.app.port.as_str(), phone.app.token.as_str()), ("192.168.1.9", "47821", "new-token"));
+    assert_eq!((phone.app.host.as_str(), phone.app.port.as_str(), phone.app.token.as_str()), ("192.168.1.9", "47821", original.as_str()));
 }
 
 #[test]
@@ -3203,18 +3204,18 @@ fn moving_from_field_to_field_hands_the_keyboard_over_without_closing_it() {
     ime::enable(&phone.ctx);
     phone.app.pair_mode = PairMode::Code;
     phone.idle(1.5);
-    phone.ctx.memory_mut(|m| m.request_focus(Id::unique(("pair", "host"))));
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique("invite")));
     phone.idle(0.2);
-    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Open { field: ime::Field::Address, .. })));
+    assert!(matches!(phone.ime().last(), Some(ime::Cmd::Open { field: ime::Field::Secret, .. })));
     let before = phone.ime().len();
     // focus moves the way a tap does: between frames, while the address field still had it
-    phone.ctx.memory_mut(|m| m.request_focus(Id::unique(("pair", "port"))));
+    phone.ctx.memory_mut(|m| m.request_focus(Id::unique("pair-code")));
     phone.idle(0.2);
     let after: Vec<ime::Cmd> = phone.ime().split_off(before);
-    assert!(matches!(after.first(), Some(ime::Cmd::Open { field: ime::Field::Number, .. })), "{after:?}");
+    assert!(matches!(after.first(), Some(ime::Cmd::Open { field: ime::Field::Code, .. })), "{after:?}");
     assert!(!after.iter().any(|c| matches!(c, ime::Cmd::Close { .. })), "no Close between the two fields: {after:?}");
     // and a field given up with nothing taking over still closes the keyboard
-    phone.ctx.memory_mut(|m| m.surrender_focus(Id::unique(("pair", "port"))));
+    phone.ctx.memory_mut(|m| m.surrender_focus(Id::unique("pair-code")));
     phone.idle(0.2);
     assert!(matches!(phone.ime().last(), Some(ime::Cmd::Close { .. })), "{:?}", phone.ime().last());
 }
@@ -3453,7 +3454,7 @@ fn a_disabled_main_button_reads_as_disabled_not_as_murky_mint() {
     let mut phone = Phone::paired();
     (phone.app.tab, phone.app.page) = (Tab::Desktop, Some(Page::Settings));
     phone.idle(1.5);
-    phone.app.edit_token.clear(); // no token typed: nothing to save yet
+    phone.app.token.clear(); // no token typed: nothing to save yet
     phone.idle(0.5);
     let texts = phone.placed_texts();
     let (_, at) = texts.iter().find(|(t, _)| t == "Save and reconnect").expect("the button");

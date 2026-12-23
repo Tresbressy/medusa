@@ -7,6 +7,21 @@ use eframe::egui::Context;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(target_os = "android")]
+static VAULT: Mutex<Option<String>> = Mutex::new(None);
+
+// Synchronous activity call on the UI thread. None reads, an empty string forgets.
+#[cfg(target_os = "android")]
+pub fn remote_secret(value: Option<&str>) -> Option<String> {
+    VAULT.lock().ok()?.take();
+    if let Some(text) = value {
+        jni_exports::call_activity_text(c"remoteSecret", c"([B)V", text, |v| vec![v]);
+    } else {
+        jni_exports::call_activity(c"remoteSecret", c"([B)V", &[jni_sys::jvalue { l: std::ptr::null_mut() }]);
+    }
+    VAULT.lock().ok()?.take()
+}
+
 static LINK: Mutex<Option<String>> = Mutex::new(None);
 static CTX: OnceLock<Context> = OnceLock::new();
 
@@ -399,6 +414,14 @@ mod jni_exports {
             let s = CStr::from_ptr(chars).to_string_lossy().into_owned();
             release(env, uri, chars);
             super::deliver(s);
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onRemoteSecret(env: *mut JNIEnv, _: jclass, value: jstring) {
+        if let Ok(mut slot) = super::VAULT.lock() {
+            // SAFETY: Java supplies a local reference for the duration of this native call.
+            *slot = unsafe { java_string(env, value) };
         }
     }
 

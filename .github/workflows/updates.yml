@@ -25,13 +25,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx esbuild src/update.ts --bundle --platform=node --format=cjs --external:electron --external:electron-updater --outfile=update-check/update.cjs
-      # Proves the harness and the download path on a release that exists today, in this private repository.
-      - name: Updater pulls this repository's latest release
-        if: github.repository == 'Tresbressy/medusa'
+      - name: Verify the current repository's installer in Electron
         run: npx electron update-check
         env:
-          MEDUSA_CHECK_PRIVATE: Tresbressy/medusa
+          MEDUSA_CHECK_PRIVATE: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-      # The feed every installed copy uses. It passes once agnsha/medusa-releases is public and holds a release.
+      # Only PRs may use the private installer alone while the public repository is unavailable.
+      # Release and manual checks always require a working anonymous download.
+      - name: Check public feed availability for PRs
+        id: public
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $slug = node -p "const {feed} = require('./update-check/update.cjs'); feed.owner + '/' + feed.repo"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $response = Invoke-WebRequest "https://api.github.com/repos/$slug" -SkipHttpErrorCheck
+          if ($response.StatusCode -eq 404) {
+            Write-Output "::warning::Public feed $slug returned 404. Only the private installer was verified. Restore the public feed before release."
+            "missing=true" >> $env:GITHUB_OUTPUT
+          }
       - name: Updater pulls the latest release from the public feed
+        if: steps.public.outputs.missing != 'true'
         run: npx electron update-check
