@@ -12,6 +12,18 @@ We ship a release every one to two weeks, even when it is small. A steady rhythm
 6. **Show it.** Paste the changelog section into the GitHub Release notes. Record a 60 to 90 second clip of the main change and attach it or link it.
 7. **Say it once.** Post the clip and one line in GitHub Discussions (Announcements) and the Discord announcements channel. Don't repost the same release to Hacker News or Reddit. Save those for big milestones.
 
+## Repository protections
+
+An admin signed in to `gh` turns these on with one command. `--approver` names who must approve each release.
+
+```sh
+node .github/scripts/protect.mjs Tresbressy/medusa --approver <github username>
+```
+
+Run it now, and again as soon as the repository is public. It is safe to repeat, and `--dry-run` only prints the calls. On GitHub's free plan, a private repository can't have rules for `main`, private vulnerability reporting, secret scanning or required reviewers, so those lines say `later` until then. A line that says `FAILED` is a real problem.
+
+It also lets GitHub Actions open pull requests, which release-please needs for the release pull request.
+
 ## Every month
 
 Write a short update post in Discussions. Cover what shipped, what's next, and a thank-you to everyone who contributed that month, by name. Copy the totals from the metrics sheet (downloads, contributors and median time to first response) so the numbers stay consistent from month to month.
