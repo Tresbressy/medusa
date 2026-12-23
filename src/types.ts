@@ -1,5 +1,27 @@
 import type { Decision } from './decisions'
-export const providers = ['Codex', 'Claude Code', 'Antigravity', 'Cursor', 'ChatGPT'] as const
+// The agents every install lists. The others (agents.ts) get a profile once the person adds them.
+export const coreProviders = ['Codex', 'Claude Code', 'Antigravity', 'Cursor', 'ChatGPT'] as const
+export const moreProviders = [
+  'OpenCode',
+  'Gemini CLI',
+  'Qwen Code',
+  'Kilo Code',
+  'Kimi Code',
+  'Cline',
+  'GitHub Copilot',
+  'Goose',
+  'Kiro',
+  'Auggie',
+  'Factory Droid',
+  'Junie',
+  'Mistral Vibe',
+  'Grok Build',
+  'Qoder',
+  'OpenHands',
+  'Other agent',
+] as const
+export const providers = [...coreProviders, ...moreProviders] as const
+export type MoreProvider = (typeof moreProviders)[number]
 export type Provider = (typeof providers)[number]
 export type Limit = { name: string; left: number | null; reset?: number; detail?: string }
 // What agent calls cost: dollars as the CLI reports them (Claude Code does; Codex reports tokens only) and tokens.
@@ -124,6 +146,7 @@ export type Run = {
   awaiting?: 'plan'
   // 'team' when the goal is a teammate's plan from the Team workspace: it and any run again always ask for approval.
   from?: 'team'
+  by?: string // the connected app that asked for the run (connect.ts)
   head: string
   testLog?: string
   review?: string
@@ -145,6 +168,7 @@ export type State = {
   refreshing: boolean
   bench?: import('./savings').Bench // the last benchmark (bench.ts), or the one running
   race?: import('./race').Race // the last race between two agents (racing.ts), or the one running
+  connect?: { on: boolean; apps: import('./connect').ConnectedApp[] } // apps that use Medusa over MCP, set by main
   browser?: import('./browser-hub').BrowserState & { on: boolean; visible: boolean } // the shared browser, set by main
 }
 export const defaults = (profiles: Profile[]): Settings => ({

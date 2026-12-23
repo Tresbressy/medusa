@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { RunAttachment } from './attachments'
 import {
   defaults,
-  providers,
+  coreProviders,
   type State,
   type Run,
   type Settings,
@@ -35,6 +35,9 @@ export class Store {
   get<T>(table: string, id: string): T | undefined {
     const r = this.db.prepare('SELECT data FROM ' + table + ' WHERE id=?').get(id)
     if (r) return JSON.parse(String(r.data))
+  }
+  drop(table: string, id: string) {
+    this.db.prepare('DELETE FROM ' + table + ' WHERE id=?').run(id)
   }
   saveAttachedRun(run: Run, attachments: RunAttachment[]) {
     this.db.exec('BEGIN')
@@ -80,8 +83,8 @@ export class Store {
   }
   load(): State {
     const profiles = this.list<Profile>('accounts')
-    // every provider has a profile, also in a store from before that provider was added
-    for (const provider of providers)
+    // every provider Medusa lists from the start has a profile, also in a store from before that provider was added
+    for (const provider of coreProviders)
       if (!profiles.some((p) => p.provider === provider)) {
         const p = {
           id: provider,

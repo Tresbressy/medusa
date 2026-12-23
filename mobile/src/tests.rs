@@ -2088,6 +2088,18 @@ fn an_unknown_window_shows_a_quiet_dash_not_nothing() {
 }
 
 #[test]
+fn the_desktop_tab_shows_the_apps_that_use_medusa() {
+    let mut phone = agents_phone(vec![]);
+    assert!(!phone.shown().contains("Connected apps"), "nothing connected, no empty group");
+    let list = r#"{"connections":[{"app":"OpenCode","live":true,"used":true},{"app":"VS Code","live":false,"used":true},{"app":"Zed","live":false,"used":false},{"app":null}]}"#;
+    phone.app.snap = Some(serde_json::from_str(list).unwrap());
+    let text = phone.shown();
+    for want in ["Connected apps", "OpenCode", "Connected", "VS Code", "Not open", "Zed", "Not seen yet"] {
+        assert!(text.contains(want), "{want:?} missing:\n{text}");
+    }
+}
+
+#[test]
 fn agent_cards_keep_their_contents_while_usage_refreshes() {
     let before = vec![
         agent("codex", "Codex", "Ready", vec![window("5h", "5-hour", Some(64.0), Some(H)), window("week", "Weekly", Some(81.0), Some(30.0 * H))]),

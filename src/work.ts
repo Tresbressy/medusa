@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { command, locate } from './providers'
+import { canLead } from './agents'
 import {
   skills,
   remaining,
@@ -257,6 +258,7 @@ export function ranked(state: State, run: Run, skill: Skill, busy: string[] = []
       (p) =>
         run.settings.enabled.includes(p.id) &&
         !busy.includes(p.provider) &&
+        (!lead || canLead(p.provider)) &&
         !reasonUnavailable(p, state.probes[p.provider], run.settings.reserve),
     )
     .map((p) => {

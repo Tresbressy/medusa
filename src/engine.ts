@@ -8,6 +8,7 @@ import type { RunAttachment } from './attachments'
 import { currentPlan } from './plan'
 import { reviewer, tune, type Role } from './power'
 import { browsable, invoke, loadsRules, probe, promptLimit } from './providers'
+import { isMore } from './agents'
 import { record, settled } from './decisions'
 import { direct } from './direct'
 import { planPrompt, reviewPrompt, workPrompt } from './prompts'
@@ -138,7 +139,7 @@ export class Engine {
     s.refreshing = true
     this.notify()
     this.refreshing = Promise.all(
-      providers.map(async (provider) => {
+      providers.filter((x) => !isMore(x) || s.profiles.some((p) => p.provider === x)).map(async (provider) => {
         const q = await this.check(provider, this.home, s.probes[provider])
         // Read after the probe so a limit hit while it ran still counts.
         const old = s.probes[provider]
@@ -214,6 +215,32 @@ export class Engine {
     this.store.put('accounts', p.id, p)
     this.notify()
   }
+  // One of the agents of agents.ts joins or leaves the pool: a press on the Connections page. It is ready at once in
+  // the selected repository, which is what the press asks for; others start with it off, like any new profile.
+  async joinAgent(provider: Provider, on: boolean) {
+    if (this.controller) throw Error('Finish the current batch before editing accounts')
+    if (!isMore(provider)) throw Error('Unknown agent')
+    const s = this.state
+    if (on) {
+      this.usage(provider, await this.check(provider, this.home))
+      if (!s.probes[provider]?.installed) throw Error(provider + ' is not installed on this PC')
+      if (!s.profiles.some((p) => p.provider === provider)) {
+        // These agents report no limits, so waiting for a reading would keep them out for good.
+        const p: Profile = { id: provider, provider, label: 'Native', model: '', monitor: false, allowUnknown: true, confirmed: true }
+        s.profiles.push(p)
+        this.store.put('accounts', p.id, p)
+      }
+      if (s.root && !s.settings.enabled.includes(provider)) this.settings({ ...s.settings, enabled: [...s.settings.enabled, provider] }, true)
+    } else {
+      const gone = s.profiles.filter((p) => p.provider === provider)
+      s.profiles = s.profiles.filter((p) => p.provider !== provider)
+      for (const p of gone) this.store.drop('accounts', p.id)
+      const enabled = s.settings.enabled.filter((id) => s.profiles.some((p) => p.id === id))
+      if (s.root && enabled.length && enabled.length < s.settings.enabled.length) this.settings({ ...s.settings, enabled }, true)
+      delete s.probes[provider]
+    }
+    this.notify()
+  }
   async project(dir: string) {
     if (this.controller) throw Error('Pause the active run first')
     const root = (await git(dir, 'rev-parse', '--show-toplevel')).trim()
@@ -256,13 +283,15 @@ export class Engine {
   }
   // `from` is 'team' when the goal came from a Team workspace draft: another member wrote it, so the run always
   // waits for your approval of its plan before any worker starts, whatever the approvals pill says (checklist #12).
-  start(goal: string, settings: Settings, files: unknown = [], from?: 'team') {
+  // `by` names the connected app that asked for the run. The person said yes to its goal, not to letting words from
+  // another program work without limits, so such a run never has Full access.
+  start(goal: string, settings: Settings, files: unknown = [], from?: 'team', by?: string) {
     const s = this.state
     if (this.controller || this.merging || !s.root || !goal.trim() || goal.length > 8000)
       throw Error('Select a repository and enter an objective while idle')
     // a run keeps neither list: they belong to the repository
     const value = this.settings(
-      { ...settings, saved: undefined, schedules: undefined, ...(from === 'team' ? { access: 'ask' as const } : {}) },
+      { ...settings, saved: undefined, schedules: undefined, ...(from === 'team' ? { access: 'ask' as const } : by && settings.access === 'full' ? { access: 'auto' as const } : {}) },
       false,
     )
     const attachments = this.attachments.manifest(files)
@@ -284,6 +313,7 @@ export class Engine {
       tasks: [],
       note: 'Checking the repository and accounts',
       ...(from === 'team' ? { from } : {}),
+      ...(by ? { by } : {}),
     }
     if (attachments.length) {
       this.store.saveAttachedRun(run, attachments)

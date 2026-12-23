@@ -8,6 +8,8 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Added
 
+- **Connections:** start, follow and stop Medusa runs from other apps, such as VS Code, OpenCode, Claude Code, Codex and Gemini CLI, over one MCP connection. It is off until you turn it on, answers only on your PC, and every run an app asks for waits for your yes. Your phone's Desktop tab shows which apps are connected. [docs/CONNECTIONS.md](docs/CONNECTIONS.md) says which apps were tested and which weren't.
+- More agents can work in a run: OpenCode, Gemini CLI, Qwen Code, Kilo Code and Kimi Code, and, untested so far, Cline, GitHub Copilot, Goose, Kiro, Auggie, Factory Droid, Junie, Mistral Vibe, Grok Build, Qoder, OpenHands or any other agent that speaks the Agent Client Protocol.
 - The Team workspace encrypts every file it writes to the shared folder. The team file opens only for the owner and active members, and a member's own requests open only for the owner. The service that syncs the folder can't read tasks, notes or patches. A member set to 0 calls loses access from the owner's next sync, and their computer drops its copy of the team.
 - The owner of a team can choose its two premium models with `MEDUSA_TEAM_CODING_MODEL` and `MEDUSA_TEAM_VISUAL_MODEL`. The [README](README.md#spending-and-routing) says how. Leave them unset to keep today's models.
 - The phone shows what each run cost, as the PC does.

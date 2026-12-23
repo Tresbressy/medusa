@@ -1,10 +1,12 @@
-import { spawn, execFileSync } from 'node:child_process'
+import { execFile, spawn, execFileSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { createHash } from 'node:crypto'
 import { join, dirname, isAbsolute } from 'node:path'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import type { Provider, Profile, Limit, Probe, Spent } from './types'
 import { SERVER, tools as browserTools } from './browser-mcp'
+import { acp } from './acp'
+import { agents, isMore } from './agents'
 
 export function locate(name: string): { file: string; args: string[] } | undefined {
   try {
@@ -29,6 +31,14 @@ export function locate(name: string): { file: string; args: string[] } | undefin
     if (node) return { file: node.file, args: [entry] }
   } catch {}
 }
+// Which of these commands are on PATH, asked in one go: a page that lists many agents never starts a process for each.
+export async function installed(names: string[]) {
+  const out = await new Promise<string>((ok) =>
+    execFile('where.exe', names.map((n) => '$PATH:' + n), { windowsHide: true, encoding: 'utf8', timeout: 10_000 }, (_, s) => ok(s ?? '')),
+  )
+  const have = new Set(out.split(/\r?\n/).map((p) => /([^\\/]+)\.(exe|cmd)$/i.exec(p.trim())?.[1].toLowerCase()))
+  return names.filter((n) => have.has(n.toLowerCase()))
+}
 // PATH as it is now, with the folders Windows has saved since Medusa started added at the end: an agent CLI installed
 // meanwhile (its installer adds its folder for new programs only) is then found without restarting Medusa.
 export function mergePath(current: string, saved: string) {
@@ -51,7 +61,7 @@ export function freshPath() {
   } catch {} // keeps the PATH Medusa started with
 }
 export function cli(provider: Provider) {
-  const name = adapters[provider]?.bin
+  const name = isMore(provider) ? agents[provider].bin : adapters[provider]?.bin
   return name ? locate(name) : undefined
 }
 function stop(child: ReturnType<typeof spawn>) {
@@ -74,7 +84,8 @@ export function command(
 ) {
   return new Promise<string>((resolve, reject) => {
     signal?.throwIfAborted()
-    const child = spawn(file, args, { cwd, windowsHide: true, stdio: 'pipe' })
+    // MEDUSA_WORKER: a connected app's bridge started in here offers no tools (connect-bridge.ts).
+    const child = spawn(file, args, { cwd, windowsHide: true, stdio: 'pipe', env: { ...process.env, MEDUSA_WORKER: '1' } })
     let out = '',
       err = '',
       failure = ''
@@ -229,6 +240,7 @@ export async function probe(provider: Provider, cwd: string, old?: Probe): Promi
     status: provider === 'ChatGPT' ? 'Manual handoff' : bin ? 'Native login' : 'CLI unavailable',
   }
   const adapter = adapters[provider]
+  // The agents of agents.ts give no way to read an account or its limits, so the probe stops at "installed".
   if (!bin || !adapter) return q
   const run = (args: string[]) => command(bin.file, [...bin.args, ...args], cwd, undefined, '', 15000)
   try {
@@ -316,6 +328,25 @@ export async function invoke(
 ) {
   const bin = cli(p.provider)
   if (!bin) throw Error('CLI unavailable')
+  if (isMore(p.provider)) {
+    const row = agents[p.provider]
+    return acp({
+      ...bin,
+      args: [...bin.args, ...row.args],
+      env: row.env?.(full && !readonly, readonly),
+      cwd,
+      prompt,
+      readonly,
+      full: full && !readonly,
+      model: p.model,
+      browser: p.browser ? { name: SERVER, url: p.browser } : undefined,
+      signIn: row.signIn,
+      signal,
+      stop,
+      progress,
+      spent: (s) => progress('', undefined, s),
+    })
+  }
   const adapter = adapters[p.provider]
   if (!adapter) throw Error('Manual handoff only')
   let result = '',
@@ -434,7 +465,7 @@ export function loadsRules(provider: Provider, root: string) {
   return size > 0 && size <= 32768
 }
 // The shared browser (browser-mcp.ts) for the CLIs that take an MCP server by address.
-export const browsable = (provider: Provider) => provider === 'Claude Code' || provider === 'Codex'
+export const browsable = (provider: Provider) => provider === 'Claude Code' || provider === 'Codex' || isMore(provider)
 const claudeBrowser = (p: Profile) =>
   p.browser ? ['--mcp-config', JSON.stringify({ mcpServers: { [SERVER]: { type: 'http', url: p.browser } } })] : []
 // What a call may use without asking: the shared browser, the read tools of a read-only call, and for a worker the
@@ -452,8 +483,9 @@ export const rulePath = (dir: string) =>
   '/' + dir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => '/' + d.toLowerCase()).replace(/\/+$/, '')
 const codexBrowser = (p: Profile) => (p.browser ? ['-c', `mcp_servers.medusa_browser.url="${p.browser}"`] : [])
 type Bin = NonNullable<ReturnType<typeof locate>>
-// One entry per agent CLI. To add a provider, add its name to `providers` in types.ts, an entry
-// here and a logo colour (.l5, .l6 …) in ui.css. ChatGPT has no entry: it is monitor-only.
+// One entry per agent CLI. To add a provider, add its name to `coreProviders` in types.ts, an entry
+// here and its mark in logo.tsx. ChatGPT has no entry: it is monitor-only. An agent that speaks the Agent Client
+// Protocol needs none of this, only a row in agents.ts.
 type Adapter = {
   bin: string // command name looked up on PATH
   // Arguments for one call, and the prompt on stdin when the CLI reads it there.

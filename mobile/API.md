@@ -26,8 +26,9 @@ Returns a `Snapshot`:
         { "window": "week", "label": "Weekly", "left": 81, "reset": 1797600000000 }
       ] }
   ],
+  "connections": [ { "app": "OpenCode", "live": true, "used": true } ],
   "runs": [
-    { "id": "r1", "goal": "Add dark mode", "status": "active", "note": "Working on 1 task", "created": 1797240000000,
+    { "id": "r1", "goal": "Add dark mode", "by": null, "status": "active", "note": "Working on 1 task", "created": 1797240000000,
       "branch": "medusa/r1",
       "progress": { "done": 1, "total": 4 },
       "lead": "Claude Code · opus · high",
@@ -52,6 +53,9 @@ Returns a `Snapshot`:
 }
 ```
 
+- `connections` lists the editors and agents on the PC that were set up to use Medusa over MCP, empty while that is
+  switched off. `live` is true while the app is open and has reached Medusa, `used` once it has called it. A run one of
+  them asked for names it in `runs[].by`, `null` otherwise. The phone shows these and can't change them.
 - `agents[].left` is percent quota left, or `null` when unknown. `status` is the reason it is unavailable, or `Ready`.
 - `agents[].limits` lists the agent's usage windows, at most four: `5h` first, then `week`, then any others
   (when there are more than four, the tightest window takes the last place, so it is never left out).

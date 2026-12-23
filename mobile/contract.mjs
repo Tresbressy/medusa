@@ -62,6 +62,7 @@ test('the snapshot has the documented shape', async () => {
     const known = a.limits.filter((l) => l.left !== null).map((l) => l.left)
     if (known.length) assert.equal(a.left, Math.min(...known), 'left is the tightest window')
   }
+  for (const c of s.connections) assert.deepEqual([typeof c.app, typeof c.live, typeof c.used], ['string', 'boolean', 'boolean'])
   assert.ok(s.runs.length <= 20 && s.events.length <= 40)
   const runStates = ['planning', 'active', 'paused', 'blocked', 'testing', 'ready', 'cancelled', 'merged']
   const taskStates = ['queued', 'running', 'reviewing', 'accepted', 'blocked']

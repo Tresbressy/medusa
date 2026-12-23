@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 21 December 2026
+Last updated: 23 December 2026
 
 This policy covers the Medusa desktop app, the Medusa Android app and the Medusa website. Medusa is open source software made by the people listed in [AUTHORS](AUTHORS). Contact: [PRIVACY CONTACT EMAIL].
 
@@ -38,6 +38,7 @@ Your project files stay where they are. Medusa works in git worktrees inside you
 | Team workspace | The shared folder your team chose, synced by your own sync service | When you sync | Signed requests, offers and results, encrypted for the team members who should read them. The folder's host and anyone else with access to it can see file names, sizes, dates and which members can read each file, but not what is inside. |
 | Organization API calls | `api.anthropic.com` or `api.openai.com`, with your organization's key | Only after an owner or manager approves a paid request | The approved task |
 | Shared browser | The web pages your agents ask it to open, from your own computer | During a run, when an agent opens a page (you can switch it off on the Browser page) | A normal page request, like any browser. Its cookies are kept only until Medusa closes, it downloads nothing, and it refuses camera, microphone, location and notification requests. Its tools answer only on `127.0.0.1`, to the agents of your run. |
+| Connected apps | The editors and agents you connect, on your own computer (`127.0.0.1`) | Only while **Let other apps use Medusa** is on (it starts off) | The folder path, goals, steps, notes and changes of the open project's runs, when the app asks for them. The app may pass them to its own AI service under its maker's terms. |
 | Post on X or Bluesky | `x.com` or `bsky.app`, in your web browser | When you choose Post on X or Post on Bluesky while sharing a recap or a race | A draft post you can edit, in the address: agent names, task counts, times and tokens, never your goal. The picture is copied to your clipboard and goes nowhere until you paste it. |
 | Links you click | Your web browser | When you click a link, such as a usage page | Nothing beyond opening the page |
 

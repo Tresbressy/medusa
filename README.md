@@ -24,6 +24,7 @@ Medusa runs the coding agent CLIs you already use (Claude Code, Codex, Cursor an
 - **Race two agents:** give two agents the same goal, compare time, tokens and tests side by side, and keep the change you prefer.
 - **A replay for reviewers:** save a run as one HTML file with the plan and every diff, ready to attach to a pull request.
 - **One browser for every agent:** Claude Code and Codex open web pages in a browser they share, so they all see the same page and none of them pays to read it twice. Watch it live from the Browser page.
+- **Works with your editor and other agents:** ask for a run from VS Code, OpenCode, Claude Code or another app that supports MCP, and let agents such as OpenCode or Gemini CLI work in your runs. See [what is tested and what isn't](docs/CONNECTIONS.md).
 - **Usage at a glance:** a ring beside each agent in the sidebar corner shows how much of its 5-hour limit is left. The taskbar button fills as tasks finish and flashes when a run needs you.
 - **Keyboard shortcuts:** Ctrl+N starts a run, Ctrl+1 to Ctrl+4 switch pages, Ctrl+U shows account usage, and Ctrl+/ lists the rest.
 - **A benchmark you can rerun:** compare Medusa with a single agent on cost and on hidden checks, on your own machine.

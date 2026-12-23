@@ -145,7 +145,7 @@ export function RunPanel(props: RunProps) {
         </div>
         <RunControls {...props} />
       </div>
-      <small>{[run.branch, run.settings.test].filter(Boolean).join(' · ')}</small>
+      <small>{[run.by && 'Asked for by ' + run.by, run.branch, run.settings.test].filter(Boolean).join(' · ')}</small>
       <Checklist key={run.id} run={run} detail={taskDetail(run, send)} />
       {run.testLog && <pre>{run.testLog}</pre>}
     </section>

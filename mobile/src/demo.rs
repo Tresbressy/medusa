@@ -89,6 +89,7 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
         limits,
     };
     Snapshot {
+        connections: vec![],
         app: "Medusa".into(),
         version: 1,
         root: "C:/code/idea".into(),

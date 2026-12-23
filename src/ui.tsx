@@ -23,6 +23,7 @@ import {
 import { Palette, usePaletteHotkey, type Command as PaletteCommand } from './palette'
 import { History } from './history'
 import { RemoteSettings } from './remote-settings'
+import { ConnectionsPage } from './connections-view'
 import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
@@ -50,7 +51,7 @@ import {
 } from './navigation'
 import { tapped, transit } from './morph'
 import { currentPlan } from './plan'
-import { accessLevels, powers, providers, type State, type Settings, type Profile, type Update } from './types'
+import { accessLevels, powers, coreProviders, type State, type Settings, type Profile, type Update } from './types'
 import { rings } from './usage-rings'
 import { TeamPage } from './team-ui'
 import { accessLabels, accessTitle, refreshLabel } from './labels'
@@ -743,6 +744,7 @@ function App() {
       {below === 'Intelligence' && (
         <Intelligence state={s} send={send} shareRace={() => open('shareRace')} review={() => navigate('Outputs')} />
       )}
+      {below === 'Connections' && <ConnectionsPage state={s} />}
       {below === 'Browser' && <SharedBrowser state={s} send={send} />}
       {below === 'History' && (
         <>
@@ -788,7 +790,7 @@ function App() {
               close={closePanel}
               update={update}
               act={(step) => void send('update', step)}
-              usage={rings(s.probes, providers)}
+              usage={rings(s.probes, coreProviders)}
             />
           ) : (
             <Preferences

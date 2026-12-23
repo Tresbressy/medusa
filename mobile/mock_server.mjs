@@ -14,6 +14,7 @@ const HOUR = 3600000;
 const win = (window, label, left, resetIn) => ({ window, label, left, reset: resetIn == null ? null : now() + resetIn });
 const state = {
   app: 'Medusa', version: 1, root: 'C:/code/medusa-demo', access: 'auto', power: 'high', refreshing: false, saved: [], schedules: [], bench: null,
+  connections: [{ app: 'OpenCode', live: true, used: true }, { app: 'VS Code', live: false, used: true }],
   agents: [
     { id: 'codex-default', provider: 'Codex', label: 'Codex', model: 'gpt-6.3-astra', ready: true, status: 'Ready', left: 64,
       limits: [win('5h', '5-hour', 64, 2 * HOUR + 10 * 60000), win('week', 'Weekly', 81, 3 * 24 * HOUR + 5 * HOUR)] },

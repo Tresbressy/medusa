@@ -1000,6 +1000,19 @@ impl App {
                     });
                 });
             }
+            if !snap.connections.is_empty() {
+                ui.add_space(16.0);
+                group_head(ui, "Connected apps");
+                ui.add_space(6.0);
+                card_with(ui, Margin::ZERO, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let n = snap.connections.len();
+                    for (i, c) in snap.connections.iter().enumerate() {
+                        let state = if c.live { "Connected" } else if c.used { "Not open" } else { "Not seen yet" };
+                        app_row(ui, c, state, i + 1 == n);
+                    }
+                });
+            }
             ui.add_space(16.0);
             let done = snap.runs.iter().filter(|r| finished(&r.status)).count();
             let rows: Vec<MoreRow> = vec![
@@ -1429,6 +1442,21 @@ fn agent_row(ui: &mut Ui, a: &Agent, now: f64, last: bool) {
     if !last {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
         ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, LINE));
+    }
+}
+
+/// An app that uses Medusa on the PC: its name and whether it is connected now. Nothing to tap, so it never lights up.
+fn app_row(ui: &mut Ui, c: &crate::api::Connection, state: &str, last: bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
+    let p = ui.painter();
+    icon(p, Icon::Link, pos2(rect.left() + 28.0, rect.center().y), 20.0, if c.live { OK } else { MUTED });
+    let value = elided(ui, state, body(), MUTED, (rect.width() * 0.4).max(20.0));
+    let (x, right) = (rect.left() + 54.0, rect.right() - 16.0 - value.size().x);
+    p.galley(pos2(right, rect.center().y - value.size().y / 2.0), value, MUTED);
+    let name = elided(ui, &c.app, medium(16.0), TEXT, (right - 12.0 - x).max(20.0));
+    p.galley(pos2(x, rect.center().y - name.size().y / 2.0), name, TEXT);
+    if !last {
+        p.hline(x..=rect.right(), rect.bottom(), Stroke::new(1.0, LINE));
     }
 }
 
