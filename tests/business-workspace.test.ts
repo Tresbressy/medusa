@@ -137,7 +137,10 @@ it('configures business policy, binds out-of-band emails to signed keys without 
   const envelope = JSON.parse(rawManifest)
   expect(envelope.public).toBe(host.key)
   expect(typeof envelope.signature).toBe('string')
-  expect(rawManifest).toContain('alice@acme.com')
+  // Sealed for members (src/seal.ts): the shared folder never holds the work email in the clear.
+  expect(JSON.parse(envelope.body).v).toBe('medusa-sealed-v1')
+  expect(rawManifest).not.toContain('alice@acme.com')
+  expect(rawManifest).not.toContain('acme.com')
   expect(rawManifest).not.toContain('dummy')
   expect(rawManifest.toLowerCase()).not.toContain('password')
 
@@ -166,7 +169,9 @@ it('configures business policy, binds out-of-band emails to signed keys without 
   const shareEnvelope = JSON.parse(readFileSync(join(dir, shareFile!), 'utf8'))
   expect(shareEnvelope.public).toBe(aJoin.key)
   expect(typeof shareEnvelope.signature).toBe('string')
-  expect(JSON.parse(shareEnvelope.body).author).toBe(aJoin.key)
+  expect(JSON.parse(shareEnvelope.body).v).toBe('medusa-sealed-v1')
+  expect(Object.keys(JSON.parse(shareEnvelope.body).keys)).toEqual([host.key])
+  expect(shareEnvelope.body).not.toContain('"pledge"')
 
   const ownerSynced = await h('sync')
   expect(ownerSynced.team!.business!.accounts[aJoin.key]).toMatchObject({
@@ -185,9 +190,11 @@ it('configures business policy, binds out-of-band emails to signed keys without 
   expect(aliceSynced.team!.business!.accounts[aJoin.key].pledge).toBe(150)
 
   // Tampering with signed manifest causes signature verification failure on member sync.
-  const tampered = readFileSync(manifestPath, 'utf8')
-  expect(tampered).toContain('alice@acme.com')
-  writeFileSync(manifestPath, tampered.replace('alice@acme.com', 'evil@acme.com'))
+  const tampered = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const sealed = JSON.parse(tampered.body)
+  sealed.data = (sealed.data[0] === 'A' ? 'B' : 'A') + sealed.data.slice(1)
+  tampered.body = JSON.stringify(sealed)
+  writeFileSync(manifestPath, JSON.stringify(tampered))
   await expect(a('sync')).rejects.toThrow()
 }, 45000)
 
@@ -483,8 +490,9 @@ it('rejects unauthorized roles for business policy, accounts, sharing, approvals
   )
   expect(shareFile).toBeTruthy()
   const shareEnvelope = JSON.parse(readFileSync(join(dir, shareFile!), 'utf8'))
-  shareEnvelope.body = String(shareEnvelope.body).replace('"pledge":100', '"pledge":250')
-  expect(shareEnvelope.body).toContain('"pledge":250')
+  const sealedShare = JSON.parse(shareEnvelope.body)
+  sealedShare.data = (sealedShare.data[0] === 'A' ? 'B' : 'A') + sealedShare.data.slice(1)
+  shareEnvelope.body = JSON.stringify(sealedShare)
   writeFileSync(join(dir, shareFile!), JSON.stringify(shareEnvelope))
   const afterTamper = await h('sync').catch(() => h('get'))
   expect(afterTamper.team!.business!.accounts[mgrJoin.key].pledge).toBe(0)
