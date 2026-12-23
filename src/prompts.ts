@@ -64,9 +64,8 @@ export function handover(t: Task, tasks: Task[]) {
       .join('\n')
   )
 }
-// What the agents beside this one were asked for. A partner's requirement, given before the work starts, is what helps
-// agents fit together; knowing only that a partner exists, or messages during the work, helps little and costs more
-// (docs/TOKENS.md).
+// What the agents beside this one were asked for, so that work done at the same time fits together. docs/TOKENS.md says
+// why this and not messages between agents while they work.
 export function partners(t: Task, tasks: Task[]) {
   const others = tasks.filter((o) => o.id !== t.id && o.status !== 'accepted' && !t.depends.includes(o.id))
   if (!others.length) return ''

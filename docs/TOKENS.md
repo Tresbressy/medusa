@@ -41,7 +41,7 @@ The older versions Claude Code 2.1.100 and 2.1.220 and Codex 0.145 take the same
 ## What agents tell each other
 
 - **Settled in the plan:** the lead lists names, signatures and formats that several tasks share, and which task owns each.
-- **Partners:** each worker sees what the agents beside it were asked for and which paths they own. In [a study of two agents in one codebase](https://arxiv.org/html/2611.00314v1), giving an agent its partner's requirement raised Claude's pass rate from 57% to 83% on tasks that fit together and from 16% to 56% on tasks that conflict. Knowing only that a partner exists did not help significantly, and messages during the work helped little and cost more.
+- **Partners:** each worker sees what the agents beside it were asked for and which paths they own. In [a study of two agents in one codebase](https://arxiv.org/html/2611.00314v1), Claude passed 57% of tasks that fit together when it knew nothing of its partner, 60% when it knew one existed, 63% when the two could message each other, and 83% when each also had the other's requirement word for word. The costs were 1.14, 1.21, 1.43 and 1.31 times those of one agent doing both. Medusa gives the requirement without the messages, which the study didn't test.
 - **Finished work:** a task gets the files and declared names from the patches it builds on. Checked on this repository's history: of 60 names that later commits used, the note held 53, in 146 tokens on average.
 - **Reviews:** the lead sees the shared decisions, what it turned down before, and that its files are from before the patch.
 - **One short skill per task:** in [SkillsBench](https://arxiv.org/html/2602.12670v4) skills people wrote raised pass rates by 11.6 points on software tasks, and short ones did far better than long ones. Medusa's own have not been measured on a model.
@@ -59,7 +59,7 @@ The older versions Claude Code 2.1.100 and 2.1.220 and Codex 0.145 take the same
 | Keep your own MCP servers from workers | With 90 tools connected they add about 1,700 tokens, as names only, and some work needs them |
 | Turn off Codex's built-in skills | Saves about 190 tokens and takes image generation away |
 | Give each worker only the decisions that look relevant | Saves at most about 1,000 tokens (estimated), on runs with many long decisions, and can hide the one that matters |
-| Let agents message each other while they work | The study above: little gain, for more tokens |
+| Let agents message each other while they work | In the study above, messages alone gained 3 points over knowing of a partner, for 18% more cost |
 | Keep one lead session for the plan and all reviews | Every review would read the whole planning session again, and small patches go to a lighter model that can't share its cache. For Codex, only a paid run can show whether it saves anything |
 | Review several patches in one call | Would save one opening per batch. Whether the lead then misses more can't be tested without a model |
 | Cut tool output shorter | The one independent test of this found −5% to +5% cost ([Quesma](https://quesma.com/blog/does-rtk-make-ai-coding-cheaper/)) |

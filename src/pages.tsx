@@ -682,7 +682,7 @@ function Benchmark({ bench, start, save }: { bench?: State['bench']; start: () =
         </button>
       </h2>
       <p>
-        Three small coding tasks, each done once by one plain agent call and once by a full Medusa run, then scored
+        Four small coding tasks, each done once by one plain agent call and once by a full Medusa run, then scored
         by hidden checks. Cost and time are what your agents report and the clock measures.
       </p>
       {rows.length ? (

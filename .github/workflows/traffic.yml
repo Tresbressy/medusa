@@ -2,8 +2,9 @@ name: traffic
 
 # Saves GitHub's traffic numbers (views, clones, referrers, popular pages) every day to the traffic-data branch,
 # because GitHub only keeps the last 14 days. Also adds a row to metrics.csv there (stars, downloads, update
-# checks, first-reply time, pull request closure, contributors): see .github/scripts/metrics.mjs. Needs the secret TRAFFIC_TOKEN: a fine-grained token for this
-# repository with "Administration: read", which GitHub requires for traffic data.
+# checks, first-reply time, pull request closure, contributors): see .github/scripts/metrics.mjs. The traffic numbers
+# need the secret TRAFFIC_TOKEN: a fine-grained token for this repository with "Administration: read", which GitHub
+# requires for traffic data. Without it the job warns, skips them and still saves the metrics.
 on:
   schedule:
     - cron: '17 23 * * *'
@@ -11,6 +12,8 @@ on:
 
 permissions:
   contents: write
+  issues: read # these two are for the metrics, while the repository is private
+  pull-requests: read
 
 concurrency: traffic
 
@@ -38,7 +41,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
           REPO: ${{ github.repository }}
-        run: node .github/scripts/traffic.mjs data
+        run: |
+          if [ -z "$GITHUB_TOKEN" ]; then
+            echo "::warning title=Traffic not saved::Add a repository secret named TRAFFIC_TOKEN (Settings > Secrets and variables > Actions): a fine-grained token for ${REPO} with the repository permission Administration: read. GitHub deletes traffic numbers after 14 days."
+            exit 0
+          fi
+          node .github/scripts/traffic.mjs data
       - name: Save today's launch metrics
         env:
           GITHUB_TOKEN: ${{ github.token }}

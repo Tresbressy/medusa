@@ -1,6 +1,6 @@
 # Code signing policy
 
-> **Status:** draft, prepared for the SignPath Foundation application. Windows builds are not signed yet. Once SignPath approves the project, replace this note with the attribution line below and link this page as "Code signing policy" from the README and the download page.
+> **Status:** draft, prepared for the SignPath Foundation application. Windows builds are not signed yet. Once SignPath approves the project, replace this note with the attribution line below.
 >
 > Attribution to add after approval: "Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org)."
 
@@ -21,8 +21,8 @@ Every member uses multi-factor authentication on GitHub and SignPath.
 
 | Role | What they may do | Members |
 | --- | --- | --- |
-| Authors | Commit to the repository. Changes from anyone else need review first. | @agnsha, @advikrohella9-bit, @ojassrivastava2009-creator |
-| Reviewers | Review every pull request from people who aren't authors before it merges. | @agnsha, @advikrohella9-bit, @ojassrivastava2009-creator |
+| Authors | Commit to the repository. Changes from anyone else need review first. | @agnsha, @advikrohella9-bit, @ojassrivastavaa |
+| Reviewers | Review every pull request from people who aren't authors before it merges. | @agnsha, @advikrohella9-bit, @ojassrivastavaa |
 | Approvers | Approve each release and each signing request. | @agnsha |
 
 ## Privacy

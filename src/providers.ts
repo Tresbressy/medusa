@@ -312,6 +312,7 @@ export async function invoke(
   signal: AbortSignal,
   progress: (s: string, limit?: Limit, spent?: Spent) => void,
   full = false, // Full access: the worker may use the internet and any file, with no prompts
+  raw?: (line: string) => void, // every line the CLI prints, for the benchmark's logs
 ) {
   const bin = cli(p.provider)
   if (!bin) throw Error('CLI unavailable')
@@ -320,6 +321,7 @@ export async function invoke(
   let result = '',
     failure = ''
   const onLine = (line: string) => {
+    raw?.(line)
     let m: any
     try {
       m = JSON.parse(line)

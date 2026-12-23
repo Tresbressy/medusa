@@ -68,6 +68,7 @@
       "icon": "dist/icon.ico"
     },
     "nsis": {
+      "artifactName": "Medusa-Setup-${version}.${ext}",
       "installerIcon": "dist/icon.ico",
       "uninstallerIcon": "dist/icon.ico",
       "installerHeaderIcon": "dist/icon.ico",
