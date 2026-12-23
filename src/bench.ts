@@ -3,8 +3,8 @@
 // how many checks pass. Nothing here estimates.
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { git, head } from './work'
 import { redact } from './checklist'
@@ -18,8 +18,18 @@ import { Store } from './store'
 // The file name a task's raw records are kept under in the benchmark folder.
 export const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
-// Raw records are made to be published: no credentials, no masked account, no folder of this computer.
-const shareable = (home: string, text: string) => redact(text.replaceAll(JSON.stringify(home).slice(1, -1), '<bench>').replaceAll(home, '<bench>').replaceAll(home.replaceAll('\\', '/'), '<bench>'))
+// Raw records are made to be published: no credentials, no masked account, no folder of this computer. Windows prints
+// one folder several ways: C:\a, C:\\a inside JSON, C:/a, and /c/a from Git Bash, in any letter case.
+export function shareable(text: string, folders: [string, string][]) {
+  for (const [path, name] of folders) {
+    const slashes = path.replaceAll('\\', '/')
+    const forms = [JSON.stringify(path).slice(1, -1), path, slashes, slashes.replace(/^([a-z]):/i, '/$1')]
+    for (const f of forms) text = text.replace(RegExp(f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])', /^[a-z]:/i.test(path) ? 'gi' : 'g'), () => name)
+  }
+  return redact(text)
+}
+// The benchmark's own folder first, because it is inside the home folder on Windows.
+const hide = (home: string, text: string) => shareable(text, [[home, '<bench>'], [homedir(), '<home>']])
 
 type Task = { name: string; goal: string; files: Record<string, string>; checks: string[] }
 // Each check is one expression run with the project folder as cwd; it passes when it is true and does not throw.
@@ -127,7 +137,7 @@ async function medusa(engine: Engine, home: string, t: Task, power: Power, p: Pr
   while (e.controller) await new Promise((r) => setTimeout(r, 200))
   const r = e.state.runs[0]
   const seconds = (Date.now() - begin) / 1000
-  writeFileSync(join(home, slug(t.name) + '-medusa.json'), JSON.stringify(r ?? null, (k, v) => (k === 'identity' ? undefined : typeof v === 'string' ? shareable(home, v) : v), 1))
+  writeFileSync(join(home, slug(t.name) + '-medusa.json'), JSON.stringify(r ?? null, (k, v) => (k === 'identity' ? undefined : typeof v === 'string' ? hide(home, v) : v), 1))
   const ok = r && r.status === 'ready'
   return {
     ...(r?.spent ?? {}),
@@ -162,7 +172,7 @@ async function plain(engine: Engine, home: string, t: Task, p: Profile): Promise
   // The code it left, committed or not, so a reader can score this side again.
   await git(dir, 'add', '-A').catch(() => {})
   log.push('--- change ---', await git(dir, 'diff', '--cached', '--binary', start).catch((e) => String(e)))
-  writeFileSync(join(home, slug(t.name) + '-plain.log'), shareable(home, log.join('\n') + '\n'))
+  writeFileSync(join(home, slug(t.name) + '-plain.log'), hide(home, log.join('\n') + '\n'))
   return { ...spent, seconds, passed: await score(dir, t, home), total: t.checks.length, error }
 }
 
@@ -174,7 +184,8 @@ export function bench(engine: Engine, power: Power = engine.state.settings.power
   return measure(engine, power)
 }
 async function measure(engine: Engine, power: Power) {
-  const home = mkdtempSync(join(tmpdir(), 'medusa-bench-'))
+  // Windows may give the temporary folder a short name (SHAURY~1), while the CLIs print the full one.
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'medusa-bench-')))
   const b: Bench = { at: Date.now(), power, agent: '', running: true, cases: tasks.map((t) => ({ name: t.name })), logs: home }
   const keep = () => {
     engine.state.bench = { ...b, cases: b.cases.map((c) => ({ ...c })) }

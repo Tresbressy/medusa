@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { Store } from '../src/store'
 import { Engine } from '../src/engine'
 import { git } from '../src/work'
-import { bench, exportBench, slug, summary, tasks } from '../src/bench'
+import { bench, exportBench, shareable, slug, summary, tasks } from '../src/bench'
 import { losses, report } from '../src/savings'
 import type { invoke, probe } from '../src/providers'
 
@@ -97,6 +97,18 @@ it('lists every task and measure where the plain call beat Medusa', () => {
   const won = { ...b, cases: [b.cases[1]] }
   expect(losses(won)).toEqual([])
   expect(report(won, { app: '1.2.1', platform: 'linux', exported: 0 })).toMatch(/## Where Medusa loses\n\nIn this run the plain call did not beat Medusa/)
+})
+
+it('takes this computer\'s folders out of the raw records, however Windows writes them', () => {
+  const home = 'C:\\Users\\Ana B\\AppData\\Local\\Temp\\medusa-bench-1'
+  const folders: [string, string][] = [[home, '<bench>'], ['C:\\Users\\Ana B', '<home>']]
+  const clean = (text: string) => shareable(text, folders)
+  expect(clean(JSON.stringify({ cwd: home + '\\a' }))).toBe('{"cwd":"<bench>\\\\a"}')
+  expect(clean(home + '\\a.js')).toBe('<bench>\\a.js')
+  expect(clean('c:/users/ana b/AppData/Local/Temp/medusa-bench-1/a.js')).toBe('<bench>/a.js')
+  expect(clean('/c/Users/Ana B/.claude/CLAUDE.md')).toBe('<home>/.claude/CLAUDE.md')
+  expect(clean(JSON.stringify('C:\\Users\\Ana B\\.codex'))).toBe('"<home>\\\\.codex"')
+  expect(shareable('/root/x /rooted', [['/root', '<home>']])).toBe('<home>/x /rooted')
 })
 
 it('exports the numbers, the report and every raw record to one folder', async () => {

@@ -38,7 +38,7 @@ The export creates a `medusa-bench-<date>` folder that holds:
 - `results.json`: the same numbers, plus the app version, platform, thinking power, agent and the exact tasks and checks.
 - `<task>-plain.log`: every line the agent CLI printed, then its final answer or error, then the change it made as a patch.
   Claude Code's first line names the model it used.
-- `<task>-medusa.json`: the Medusa run as it was saved, with its plan, its tasks, each task's patch and model, and the review notes. Your masked account and the temporary folder's path are left out.
+- `<task>-medusa.json`: the Medusa run as it was saved, with its plan, its tasks, each task's patch and model, and the review notes. Your masked account, the temporary folder's path and your home folder's path are left out.
 
 ## Rules for publishing a result
 
