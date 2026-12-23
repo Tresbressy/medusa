@@ -90,7 +90,7 @@ const taskDetail = (run: Run, send: Send) => (t: Task) => (
   <>
     <p>{t.check}</p>
     <p>
-      {t.files.join(' · ')} {t.depends.length ? ' · After ' + t.depends.join(', ') : ''}
+      {t.files[0] === '.' ? 'Whole repository' : t.files.join(' · ')} {t.depends.length ? ' · After ' + t.depends.join(', ') : ''}
     </p>
     <p>{taskMeta(t.agent ?? run.profiles.find((p) => p.id === t.worker)?.provider, t.minutes)}</p>
     {t.reason && <p>{t.reason}</p>}

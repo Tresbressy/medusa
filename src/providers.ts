@@ -2,7 +2,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { createHash } from 'node:crypto'
 import { join, dirname, isAbsolute } from 'node:path'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import type { Provider, Profile, Limit, Probe, Spent } from './types'
 import { SERVER, tools as browserTools } from './browser-mcp'
 
@@ -289,17 +289,18 @@ export function activity(m: any): string | undefined {
   }
 }
 // One call's reading, split so cache reads (cheap) and cache writes show apart from full-price input.
-// Claude Code counts cached input beside input_tokens; Codex counts it inside input_tokens as cached_input_tokens.
+// Claude Code counts cached input beside input_tokens; Codex counts it inside input_tokens, reads as cached_input_tokens
+// and, in newer versions, writes as cache_write_input_tokens.
 export function usage(u: any, usd?: unknown): Spent {
   const n = (k: string) => Number(u?.[k]) || 0
   const codex = u?.cached_input_tokens !== undefined
   return {
     usd: Number(usd) || 0,
     tokens: n('input_tokens') + n('output_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens'),
-    input: codex ? Math.max(0, n('input_tokens') - n('cached_input_tokens')) : n('input_tokens'),
+    input: codex ? Math.max(0, n('input_tokens') - n('cached_input_tokens') - n('cache_write_input_tokens')) : n('input_tokens'),
     output: n('output_tokens'),
     cacheRead: codex ? n('cached_input_tokens') : n('cache_read_input_tokens'),
-    cacheWrite: n('cache_creation_input_tokens'),
+    cacheWrite: codex ? n('cache_write_input_tokens') : n('cache_creation_input_tokens'),
     calls: 1,
   }
 }
@@ -361,44 +362,92 @@ export async function invoke(
   try {
     return await once(p)
   } catch (e) {
+    let error = e
+    const again = () => !signal.aborted && refused.test(String((error as Error)?.message))
+    // Medusa's own flags (lean, leanCodex) can be ones an older CLI does not know: the call goes once more without them.
+    if (again() && !p.plain && /Claude Code|Codex/.test(p.provider) && !badModel.test(String((e as Error)?.message))) {
+      progress('Retrying without the token-saving flags')
+      p = { ...p, plain: true }
+      try {
+        return await once(p)
+      } catch (e) {
+        error = e
+      }
+    }
     // The model or effort the thinking power picked can be one this CLI version or account cannot run. Then the
     // call goes once more on the provider's own default, so a run never stops over the level alone.
-    // Medusa's own cache and turn flags (lean) can be ones an older CLI does not know, so they go too.
-    if ((!p.power && (p.plain || p.provider !== 'Claude Code')) || signal.aborted || !refused.test(String((e as Error)?.message))) throw e
-    progress(p.power ? 'Using the default model of ' + p.provider : 'Retrying without the cache flags')
-    return once({ ...p, model: p.power ? '' : p.model, effort: p.power ? '' : p.effort, fallback: p.power ? undefined : p.fallback, power: undefined, plain: true })
+    if (!again() || !p.power) throw error
+    progress('Using the default model of ' + p.provider)
+    return once({ ...p, model: '', effort: '', fallback: undefined, power: undefined })
   }
 }
 // How the CLIs say they cannot take a model or a flag: an unknown option, or a model that is unknown, retired or
 // not on the account.
 export const refused =
-  /unknown (option|argument)|unrecognized|invalid (model|value|effort|choice)|model\b.{0,80}\b(not found|not available|does not exist|not supported|unsupported|no access)|do not have access to (the )?model/i
+  /unknown (option|argument)|unrecognized|error loading config|invalid (model|value|effort|choice)|model\b.{0,80}\b(not found|not available|does not exist|not supported|unsupported|no access)|do not have access to (the )?model/i
+// The part of those that is about the model or its effort.
+const badModel = /invalid (model|value|effort|choice)|model\b.{0,80}\b(not found|not available|does not exist|not supported|unsupported|no access)|do not have access to (the )?model/i
 
 const model = (p: Profile) => (p.model ? ['--model', p.model] : [])
 // The most turns a read-only call (planning, review) may take: a cap on the costly tail, not on normal work.
 // shortcut: one cap for both roles, set without measurements; tune it from the split meter's turn counts.
 export const READ_TURNS = 40
-// Flags that keep Claude Code calls cheap. The system prompt stays the same in every worktree, so a later call on the
-// same model reads the cache an earlier one wrote. Read-only calls keep only the read tools, take no MCP servers
+// Tools that a call with nobody at the keyboard never needs: subagents (each is one more session on the same plan, and
+// Medusa already splits the work), schedules, worktrees and questions. Taking them out takes their descriptions out of
+// every turn. Named one by one, so the editing, search and shell tools stay whatever each system and version calls
+// them; a name the CLI doesn't know is ignored.
+export const UNUSED =
+  'Agent,Task,Workflow,ScheduleWakeup,ListAgents,SendMessage,ReportFindings,CronCreate,CronDelete,CronList,EnterWorktree,ExitWorktree,EnterPlanMode,ExitPlanMode,AskUserQuestion,Monitor'
+// Neither how to commit (agents may not) nor Claude Code's built-in skills. The project's and the person's own skills stay.
+const quiet = JSON.stringify({ includeGitInstructions: false, disableBundledSkills: true })
+const readTools = 'Read,Grep,Glob'
+// Flags that keep Claude Code calls small. The system prompt stays the same in every worktree, so a later call on the
+// same model reads the cache an earlier one wrote. Read-only calls have only the read tools, take no MCP servers
 // from the person's own config and stop at READ_TURNS. Left out (plain) when the CLI refuses them.
+// docs/TOKENS.md has what each one saves.
 const lean = (p: Profile, readonly: boolean) =>
   p.plain
     ? []
     : [
         '--exclude-dynamic-system-prompt-sections',
-        ...(readonly ? ['--max-turns', String(READ_TURNS), '--tools', 'Read,Grep,Glob', '--strict-mcp-config'] : []),
+        '--settings',
+        quiet,
+        ...(readonly
+          ? ['--max-turns', String(READ_TURNS), '--tools', readTools, '--strict-mcp-config']
+          : ['--disallowedTools', UNUSED]),
       ]
+// A read-only call. With only the read tools there is nothing to hold back, so it runs without plan mode, whose
+// instructions (write a plan file, ask the person) contradict Medusa's own. Plan mode allows reading anywhere, so the
+// read tools are allowed here too. A CLI that refused the flags has its writing tools, so there plan mode holds it.
+const claudeMode = (p: Profile, readonly: boolean, full: boolean) =>
+  readonly ? (p.plain ? 'plan' : 'default') : full ? 'bypassPermissions' : 'acceptEdits'
+// Codex: with nobody to ask, it isn't told how to ask for more rights (exec turns every such request down), and it
+// gets no tools for starting agents of its own.
+const leanCodex = (p: Profile) => (p.plain ? [] : ['-c', 'approval_policy="never"', '-c', 'agents.enabled=false'])
+// Whether the CLI reads the repository's AGENTS.md by itself. Codex does, up to 32 KiB, unless AGENTS.override.md
+// takes its place. Claude Code does only from 2.1.277 and only without a CLAUDE.md, so it is still sent the text.
+export function loadsRules(provider: Provider, root: string) {
+  if (provider !== 'Codex' || existsSync(join(root, 'AGENTS.override.md'))) return false
+  const size = statSync(join(root, 'AGENTS.md'), { throwIfNoEntry: false })?.size ?? 0
+  return size > 0 && size <= 32768
+}
 // The shared browser (browser-mcp.ts) for the CLIs that take an MCP server by address.
 export const browsable = (provider: Provider) => provider === 'Claude Code' || provider === 'Codex'
 const claudeBrowser = (p: Profile) =>
-  p.browser
-    ? [
-        '--mcp-config',
-        JSON.stringify({ mcpServers: { [SERVER]: { type: 'http', url: p.browser } } }),
-        '--allowedTools',
-        browserTools.map((t) => `mcp__${SERVER}__${t.name}`).join(','),
-      ]
-    : []
+  p.browser ? ['--mcp-config', JSON.stringify({ mcpServers: { [SERVER]: { type: 'http', url: p.browser } } })] : []
+// What a call may use without asking: the shared browser, the read tools of a read-only call, and for a worker the
+// folder of the run's attached files, which lies outside its worktree.
+const claudeAllowed = (p: Profile, readonly: boolean) => {
+  const allow = [
+    ...(readonly && !p.plain ? [readTools] : []),
+    ...(p.browser ? browserTools.map((t) => `mcp__${SERVER}__${t.name}`) : []),
+    ...(p.files && !readonly ? [`Read(${rulePath(p.files)}/**)`] : []),
+  ]
+  return allow.length ? ['--allowedTools', allow.join(',')] : []
+}
+// A folder as Claude Code's permission rules write it: //c/Users/me on Windows, //home/me elsewhere.
+export const rulePath = (dir: string) =>
+  '/' + dir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => '/' + d.toLowerCase()).replace(/\/+$/, '')
 const codexBrowser = (p: Profile) => (p.browser ? ['-c', `mcp_servers.medusa_browser.url="${p.browser}"`] : [])
 type Bin = NonNullable<ReturnType<typeof locate>>
 // One entry per agent CLI. To add a provider, add its name to `providers` in types.ts, an entry
@@ -472,6 +521,7 @@ const adapters: Partial<Record<Provider, Adapter>> = {
         readonly ? 'read-only' : full ? 'danger-full-access' : 'workspace-write',
         ...model(p),
         ...(p.effort ? ['-c', 'model_reasoning_effort="' + p.effort + '"'] : []),
+        ...leanCodex(p),
         ...codexBrowser(p),
         '-',
       ],
@@ -488,12 +538,13 @@ const adapters: Partial<Record<Provider, Adapter>> = {
         '--output-format',
         'stream-json',
         '--permission-mode',
-        readonly ? 'plan' : full ? 'bypassPermissions' : 'acceptEdits',
+        claudeMode(p, readonly, full),
         ...model(p),
         ...(p.fallback ? ['--fallback-model', p.fallback] : []),
         ...(p.effort ? ['--effort', p.effort] : []),
         ...lean(p, readonly),
         ...claudeBrowser(p),
+        ...claudeAllowed(p, readonly),
       ],
       input: prompt,
     }),

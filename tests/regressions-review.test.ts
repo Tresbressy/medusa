@@ -78,7 +78,7 @@ describe('1: a checklist step shows why its latest attempt ended', () => {
       if (prompts.length === 2) e.cancel(e.state.runs[0])
       return 'Wrote it.'
     })
-    expect(prompts[1]).toContain('Previous feedback: Review: the file is empty')
+    expect(prompts[1]).toContain('turned down (the file is empty)')
     const t = run.tasks[0]
     expect(t.status).toBe('blocked')
     expect(t.feedback).toBe('Review: the file is empty') // still there for the details view and the next prompt

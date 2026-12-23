@@ -20,7 +20,7 @@ function textPreview(bytes: Buffer) {
 }
 
 export class AttachmentFiles {
-  private directory: string
+  readonly directory: string
   private drafts = new Map<string, Attachment>()
 
   constructor(home: string) {

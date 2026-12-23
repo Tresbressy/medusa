@@ -24,8 +24,14 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 - [PRIVACY.md](PRIVACY.md) lists every network connection Medusa makes, says plainly that your plans are never shared, and covers India's Digital Personal Data Protection Act, 2023. [TERMS.md](TERMS.md) and [TRADEMARKS.md](TRADEMARKS.md) cover use of the app and the name, and the website now has Privacy and Terms pages. [COMMITMENTS.md](COMMITMENTS.md) sets out the project's open source promises.
 - Contributor guides: [CONTRIBUTING.md](CONTRIBUTING.md), a code of conduct, a security policy, issue forms, and docs on [architecture](docs/ARCHITECTURE.md), [building](docs/BUILDING.md), [the benchmark](docs/BENCHMARK.md) and [updates](docs/UPDATES.md).
 
+- Agents know more about each other's work. The plan settles the names and formats that several tasks share, before anyone starts. Each worker sees what the agents beside it were asked for, and gets the files and names that the tasks before its own really delivered, read from their patches. The lead reviews against the shared decisions and against what it turned down before.
+- Each worker gets a short skill for its kind of task, such as reproducing a fault before fixing it.
+
 ### Changed
 
+- Every agent call opens smaller: a Claude Code worker with 56% fewer tokens and Codex with 21% fewer, because the tools and instructions nobody can use in a run are left out. Your own skills, memory and MCP servers stay. [docs/TOKENS.md](docs/TOKENS.md) has what was measured, what was tried and dropped, and what still needs a paid run.
+- A short goal that names one or two files goes straight to one worker, without a planning call. The lead still reviews the patch. Ask for approval, Max power and runs with attached files are always planned.
+- The planner sees every folder of the repository instead of the first files by name, and TASKS.md takes at most 4,000 characters plus a line for every path it assigns.
 - New runs use 3 workers unless you pick another number, instead of 4, because more than 2 or 3 mostly adds token cost. Repositories with saved run settings keep theirs, and **Max workers** in Run settings still goes up to 4.
 - Runs use fewer tokens:
   - The lead reviews a small patch (up to 6,000 characters in at most 3 files) on a lighter model at medium effort. Large patches, Max power and a model you chose on the account still get the lead's own model.
@@ -39,6 +45,9 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Fixed
 
+- A Claude Code worker could not open the files you attached to a run, because they lie outside its worktree. It may now read that folder and nothing else outside.
+- Planning and review calls on Claude Code ran in plan mode, which told the lead to write a plan file and ask you questions instead of answering. They now run with the read tools only.
+- The token meter counts the cache writes that newer Codex versions report.
 - The recap no longer counts a patch the review sent back as work picked up after a usage limit.
 - The shared browser told a new agent call a page was "unchanged since you last read it" when only an earlier call of the same agent had read it.
 

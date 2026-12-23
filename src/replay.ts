@@ -29,7 +29,7 @@ export function replay(run: Run): string {
     ].filter(Boolean)
     return `<li><h3>${safe(t.title)}</h3><p class="who">${[t.status === 'accepted' ? 'Accepted' : esc(t.status[0].toUpperCase() + t.status.slice(1)), ...who].join(' · ')}</p>
 ${t.result ? `<p>${safe(t.result)}</p>` : ''}<p class="ask">Had to: ${safe(t.check)}</p>
-${t.diff ? `<details><summary>${esc(plural(t.files.length, 'path'))}: ${t.files.map(safe).join(', ')}</summary><pre>${diff(t.diff)}</pre></details>` : ''}</li>`
+${t.diff ? `<details><summary>${t.files[0] === '.' ? 'Whole repository' : esc(plural(t.files.length, 'path')) + ': ' + t.files.map(safe).join(', ')}</summary><pre>${diff(t.diff)}</pre></details>` : ''}</li>`
   })
   const facts = [
     progressLabel(progress(run)),

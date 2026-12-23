@@ -42,7 +42,7 @@ describe('shared browser', () => {
     const hub = new BrowserHub(page)
     const first = await hub.open('Claude Code', docs.url)
     expect(first).toContain('npm install widget')
-    expect(first).toContain('[1] API reference https://docs.example.com/api')
+    expect(first).toContain('[1] API reference /api')
     // Codex reads the page Claude opened, without loading it again.
     expect(await hub.read('Codex')).toContain('npm install widget')
     expect(await hub.open('Codex', docs.url)).toContain('unchanged since you last read it')

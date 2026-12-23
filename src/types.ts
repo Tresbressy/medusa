@@ -37,7 +37,8 @@ export type Profile = {
   fallback?: string // the model a run falls back to when this one is busy or unavailable (power.ts)
   power?: Power // the thinking power that picked this profile's model and effort for a run (power.ts)
   browser?: string // for one call: the address of the shared browser's tools (browser-mcp.ts)
-  plain?: boolean // for one call: without Medusa's cache and turn flags, after the CLI refused them (providers.ts)
+  files?: string // for one call: the folder of the run's attached files, which a worker may read (providers.ts)
+  plain?: boolean // for one call: without Medusa's token-saving flags, after the CLI refused them (providers.ts)
 }
 // How far agents may go without asking (the composer's approval pill), kept per project. Unset reads as 'auto'.
 export const accessLevels = ['ask', 'auto', 'full'] as const
