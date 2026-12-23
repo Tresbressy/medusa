@@ -32,6 +32,7 @@ import { RunMark } from './run-view'
 import { RacePanel } from './race-view'
 import { Logo } from './logo'
 import { currentPlan } from './plan'
+import { agents, isMore } from './agents'
 import { lines } from './savings'
 import { progress, progressLabel } from './checklist'
 import {
@@ -67,7 +68,7 @@ const time = (n: number) => new Date(n).toLocaleTimeString([], { hour: '2-digit'
 const date = (n: number) =>
   new Date(n).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 // The command each provider's native CLI answers to.
-const cli: Record<Provider, string> = {
+const cli: Partial<Record<Provider, string>> = {
   Codex: 'codex',
   'Claude Code': 'claude',
   Antigravity: 'agy',
@@ -583,9 +584,8 @@ export function Agents({
     )?.worker
     return id ? state.profiles.find((p) => p.id === id) || current!.profiles.find((p) => p.id === id) : undefined
   }
-  const workers = providers
-    .slice(0, 4)
-    .map(
+  // The four Medusa lists from the start, then the agents the person added (agents.ts).
+  const workers = [...providers.slice(0, 4), ...state.profiles.map((p) => p.provider).filter(isMore)].map(
       (name) =>
         assigned(name) ||
         active.find((p) => p.provider === name) ||
@@ -625,7 +625,7 @@ export function Agents({
                 </span>
               </div>
               <h3>
-                {p.provider} <code>{cli[p.provider]}</code>
+                {p.provider} <code>{isMore(p.provider) ? agents[p.provider].bin : cli[p.provider]}</code>
               </h3>
               <small title={t?.title || why || modelKey(p)}>
                 {t?.title || why || p.model || 'Native default'}

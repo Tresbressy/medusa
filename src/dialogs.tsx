@@ -17,6 +17,7 @@ import {
   type Provider,
 } from './types'
 import { currentPlan } from './plan'
+import { canLead, isMore } from './agents'
 import type { Send } from './navigation'
 import type { Attachment } from './attachments'
 export function Layer({ children, close }: { children: React.ReactNode; close: () => void }) {
@@ -168,7 +169,9 @@ export function ProfileForm({
             edit({ ...editing, provider: e.target.value as Provider, model: '', effort: '' })
           }
         >
-          {providers.map((n) => (
+          {providers
+            .filter((n) => !isMore(n) || state.profiles.some((p) => p.provider === n))
+            .map((n) => (
             <option key={n}>{n}</option>
           ))}
         </select>
@@ -324,7 +327,7 @@ export function RunForm({
                 <select value={form.lead} onChange={(e) => update({ lead: e.target.value })}>
                   <option value="">Automatic · planning and review</option>
                   {state.profiles
-                    .filter((p) => form.enabled.includes(p.id) && !p.monitor)
+                    .filter((p) => form.enabled.includes(p.id) && !p.monitor && canLead(p.provider))
                     .map((p) => (
                       <option value={p.id} key={p.id}>
                         {modelKey(p)} · {p.label}

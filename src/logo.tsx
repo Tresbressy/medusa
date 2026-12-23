@@ -1,7 +1,9 @@
 import React from 'react'
 import { Boxes, Command, Orbit } from 'lucide-react'
+import { isMore } from './agents'
 import { providers, type Provider } from './types'
 
+const letters = (name: string) => name.replace(/ (CLI|Code|Build)$/, '').replace(/^(\w)\w* (\w).*/, '$1$2').slice(0, 2)
 // Each agent's mark, as the Accounts page and the usage rings show it.
 export function Logo({ name }: { name: Provider }) {
   return (
@@ -32,6 +34,9 @@ export function Logo({ name }: { name: Provider }) {
         <Boxes />
       ) : name === 'Codex' ? (
         <Command />
+      ) : isMore(name) ? (
+        // Two letters, not the maker's own mark, which is theirs.
+        <b>{letters(name)}</b>
       ) : (
         <Orbit />
       )}

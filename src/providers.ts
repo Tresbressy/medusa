@@ -5,6 +5,8 @@ import { join, dirname, isAbsolute } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import type { Provider, Profile, Limit, Probe, Spent } from './types'
 import { SERVER, tools as browserTools } from './browser-mcp'
+import { acp } from './acp'
+import { agents, isMore } from './agents'
 
 export function locate(name: string): { file: string; args: string[] } | undefined {
   try {
@@ -51,7 +53,7 @@ export function freshPath() {
   } catch {} // keeps the PATH Medusa started with
 }
 export function cli(provider: Provider) {
-  const name = adapters[provider]?.bin
+  const name = isMore(provider) ? agents[provider].bin : adapters[provider]?.bin
   return name ? locate(name) : undefined
 }
 function stop(child: ReturnType<typeof spawn>) {
@@ -229,6 +231,7 @@ export async function probe(provider: Provider, cwd: string, old?: Probe): Promi
     status: provider === 'ChatGPT' ? 'Manual handoff' : bin ? 'Native login' : 'CLI unavailable',
   }
   const adapter = adapters[provider]
+  // The agents of agents.ts give no way to read an account or its limits, so the probe stops at "installed".
   if (!bin || !adapter) return q
   const run = (args: string[]) => command(bin.file, [...bin.args, ...args], cwd, undefined, '', 15000)
   try {
@@ -314,6 +317,25 @@ export async function invoke(
 ) {
   const bin = cli(p.provider)
   if (!bin) throw Error('CLI unavailable')
+  if (isMore(p.provider)) {
+    const row = agents[p.provider]
+    return acp({
+      ...bin,
+      args: [...bin.args, ...row.args],
+      env: row.env?.(full && !readonly, readonly),
+      cwd,
+      prompt,
+      readonly,
+      full: full && !readonly,
+      model: p.model,
+      browser: p.browser ? { name: SERVER, url: p.browser } : undefined,
+      signIn: row.signIn,
+      signal,
+      stop,
+      progress,
+      spent: (s) => progress('', undefined, s),
+    })
+  }
   const adapter = adapters[p.provider]
   if (!adapter) throw Error('Manual handoff only')
   let result = '',
@@ -389,7 +411,7 @@ const lean = (p: Profile, readonly: boolean) =>
         ...(readonly ? ['--max-turns', String(READ_TURNS), '--tools', 'Read,Grep,Glob', '--strict-mcp-config'] : []),
       ]
 // The shared browser (browser-mcp.ts) for the CLIs that take an MCP server by address.
-export const browsable = (provider: Provider) => provider === 'Claude Code' || provider === 'Codex'
+export const browsable = (provider: Provider) => provider === 'Claude Code' || provider === 'Codex' || isMore(provider)
 const claudeBrowser = (p: Profile) =>
   p.browser
     ? [
@@ -401,8 +423,9 @@ const claudeBrowser = (p: Profile) =>
     : []
 const codexBrowser = (p: Profile) => (p.browser ? ['-c', `mcp_servers.medusa_browser.url="${p.browser}"`] : [])
 type Bin = NonNullable<ReturnType<typeof locate>>
-// One entry per agent CLI. To add a provider, add its name to `providers` in types.ts, an entry
-// here and a logo colour (.l5, .l6 …) in ui.css. ChatGPT has no entry: it is monitor-only.
+// One entry per agent CLI. To add a provider, add its name to `coreProviders` in types.ts, an entry
+// here and its mark in logo.tsx. ChatGPT has no entry: it is monitor-only. An agent that speaks the Agent Client
+// Protocol needs none of this, only a row in agents.ts.
 type Adapter = {
   bin: string // command name looked up on PATH
   // Arguments for one call, and the prompt on stdin when the CLI reads it there.

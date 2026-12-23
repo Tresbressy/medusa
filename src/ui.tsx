@@ -50,7 +50,7 @@ import {
 } from './navigation'
 import { tapped, transit } from './morph'
 import { currentPlan } from './plan'
-import { accessLevels, powers, providers, type State, type Settings, type Profile, type Update } from './types'
+import { accessLevels, powers, coreProviders, type State, type Settings, type Profile, type Update } from './types'
 import { rings } from './usage-rings'
 import { TeamPage } from './team-ui'
 import { accessLabels, accessTitle, refreshLabel } from './labels'
@@ -788,7 +788,7 @@ function App() {
               close={closePanel}
               update={update}
               act={(step) => void send('update', step)}
-              usage={rings(s.probes, providers)}
+              usage={rings(s.probes, coreProviders)}
             />
           ) : (
             <Preferences

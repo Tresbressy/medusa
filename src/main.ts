@@ -70,9 +70,10 @@ const alerts: Record<string, string> = {
   merged: 'Merged',
 }
 import { freshPath } from './providers'
+import { agents } from './agents'
 import { Store } from './store'
 import { repoUrl } from './star'
-import type { Provider, Run } from './types'
+import type { MoreProvider, Provider, Run } from './types'
 const smoke = !app.isPackaged && process.env.MEDUSA_SMOKE
 if (smoke) app.setPath('userData', smoke)
 // Preserve existing encrypted credentials, Git worktree paths and single-instance lock.
@@ -354,7 +355,7 @@ function openIDE(dir: string, provider?: Provider) {
     if (e) throw Error(e)
   })
 }
-const links: Record<Provider, string> = {
+const links: Partial<Record<Provider, string>> = {
   Codex: 'https://chatgpt.com/codex/settings/usage',
   'Claude Code': 'https://claude.ai/settings/usage',
   Antigravity: 'https://antigravity.google/',
@@ -625,14 +626,15 @@ async function action(op: string, data: any) {
     case 'start':
       return engine.start(data.goal, data.settings, data.attachments, data.from === 'team' ? 'team' : undefined)
     case 'dashboard':
-      if (Object.hasOwn(links, data)) await shell.openExternal(links[data as Provider])
+      if (Object.hasOwn(links, data)) await shell.openExternal(links[data as Provider]!)
+      else if (Object.hasOwn(agents, data)) await shell.openExternal(agents[data as MoreProvider].site)
       return
     case 'star':
       return shell.openExternal(repoUrl)
     case 'handoff':
       if (typeof data === 'string' && data.trim()) {
         clipboard.writeText(data)
-        await shell.openExternal(links.ChatGPT)
+        await shell.openExternal(links.ChatGPT!)
       }
       return
   }

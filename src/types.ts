@@ -1,5 +1,27 @@
 import type { Decision } from './decisions'
-export const providers = ['Codex', 'Claude Code', 'Antigravity', 'Cursor', 'ChatGPT'] as const
+// The agents every install lists. The others (agents.ts) get a profile once the person adds them.
+export const coreProviders = ['Codex', 'Claude Code', 'Antigravity', 'Cursor', 'ChatGPT'] as const
+export const moreProviders = [
+  'OpenCode',
+  'Gemini CLI',
+  'Qwen Code',
+  'Kilo Code',
+  'Kimi Code',
+  'Cline',
+  'GitHub Copilot',
+  'Goose',
+  'Kiro',
+  'Auggie',
+  'Factory Droid',
+  'Junie',
+  'Mistral Vibe',
+  'Grok Build',
+  'Qoder',
+  'OpenHands',
+  'Other agent',
+] as const
+export const providers = [...coreProviders, ...moreProviders] as const
+export type MoreProvider = (typeof moreProviders)[number]
 export type Provider = (typeof providers)[number]
 export type Limit = { name: string; left: number | null; reset?: number; detail?: string }
 // What agent calls cost: dollars as the CLI reports them (Claude Code does; Codex reports tokens only) and tokens.
