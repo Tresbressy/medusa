@@ -71,6 +71,8 @@ pub const TAP: f32 = 44.0;
 pub const R_CONTROL: f32 = 10.0;
 pub const R_CARD: f32 = 16.0;
 pub const R_SHEET: f32 = 22.0;
+/// Height of a progress track (a run's checklist, usage bars), as on the PC.
+pub const PROGRESS_H: f32 = 5.0;
 /// Side margin of the screens.
 pub const GUTTER: f32 = 20.0;
 
@@ -182,8 +184,8 @@ pub fn style(ctx: &egui::Context) {
         v.extreme_bg_color = RAISED; // text fields
         v.faint_bg_color = SURFACE;
         v.hyperlink_color = LIME;
-        v.selection.bg_fill = ACCENT.gamma_multiply(0.35);
-        v.selection.stroke = Stroke::new(1.5, ACCENT.gamma_multiply(0.7)); // focused field outline
+        v.selection.bg_fill = ACCENT.gamma_multiply(0.4); // the PC's selection: mint at 40 %
+        v.selection.stroke = Stroke::new(2.0, ACCENT); // focused field outline: one solid 2 pt ring, as on the PC
         v.text_cursor.stroke = Stroke::new(2.0, LIME);
         for (w, fill, stroke) in [
             (&mut v.widgets.noninteractive, SURFACE, LINE),
@@ -196,7 +198,7 @@ pub fn style(ctx: &egui::Context) {
             w.weak_bg_fill = fill;
             w.bg_stroke = Stroke::new(1.0, stroke);
             w.fg_stroke = Stroke::new(1.0, TEXT);
-            w.corner_radius = egui::CornerRadius::same(R_CONTROL as u8 + 2);
+            w.corner_radius = egui::CornerRadius::same(R_CONTROL as u8); // 10, the PC's control radius
             w.expansion = 0.0;
         }
         v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, MUTED);

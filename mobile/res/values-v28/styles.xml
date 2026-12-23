@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 9+: the window also covers a notch or punch-hole beside the status bar, so no black band shows there.
+     The header stays below it: MedusaActivity reports the cutout with the status bar (onSafeInsets). -->
+<resources>
+    <style name="Theme.Medusa" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/medusa_bg</item>
+        <item name="android:colorBackground">@color/medusa_bg</item>
+        <item name="android:statusBarColor">@color/medusa_bg</item>
+        <item name="android:navigationBarColor">@color/medusa_bg</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

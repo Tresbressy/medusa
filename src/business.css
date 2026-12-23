@@ -150,7 +150,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--s2, 8px);
-  font: 650 20px/1.2 var(--display, sans-serif);
+  font: 600 20px/1.2 var(--display, sans-serif);
   letter-spacing: -0.01em;
   color: var(--text, #ffffff);
   font-variant-numeric: tabular-nums;

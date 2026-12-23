@@ -1,0 +1,38 @@
+/* Inter, the same typeface the phone app bundles (mobile/assets/fonts, SIL Open Font License, OFL.txt beside the
+   files). Shipped with the app so Windows and macOS draw the same letters as the phone, not Segoe UI or SF. Copied
+   to dist/ by build.mjs and loaded before ui.css. */
+@font-face {
+  font-family: 'Inter';
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+  src: url('fonts/Inter-Regular.otf') format('opentype');
+}
+@font-face {
+  font-family: 'Inter';
+  font-weight: 500;
+  font-style: normal;
+  font-display: block;
+  src: url('fonts/Inter-Medium.otf') format('opentype');
+}
+@font-face {
+  font-family: 'Inter';
+  font-weight: 600 700;
+  font-style: normal;
+  font-display: block;
+  src: url('fonts/Inter-SemiBold.otf') format('opentype');
+}
+@font-face {
+  font-family: 'Inter Display';
+  font-weight: 600 649;
+  font-style: normal;
+  font-display: block;
+  src: url('fonts/InterDisplay-SemiBold.otf') format('opentype');
+}
+@font-face {
+  font-family: 'Inter Display';
+  font-weight: 650 800;
+  font-style: normal;
+  font-display: block;
+  src: url('fonts/InterDisplay-Bold.otf') format('opentype');
+}

@@ -19,8 +19,9 @@
   --r3: 22px;
   --pill: 999px;
   --gutter: 28px;
-  --sans: -apple-system, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif;
-  --display: -apple-system, 'SF Pro Display', 'Segoe UI Variable Display', 'Segoe UI', Inter, system-ui, sans-serif;
+  /* Inter, as on the phone (src/fonts.css); the system fonts only if the files are missing. */
+  --sans: Inter, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --display: 'Inter Display', Inter, -apple-system, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
   --mono: 'Cascadia Mono', 'SF Mono', ui-monospace, Consolas, monospace;
   --ease: cubic-bezier(0.61, 1, 0.88, 1);
   /* Colour, dark (the default). Secondary surfaces and text are opaque equivalents of white tints, so contrast is
@@ -170,9 +171,9 @@ header {
   min-width: 0;
 }
 
-/* Type scale: large title 30/650, title 20/600, headline 16/600, body 15/400, caption 12.5/500. */
+/* Type scale: large title 30/600, title 20/600, headline 16/600, body 15/400, caption 12/500, in Inter as on the phone. */
 h1 {
-  font: 650 30px/1.15 var(--display);
+  font: 600 30px/1.15 var(--display);
   letter-spacing: -0.02em;
 }
 h2 {
