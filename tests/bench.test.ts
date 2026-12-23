@@ -1,9 +1,10 @@
 import { it, expect } from 'vitest'
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Store } from '../src/store'
 import { Engine } from '../src/engine'
+import { git } from '../src/work'
 import { bench, exportBench, slug, summary, tasks } from '../src/bench'
 import { losses, report } from '../src/savings'
 import type { invoke, probe } from '../src/providers'
@@ -89,6 +90,9 @@ it('lists every task and measure where the plain call beat Medusa', () => {
   const text = report(b, { app: '1.2.1', platform: 'win32 10.0.26100 x64', exported: 0 })
   expect(text).toContain('## Where Medusa loses\n\n- Fix a bug: the plain call passed 5 of 5 checks, Medusa 4.')
   expect(text).toContain('| Add a feature | Medusa | $0.05 | 100 | 10 s | 5 of 5 |')
+  const early = { ...b, cases: [{ name: 'Fix a bug', medusa: { ...plain, error: 'No eligible lead' } }] }
+  expect(losses(early)).toEqual(['Fix a bug: the Medusa run did not finish (No eligible lead).'])
+  expect(report({ ...b, cases: [{ name: 'Fix a bug' }] }, { app: '', platform: '', exported: 0 })).toContain('compares nothing')
   // With no losses the section is still there and says so, instead of disappearing.
   const won = { ...b, cases: [b.cases[1]] }
   expect(losses(won)).toEqual([])
@@ -96,14 +100,20 @@ it('lists every task and measure where the plain call beat Medusa', () => {
 })
 
 it('exports the numbers, the report and every raw record to one folder', async () => {
-  const agent: typeof invoke = async (_p, path, prompt, read, _signal, progress) => {
-    progress('working on it', undefined, { usd: 0.01, tokens: 10 })
+  const used = new Set<string>()
+  const agent: typeof invoke = async (p, path, prompt, read, _signal, progress, _full, raw) => {
+    used.add(p.provider)
+    // The hidden checks of the side scored before this one are gone: this folder is next to where they were.
+    expect(readdirSync(dirname(path)).filter((f) => f.startsWith('checks-'))).toEqual([])
+    progress('', undefined, { usd: 0.01, tokens: 10 })
+    raw?.('{"type":"system","cwd":' + JSON.stringify(path) + '}')
     if (prompt.startsWith('Plan')) {
       const files = right[which(prompt)].map(([f]) => f)
       return JSON.stringify({ tasks: [{ id: 't1', title: 'Do it', files, minutes: 5, skill: 'Backend', depends: [], check: 'Checks pass' }] })
     }
     if (read) return JSON.stringify({ pass: true, reason: 'Looks good' })
     for (const [file, text] of right[which(prompt)]) writeFileSync(join(path, file), text)
+    if (prompt === tasks[0].goal) await git(path, 'add', '-A').then(() => git(path, 'commit', '-qm', 'Done')) // the plain call may commit its work
     return 'done'
   }
   const home = mkdtempSync(join(tmpdir(), 'medusa-bench-export-'))
@@ -117,8 +127,14 @@ it('exports the numbers, the report and every raw record to one folder', async (
   expect(saved.meta.app).toBe('1.2.1')
   expect(saved.bench.logs).toBeUndefined() // a path on this computer, not part of the result
   expect(saved.tasks).toHaveLength(tasks.length)
-  expect(readFileSync(join(dir, slug(tasks[0].name) + '-plain.log'), 'utf8')).toContain('working on it')
+  const log = readFileSync(join(dir, slug(tasks[0].name) + '-plain.log'), 'utf8')
+  expect(log).toContain('{"type":"system","cwd":"<bench>') // every line the CLI printed, without this computer's folder
+  expect(log).toContain('+exports.slugify') // and the code it left
+  expect(readFileSync(join(dir, slug(tasks[0].name) + '-medusa.json'), 'utf8')).not.toContain('identity')
+  expect([...used]).toEqual([b.agent]) // several agents are allowed, one does both sides
   expect(JSON.parse(readFileSync(join(dir, slug(tasks[0].name) + '-medusa.json'), 'utf8')).status).toBe('ready')
   expect(readFileSync(join(dir, 'REPORT.md'), 'utf8')).toContain('## Where Medusa loses')
+  const later = exportBench({ ...b, at: 0, logs: join(home, 'cleared') }, home, { app: '', platform: '', exported: 0 })
+  expect(readFileSync(join(later, 'REPORT.md'), 'utf8')).toContain('raw records are missing')
   expect(() => exportBench({ ...b, running: true }, home, { app: '', platform: '', exported: 0 })).toThrow('Wait')
 }, 120000)

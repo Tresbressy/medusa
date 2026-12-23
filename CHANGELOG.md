@@ -47,6 +47,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Fixed
 
+- The benchmark uses one agent for both sides. With two agents turned on, Medusa's side could look cheaper than it was. Its raw logs now hold everything the agent printed and the code it wrote, and leave out your account and folder names.
 - The phone app no longer flashes white while it opens, or leaves an empty band above its header.
 - The recap no longer counts a patch the review sent back as work picked up after a usage limit.
 - The shared browser told a new agent call a page was "unchanged since you last read it" when only an earlier call of the same agent had read it.
