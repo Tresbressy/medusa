@@ -40,6 +40,8 @@ Medusa runs the coding agent CLIs you already use (Claude Code, Codex, Cursor an
 | Windows x64 | [Medusa-Setup.exe](https://github.com/agnsha/medusa-releases/releases/latest) | Not code-signed yet: choose **More info**, then **Run anyway**. |
 | Android | Build from source: see [mobile/README.md](mobile/README.md) | Pairs with the desktop app on your local network. A ready APK comes with the first public release. |
 
+The draft [code signing policy](docs/CODE_SIGNING.md) says how Windows releases will be signed.
+
 1. Install at least one agent CLI and sign in to it (Claude Code, Codex, Cursor or Antigravity). Medusa shows how if none is found.
 2. Open Medusa, pick a Git repository with at least one commit, and type what you want done.
 3. Watch the checklist, review the changes, and approve the merge.

@@ -6,7 +6,7 @@ Every new issue and pull request gets a first human reply within **48 hours**. O
 | --- | --- |
 | Monday, Thursday | @agnsha |
 | Tuesday, Friday | @advikrohella9-bit |
-| Wednesday, Saturday | @ojassrivastava2009-creator |
+| Wednesday, Saturday | @ojassrivastavaa |
 | Sunday | Nobody. Monday's maintainer picks up whatever came in. |
 
 Can't do your day? Swap with someone in the team chat before it starts.

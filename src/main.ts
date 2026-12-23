@@ -627,7 +627,7 @@ async function action(op: string, data: any) {
         cancelId: 0,
         message: 'Benchmark Medusa?',
         detail:
-          'Medusa does three small coding tasks twice in temporary folders: once as one plain agent call and once as a full Medusa run at your thinking power. It uses your agents\u2019 usage and can take a while.',
+          'Medusa does four small coding tasks twice in temporary folders: once as one plain agent call and once as a full Medusa run at your thinking power. It uses your agents\u2019 usage and can take a while.',
       })
       if (choice.response === 1) void bench(engine).catch((e) => console.error('Benchmark:', e.message))
       return
