@@ -1,6 +1,6 @@
 # Code signing policy
 
-> **Status:** draft, prepared for the SignPath Foundation application. Windows builds are not signed yet. Once SignPath approves the project, replace this note with the attribution line below and link this page as "Code signing policy" from the README and the download page.
+> **Status:** draft, prepared for the SignPath Foundation application. Windows builds are not signed yet. Once SignPath approves the project, replace this note with the attribution line below.
 >
 > Attribution to add after approval: "Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org)."
 
