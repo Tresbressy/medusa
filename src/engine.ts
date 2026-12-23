@@ -265,12 +265,17 @@ export class Engine {
   as(r: Run, role: Role): Run {
     return { ...r, profiles: r.profiles.map((p) => tune(p, r.settings.power ?? 'high', this.state.probes[p.provider], role)) }
   }
-  start(goal: string, settings: Settings, files: unknown = []) {
+  // `from` is 'team' when the goal came from a Team workspace draft: another member wrote it, so the run always
+  // waits for your approval of its plan before any worker starts, whatever the approvals pill says (checklist #12).
+  start(goal: string, settings: Settings, files: unknown = [], from?: 'team') {
     const s = this.state
     if (this.controller || this.merging || !s.root || !goal.trim() || goal.length > 8000)
       throw Error('Select a repository and enter an objective while idle')
     // a run keeps neither list: they belong to the repository
-    const value = this.settings({ ...settings, saved: undefined, schedules: undefined }, false)
+    const value = this.settings(
+      { ...settings, saved: undefined, schedules: undefined, ...(from === 'team' ? { access: 'ask' as const } : {}) },
+      false,
+    )
     const attachments = this.attachments.manifest(files)
     const id = randomUUID().slice(0, 12),
       dir = join(this.home, 'work', id)
@@ -289,6 +294,7 @@ export class Engine {
       status: 'planning',
       tasks: [],
       note: 'Checking the repository and accounts',
+      ...(from === 'team' ? { from } : {}),
     }
     if (attachments.length) {
       this.store.saveAttachedRun(run, attachments)

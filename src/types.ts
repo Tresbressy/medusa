@@ -121,6 +121,8 @@ export type Run = {
   note: string
   // Set while a run on Ask for approval waits for the user to approve its plan before any worker starts.
   awaiting?: 'plan'
+  // 'team' when the goal is a teammate's plan from the Team workspace: it and any run again always ask for approval.
+  from?: 'team'
   head: string
   testLog?: string
   review?: string

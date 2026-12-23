@@ -325,8 +325,8 @@ async function phone(op: string, data: any) {
   }
   const r = s.runs.find((x) => x.id === data.run && x.root === s.root)
   if (!r) throw Error('Run not found')
-  // Run again: the same goal as a new run, with the project's settings now.
-  if (op === 'again') return engine.start(r.goal, s.settings)
+  // Run again: the same goal as a new run, with the project's settings now (a teammate's plan still asks first).
+  if (op === 'again') return engine.start(r.goal, s.settings, [], r.from)
   if (op === 'merge') {
     if (r.status !== 'ready') throw Error('Run is not ready to merge')
     return confirmAtPC(
@@ -623,7 +623,7 @@ async function action(op: string, data: any) {
     case 'discardAttachments':
       return engine.attachments.discard(data)
     case 'start':
-      return engine.start(data.goal, data.settings, data.attachments)
+      return engine.start(data.goal, data.settings, data.attachments, data.from === 'team' ? 'team' : undefined)
     case 'dashboard':
       if (Object.hasOwn(links, data)) await shell.openExternal(links[data as Provider])
       return
@@ -682,7 +682,7 @@ async function action(op: string, data: any) {
     case 'pause':
       return engine.pause(r)
     case 'again':
-      return engine.start(r.goal, s.settings)
+      return engine.start(r.goal, s.settings, [], r.from)
     case 'resume':
       return engine.resume(r)
     case 'approve':
