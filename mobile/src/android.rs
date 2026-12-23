@@ -92,6 +92,21 @@ pub fn back_gesture_left(ctx: &Context) -> f32 {
     GESTURE_LEFT.load(Ordering::Relaxed).max(0) as f32 / ctx.pixels_per_point()
 }
 
+/// The status bar (with any notch or punch-hole) and the navigation bar, in pixels, as MedusaActivity measured them
+/// on this phone; -1 until it has.
+#[cfg(target_os = "android")]
+static SAFE_TOP: AtomicI32 = AtomicI32::new(-1);
+#[cfg(target_os = "android")]
+static SAFE_BOTTOM: AtomicI32 = AtomicI32::new(-1);
+
+/// The system bars above and below the app (top, bottom), in points, once MedusaActivity has measured them.
+#[cfg(target_os = "android")]
+pub fn safe_insets(ctx: &Context) -> (Option<f32>, Option<f32>) {
+    let ppp = ctx.pixels_per_point();
+    let at = |v: &AtomicI32| Some(v.load(Ordering::Relaxed)).filter(|v| *v >= 0).map(|v| v as f32 / ppp);
+    (at(&SAFE_TOP), at(&SAFE_BOTTOM))
+}
+
 /// Sends one of the keyboard bridge's commands to MedusaActivity's EditText (src/ime.rs).
 #[cfg(target_os = "android")]
 pub fn ime(cmd: crate::ime::Cmd) {
@@ -137,6 +152,22 @@ fn inbox<R>(f: impl FnOnce(&mut (Vec<Picked>, Option<Result<Vec<u8>, String>>)) 
 pub fn pick_file() {
     #[cfg(target_os = "android")]
     jni_exports::call_activity(c"pickFile", c"()V", &[]);
+}
+
+/// Android's own share sheet, with a picture and the words that go with it (MedusaActivity.share).
+pub fn share(png: &[u8], text: &str) {
+    #[cfg(target_os = "android")]
+    jni_exports::call_activity_bytes(c"share", c"([B[B)V", &[png, text.as_bytes()], |a| a);
+    #[cfg(test)]
+    SHARED.with(|s| s.borrow_mut().push((png.to_vec(), text.to_string())));
+    #[cfg(not(any(target_os = "android", test)))]
+    let _ = (png, text);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What was handed to Android's share sheet.
+    pub static SHARED: std::cell::RefCell<Vec<(Vec<u8>, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Starts recording for voice typing, or stops it; the recording arrives through `take_heard`. The phone writes it
@@ -219,21 +250,30 @@ mod jni_exports {
     /// The same with a text argument, passed as a `byte[]` of UTF-8 (JNI's own strings are "modified UTF-8", which
     /// mangles emoji): `args` gets the array's value and builds the whole argument list around it.
     pub fn call_activity_text(name: &CStr, sig: &CStr, text: &str, args: impl FnOnce(jvalue) -> Vec<jvalue>) {
-        let Ok(len) = i32::try_from(text.len()) else { return };
+        call_activity_bytes(name, sig, &[text.as_bytes()], |a| args(a[0]));
+    }
+
+    /// The same with several `byte[]` arguments: `args` gets their values in order.
+    pub fn call_activity_bytes(name: &CStr, sig: &CStr, bytes: &[&[u8]], args: impl FnOnce(Vec<jvalue>) -> Vec<jvalue>) {
         with_activity(name, sig, |env, keep| {
-            // SAFETY: env is valid for this thread (with_activity attached it); the array is a local reference that
-            // with_activity deletes after the call.
-            unsafe {
-                let f = &**env;
-                let (new, set) = (f.NewByteArray?, f.SetByteArrayRegion?);
-                let arr = new(env, len);
-                if arr.is_null() {
-                    return None;
+            let mut values = Vec::with_capacity(bytes.len());
+            for b in bytes {
+                let len = i32::try_from(b.len()).ok()?;
+                // SAFETY: env is valid for this thread (with_activity attached it); the array is a local reference
+                // that with_activity deletes after the call.
+                unsafe {
+                    let f = &**env;
+                    let (new, set) = (f.NewByteArray?, f.SetByteArrayRegion?);
+                    let arr = new(env, len);
+                    if arr.is_null() {
+                        return None;
+                    }
+                    keep.push(arr);
+                    set(env, arr, 0, len, b.as_ptr() as *const i8);
+                    values.push(jvalue { l: arr });
                 }
-                keep.push(arr);
-                set(env, arr, 0, len, text.as_ptr() as *const i8);
-                Some(args(jvalue { l: arr }))
             }
+            Some(args(values))
         });
     }
 
@@ -333,6 +373,14 @@ mod jni_exports {
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onGestureInsets(_: *mut JNIEnv, _: jclass, left: jint, _right: jint) {
         super::GESTURE_LEFT.store(left, super::Ordering::Relaxed);
+        super::wake();
+    }
+
+    /// The system bars changed (pixels): the status bar with any cutout, and the navigation bar.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onSafeInsets(_: *mut JNIEnv, _: jclass, top: jint, bottom: jint) {
+        super::SAFE_TOP.store(top, super::Ordering::Relaxed);
+        super::SAFE_BOTTOM.store(bottom, super::Ordering::Relaxed);
         super::wake();
     }
 

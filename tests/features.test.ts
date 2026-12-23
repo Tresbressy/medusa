@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { Store } from '../src/store'
 import { Engine } from '../src/engine'
 import { Remote, snapshot } from '../src/remote'
+import { recap, recapText, type RecapShow } from '../src/recap'
 import { git } from '../src/work'
 import { defaults, type Run, type State } from '../src/types'
 import type { probe } from '../src/providers'
@@ -134,5 +135,56 @@ it('GET /api/diff gives one task of the project its changes, cut at 60,000 chara
     expect((await fetch(base + '/api/diff?run=r1&task=t1')).status).toBe(401)
   } finally {
     r.stop()
+  }
+})
+
+it('GET /api/recap draws a finished run, with the goal only when the phone asks for it', async () => {
+  const finished = { ...run('+x'), goal: 'Bill Acme monthly' }
+  const working = { ...run('+x'), id: 'r2', status: 'active' } as Run
+  const r = new Remote(() => state([finished, working]), async () => {}, 'tok')
+  const drawn: RecapShow[] = []
+  let now = 0
+  let most = 0
+  r.picture = async (of, show) => {
+    drawn.push(show)
+    most = Math.max(most, ++now)
+    await new Promise((done) => setTimeout(done, 20))
+    now--
+    return { png: Buffer.from(recap(of, show)), text: recapText(of) }
+  }
+  await r.start(0)
+  const base = 'http://127.0.0.1:' + (r.server!.address() as { port: number }).port
+  const get = (query: string, headers: Record<string, string> = { authorization: 'Bearer tok' }) => fetch(base + '/api/recap?' + query, { headers })
+  const picture = async (query: string) => {
+    const res = await get(query)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const { png, text } = await res.json()
+    expect(text).not.toContain(finished.goal)
+    return Buffer.from(png, 'base64').toString()
+  }
+  try {
+    // Asked for at once, they are still drawn one at a time.
+    const [plain, loose, goal] = await Promise.all([picture('run=r1'), picture('run=r1&goal=true&cost=0'), picture('run=r1&goal=1&cost=1')])
+    expect(plain).not.toContain(finished.goal)
+    expect(loose).not.toContain(finished.goal)
+    expect(goal).toContain(finished.goal)
+    expect(drawn).toContainEqual({ goal: false, cost: true })
+    expect(drawn).toContainEqual({ goal: false, cost: false })
+    expect(most).toBe(1)
+    expect((await get('run=r2')).status).toBe(409)
+    expect((await get('run=nope')).status).toBe(404)
+    expect((await get('run=r1', {})).status).toBe(401)
+    // A picture that fails says why, and the next one is still drawn.
+    const draw = r.picture
+    r.picture = async () => {
+      throw Error('No window')
+    }
+    const failed = await get('run=r1')
+    expect([failed.status, await failed.json()]).toEqual([500, { error: 'No window' }])
+    r.picture = draw
+    await picture('run=r1')
+  } finally {
+    await r.stop()
   }
 })

@@ -13,12 +13,15 @@ import {
   Play,
   RotateCw,
   RotateCcw,
+  Share2,
+  FileDown,
 } from 'lucide-react'
 import { Feed, elapsed } from './feed'
 import { Checklist } from './checklist-view'
 import { progress, step } from './checklist'
 import { moving } from './motion'
 import { runActions, taskMeta, type RunOp } from './labels'
+import { hasRecap } from './recap'
 import { isWorking, statusWords, type RunProps, type Send } from './navigation'
 import type { Run, Task } from './types'
 import './run.css'
@@ -259,8 +262,8 @@ function Reply({ run, show }: { run: Run; show: (task: string) => void }) {
   )
 }
 
-export function RunView(props: RunProps) {
-  const { run, state, send } = props
+export function RunView(props: RunProps & { share?: () => void }) {
+  const { run, state, send, share } = props
   const view = useRef<HTMLElement>(null)
   // Opens a step's row from the reply's link: in view, focused and lit for a moment.
   const show = (task: string) => {
@@ -282,6 +285,16 @@ export function RunView(props: RunProps) {
             Started {new Date(run.created).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
           </small>
           <Reply run={run} show={show} />
+          {hasRecap(run) && (
+            <div className="row wrap recap">
+              <button className="border" onClick={share}>
+                <Share2 /> Share a recap
+              </button>
+              <button className="border" title="One file with the plan and every diff, to attach to a pull request" onClick={() => send('replay', { run: run.id })}>
+                <FileDown /> Save a replay for reviewers
+              </button>
+            </div>
+          )}
         </section>
         <div className="run-side">
           <section className="run-plan" aria-label="Plan">
@@ -297,6 +310,19 @@ export function RunView(props: RunProps) {
             )}
             {run.testLog && <pre aria-label="Integration check output">{run.testLog}</pre>}
           </section>
+          {(run.decisions?.length ?? 0) > 0 && (
+            <section className="run-decisions" aria-label="Decisions">
+              <h4>Decisions the agents share</h4>
+              <ul>
+                {run.decisions!.map((d) => (
+                  <li key={d.task + d.text}>
+                    <span>{d.text}</span>
+                    <small>{d.by}</small>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <section className="run-activity" aria-label="Activity">
             <h4>Activity</h4>
             <Feed key={run.id} run={run} state={state} />

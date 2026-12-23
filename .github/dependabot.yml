@@ -1,0 +1,28 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    commit-message: { prefix: chore }
+    groups:
+      actions: { patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    commit-message: { prefix: chore }
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
+  - package-ecosystem: npm
+    directory: /website
+    schedule: { interval: weekly }
+    commit-message: { prefix: chore }
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
+  - package-ecosystem: cargo
+    directories: [/team, /hear, /mobile]
+    schedule: { interval: weekly }
+    commit-message: { prefix: chore }
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }

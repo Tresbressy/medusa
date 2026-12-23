@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { join, dirname, isAbsolute } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import type { Provider, Profile, Limit, Probe, Spent } from './types'
+import { SERVER, tools as browserTools } from './browser-mcp'
 
 export function locate(name: string): { file: string; args: string[] } | undefined {
   try {
@@ -287,6 +288,21 @@ export function activity(m: any): string | undefined {
     return name ? 'Using ' + name.replace(/^mcp__\w+__/, '').replaceAll('_', ' ') : undefined
   }
 }
+// One call's reading, split so cache reads (cheap) and cache writes show apart from full-price input.
+// Claude Code counts cached input beside input_tokens; Codex counts it inside input_tokens as cached_input_tokens.
+export function usage(u: any, usd?: unknown): Spent {
+  const n = (k: string) => Number(u?.[k]) || 0
+  const codex = u?.cached_input_tokens !== undefined
+  return {
+    usd: Number(usd) || 0,
+    tokens: n('input_tokens') + n('output_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens'),
+    input: codex ? Math.max(0, n('input_tokens') - n('cached_input_tokens')) : n('input_tokens'),
+    output: n('output_tokens'),
+    cacheRead: codex ? n('cached_input_tokens') : n('cache_read_input_tokens'),
+    cacheWrite: n('cache_creation_input_tokens'),
+    calls: 1,
+  }
+}
 export async function invoke(
   p: Profile,
   cwd: string,
@@ -314,15 +330,11 @@ export async function invoke(
     if (doing) progress(doing)
     if (m.type === 'result') {
       result = m.result || ''
-      if (m.is_error) failure = result || 'Agent failed'
+      if (m.is_error) failure = result || (m.subtype === 'error_max_turns' ? 'Stopped at the turn limit for a read-only call' : 'Agent failed')
     }
     // Claude Code's result line prices the call; Codex's turn.completed only counts tokens.
     const u = m.type === 'result' || m.type === 'turn.completed' ? m.usage : undefined
-    if (u || m.total_cost_usd)
-      progress('', undefined, {
-        usd: Number(m.total_cost_usd) || 0,
-        tokens: ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].reduce((n, k) => n + (Number(u?.[k]) || 0), 0),
-      })
+    if (u || m.total_cost_usd) progress('', undefined, usage(u, m.total_cost_usd))
     if (m.type === 'turn.failed') failure = m.error?.message || 'Turn failed'
     // Newer Claude versions list every window; older ones put a single one at the top.
     const rate = m.rate_limit_info
@@ -338,7 +350,11 @@ export async function invoke(
     result = failure = ''
     const { args, input } = adapter.args(q, readonly, prompt, full && !readonly)
     const out = await command(bin.file, [...bin.args, ...args], cwd, signal, input, 1800000, onLine)
-    if (adapter.read) ({ result, failure } = adapter.read(out))
+    if (adapter.read) {
+      const r = adapter.read(out)
+      ;({ result, failure } = r)
+      if (r.spent) progress('', undefined, r.spent)
+    }
     if (failure || !result) throw Error(failure || 'Agent returned no final response')
     return String(result)
   }
@@ -347,9 +363,10 @@ export async function invoke(
   } catch (e) {
     // The model or effort the thinking power picked can be one this CLI version or account cannot run. Then the
     // call goes once more on the provider's own default, so a run never stops over the level alone.
-    if (!p.power || signal.aborted || !refused.test(String((e as Error)?.message))) throw e
-    progress('Using the default model of ' + p.provider)
-    return once({ ...p, model: '', effort: '', fallback: undefined, power: undefined })
+    // Medusa's own cache and turn flags (lean) can be ones an older CLI does not know, so they go too.
+    if ((!p.power && (p.plain || p.provider !== 'Claude Code')) || signal.aborted || !refused.test(String((e as Error)?.message))) throw e
+    progress(p.power ? 'Using the default model of ' + p.provider : 'Retrying without the cache flags')
+    return once({ ...p, model: p.power ? '' : p.model, effort: p.power ? '' : p.effort, fallback: p.power ? undefined : p.fallback, power: undefined, plain: true })
   }
 }
 // How the CLIs say they cannot take a model or a flag: an unknown option, or a model that is unknown, retired or
@@ -358,6 +375,31 @@ export const refused =
   /unknown (option|argument)|unrecognized|invalid (model|value|effort|choice)|model\b.{0,80}\b(not found|not available|does not exist|not supported|unsupported|no access)|do not have access to (the )?model/i
 
 const model = (p: Profile) => (p.model ? ['--model', p.model] : [])
+// The most turns a read-only call (planning, review) may take: a cap on the costly tail, not on normal work.
+// shortcut: one cap for both roles, set without measurements; tune it from the split meter's turn counts.
+export const READ_TURNS = 40
+// Flags that keep Claude Code calls cheap. The system prompt stays the same in every worktree, so a later call on the
+// same model reads the cache an earlier one wrote. Read-only calls keep only the read tools, take no MCP servers
+// from the person's own config and stop at READ_TURNS. Left out (plain) when the CLI refuses them.
+const lean = (p: Profile, readonly: boolean) =>
+  p.plain
+    ? []
+    : [
+        '--exclude-dynamic-system-prompt-sections',
+        ...(readonly ? ['--max-turns', String(READ_TURNS), '--tools', 'Read,Grep,Glob', '--strict-mcp-config'] : []),
+      ]
+// The shared browser (browser-mcp.ts) for the CLIs that take an MCP server by address.
+export const browsable = (provider: Provider) => provider === 'Claude Code' || provider === 'Codex'
+const claudeBrowser = (p: Profile) =>
+  p.browser
+    ? [
+        '--mcp-config',
+        JSON.stringify({ mcpServers: { [SERVER]: { type: 'http', url: p.browser } } }),
+        '--allowedTools',
+        browserTools.map((t) => `mcp__${SERVER}__${t.name}`).join(','),
+      ]
+    : []
+const codexBrowser = (p: Profile) => (p.browser ? ['-c', `mcp_servers.medusa_browser.url="${p.browser}"`] : [])
 type Bin = NonNullable<ReturnType<typeof locate>>
 // One entry per agent CLI. To add a provider, add its name to `providers` in types.ts, an entry
 // here and a logo colour (.l5, .l6 …) in ui.css. ChatGPT has no entry: it is monitor-only.
@@ -366,7 +408,7 @@ type Adapter = {
   // Arguments for one call, and the prompt on stdin when the CLI reads it there.
   args: (p: Profile, readonly: boolean, prompt: string, full: boolean) => { args: string[]; input?: string }
   // For CLIs that print one JSON result instead of streaming events.
-  read?: (out: string) => { result: string; failure: string }
+  read?: (out: string) => { result: string; failure: string; spent?: Spent }
   // Fills in sign-in status, identity and usage limits.
   probe: (
     q: Probe,
@@ -399,8 +441,20 @@ const oneShot: Pick<Adapter, 'args' | 'read' | 'maxPrompt'> = {
   read: (out) => {
     const data = JSON.parse(out)
     const result = data.response || data.result || data.text
+    // Cursor reports usage here only (camelCase); Antigravity reports none.
+    const u = data.usage
+    const spent = u && {
+      usd: 0,
+      tokens: ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'].reduce((n, k) => n + (Number(u[k]) || 0), 0),
+      input: Number(u.inputTokens) || 0,
+      output: Number(u.outputTokens) || 0,
+      cacheRead: Number(u.cacheReadTokens) || 0,
+      cacheWrite: Number(u.cacheWriteTokens) || 0,
+      calls: 1,
+    }
     return {
       result,
+      spent,
       failure:
         data.is_error || data.error ? String(data.error?.message || data.error || result) : '',
     }
@@ -418,6 +472,7 @@ const adapters: Partial<Record<Provider, Adapter>> = {
         readonly ? 'read-only' : full ? 'danger-full-access' : 'workspace-write',
         ...model(p),
         ...(p.effort ? ['-c', 'model_reasoning_effort="' + p.effort + '"'] : []),
+        ...codexBrowser(p),
         '-',
       ],
       input: prompt,
@@ -437,6 +492,8 @@ const adapters: Partial<Record<Provider, Adapter>> = {
         ...model(p),
         ...(p.fallback ? ['--fallback-model', p.fallback] : []),
         ...(p.effort ? ['--effort', p.effort] : []),
+        ...lean(p, readonly),
+        ...claudeBrowser(p),
       ],
       input: prompt,
     }),

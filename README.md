@@ -1,10 +1,62 @@
-# Medusa for Windows
+<p align="center"><img src="website/assets/medusa.svg" alt="" width="72"></p>
 
-Medusa helps you plan coding tasks, run local coding agents and review their changes. **Team pooling** lets people working on the same project ask a teammate for help, use a teammate’s local AI model or share an organization’s allowance for paid AI requests. Each person chooses what to contribute. You can also use Medusa on your own.
+<h1 align="center">Medusa</h1>
 
-[Download Medusa 1.2.1 for Windows x64](https://github.com/agnsha/medusa/releases/download/v1.2.1/Medusa-Setup-1.2.1.exe) · [Release notes and update files](https://github.com/agnsha/medusa/releases/tag/v1.2.1)
+<p align="center"><b>One lead AI agent plans and reviews. Your coding agents do the work in parallel.</b><br>
+Free and open source desktop app for Windows, with an Android companion.</p>
 
-Sign in to GitHub with repository access to download the unsigned installer. Install the same version on every participating PC. Closing the window hides Medusa. To stop it completely, quit from the system tray.
+<p align="center">
+<a href="https://github.com/agnsha/medusa-releases/releases/latest">Download</a> ·
+<a href="docs/FAQ.md">FAQ</a> ·
+<a href="docs/ARCHITECTURE.md">How it works</a> ·
+<a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+<p align="center"><img src="docs/demo.gif" alt="The Medusa window during a sample run: four tasks on a plan are handed to Codex, Claude Code and Cursor, ticked off one by one with a sentence on what each did, and the run ends ready to merge." width="900"></p>
+<p align="center"><sub>A sample run in the real Medusa window. The agents' steps are filled in for the recording.</sub></p>
+
+Medusa runs the coding agent CLIs you already use (Claude Code, Codex, Cursor and Antigravity) as a team. A lead agent turns your goal into a plan, hands each part to a worker in its own git worktree, and reviews every change before it reaches an integration branch. Nothing touches your branch until you approve the merge.
+
+- **Lead and workers:** the lead plans and reviews, workers code in parallel without editing each other's files. Up to 3 work at once, and you can set 1 to 4 in Run settings.
+- **Usage limits don't lose work:** when one agent runs out of usage mid-task, the next agent picks up its unfinished change instead of starting over. The checklist shows who picked it up.
+- **Agents that agree with each other:** when one agent decides a name, an interface or a library, every agent that works after it is told, so parallel agents don't build clashing code.
+- **A recap you can share:** turn any finished run into a vertical picture showing which agents did what, and post it, copy it or save it, or share it from your phone. Your goal stays out of it unless you turn it on.
+- **Race two agents:** give two agents the same goal, compare time, tokens and tests side by side, and keep the change you prefer.
+- **A replay for reviewers:** save a run as one HTML file with the plan and every diff, ready to attach to a pull request.
+- **One browser for every agent:** Claude Code and Codex open web pages in a browser they share, so they all see the same page and none of them pays to read it twice. Watch it live from the Browser page.
+- **Usage at a glance:** a ring beside each agent in the sidebar corner shows how much of its 5-hour limit is left. The taskbar button fills as tasks finish and flashes when a run needs you.
+- **Keyboard shortcuts:** Ctrl+N starts a run, Ctrl+1 to Ctrl+4 switch pages, Ctrl+U shows account usage, and Ctrl+/ lists the rest.
+- **A benchmark you can rerun:** compare Medusa with a single agent on cost and on hidden checks, on your own machine.
+- **Phone companion:** follow a run's live checklist and pause, resume, merge or share a recap from your Android phone over your local network.
+- **Team workspace:** ask teammates for help, borrow a teammate's local model, or share an organization's API budget, with signed messages through a folder your team already syncs.
+- **Local voice typing:** speak your goal. Speech is transcribed on your own computer.
+- **No telemetry.** Every network connection is listed in [PRIVACY.md](PRIVACY.md).
+
+## Get started
+
+| Platform | Download | Notes |
+| --- | --- | --- |
+| Windows x64 | [Medusa-Setup.exe](https://github.com/agnsha/medusa-releases/releases/latest) | Not code-signed yet: choose **More info**, then **Run anyway**. |
+| Android | Build from source: see [mobile/README.md](mobile/README.md) | Pairs with the desktop app on your local network. A ready APK comes with the first public release. |
+
+1. Install at least one agent CLI and sign in to it (Claude Code, Codex, Cursor or Antigravity). Medusa shows how if none is found.
+2. Open Medusa, pick a Git repository with at least one commit, and type what you want done.
+3. Watch the checklist, review the changes, and approve the merge.
+
+**Requirements:** Windows x64, Git, and your own subscription to at least one agent CLI. Medusa itself is free.
+
+## How it compares
+
+| | Medusa | Running agents in separate terminals |
+| --- | --- | --- |
+| Planning and splitting work | Lead agent | You |
+| Review before merge | Lead agent, then you | You |
+| Conflicting edits | Separate worktrees, reviewed patches | Up to you |
+| Mixing vendors (Claude Code, Codex, Cursor) | Yes | Yes |
+| Follow from your phone | Yes | No |
+| Measured against a single agent | Built-in benchmark | No |
+
+Medusa isn't always better than one agent. Run the benchmark on your own machine and see, and read [how it works](docs/BENCHMARK.md). See the [FAQ](docs/FAQ.md) for more.
 
 ## Team pooling
 
@@ -12,8 +64,8 @@ Sign in to GitHub with repository access to download the unsigned installer. Ins
 
 - The **owner** creates the workspace, adds members, sets limits and runs the scheduler. The owner’s PC must sync for requests to move forward. A **manager** can also approve assessments and change shared project policy and context.
 - A **member** can request help, offer help or both. A **worker** is a member who offers time or local computing capacity.
-- The **shared folder** carries signed requests, offers and results. Your **Git checkout** is your local working copy of the code. Keep these separate. Pooling does not sync your whole repository or merge anyone’s edits. Use Git to exchange project revisions.
-- Everyone with folder access can read its contents, including tasks, project notes, answers, patches and any business account details. Signatures verify who sent a message. They do not hide its contents. Never put passwords, private keys, tokens or confidential material in the folder or task text.
+- The **shared folder** carries encrypted, signed requests, offers and results. Your **Git checkout** is your local working copy of the code. Keep these separate. Pooling does not sync your whole repository or merge anyone’s edits. Use Git to exchange project revisions.
+- Every file in the folder is encrypted for the team members who should read it, so the storage provider and anyone else with folder access can't read tasks, project notes, answers, patches or business account details. Signatures show who sent each file. Still never put passwords, private keys or tokens in task text: members and the organization's AI provider read it.
 
 ### Set up a team
 
@@ -73,13 +125,14 @@ The owner PC protects stored keys with Electron safeStorage under its Windows pr
 - [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) at low effort assesses approved Org API requests. At least 4/5 technical complexity and three independent work units are required for premium eligibility. A member cannot choose a model. The owner can decline or approve the recommendation.
 - The shortlist is based on dated [Arena coding](https://arena.ai/leaderboard/agent/code) and [frontend](https://arena.ai/leaderboard/code/webdev/frontend) snapshots from December 12–13, 2026. Opus 5.5 challenges coding plans and Astra Max challenges visual plans. These comparisons evaluate text plans. They do not test rendered graphics. No live leaderboard feed is used.
 - With three or more comparisons and at least two-thirds wins in a category, the challenger becomes preferred for approved premium work in that category. The initial Astra Low call and owner approval still apply.
+- To use other models, set them on the owner PC and restart Medusa: `MEDUSA_TEAM_CODING_MODEL` replaces Opus 5.5 for coding comparisons, and `MEDUSA_TEAM_VISUAL_MODEL` replaces `gpt-6.3-astra` for both the first assessment and visual comparisons. Blank values keep the defaults.
 - Project notes and task results provide shared context. Provider context windows, personal subscriptions, login sessions and token balances remain separate. See [Claude Code integration rules](https://code.claude.com/docs/en/legal-and-compliance).
 
 ### Trust boundaries
 
-Ed25519 signatures verify messages. Shared files are readable by anyone with folder access. Keep secrets, personal information and sensitive source out of submissions and notes. Signing does not prevent deletion, denial of service or delays by the storage provider. Use one owner installation per workspace. Keep backups of the local profile and preserve checkout paths. Archive completed tasks to keep the queue below 40. The owner accepts signed requests up to seven days old.
+Ed25519 signatures verify messages. Every shared file is also encrypted (X25519, HKDF-SHA256 and AES-256-GCM) for its readers: the team file for the owner and active members, and each member's requests for the owner only. Anyone else with folder access, including the storage provider and a member set to 0 calls, sees ciphertext; a member set to 0 loses access from the owner's next sync, and their computer drops its copy of the team when it syncs. Folder access still shows file names, sizes, times and which member keys can read each file. Everyone in a workspace must run this version: older copies of Medusa can't read encrypted files, and this version refuses unencrypted ones. A member joins first, sends the owner their key, and sees the team after the owner adds them and syncs. Keep secrets, personal information and sensitive source out of submissions and notes, since tasks still go to the organization's AI provider. Signing does not prevent deletion, denial of service or delays by the storage provider. Use one owner installation per workspace. Keep backups of the local profile and preserve checkout paths. Archive completed tasks to keep the queue below 40. The owner accepts signed requests up to seven days old.
 
-The Rust organization service returns text only. Shared patches require local import. A synced task cannot directly start a native agent or terminal. Review drafts for unsafe instructions before starting local execution. Git worktrees separate changes but cannot sandbox local processes. Only use trusted repositories, CLI configurations and test commands. Never give native workers access to organization credentials through project files.
+The Rust organization service returns text only. Shared patches require local import. A synced task cannot directly start a native agent or terminal. Review drafts for unsafe instructions before starting local execution. A run started from a teammate's task, answer or plan always uses **Ask for approval**, whatever the approvals pill says, so no worker starts before you approve its plan; running it again keeps that. Your own typed draft keeps your setting. Git worktrees separate changes but cannot sandbox local processes. Only use trusted repositories, CLI configurations and test commands. Never give native workers access to organization credentials through project files.
 
 ## Local agents
 
@@ -111,7 +164,7 @@ Open **Desktop → Team workspace → Business accounts** in a connected workspa
 
 1. The owner sets a company domain, monthly USD cap and fixed internal reservation rates for assessments and premium calls. Confirm provider access and configure keys in Team settings on the owner PC.
 2. Add teammates by public project key. Under **Verify a teammate’s work email**, select a member, generate a one-time code and send it privately to their work inbox. Medusa does not send email. The member enters the code from the same signed project, then syncs with the owner. Codes expire after 30 minutes. Alternatively the owner can verify the address independently before allocating funds.
-3. Associate the work address with the correct member and assign a monthly allocation and borrowing limit. Email confirmation alone never grants a budget. Each member decides how much to contribute and how much to keep. The workspace folder contains addresses, amounts, jobs and answers readable by anyone with folder access.
+3. Associate the work address with the correct member and assign a monthly allocation and borrowing limit. Email confirmation alone never grants a budget. Each member decides how much to contribute and how much to keep. The workspace folder holds addresses, amounts, jobs and answers, encrypted so only the owner and active members can read them.
 4. Approved organization calls must satisfy daily call limits and monthly monetary limits. Changing prices requires reapproval of queued assessments. The owner reserves funds before calling a provider. A failed call can still cost money, so failed or interrupted dispatches retain reservations. Check the provider invoice independently.
 
 These are internal USD accounting limits. They do not issue credits, reconcile provider invoices, transfer personal allowances or import subscription balances. Use provider-side controls for actual financial limits. Project signatures authenticate members. Email invitations are not corporate single sign-on. Local computing and volunteer work remain separate.

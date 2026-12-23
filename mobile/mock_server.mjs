@@ -1,10 +1,13 @@
 // Fake Medusa LAN API (API.md) for testing the phone remote. No deps.
 // Run: node mock_server.mjs   (env: PORT=47821, TOKEN=test-token)
 import http from 'node:http';
+import fs from 'node:fs';
 
 const PORT = Number(process.env.PORT || 47821);
 const TOKEN = process.env.TOKEN || 'test-token';
 const now = () => Date.now();
+// One white pixel, standing in for a run's recap.
+const BLANK_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
 
 const HOUR = 3600000;
 // Usage windows as the desktop sends them (API.md, agents[].limits); `left` is the tightest window.
@@ -295,6 +298,17 @@ http.createServer((req, res) => {
     const task = state.runs.find((r) => r.id === url.searchParams.get('run'))?.tasks.find((t) => t.id === url.searchParams.get('task'));
     if (!task) return send(res, 404, { error: 'Task not found' }, noStore);
     return send(res, 200, { diff: `diff --git a/README.md b/README.md\n@@ -1 +1,2 @@\n # Demo\n+${task.title}\n`, cut: false }, noStore);
+  }
+  if (req.method === 'GET' && url.pathname === '/api/recap') {
+    const run = state.runs.find((r) => r.id === url.searchParams.get('run'));
+    if (!run) return send(res, 404, { error: 'Run not found' }, noStore);
+    if (!['ready', 'merged'].includes(run.status)) return send(res, 409, { error: 'The recap is ready once the run is' }, noStore);
+    // the desktop draws the goal only when asked to; here RECAP_PNG and RECAP_GOAL_PNG can name real pictures to show
+    const goal = url.searchParams.get('goal') === '1';
+    const file = goal ? process.env.RECAP_GOAL_PNG : process.env.RECAP_PNG;
+    const png = file ? fs.readFileSync(file) : BLANK_PNG;
+    setTimeout(() => send(res, 200, { png: png.toString('base64'), text: 'Codex and Claude Code worked on one goal.' }, noStore), Number(process.env.RECAP_MS || 0));
+    return;
   }
   if (req.method === 'GET' && url.pathname === '/api/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });

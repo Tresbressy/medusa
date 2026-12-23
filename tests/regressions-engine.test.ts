@@ -340,3 +340,66 @@ it('a run starts and merges beside uncommitted changes, which it never touches, 
   expect(readFileSync(join(e.state.root!, 'notes.txt'), 'utf8')).toBe('mine\n')
   expect(await git(e.state.root!, 'status', '--porcelain')).toBe('?? notes.txt\n')
 }, 30000)
+
+it("a worker that runs out of usage hands its unfinished work to the next agent, without losing an attempt", async () => {
+  const seen: { provider: string; file: string; prompt: string; partial: string }[] = []
+  const { run } = await setup(
+    () => async (p, path, prompt, read) => {
+      if (read)
+        return prompt.startsWith('Plan') ? JSON.stringify({ tasks: [task(0), task(1)] }) : '{"pass":true,"reason":"ok"}'
+      const name = JSON.parse(prompt.split('Allowed paths: ')[1].split('\n')[0])[0]
+      const file = join(path, name)
+      let partial = ''
+      try {
+        partial = readFileSync(file, 'utf8')
+      } catch {}
+      seen.push({ provider: p.provider, file: name, prompt, partial })
+      if (p.provider === 'Codex') {
+        // Half the work, then this account's usage runs out. The lead (Claude Code) still has usage.
+        writeFileSync(file, 'first half\n')
+        throw Error('Codex usage limit reached. Try again at 5:00 PM.')
+      }
+      writeFileSync(file, partial + 'second half\n')
+      return 'finished'
+    },
+    { enabled: ['Claude Code', 'Codex'], lead: 'Claude Code', parallel: 2 },
+  )
+  // Two tasks run side by side, one per agent; Codex runs out partway through its task.
+  const cut = seen.find((s) => s.provider === 'Codex')!
+  expect(cut, 'a Codex worker call').toBeDefined()
+  const next = seen.filter((s) => s.file === cut.file && s.provider !== 'Codex')
+  expect(next.length, 'the cut task is retried by the other agent').toBe(1)
+  // The second agent starts from the first one's unfinished change and is told so.
+  expect(next[0].partial).toBe('first half\n')
+  expect(next[0].prompt).toMatch(/ran out of usage before finishing/)
+  expect(run.status, run.note).toBe('ready')
+  const t = run.tasks.find((t) => t.files[0] === cut.file)!
+  expect(t.status).toBe('accepted')
+  expect(t.attempts, 'the limit does not count as a failed attempt').toBe(1)
+  expect(t.handoff).toBeUndefined()
+  expect(t.relay, 'the checklist shows whose work was picked up').toBe('Codex')
+  expect(readFileSync(join(run.path, cut.file), 'utf8')).toBe('first half\nsecond half\n')
+}, 30000)
+
+it('a decision one agent makes reaches the agents that work after it', async () => {
+  const prompts: Record<string, string> = {}
+  const { run } = await setup(
+    () => async (p, path, prompt, read) => {
+      if (read)
+        return prompt.startsWith('Plan')
+          ? JSON.stringify({ tasks: [task(0), task(1, { depends: ['t1'] })] })
+          : '{"pass":true,"reason":"ok"}'
+      const name = JSON.parse(prompt.split('Allowed paths: ')[1].split('\n')[0])[0]
+      prompts[name] = prompt
+      writeFileSync(join(path, name), 'x\n')
+      return name === 'file0.txt' ? 'Wrote it.\nDECISION: every id is camelCase' : 'Wrote it too.'
+    },
+    { enabled: ['Codex'], lead: 'Codex' },
+  )
+  expect(run.status, run.note).toBe('ready')
+  // The first worker is asked to share decisions; the second is given the first one's.
+  expect(prompts['file0.txt']).toMatch(/starts with DECISION:/)
+  expect(prompts['file0.txt']).not.toMatch(/every id is camelCase/)
+  expect(prompts['file1.txt']).toMatch(/- every id is camelCase \(Codex/)
+  expect(run.decisions?.map((d) => d.text)).toEqual(['every id is camelCase'])
+}, 30000)

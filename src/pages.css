@@ -596,3 +596,89 @@
     color: var(--text);
   }
 }
+/* Race two agents (race-view.tsx) and the sheet that shares a picture (share-dialog.tsx). */
+.race-lanes,
+.race-pick {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--s3);
+}
+.race-pick {
+  align-items: center;
+}
+.race-lane {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--s1) var(--s3);
+  padding: var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--raised);
+}
+.race-lane small {
+  grid-column: 1 / -1;
+  min-height: 1.5em;
+  overflow-wrap: anywhere;
+}
+.race-time {
+  font-variant-numeric: tabular-nums;
+}
+.race-result {
+  display: grid;
+  gap: var(--s3);
+}
+.race-result table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.race-result :is(th, td) {
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--line);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.race-result :is(th, td):first-child {
+  color: var(--muted);
+  font-weight: 400;
+  text-align: start;
+}
+.race-result td[data-best] {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.modal:has(.share) {
+  width: min(680px, 100%);
+}
+.share {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: var(--s5);
+  align-items: start;
+}
+.share-card svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--r2);
+}
+.share-side > * + * {
+  margin-top: var(--s3);
+}
+.share-side label small {
+  display: block;
+}
+.share-to {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s2);
+}
+@media (max-width: 680px) {
+  .share {
+    grid-template-columns: 1fr;
+  }
+  .share-card {
+    width: min(200px, 60%);
+    margin: 0 auto;
+  }
+}

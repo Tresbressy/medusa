@@ -414,8 +414,8 @@ function SetupSteps() {
         <FolderOpen /> Guided folder & invitation setup
       </h2>
       <p>
-        Medusa syncs through a private shared folder instead of a cloud server. Everyone with folder access
-        can read shared tasks, notes and patches.
+        Medusa syncs through a private shared folder instead of a cloud server. Every file in it is encrypted
+        for the owner and active members, so the folder's host can't read tasks, notes or patches.
       </p>
       <ol className="pool-steps">
         <li>
@@ -485,7 +485,8 @@ function JobBody({
   pendingAccept: boolean
   draftAnswer: string
   memberName: (key: string) => string
-  usePlan: (goal: string) => void
+  // `own` is true only for words you typed yourself; anything else came from a teammate or the team's AI.
+  usePlan: (goal: string, own?: boolean) => void
   act: (op: string, data?: object) => Promise<void>
   onDraftChange: (value: string) => void
   variant?: 'card' | 'assigned'
@@ -861,7 +862,8 @@ export function TeamPage({
   navigate = () => {},
 }: {
   root: string
-  usePlan: (goal: string) => void
+  // `own` is true only for words you typed yourself; anything else came from a teammate or the team's AI.
+  usePlan: (goal: string, own?: boolean) => void
   pool?: boolean
   navigate?: (page: 'Team settings' | 'Team workspace') => void
 }) {
@@ -1056,8 +1058,8 @@ export function TeamPage({
         <CopyButton text={info.key} caption="Copy public key" />
       </div>
       <p>
-        Exchange public keys with the owner over a trusted channel. Keep this project folder private. Everyone
-        with folder access can read the shared files.
+        Exchange public keys with the owner over a trusted channel: the key decides who can read the encrypted
+        shared files. Keep this project folder private.
       </p>
     </section>
   )
@@ -2004,7 +2006,7 @@ export function TeamPage({
                     type="button"
                     className="border"
                     disabled={!goal.trim()}
-                    onClick={() => usePlan(goal)}
+                    onClick={() => usePlan(goal, true)}
                   >
                     Open local draft <ArrowUpRight />
                   </button>

@@ -39,9 +39,10 @@ pub enum Kind {
     Quiet,
 }
 
-/// Pill button, radius = half height, 48 pt tall (44 pt target plus breathing room). Long labels are cut with "…".
+/// Button with the PC's corners (10) and type (14 / 600), 44 pt tall: the PC's 36 grown to the phone's smallest
+/// touch target. Long labels are cut with "…".
 pub fn pill(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f32) -> Response {
-    pill_h(ui, text, lead, kind, width, 48.0)
+    pill_h(ui, text, lead, kind, width, TAP)
 }
 
 pub fn pill_h(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f32, h: f32) -> Response {
@@ -55,7 +56,7 @@ pub fn pill_h(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f3
     };
     let lead_w = if lead.is_some() { 26.0 } else { 0.0 };
     let max_text = (ui.available_width() - 44.0 - lead_w).max(40.0);
-    let galley = elided(ui, text, semibold(15.0), fg, max_text);
+    let galley = elided(ui, text, semibold(14.0), fg, max_text);
     let w = width.max(galley.size().x + lead_w + 44.0).min(ui.available_width());
     let (rect, resp) = ui.allocate_exact_size(vec2(w, h.max(TAP)), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -65,7 +66,7 @@ pub fn pill_h(ui: &mut Ui, text: &str, lead: Option<Icon>, kind: Kind, width: f3
         }
         let r = press(&resp, rect);
         let down = resp.is_pointer_button_down_on();
-        let rad = r.height() / 2.0;
+        let rad = R_CONTROL * r.height() / rect.height(); // follows the press scale
         match kind {
             Kind::Primary => {
                 p.rect_filled(r, rad, if down { ACCENT_DOWN } else { ACCENT });
@@ -156,21 +157,32 @@ pub fn chip(ui: &mut Ui, text: &str, color: Color32) -> Response {
 /// A status chip whose dot pulses while the thing it is about works (`live`: the time). Callers keep the slow
 /// live repaint on while it shows.
 pub fn status_chip(ui: &mut Ui, text: &str, color: Color32, live: Option<f64>) -> Response {
+    // the PC's status pills: live is a mint tint, done a solid mint fill, review full-strength text on a neutral
+    // fill, paused outlined, blocked and failed outlined in full-strength text; 22 tall, a full pill
+    let (fill, stroke, ink) = match text.to_ascii_lowercase().as_str() {
+        "running" | "active" | "planning" | "testing" => (ACCENT.gamma_multiply(0.16), Stroke::NONE, ACCENT),
+        "ready" | "merged" | "accepted" | "complete" | "done" => (ACCENT, Stroke::NONE, ON_ACCENT),
+        "reviewing" | "premium review" | "in review" => (HIGH, Stroke::NONE, TEXT),
+        "paused" => (Color32::TRANSPARENT, Stroke::new(1.0, LINE_STRONG), TEXT),
+        "blocked" | "failed" | "declined" => (Color32::TRANSPARENT, Stroke::new(1.5, FAINT), TEXT),
+        _ => (color.gamma_multiply(0.14), Stroke::NONE, color),
+    };
     Frame::new()
-        .fill(color.gamma_multiply(0.14))
-        .corner_radius(10)
-        .inner_margin(Margin { left: 9, right: 10, top: 3, bottom: 3 })
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(11)
+        .inner_margin(Margin { left: 9, right: 9, top: 4, bottom: 4 })
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().item_spacing.x = 5.0;
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(6.0, 14.0), Sense::hover());
                 match live {
-                    Some(time) => status_dot(ui.painter(), r.center(), color, true, time),
+                    Some(time) => status_dot(ui.painter(), r.center(), ink, true, time),
                     None => {
-                        ui.painter().circle_filled(r.center(), 3.0, color);
+                        ui.painter().circle_filled(r.center(), 3.0, ink);
                     }
                 }
-                ui.label(RichText::new(sentence(text)).font(caption()).color(color));
+                ui.label(RichText::new(sentence(text)).font(caption()).color(ink));
             });
         })
         .response
@@ -254,10 +266,11 @@ pub fn segmented(ui: &mut Ui, id: Id, options: &[&str], selected: usize, time: f
     let seg = rect.width() / n;
     let x = motion::follow(ui.ctx(), id.with("thumb"), selected as f32, time);
     let p = ui.painter().clone();
-    p.rect(rect, rect.height() / 2.0, RAISED, Stroke::new(1.0, LINE), StrokeKind::Inside);
-    let thumb = Rect::from_min_size(pos2(rect.left() + seg * x, rect.top()), vec2(seg, rect.height())).shrink(4.0);
-    paint::shadow(&p, thumb, thumb.height() / 2.0, 8.0, 0.25);
-    p.rect(thumb, thumb.height() / 2.0, HIGH, Stroke::new(1.0, LINE_STRONG), StrokeKind::Inside);
+    // the PC's segmented control: corners of 10, a 3 pt inset and a `surface` thumb with a hairline
+    p.rect(rect, R_CONTROL, RAISED, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    let thumb = Rect::from_min_size(pos2(rect.left() + seg * x, rect.top()), vec2(seg, rect.height())).shrink(3.0);
+    paint::shadow(&p, thumb, R_CONTROL - 3.0, 8.0, 0.25);
+    p.rect(thumb, R_CONTROL - 3.0, SURFACE, Stroke::new(1.0, LINE_STRONG), StrokeKind::Inside);
     let mut picked = None;
     for (i, label) in options.iter().enumerate() {
         let r = Rect::from_min_size(pos2(rect.left() + seg * i as f32, rect.top()), vec2(seg, rect.height()));
@@ -273,6 +286,30 @@ pub fn segmented(ui: &mut Ui, id: Id, options: &[&str], selected: usize, time: f
         }
     }
     picked
+}
+
+/// A setting with a switch at its end: its name, a line on what it means (none when empty) and the switch. The whole
+/// row is the target. On is a mint track with a dark knob at its right end, so it never reads by colour alone.
+pub fn switch_row(ui: &mut Ui, title: &str, hint: &str, on: bool, h: f32, time: f64) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h.max(TAP)), Sense::click());
+    let k = motion::follow(ui.ctx(), Id::unique(("switch", title)), on as u8 as f32, time);
+    let p = ui.painter();
+    let track = Rect::from_min_size(pos2(rect.right() - 46.0, rect.center().y - 13.0), vec2(46.0, 26.0));
+    p.rect(track, 13.0, HIGH.lerp_to_gamma(ACCENT, k), Stroke::new(1.0, LINE_STRONG.gamma_multiply(1.0 - k)), StrokeKind::Inside);
+    let knob = pos2(track.left() + 13.0 + 20.0 * k, track.center().y);
+    p.circle_filled(knob, 9.0, MUTED.lerp_to_gamma(ON_ACCENT, k));
+    let w = rect.width() - track.width() - 16.0;
+    let t = elided(ui, title, semibold(15.0), TEXT, w);
+    let top = |full: f32| rect.center().y - full / 2.0;
+    if hint.is_empty() {
+        p.galley(pos2(rect.left(), top(t.size().y)), t, TEXT);
+        return resp;
+    }
+    let g = elided(ui, hint, caption(), MUTED, w);
+    let y = top(t.size().y + 2.0 + g.size().y);
+    p.galley(pos2(rect.left(), y + t.size().y + 2.0), g, MUTED);
+    p.galley(pos2(rect.left(), y), t, TEXT);
+    resp
 }
 
 /// Labelled text field: caption label, raised fill, a flat accent ring while focused. `kind` picks the phone's
@@ -294,7 +331,7 @@ fn field_inner(ui: &mut Ui, id: Option<Id>, label: &str, value: &mut String, hin
         edit = edit.id(id);
     }
     let resp = edit
-        .hint_text(RichText::new(hint).color(FAINT))
+        .hint_text(RichText::new(hint).color(MUTED))
         .password(kind == ime::Field::Secret)
         .font(FontId::proportional(16.0))
         .desired_width(f32::INFINITY)
@@ -307,7 +344,7 @@ fn field_inner(ui: &mut Ui, id: Option<Id>, label: &str, value: &mut String, hin
         resp.surrender_focus();
     }
     if resp.has_focus() {
-        focus_ring(ui.painter(), resp.rect.expand(2.5), R_CONTROL + 4.5);
+        focus_ring(ui.painter(), resp.rect.expand(2.5), R_CONTROL + 2.5);
     }
     ui.add_space(2.0);
     resp
@@ -330,29 +367,27 @@ pub fn bar_in(p: &Painter, rect: Rect, frac: f32, color: Color32) {
     p.rect_filled(Rect::from_min_size(rect.min, vec2(w.max(h), h)), h / 2.0, color);
 }
 
-/// The focus ring of a field: a flat accent outline.
+/// The focus ring of a field: one solid 2 pt accent ring, as on the PC (no halo, no tint).
 pub fn focus_ring(p: &Painter, rect: Rect, radius: f32) {
-    p.rect_stroke(rect, radius, Stroke::new(2.0, ACCENT.gamma_multiply(0.7)), StrokeKind::Middle);
+    p.rect_stroke(rect, radius, Stroke::new(2.0, ACCENT), StrokeKind::Middle);
 }
 
 /// Centred empty state: a large icon on a raised disc, a headline and one line of help.
 pub fn empty_state(ui: &mut Ui, kind: Icon, title: &str, body_text: &str) {
     ui.add_space(28.0);
     ui.vertical_centered(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::hover());
+        // the PC's empty state: a 56 rounded square with a hairline, a 16 / 600 title and a 13 line of help
+        let (r, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
         let p = ui.painter();
-        p.circle_filled(r.center(), 32.0, RAISED);
-        icon(p, kind, r.center(), 28.0, MUTED);
-        ui.add_space(8.0);
-        ui.label(RichText::new(title).font(title_font()).color(TEXT));
-        ui.label(RichText::new(body_text).font(body()).color(MUTED));
+        p.rect(r, R_CARD, RAISED, Stroke::new(1.0, LINE), StrokeKind::Inside);
+        icon(p, kind, r.center(), 26.0, MUTED);
+        ui.add_space(12.0);
+        ui.label(RichText::new(title).font(semibold(16.0)).color(TEXT));
+        ui.label(RichText::new(body_text).font(FontId::proportional(13.0)).color(MUTED));
     });
     ui.add_space(8.0);
 }
 
-fn title_font() -> FontId {
-    semibold(18.0)
-}
 
 /// One line, cut with "…" at `max_w`.
 pub fn elided(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32) -> Arc<Galley> {
@@ -386,10 +421,15 @@ pub fn centered(ui: &Ui, rect: Rect, text: &str, font: FontId, color: Color32, r
     r
 }
 
-/// Enters from 12 pt below while fading in; `k` is its 0..1 progress. Always the same scope, so widget ids stay
-/// stable. Until it is in place it takes no taps: its controls are hit where they will land, not where they show.
+/// Settles into place: fades in from 6 pt below at 98.5 % of its size, the PC's entrance (a short rise, no bounce).
+/// `k` is its 0..1 progress. Always the same scope, so widget ids stay stable. Until it is in place it takes no
+/// taps: its controls are hit where they will land, not where they show.
 pub fn rise<R>(ui: &mut Ui, k: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let tf = TSTransform::from_translation(vec2(0.0, (1.0 - k) * 12.0));
+    let origin = pos2(ui.max_rect().center().x, ui.cursor().top());
+    let s = 1.0 - 0.015 * (1.0 - k);
+    let tf = TSTransform::from_translation(vec2(0.0, (1.0 - k) * 6.0) + origin.to_vec2())
+        * TSTransform::from_scaling(s)
+        * TSTransform::from_translation(-origin.to_vec2());
     let out = ui.with_visual_transform(tf, |ui| {
         ui.multiply_opacity(k);
         add(ui)
@@ -401,21 +441,17 @@ pub fn rise<R>(ui: &mut Ui, k: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     out.inner
 }
 
-/// A soft ring that swells out of a live dot. Callers keep the live repaint on while it shows.
-pub fn pulse(p: &Painter, c: Pos2, r: f32, color: Color32, time: f64) {
-    if motion::reduced() {
-        return;
-    }
-    let f = (time * 0.8).fract() as f32;
-    p.circle_filled(c, r + 8.0 * motion::ease(f), color.gamma_multiply(0.3 * (1.0 - f)));
+/// A small status dot (7, as the PC's). While `live` it breathes: its opacity eases down to 45 % and back every
+/// 1.8 s, the PC's pulse, with no ring swelling out of it. Callers keep the live repaint on while it shows.
+pub fn status_dot(p: &Painter, c: Pos2, color: Color32, live: bool, time: f64) {
+    let k = if live && !motion::reduced() { breath(time) } else { 1.0 };
+    p.circle_filled(c, 3.5, color.gamma_multiply(k));
 }
 
-/// A small status dot, pulsing while `live`.
-pub fn status_dot(p: &Painter, c: Pos2, color: Color32, live: bool, time: f64) {
-    if live {
-        pulse(p, c, 4.0, color, time);
-    }
-    p.circle_filled(c, 4.0, color);
+/// The live pulse's opacity at `time`: 1 at rest, 0.45 half way through each 1.8 s breath, eased both ways.
+pub fn breath(time: f64) -> f32 {
+    let f = (time / 1.8).fract() as f32;
+    1.0 - 0.55 * (0.5 - 0.5 * (std::f32::consts::TAU * f).cos())
 }
 
 /// Painter text with tracking, anchored like `Painter::text`.
@@ -429,6 +465,13 @@ pub fn text_at(p: &Painter, pos: Pos2, anchor: Align2, text: &str, font: FontId,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_live_dot_breathes_like_the_pcs() {
+        assert!((breath(0.0) - 1.0).abs() < 1e-4 && (breath(1.8) - 1.0).abs() < 1e-3, "at rest at each end");
+        assert!((breath(0.9) - 0.45).abs() < 1e-3, "45 % half way, as the PC's keyframe");
+        assert!((0..100).all(|i| (0.449..=1.0).contains(&breath(i as f64 * 0.037))));
+    }
 
     #[test]
     fn sentence_case_for_statuses() {

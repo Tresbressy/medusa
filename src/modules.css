@@ -275,7 +275,7 @@
 }
 .history-totals dd {
   margin: 6px 0 0;
-  font: 650 30px/1.15 var(--display);
+  font: 600 30px/1.15 var(--display);
   letter-spacing: -0.02em;
 }
 .history-success {
@@ -414,4 +414,32 @@
 aside kbd {
   margin-left: auto;
   white-space: nowrap;
+}
+/* The keyboard shortcuts sheet (Ctrl+/). */
+.shortcut-list {
+  display: grid;
+  gap: var(--s2);
+  margin: var(--s4) 0 0;
+}
+.shortcut-list > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s4);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--line);
+}
+.shortcut-list dd {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+}
+.shortcut-list kbd {
+  min-width: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--raised);
+  font: 600 12px/1.6 var(--sans);
+  text-align: center;
 }

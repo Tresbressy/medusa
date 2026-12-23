@@ -261,6 +261,42 @@ pub struct Run {
     /// or malformed reads as None, and the phone counts the accepted tasks instead.
     #[serde(deserialize_with = "progress")]
     pub progress: Option<Progress>,
+    /// What the run's agent calls cost so far, as the CLIs report it (`runs[].spent`). None from an older desktop,
+    /// before the first call reports, or when malformed.
+    #[serde(deserialize_with = "spent")]
+    pub spent: Option<Spent>,
+}
+
+/// A run's cost: dollars (0 when the CLIs report none, as on a subscription) and tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spent {
+    pub usd: f64,
+    pub tokens: u64,
+}
+
+impl Spent {
+    /// "$0.42 · 12,345 tokens", or "12,345 tokens" with no dollar figure: the PC's Cost line.
+    pub fn line(&self) -> String {
+        let mut digits = self.tokens.to_string();
+        let mut grouped = String::new();
+        while digits.len() > 3 {
+            let tail = digits.split_off(digits.len() - 3);
+            grouped = format!(",{tail}{grouped}");
+        }
+        let tokens = format!("{digits}{grouped} tokens");
+        if self.usd > 0.0 { format!("${:.2} · {tokens}", self.usd) } else { tokens }
+    }
+}
+
+/// `{usd, tokens}` with finite, non-negative numbers; anything else reads as None. A run with nothing spent yet
+/// (0 tokens) has no cost line either.
+fn spent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Spent>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let n = |k: &str| v.get(k).and_then(|x| x.as_f64()).filter(|n| n.is_finite() && *n >= 0.0 && *n < 1e15);
+    Ok(match (n("usd"), n("tokens")) {
+        (Some(usd), Some(tokens)) if tokens >= 1.0 => Some(Spent { usd, tokens: tokens as u64 }),
+        _ => None,
+    })
 }
 
 /// A run's plan counted by the desktop: `done` of `total` steps.
@@ -377,6 +413,8 @@ pub enum Msg {
     Done(String, Result<Option<String>, String>),
     /// One task's changes (run id, task id): the diff and whether the desktop cut it short.
     Diff(String, String, Diff),
+    /// A finished run's recap (run id, what it shows), as the PC drew it, or why it couldn't be.
+    Recap(String, crate::recap::Show, Result<Recap, String>),
     /// What a voice recording says, written down by the desktop, or why it couldn't be.
     Heard(Result<String, String>),
 }
@@ -674,6 +712,44 @@ pub fn spawn_diff(base: String, token: String, run: String, task: String, tx: Se
             Err(e) => Err(reason(&e)),
         };
         let _ = tx.send(Msg::Diff(run, task, out));
+        ctx.request_repaint();
+    });
+}
+
+/// A finished run's recap: the PNG to share, the words that go with it (never the goal), and the picture on screen.
+#[derive(Clone)]
+pub struct Recap {
+    pub png: std::sync::Arc<[u8]>,
+    pub text: String,
+    pub picture: eframe::egui::TextureHandle,
+}
+
+/// Has the desktop draw a run's recap (`GET /api/recap`) and decodes it, off the UI thread. The goal is asked for only
+/// when the user switched it on.
+pub fn spawn_recap(base: String, token: String, run: String, show: crate::recap::Show, tx: Sender<Msg>, ctx: Context) {
+    std::thread::spawn(move || {
+        let res = action_agent()
+            .get(format!("{base}/api/recap"))
+            .query("run", &run)
+            .query("goal", if show.0 { "1" } else { "0" })
+            .query("cost", if show.1 { "1" } else { "0" })
+            .header("Authorization", format!("Bearer {token}"))
+            .call();
+        let out = match res {
+            Ok(mut r) => {
+                let v: serde_json::Value = serde_json::from_str(&r.body_mut().read_to_string().unwrap_or_default()).unwrap_or_default();
+                match (r.status().as_u16(), v["error"].as_str()) {
+                    (200, _) => crate::recap::decode(&ctx, &v).ok_or_else(|| "The picture couldn't be read".to_string()),
+                    (401, _) => Err(UNPAIRED.into()),
+                    // a desktop from before recaps knows no such page
+                    (404, Some("Not found")) => Err("Update Medusa on your PC to share recaps".into()),
+                    (_, Some(e)) => Err(e.into()),
+                    (code, None) => Err(format!("HTTP {code}")),
+                }
+            }
+            Err(e) => Err(reason(&e)),
+        };
+        let _ = tx.send(Msg::Recap(run, show, out));
         ctx.request_repaint();
     });
 }
@@ -1014,6 +1090,24 @@ mod tests {
     }
 
     #[test]
+    fn a_runs_cost_parses_and_reads_like_the_pcs() {
+        let json = r#"{"runs":[
+            {"id":"a","spent":{"usd":0.4249,"tokens":1234567}},
+            {"id":"b","spent":{"usd":0,"tokens":812}},
+            {"id":"c","spent":null},
+            {"id":"d","spent":{"usd":"x","tokens":5}},
+            {"id":"e","spent":{"usd":-1,"tokens":5}},
+            {"id":"f","spent":{"usd":0,"tokens":0}},
+            {"id":"g"}]}"#;
+        let s: Snapshot = serde_json::from_str(json).expect("a cost never drops the update");
+        assert_eq!(s.runs[0].spent.map(|c| c.line()).as_deref(), Some("$0.42 · 1,234,567 tokens"));
+        assert_eq!(s.runs[1].spent.map(|c| c.line()).as_deref(), Some("812 tokens"), "no dollars on a subscription");
+        for r in &s.runs[2..] {
+            assert_eq!(r.spent, None, "{}: missing, null, broken or nothing yet", r.id);
+        }
+    }
+
+    #[test]
     fn checklist_fields_parse_and_tolerate_old_and_broken_desktops() {
         let long = "x".repeat(300);
         let json = format!(r#"{{"runs":[
@@ -1179,7 +1273,7 @@ mod tests {
                 Msg::Ping => pings += 1,
                 Msg::Live(_) => panic!("the stream sends snapshots through its slot"),
                 Msg::Down(why) => panic!("stream ended: {why}"),
-                Msg::Done(..) | Msg::Diff(..) | Msg::Heard(..) => panic!("no action was sent"),
+                Msg::Done(..) | Msg::Recap(..) | Msg::Diff(..) | Msg::Heard(..) => panic!("no action was sent"),
             }
         }
         assert!(notices <= 2, "two snapshots, so at most two notices; the three pings carried none ({notices})");

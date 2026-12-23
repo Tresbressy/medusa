@@ -309,14 +309,59 @@ fn a_toast_waiting_to_fade_does_not_keep_the_app_repainting() {
 
 #[test]
 fn system_bar_insets_survive_odd_screen_sizes() {
-    assert_eq!(bars(30.0, 760.0, 800.0), (30.0, 40.0));
-    assert_eq!(bars(30.0, 300.0, 800.0).1.round(), 480.0, "a keyboard taller than 60 % of the screen is capped");
+    let none = Safe::default();
+    assert_eq!(bars(none, 30.0, 760.0, 800.0), (30.0, 40.0));
+    assert_eq!(bars(none, 30.0, 300.0, 800.0).1.round(), 480.0, "a keyboard taller than 60 % of the screen is capped");
     // a window shrunk to almost nothing (split screen, a resize mid-way) leaves less than 16 pt for the cap
-    let (top, bottom) = bars(30.0, 10.0, 20.0);
+    let (top, bottom) = bars(none, 30.0, 10.0, 20.0);
     assert!(top.is_finite() && (0.0..=20.0).contains(&bottom), "{bottom}");
-    for (t, b, h) in [(f32::NAN, f32::NAN, f32::NAN), (30.0, 700.0, f32::NAN), (f32::INFINITY, 0.0, 0.0), (30.0, f32::NAN, 800.0)] {
-        let (top, bottom) = bars(t, b, h);
-        assert!(top.is_finite() && bottom.is_finite() && bottom >= 0.0, "{t} {b} {h} gave {top} {bottom}");
+    let odd = [Safe::default(), Safe { top: Some(f32::NAN), bottom: Some(-3.0) }, Safe { top: Some(f32::INFINITY), bottom: None }];
+    for safe in odd {
+        for (t, b, h) in [(f32::NAN, f32::NAN, f32::NAN), (30.0, 700.0, f32::NAN), (f32::INFINITY, 0.0, 0.0), (30.0, f32::NAN, 800.0)] {
+            let (top, bottom) = bars(safe, t, b, h);
+            assert!(top.is_finite() && bottom.is_finite() && top >= 0.0 && bottom >= 0.0, "{t} {b} {h} gave {top} {bottom}");
+        }
+    }
+}
+
+#[test]
+fn the_header_sits_right_under_each_phones_own_status_bar() {
+    // (name, screen in points, status bar with any cutout, navigation bar, where the content view used to start
+    // with the default theme's invisible action bar under the status bar)
+    let phones = [
+        ("small 16:9", vec2(360.0, 640.0), 24.0, 48.0),
+        ("tall 20:9, punch-hole", vec2(412.0, 915.0), 52.0, 24.0),
+        ("notch", vec2(393.0, 852.0), 47.0, 34.0),
+        ("narrow 21:9", vec2(360.0, 840.0), 31.0, 16.0),
+        ("tablet", vec2(800.0, 1280.0), 24.0, 48.0),
+        ("foldable inner", vec2(673.0, 841.0), 40.0, 20.0),
+    ];
+    for (name, size, status, nav) in phones {
+        let safe = Safe { top: Some(status), bottom: Some(nav) };
+        let action_bar = status + 56.0;
+        let (top, bottom) = bars(safe, action_bar, size.y - nav, size.y);
+        assert_eq!(top, status, "{name}: the header starts under the status bar, not under a hidden action bar");
+        assert_eq!(bottom, nav, "{name}: the tabs sit on the navigation bar");
+        // no keyboard: the content view ends at the navigation bar; with one it ends above it
+        let (_, kb) = bars(safe, status, size.y - 300.0, size.y);
+        assert_eq!(kb, 300.0, "{name}: the keyboard is the bottom inset while it is up");
+        // the phone hasn't measured its bars yet: the content view decides, the header still under the status bar
+        assert_eq!(bars(Safe::default(), status, size.y - nav, size.y), (status.max(24.0), nav.max(16.0)), "{name}");
+
+        // and on screen: the header's round button is the capsule row's first piece, right under the status bar
+        let mut phone = Phone::paired();
+        phone.size = size;
+        phone.ctx.data_mut(|d| d.insert_temp(Id::unique("test-insets"), (top, bottom)));
+        phone.idle(0.6);
+        let left = Phone::spot("header-left");
+        let want = status + (BAR_H - CAPSULE_H) / 2.0;
+        assert!((left.top() - want).abs() < 0.5, "{name}: the header's button starts at {} (want {want})", left.top());
+        assert!(left.top() < size.y * 0.1, "{name}: the header is in the top tenth of the screen, at {}", left.top());
+        let composer = Phone::spot("composer");
+        assert!(composer.bottom() <= size.y - nav - TAB_H, "{name}: the composer clears the tabs and the navigation bar");
+        assert!(composer.left() >= 0.0 && composer.right() <= size.x, "{name}: the composer spans the screen inside its edges");
+        let want_w = size.x.min(CHROME_W) - 24.0;
+        assert!((composer.width() - want_w).abs() < 1.0 && (composer.center().x - size.x / 2.0).abs() < 1.0, "{name}: the composer is {} wide, centred (want {want_w})", composer.width());
     }
 }
 
@@ -2983,8 +3028,12 @@ fn thinking_power_in_the_plus_sheet_picks_a_level_the_desktop_keeps() {
 }
 
 #[test]
-fn base64_matches_the_standard() {
-    assert_eq!([crate::base64(b""), crate::base64(b"M"), crate::base64(b"Ma"), crate::base64(b"Man"), crate::base64(&[255, 0, 254, 1])], ["", "TQ==", "TWE=", "TWFu", "/wD+AQ=="]);
+fn base64_matches_the_standard_both_ways() {
+    assert_eq!([crate::base64::encode(b""), crate::base64::encode(b"M"), crate::base64::encode(b"Ma"), crate::base64::encode(b"Man"), crate::base64::encode(&[255, 0, 254, 1])], ["", "TQ==", "TWE=", "TWFu", "/wD+AQ=="]);
+    for bytes in [&b""[..], b"M", b"Ma", b"Man", &[255, 0, 254, 1]] {
+        assert_eq!(crate::base64::decode(&crate::base64::encode(bytes)).as_deref(), Some(bytes));
+    }
+    assert_eq!([crate::base64::decode("TQ="), crate::base64::decode("T Q=")], [None, None], "not whole, not base64");
 }
 
 #[test]
@@ -3359,7 +3408,8 @@ fn rows_scrolled_under_the_header_never_peek_out_between_its_capsules() {
         phone.app.snap = Some(devshot::long(crate::demo::demo(now_ms()), now_ms()));
         phone.app.run = Some("r1".into());
         phone.idle(1.5); // a run opens at its newest, so its checklist has scrolled up under the header
-        let row = 30.0; // the capsules' middle
+        // across the capsules' height, so some row of words always lies under them, whatever the type sizes
+        let rows = [12.0, 18.0, 24.0, 30.0, 36.0, 42.0, 48.0];
         phone.time += 1.0 / 60.0;
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, phone.size)), time: Some(phone.time), ..Default::default() };
         let mut frame = eframe::Frame::_new_kittest();
@@ -3371,10 +3421,12 @@ fn rows_scrolled_under_the_header_never_peek_out_between_its_capsules() {
         for (i, c) in out.shapes.iter().enumerate().take(header) {
             let egui::Shape::Text(t) = &c.shape else { continue };
             let r = t.galley.rect.translate(t.pos.to_vec2());
-            if r.top() <= row && r.bottom() >= row && c.clip_rect.contains(pos2(r.center().x, row)) && !t.galley.text().trim().is_empty() {
-                seen += 1;
-                let k = (0..=8).map(|n| pos2(r.left() + r.width() * n as f32 / 8.0, row)).map(|p| cover_after(&out.shapes, i, p)).fold(1.0, f32::min);
-                assert!(k >= 0.9, "{size:?}: \"{}\" shows between the header's capsules ({k:.2} covered)", t.galley.text());
+            for row in rows {
+                if r.top() <= row && r.bottom() >= row && c.clip_rect.contains(pos2(r.center().x, row)) && !t.galley.text().trim().is_empty() {
+                    seen += 1;
+                    let k = (0..=8).map(|n| pos2(r.left() + r.width() * n as f32 / 8.0, row)).map(|p| cover_after(&out.shapes, i, p)).fold(1.0, f32::min);
+                    assert!(k >= 0.9, "{size:?}: \"{}\" shows between the header's capsules at {row} ({k:.2} covered)", t.galley.text());
+                }
             }
         }
         assert!(seen > 0, "{size:?}: a row lies under the header (the test checks something)");
@@ -3643,4 +3695,126 @@ fn a_merge_the_pc_must_confirm_says_so_instead_of_merged() {
     phone.idle(0.3);
     let text = phone.shown();
     assert!(text.contains("Confirm on your PC") && !text.contains("Merged"), "{text}");
+}
+
+/// A desktop that answers `GET /api/recap`, one connection at a time, with `status` and `reply`; the receiver gets
+/// each request's first line.
+fn recap_server(status: &str, reply: String) -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let (tx, rx) = channel();
+    let status = status.to_string();
+    std::thread::spawn(move || {
+        for sock in listener.incoming() {
+            let mut sock = sock.unwrap();
+            let head: Vec<String> = BufReader::new(sock.try_clone().unwrap()).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+            let resp = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len());
+            sock.write_all(resp.as_bytes()).unwrap();
+            if tx.send(head[0].clone()).is_err() {
+                return;
+            }
+        }
+    });
+    (port, rx)
+}
+
+impl Phone {
+    /// The project's ready run open, and its recap asked for from a desktop on `port`.
+    fn sharing(port: String) -> Self {
+        let mut phone = with_project();
+        phone.app.port = port;
+        phone.app.run = Some("r2".into());
+        phone.idle(1.5);
+        phone.tap(Phone::spot("share-recap").center());
+        phone
+    }
+
+    /// Frames until the picture asked for is there (or why not), then the sheet at rest.
+    fn drawn(&mut self) {
+        for _ in 0..500 {
+            self.idle(0.05);
+            if self.app.share.as_ref().is_some_and(|s| s.got.iter().any(|(k, _, r)| *k == s.show && r.is_some())) {
+                return self.idle(1.0);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the desktop's answer never arrived");
+    }
+}
+
+#[test]
+fn a_finished_runs_recap_goes_to_androids_share_sheet_without_the_goal_until_it_is_switched_on() {
+    use eframe::icon_data::IconDataExt;
+    let png = egui::IconData { rgba: [8, 14, 11, 255].repeat(9 * 16), width: 9, height: 16 }.to_png_bytes().unwrap();
+    let reply = serde_json::json!({ "png": crate::base64::encode(&png), "text": "Codex finished 1 task." }).to_string();
+    let (port, asked) = recap_server("200 OK", reply);
+    let mut phone = Phone::sharing(port);
+    assert_eq!(phone.app.sheet, Some(Sheet::Share));
+    let ask = || asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(ask(), "GET /api/recap?run=r2&goal=0&cost=1 HTTP/1.1", "the goal starts switched off");
+    phone.drawn();
+    let text = phone.shown();
+    for words in ["Share this run", "Show the goal", "Show tokens and cost", "Repository, branch, file and account names are never in the picture.", "Share picture"] {
+        assert!(text.contains(words), "{words}:\n{text}");
+    }
+    // the goal is asked for only once its switch is on; switching back shows the first picture without asking again
+    phone.tap(Phone::spot("recap-goal").center());
+    assert_eq!(ask(), "GET /api/recap?run=r2&goal=1&cost=1 HTTP/1.1");
+    phone.drawn();
+    phone.tap(Phone::spot("recap-goal").center());
+    phone.idle(0.5);
+    assert_eq!(phone.app.share.as_ref().unwrap().show, (false, true));
+    assert!(asked.try_recv().is_err(), "that picture is already here");
+    assert!(android::SHARED.with(|s| s.borrow().is_empty()), "nothing is shared before the button");
+    phone.tap(Phone::spot("recap-share").center());
+    assert_eq!(android::SHARED.with(|s| s.borrow().clone()), [(png, "Codex finished 1 task.".to_string())], "the PC's picture, byte for byte");
+    phone.idle(1.0);
+    assert!(phone.app.sheet.is_none() && phone.app.share.is_none(), "the sheet closes and lets its pictures go");
+    // opened again, the goal is off again
+    phone.tap(Phone::spot("share-recap").center());
+    assert_eq!(ask(), "GET /api/recap?run=r2&goal=0&cost=1 HTTP/1.1");
+}
+
+#[test]
+fn a_recap_the_pc_cannot_draw_says_why_and_can_be_tried_again() {
+    let (port, asked) = recap_server("404 Not Found", r#"{"error":"Not found"}"#.into());
+    let mut phone = Phone::sharing(port);
+    phone.drawn();
+    let text = phone.shown();
+    assert!(text.contains("Update Medusa on your PC to share recaps") && text.contains("Try again"), "{text}");
+    asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    phone.tap(Phone::spot("recap-share").center());
+    asked.recv_timeout(Duration::from_secs(5)).expect("asked again");
+    assert!(phone.app.sheet.is_some() && android::SHARED.with(|s| s.borrow().is_empty()));
+}
+
+#[test]
+fn only_a_finished_run_with_work_done_offers_a_recap() {
+    let has = |status: &str, tasks: &[&str]| recap::has_recap(&run_with(status, tasks));
+    assert!(has("ready", &["accepted"]) && has("merged", &["accepted", "blocked"]));
+    assert!(!has("active", &["accepted"]) && !has("cancelled", &["accepted"]) && !has("ready", &[]));
+    // the demo has no PC to draw one
+    let mut phone = with_project();
+    (phone.app.demo, phone.app.run) = (true, Some("r2".into()));
+    phone.idle(1.5);
+    phone.tap(Phone::spot("share-recap").center());
+    assert!(phone.app.sheet.is_none() && phone.app.toast.as_ref().is_some_and(|t| t.msg == DEMO_ONLY));
+}
+
+#[test]
+fn the_share_sheet_fits_small_and_large_phones() {
+    for size in [vec2(320.0, 568.0), vec2(360.0, 640.0), vec2(412.0, 915.0), vec2(800.0, 1280.0)] {
+        let mut phone = with_project();
+        phone.size = size;
+        (phone.app.port, phone.app.run) = ("1".into(), Some("r2".into())); // nothing answers there
+        phone.app.open_share(&phone.ctx.clone(), "r2");
+        phone.idle(1.5);
+        let (pic, goal, share) = (Phone::spot("recap-picture"), Phone::spot("recap-goal"), Phone::spot("recap-share"));
+        assert!(pic.top() > 40.0 && pic.bottom() < goal.top() && share.bottom() < size.y - 16.0, "{size:?}: {pic:?} {goal:?} {share:?}");
+        assert!((pic.width() / pic.height() - 9.0 / 16.0).abs() < 0.01, "the picture keeps its shape");
+        for (t, r) in phone.placed_texts() {
+            assert!(r.left() >= -0.5 && r.right() <= size.x + 0.5, "{size:?}: \"{t}\" runs off the side: {r:?}");
+        }
+    }
 }

@@ -98,7 +98,7 @@ impl App {
                         (None, true) => "Connect a new desktop",
                         (None, false) => "Connect to your desktop",
                     };
-                    rise(ui, motion::tween(time, at + 0.2, 0.35), |ui| heading(ui, title, display(27.0), TEXT));
+                    rise(ui, motion::tween(time, at + 0.2, motion::ENTER), |ui| heading(ui, title, display(27.0), TEXT));
                     if success.is_some() {
                         ui.add_space(2.0);
                         rise(ui, motion::tween(time, at + 0.4, 0.4), |ui| {
@@ -334,15 +334,23 @@ impl App {
             if !open.is_empty() {
                 let head_top = ui.cursor().top();
                 ui.add_space(26.0);
-                let k = motion::tween(time, enter + 0.1, 0.35);
-                rise(ui, k, |ui| section(ui, "Pick up where you left off"));
+                let k = motion::tween(time, enter + 0.1, motion::ENTER);
+                // the heading lines up with the cards' column, which a tablet centres
+                let w = ui.available_width().min(520.0);
+                let inset = (ui.available_width() - w) / 2.0;
+                rise(ui, k, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(inset);
+                        ui.vertical(|ui| section(ui, "Pick up where you left off"));
+                    })
+                });
                 measured.1 = ui.cursor().top() - head_top;
                 let rows_top = ui.cursor().top();
-                let w = ui.available_width().min(520.0);
                 ui.vertical_centered(|ui| {
                     ui.set_max_width(w);
                     for (i, run) in open.iter().enumerate() {
-                        let k = motion::stagger(time, enter + 0.2, i, 0.35);
+                        let k = motion::stagger(time, enter + 0.2, i, motion::ENTER);
                         let goal = !self.growing(&run.id);
                         let resp = rise(ui, k, |ui| tap_card(ui, ("open", &run.id), |ui| open_run_row(ui, run, goal, time)));
                         // the run grows out of its card
@@ -467,7 +475,7 @@ impl App {
                     }
                     // the facts as a short list with bold labels
                     let agents = run_agents(&run);
-                    let facts: Vec<(&str, String)> = [("Branch", run.branch.clone()), ("Lead", run.lead.clone()), ("Workers", agents)].into_iter().filter(|(_, v)| !v.is_empty()).collect();
+                    let facts: Vec<(&str, String)> = [("Branch", run.branch.clone()), ("Lead", run.lead.clone()), ("Workers", agents), ("Cost", run.spent.map(|c| c.line()).unwrap_or_default())].into_iter().filter(|(_, v)| !v.is_empty()).collect();
                     if !facts.is_empty() {
                         ui.add_space(8.0);
                         for (label, value) in facts {
@@ -500,7 +508,7 @@ impl App {
                         let (done, total) = progress_of(&run);
                         let target = if total == 0 { 0.0 } else { done as f32 / total as f32 };
                         let shown = if motion::reduced() { target } else { ui.ctx().animate_value_with_time(Id::unique(("progress", &run.id)), target, 0.6) };
-                        let (r, _) = ui.allocate_exact_size(vec2(w, 4.0), Sense::hover());
+                        let (r, _) = ui.allocate_exact_size(vec2(w, PROGRESS_H), Sense::hover());
                         widgets::bar_in(ui.painter(), r, shown, progress_color(&run.status));
                         ui.add_space(6.0);
                         let n = run.tasks.len();
@@ -570,6 +578,16 @@ impl App {
             rise(ui, step(4), |ui| {
                 ui.add_enabled_ui(!self.busy && self.live(), |ui| {
                     let bw = ((ui.available_width() - 8.0) / 2.0).min(220.0);
+                    if crate::recap::has_recap(&run) {
+                        let b = pill(ui, "Share a recap", Some(Icon::Share), Kind::Secondary, bw);
+                        spot("share-recap", b.rect);
+                        if tapped(&b) && self.demo {
+                            self.say(DEMO_ONLY, WARN, time, 3.5);
+                        } else if tapped(&b) {
+                            self.hint(Anchor::Sheet, b.rect, R_CONTROL, SURFACE, time);
+                            self.open_share(ctx, &run.id);
+                        }
+                    }
                     ui.horizontal(|ui| {
                         if finished(st) {
                             // the same goal as a new run, from the latest code
@@ -722,7 +740,7 @@ impl App {
             ui.add_space(16.0);
             let ready = snap.agents.iter().filter(|a| a.ready).count();
             let done = snap.runs.iter().filter(|r| finished(&r.status)).count();
-            rise(ui, motion::tween(time, at + 0.1, 0.35), |ui| {
+            rise(ui, motion::tween(time, at + 0.1, motion::ENTER), |ui| {
                 card_with(ui, Margin::ZERO, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let agents = list_row(ui, Icon::Agents, MUTED, "Agents & usage", &format!("{ready} of {} ready", snap.agents.len()), true, true, false);
@@ -801,7 +819,7 @@ impl App {
             for (i, run) in made.iter().enumerate() {
                 let goal = !self.growing(&run.id);
                 let h = preview_height(ui, run, w, 150.0);
-                let resp = rise(ui, motion::stagger(time, at, i, 0.35), |ui| output_card(ui, run, &snap, now, w, h, goal));
+                let resp = rise(ui, motion::stagger(time, at, i, motion::ENTER), |ui| output_card(ui, run, &snap, now, w, h, goal));
                 self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time);
                 if tapped(&resp) {
                     self.hint(Anchor::Run(run.id.clone()), resp.rect, R_CARD, PAPER, time); // it grows out of this one, not another for the same run
@@ -834,7 +852,7 @@ impl App {
             let ready = snap.agents.iter().filter(|a| a.ready).count();
             let sub = if snap.refreshing { "Refreshing usage…".to_string() } else { format!("{ready} of {} agents ready", snap.agents.len()) };
             big_title(ui, "Desktop", Some((&sub, MUTED)));
-            rise(ui, motion::tween(time, at, 0.35), |ui| {
+            rise(ui, motion::tween(time, at, motion::ENTER), |ui| {
                 card_with(ui, Margin::ZERO, |ui| {
                     let name = if snap.app.is_empty() { "Your desktop".to_string() } else { format!("{} on your desktop", snap.app) };
                     let sub = if snap.root.is_empty() { self.base() } else { snap.root.clone() };
@@ -919,7 +937,7 @@ impl App {
                                         .show(ui);
                                     ime_action = ime::sync(ctx, &out.response, &mut draft, ime::Field::Prose);
                                     if out.response.has_focus() {
-                                        widgets::focus_ring(ui.painter(), out.response.rect.expand(2.5), R_CONTROL + 4.5);
+                                        widgets::focus_ring(ui.painter(), out.response.rect.expand(2.5), R_CONTROL + 2.5);
                                     }
                                     });
                                 });
@@ -971,7 +989,7 @@ impl App {
             } else {
                 // one grouped list, an agent per row split by hairlines; pull down to refresh the usage
                 let now = now_ms();
-                rise(ui, motion::tween(time, at + 0.05, 0.35), |ui| {
+                rise(ui, motion::tween(time, at + 0.05, motion::ENTER), |ui| {
                     card_with(ui, Margin { left: 16, right: 16, top: 4, bottom: 4 }, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let n = snap.agents.len();
@@ -990,7 +1008,7 @@ impl App {
                 (Icon::History, "History", format!("{done} done"), Page::History),
                 (Icon::Info, "About", format!("v{}", env!("CARGO_PKG_VERSION")), Page::About),
             ];
-            rise(ui, motion::tween(time, at + 0.1, 0.35), |ui| {
+            rise(ui, motion::tween(time, at + 0.1, motion::ENTER), |ui| {
                 card_with(ui, Margin::ZERO, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let n = rows.len();
@@ -1044,7 +1062,7 @@ impl App {
                         });
                     }
                     for (i, run) in runs.into_iter().enumerate() {
-                        let resp = rise(ui, motion::stagger(time, at, i, 0.35), |ui| tap_card(ui, ("run-card", &run.id), |ui| run_card(ui, run, now, time, live, &mut timer)));
+                        let resp = rise(ui, motion::stagger(time, at, i, motion::ENTER), |ui| tap_card(ui, ("run-card", &run.id), |ui| run_card(ui, run, now, time, live, &mut timer)));
                         self.anchor(Anchor::Run(run.id.clone()), resp.rect, R_CARD, SURFACE, time);
                         // a working run's status dot pulses (the only loop on the page), at the slow live rate
                         self.ambient |= live && working(&run.status);
@@ -1299,7 +1317,7 @@ fn run_card(ui: &mut Ui, run: &Run, now: f64, time: f64, live: bool, timer: &mut
         let frac = done as f32 / total as f32;
         let shown = ui.ctx().animate_value_with_time(Id::unique(("card-progress", &run.id)), frac, 0.6);
         ui.add_space(2.0);
-        bar(ui, shown, progress_color(&run.status), 4.0);
+        bar(ui, shown, progress_color(&run.status), PROGRESS_H);
     }
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
@@ -1374,7 +1392,7 @@ fn agent_row(ui: &mut Ui, a: &Agent, now: f64, last: bool) {
         let c = pos2(r.left() + 34.0, r.center().y);
         let shown = ui.ctx().animate_value_with_time(Id::unique(("left", &a.id)), a.left.unwrap_or(0.0) / 100.0, 0.7);
         let p = ui.painter();
-        match a.left.map(usage::level) {
+        match a.left.map(|_| usage::FILL) {
             Some(col) => {
                 paint::ring_gauge(p, c, 29.0, 5.0, shown, RAISED, |f| col.lerp_to_gamma(TEXT, 0.12 * (1.0 - f)));
                 widgets::text_at(p, c + vec2(0.0, -1.0), Align2::CENTER_CENTER, &format!("{:.0}", a.left.unwrap_or(0.0)), display(19.0), TEXT, -0.01);
@@ -1836,7 +1854,7 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
     let x = 34.0;
     let who = t.who().map(str::to_string);
     let chip_w = who.as_ref().map_or(0.0, |s| (ui.painter().layout_no_wrap(s.clone(), caption(), MUTED).size().x + 18.0).min(w * 0.36));
-    let title = widgets::wrapped(ui, &t.title, medium(15.0), if t.status == "accepted" { MUTED } else { TEXT }, w - x - chip_w - 8.0, 2);
+    let title = widgets::wrapped(ui, &t.title, medium(14.0), if t.status == "accepted" { MUTED } else { TEXT }, w - x - chip_w - 8.0, 2); // the PC's step title, 14 / 500
     let mut timer = false;
     let (line, line_color, right): (Option<String>, Color32, Option<String>) = match t.status.as_str() {
         "running" => {
@@ -1885,25 +1903,24 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
             if k < 1.0 {
                 motion::busy();
             }
-            let pop = 1.0 + 0.16 * (k * std::f32::consts::PI).sin();
+            let pop = 1.0 + 0.08 * (k * std::f32::consts::PI).sin(); // a small lift as it ticks, never a bounce
             p.circle_filled(c, 10.0 * pop, OK);
-            check_w(p, c, 13.0, motion::ease(k), ON_ACCENT, 2.2);
+            check_w(p, c, 13.0, motion::ease(k), ON_ACCENT, 1.6); // the PC's tick: 13 at a stroke of 1.6
         }
         "blocked" => {
-            p.circle_filled(c, 10.0, ERR);
-            p.line_segment([c + vec2(0.0, -5.0), c + vec2(0.0, 1.5)], Stroke::new(2.2, ON_ACCENT));
-            p.circle_filled(c + vec2(0.0, 5.0), 1.3, ON_ACCENT);
+            // the PC's blocked mark: the outline alert icon in full-strength text, with "Blocked" written out
+            icon(p, Icon::Alert, c, 20.0, ERR);
         }
         "running" | "reviewing" => {
             if live && !motion::reduced() {
                 // live status: an arc turns round the mark while the step is worked on, and only then
                 let a = time as f32 * 4.0;
-                p.circle_stroke(c, 9.5, Stroke::new(2.0, LIME.gamma_multiply(0.18)));
-                paint::round_line(p, &paint::arc_points(c, 9.5, a, 4.2), Stroke::new(2.0, LIME));
+                p.circle_stroke(c, 9.25, Stroke::new(1.5, LIME.gamma_multiply(0.18)));
+                paint::round_line(p, &paint::arc_points(c, 9.25, a, 4.2), Stroke::new(1.5, LIME));
             } else {
-                p.circle_stroke(c, 9.5, Stroke::new(2.0, LIME));
+                p.circle_stroke(c, 9.25, Stroke::new(1.5, LIME));
             }
-            p.circle_filled(c, 3.6, LIME);
+            p.circle_filled(c, 4.0, LIME); // the PC's mark: a 1.5 ring round an 8 dot
         }
         _ => {
             p.circle_stroke(c, 9.0, Stroke::new(1.5, FAINT));

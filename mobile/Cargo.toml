@@ -2,6 +2,7 @@
 name = "medusa-remote"
 version = "0.3.0"
 edition = "2024"
+publish = false
 
 [lib]
 name = "medusa_remote"
@@ -80,6 +81,8 @@ required = false
 [package.metadata.android.application]
 label = "Medusa"
 icon = "@mipmap/ic_launcher"
+# no action bar, the dark background from the first frame (res/values/styles.xml)
+theme = "@style/Theme.Medusa"
 uses_cleartext_traffic = true # plain http on the LAN
 has_code = true # android/MedusaActivity.java, added as classes.dex by android/build.ps1
 

@@ -11,9 +11,11 @@ import {
   AlarmClock,
   ArrowUpRight,
   RefreshCw,
+  Keyboard,
   SlidersHorizontal,
   Pause,
   GitBranch,
+  Flag,
   Smartphone,
   Settings as Gear,
 } from 'lucide-react'
@@ -25,7 +27,11 @@ import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
 import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles, noAgents } from './pages'
-import { Layer, Modal, Toast, ProfileForm, RunForm, ScheduleForm } from './dialogs'
+import { SharedBrowser } from './browser-view'
+import { ShareRace, ShareRun } from './share-dialog'
+import { Layer, Modal, Toast, StarPrompt, ProfileForm, RunForm, ScheduleForm, ShortcutSheet } from './dialogs'
+import { keysFor, shortcutFor, shortcuts, type ShortcutId } from './shortcuts'
+import { firstMerge, starKey } from './star'
 import {
   desktopPages,
   destinations,
@@ -44,7 +50,8 @@ import {
 } from './navigation'
 import { tapped, transit } from './morph'
 import { currentPlan } from './plan'
-import { accessLevels, powers, type State, type Settings, type Profile, type Update } from './types'
+import { accessLevels, powers, providers, type State, type Settings, type Profile, type Update } from './types'
+import { rings } from './usage-rings'
 import { TeamPage } from './team-ui'
 import { accessLabels, accessTitle, refreshLabel } from './labels'
 import { powerLabels, powerTitle } from './power'
@@ -106,6 +113,8 @@ function App() {
     [update, setUpdate] = useState<Update>({ version: '', status: 'idle' }),
     [page, go] = useState<Page>(location.hash === '#team-pool' && currentPlan().team ? 'Team workspace' : 'Chat'),
     [goal, write] = useState(''),
+    // The composer holds a teammate's plan from the Team workspace: the run it starts always asks for approval.
+    [fromTeam, setFromTeam] = useState(false),
     [attachments, setAttachments] = useState<Attachment[]>([]),
     [pickingFiles, setPickingFiles] = useState(false),
     [settings, configure] = useState<Settings>(),
@@ -134,6 +143,10 @@ function App() {
   const accessButton = useRef<HTMLButtonElement>(null)
   const powerButton = useRef<HTMLButtonElement>(null)
   const draftGeneration = useRef(0)
+  // Clearing the composer ends the teammate's draft, so your own next goal keeps your approvals setting.
+  useEffect(() => {
+    if (!goal.trim()) setFromTeam(false)
+  }, [goal])
   const slow = useAfter(!s)
   // Dialogs, menus and the palette turn out of the button that opened them, and back into it.
   const shownLayer = useRef({ modal: '' as ModalName, menu: '' as MenuName, palette: false })
@@ -175,6 +188,18 @@ function App() {
   }
   const setTheme = (next: string) => transit(() => setMode(next), { look: 'theme' })
   usePaletteHotkey(() => command(!shownLayer.current.palette && !document.querySelector('dialog[open]')))
+  // The keyboard shortcuts (shortcuts.ts). Not while a dialog or the palette is open, which take the keys.
+  const shortcutRun = useRef<(id: Exclude<ShortcutId, 'palette'>) => void>(undefined)
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const id = shortcutFor(e)
+      if (!id || e.defaultPrevented || shownLayer.current.palette || document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      shortcutRun.current?.(id)
+    }
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [])
   const dark = mode !== 'light'
   const recent = history === 'show'
   const sidebar = useRef<HTMLElement>(null)
@@ -276,6 +301,14 @@ function App() {
     if (s && !tray && (!at || at === document.body || at.closest('[inert]')))
       (shown ? surface : under).current?.focus({ preventScroll: true })
   }, [page, shown?.id])
+  // The star prompt: once, after a run is seen turning merged, unless it was already answered.
+  const [askStar, setAskStar] = useState(false)
+  const lastRuns = useRef<State['runs']>(undefined)
+  useEffect(() => {
+    if (!s) return
+    if (!tray && !localStorage.getItem(starKey) && firstMerge(lastRuns.current, s.runs)) setAskStar(true)
+    lastRuns.current = s.runs
+  }, [s?.runs])
   useEffect(() => {
     const stop = [
       api.listen('state', set),
@@ -348,7 +381,16 @@ function App() {
     edit(p || { id: '', provider: 'Codex', label: '', model: '', monitor: false, allowUnknown: false })
     open('profile')
   }
-  const toast = error && <Toast key={error} text={error} close={() => warn((e) => (e === error ? '' : e))} />
+  const star = askStar && (
+    <StarPrompt
+      star={() => send('star')}
+      close={() => {
+        localStorage.setItem(starKey, 'answered')
+        setAskStar(false)
+      }}
+    />
+  )
+  const toast = (error && <Toast key={error} text={error} close={() => warn((e) => (e === error ? '' : e))} />) || star
   if (tray) return <Tray state={s} send={send} refresh={refresh} toast={toast} />
   const runProps = { state: s, send, pending, setPending }
   const panel = inspected && <RunPanel key={inspected.id} run={inspected} {...runProps} />
@@ -385,8 +427,9 @@ function App() {
       // The composer's pills (approvals, thinking power) are what count, even if Run settings were opened before.
       const id: string = await api.send('start', {
         goal,
-        settings: { ...settings, access: s.settings.access, power: s.settings.power },
+        settings: { ...settings, access: fromTeam ? 'ask' : s.settings.access, power: s.settings.power },
         attachments: attachments.map(({ id }) => id),
+        from: fromTeam ? 'team' : undefined,
       })
       write((now) => (now === goal ? '' : now))
       setAttachments((now) => (now === attachments ? [] : now))
@@ -460,7 +503,7 @@ function App() {
     if (!state.root && !(await choose())) return
     open('start')
   }
-  function draft(text = '') {
+  function draft(text = '', team = false) {
     ++draftGeneration.current
     if (pickingFiles) void api.send('cancelAttachmentPick').catch(() => {})
     discardAttachments(attachments)
@@ -468,6 +511,7 @@ function App() {
       navigate('Chat')
       select('')
       write(text)
+      setFromTeam(team && !!text)
       setAttachments([])
     }
     const focus = () => input.current?.focus()
@@ -519,13 +563,34 @@ function App() {
   const reachable = destinations.filter((d) => [...places.map((p) => p.name), ...desktopPages(team)].includes(d.name))
   // Pausing acts on the run on screen when there is one, else on the one working.
   const pausable = shown ?? inspected ?? current
+  const toggleSidebar = () => {
+    if (panelMode) return closePanel()
+    if (!wide.matches) return setPanel('nav')
+    setPinned('open')
+    putPanel('nav')
+  }
+  const goTo: Partial<Record<ShortcutId, Page>> = { chat: 'Chat', tasks: 'Tasks', outputs: 'Outputs', desktop: 'Desktop', usage: 'Accounts' }
+  shortcutRun.current = (id) => {
+    const to = goTo[id]
+    if (to) return reachable.some((d) => d.name === to) ? navigate(to) : undefined
+    if (id === 'new') return draft()
+    if (id === 'refresh') return void send('refresh')
+    if (id === 'settings') return setPanel('settings')
+    if (id === 'sidebar') return toggleSidebar()
+    if (id === 'shortcuts') return open('shortcuts')
+  }
+  const pageKeys: Partial<Record<Page, string>> = Object.fromEntries(
+    Object.entries(goTo).map(([id, page]) => [page, keysFor(id as ShortcutId)]),
+  )
   const commands: PaletteCommand[] = [
-    { id: 'new', label: 'New run', icon: SquarePen, run: () => draft() },
-    ...reachable.map((p) => ({ id: 'go ' + p.name, label: 'Go to ' + p.name, icon: p.icon, run: () => navigate(p.name) })),
-    { id: 'settings', label: 'Settings', icon: Gear, run: () => setPanel('settings') },
+    { id: 'new', label: 'New run', hint: keysFor('new'), icon: SquarePen, run: () => draft() },
+    ...reachable.map((p) => ({ id: 'go ' + p.name, label: 'Go to ' + p.name, hint: pageKeys[p.name], icon: p.icon, run: () => navigate(p.name) })),
+    { id: 'settings', label: 'Settings', hint: keysFor('settings'), icon: Gear, run: () => setPanel('settings') },
+    { id: 'shortcuts', label: 'Keyboard shortcuts', hint: keysFor('shortcuts'), icon: Keyboard, run: () => open('shortcuts') },
     { id: 'repo', label: 'Select repository', hint: folder(s.root), icon: FolderOpen, run: choose },
-    { id: 'refresh', label: 'Refresh usage', icon: RefreshCw, run: () => send('refresh') },
+    { id: 'refresh', label: 'Refresh usage', hint: keysFor('refresh'), icon: RefreshCw, run: () => send('refresh') },
     { id: 'config', label: 'Run settings', icon: SlidersHorizontal, run: () => open('config') },
+    { id: 'race', label: 'Race two agents', icon: Flag, run: () => navigate('Intelligence') },
     { id: 'phone', label: 'Phone remote', icon: Smartphone, run: () => open('phone') },
     {
       id: 'theme',
@@ -608,8 +673,9 @@ function App() {
     access: accessLevels.map((level) => ({
       id: level,
       ...accessLabels[level],
-      checked: (s.settings.access ?? 'auto') === level,
+      checked: (fromTeam ? 'ask' : (s.settings.access ?? 'auto')) === level,
       warn: level === 'full',
+      ...(fromTeam && level !== 'ask' ? { disabled: true, detail: "Plans from teammates always ask first" } : {}),
       run: () => void send('settings', { ...s.settings, access: level }),
     })),
     // Also the project's: the next run, from here or the phone, picks its models by it (power.ts).
@@ -674,7 +740,10 @@ function App() {
         <Agents state={s} cfg={cfg} current={current} editProfile={editProfile} refresh={refresh} panel={panel} />
       )}
       {below === 'Accounts' && <Accounts state={s} send={send} editProfile={editProfile} refresh={refresh} />}
-      {below === 'Intelligence' && <Intelligence state={s} send={(op) => void send(op)} />}
+      {below === 'Intelligence' && (
+        <Intelligence state={s} send={send} shareRace={() => open('shareRace')} review={() => navigate('Outputs')} />
+      )}
+      {below === 'Browser' && <SharedBrowser state={s} send={send} />}
       {below === 'History' && (
         <>
           <Title page="History" />
@@ -687,7 +756,7 @@ function App() {
           <TeamPage
             key={below + ':' + s.root}
             root={s.root}
-            usePlan={draft}
+            usePlan={(plan, own) => draft(plan, !own)}
             pool={below === 'Team workspace'}
             navigate={navigate}
           />
@@ -719,6 +788,7 @@ function App() {
               close={closePanel}
               update={update}
               act={(step) => void send('update', step)}
+              usage={rings(s.probes, providers)}
             />
           ) : (
             <Preferences
@@ -747,12 +817,7 @@ function App() {
           status={projectStatus(all, shown)}
           panel={panelMode}
           rail={isWide && !panelMode}
-          toggle={() => {
-            if (panelMode) return closePanel()
-            if (!wide.matches) return setPanel('nav')
-            setPinned('open')
-            putPanel('nav')
-          }}
+          toggle={toggleSidebar}
           toggleRef={toggle}
           choose={choose}
           back={shown || !places.some((p) => p.name === page) ? back : undefined}
@@ -773,7 +838,7 @@ function App() {
           </div>
           {shown && (
             <div key={shown.id} ref={surface} tabIndex={-1} className="body run-layer">
-              <RunView run={shown} {...runProps} />
+              <RunView run={shown} share={() => open('share')} {...runProps} />
             </div>
           )}
         </div>
@@ -797,7 +862,7 @@ function App() {
             toolsRef={toolsButton}
             toolsOpen={menu === 'tools'}
             toggleTools={() => openMenu(shownLayer.current.menu === 'tools' ? '' : 'tools')}
-            access={s.settings.access ?? 'auto'}
+            access={fromTeam ? 'ask' : (s.settings.access ?? 'auto')}
             accessRef={accessButton}
             accessOpen={menu === 'access'}
             toggleAccess={() => openMenu(shownLayer.current.menu === 'access' ? '' : 'access')}
@@ -830,6 +895,9 @@ function App() {
               close={() => open('')}
             />
           )}
+          {modal === 'share' && shown && <ShareRun run={shown} send={send} close={() => open('')} />}
+          {modal === 'shareRace' && s.race && <ShareRace race={s.race} send={send} close={() => open('')} />}
+          {modal === 'shortcuts' && <ShortcutSheet list={shortcuts} close={() => open('')} />}
           {modal === 'phone' && (
             <Modal side title="Phone remote" close={() => open('')}>
               <RemoteSettings />

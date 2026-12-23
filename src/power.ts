@@ -60,3 +60,16 @@ export function tune(p: Profile, power: Power, probe: Probe | undefined, role: R
   }
   return p
 }
+
+// A small patch (at most this many characters, in at most 3 files) is reviewed on a lighter model at medium
+// effort: the lead's strong model is kept for large patches, for Max, and when the profile names its own model.
+// shortcut: size stands in for risk; add a check for security-sensitive paths if light reviews miss real bugs.
+export const SMALL_PATCH = 6000
+export function reviewer(raw: Profile, lead: Profile, power: Power, diff: string): Profile {
+  const files = (diff.match(/^diff --git /gm) ?? []).length
+  if (power === 'max' || raw.model || diff.length > SMALL_PATCH || files > 3) return lead
+  const effort = raw.effort || (power === 'low' ? 'low' : 'medium')
+  if (lead.provider === 'Claude Code') return { ...lead, model: 'sonnet', fallback: 'opus', effort }
+  if (lead.provider === 'Codex') return { ...lead, effort }
+  return lead
+}

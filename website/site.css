@@ -187,3 +187,17 @@ dialog .actions{margin-top:26px}
   .site-head .pill svg{width:14px;height:14px}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.pill,.site-head nav a[href^="#"],.site-head nav a[href^="#"]::after{transition:none}.pill:hover,.pill:active,.site-head nav a[href^="#"]:hover,.site-head nav a[href^="#"]:focus-visible,.site-head nav a[href^="#"]:active{transform:none}}
+
+/* Privacy policy and terms (legal.mjs) */
+.legal-head{padding-block:28px}
+.legal-body{max-width:760px;padding-bottom:40px}
+.legal-body h1{font-size:clamp(40px,6vw,64px);margin:12px 0 28px}
+.legal-body h2{font-size:28px;letter-spacing:-.03em;line-height:1.15;margin:44px 0 14px}
+.legal-body p,.legal-body li{color:var(--site-muted)}
+.legal-body strong{color:var(--site-text)}
+.legal-body a{color:var(--site-mint)}
+.legal-body code{font-size:.9em;color:var(--site-text)}
+.legal-table{overflow-x:auto;margin:18px 0}
+.legal-table table{border-collapse:collapse;min-width:560px;font-size:14px}
+.legal-table th,.legal-table td{text-align:start;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--site-line)}
+.legal-table td{color:var(--site-muted)}

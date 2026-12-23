@@ -7,6 +7,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -49,6 +50,7 @@ import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -86,6 +88,8 @@ public class MedusaActivity extends NativeActivity {
 
     /** The system gesture insets in pixels; the left one is the back gesture's strip. */
     private static native void onGestureInsets(int left, int right);
+    /** The status bar (with any notch or punch-hole) and the navigation bar, in pixels; the keyboard is not in them. */
+    private static native void onSafeInsets(int top, int bottom);
 
     /** A file picked with + : its name and bytes, or `error` (then `data` is null) saying why it can't be sent. */
     private static native void onPicked(String name, byte[] data, String error);
@@ -141,7 +145,7 @@ public class MedusaActivity extends NativeActivity {
         setUpIme();
         new Thread(this::copyVoiceModel, "voice-model").start();
         final View decor = getWindow().getDecorView();
-        decor.getViewTreeObserver().addOnGlobalLayoutListener(this::reportGestureInsets);
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(this::reportInsets);
         if (saved == null) deliver(getIntent()); // a recreated activity must not replay the old link
     }
 
@@ -193,7 +197,7 @@ public class MedusaActivity extends NativeActivity {
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) reportGestureInsets();
+        if (focused) reportInsets();
     }
 
     @Override
@@ -257,13 +261,45 @@ public class MedusaActivity extends NativeActivity {
         moveTaskToBack(true);
     }
 
-    /** The back gesture's strip at each edge (Android 10+, 0 with button navigation), sent to Rust when it changes. */
+    private int safeTop = -1, safeBottom = -1;
+
+    /** The window's insets, sent to Rust when they change: the system bars around the app, and the back gesture's
+     *  strips. */
+    private void reportInsets() {
+        WindowInsets wi = getWindow().getDecorView().getRootWindowInsets();
+        if (wi == null) return;
+        reportSafeInsets(wi);
+        reportGestureInsets(wi);
+    }
+
+    /** The status bar and any cutout above the app's header, and the navigation bar under its tabs, measured on this
+     *  phone (they differ from phone to phone: a tall punch-hole, a notch, gesture or button navigation). */
+    @SuppressWarnings("deprecation") // the stable insets are the only form before API 30
+    private void reportSafeInsets(WindowInsets wi) {
+        int top, bottom;
+        if (Build.VERSION.SDK_INT >= 30) {
+            Insets bars = wi.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            top = bars.top;
+            bottom = bars.bottom;
+        } else {
+            top = wi.getStableInsetTop();
+            bottom = wi.getStableInsetBottom();
+            if (Build.VERSION.SDK_INT >= 28 && wi.getDisplayCutout() != null) {
+                top = Math.max(top, wi.getDisplayCutout().getSafeInsetTop());
+                bottom = Math.max(bottom, wi.getDisplayCutout().getSafeInsetBottom());
+            }
+        }
+        if (top == safeTop && bottom == safeBottom) return;
+        safeTop = top;
+        safeBottom = bottom;
+        onSafeInsets(top, bottom);
+    }
+
+    /** The back gesture's strip at each edge (Android 10+, 0 with button navigation). */
     @SuppressWarnings("deprecation") // getSystemGestureInsets is the only form on API 29
-    private void reportGestureInsets() {
+    private void reportGestureInsets(WindowInsets wi) {
         int left = 0, right = 0;
         if (Build.VERSION.SDK_INT >= 29) {
-            WindowInsets wi = getWindow().getDecorView().getRootWindowInsets();
-            if (wi == null) return;
             Insets g = Build.VERSION.SDK_INT >= 30 ? wi.getInsets(WindowInsets.Type.systemGestures()) : wi.getSystemGestureInsets();
             left = g.left;
             right = g.right;
@@ -818,6 +854,40 @@ public class MedusaActivity extends NativeActivity {
                 onPicked("", null, "This phone has no file picker");
             }
         });
+    }
+
+    /**
+     * Called from Rust (src/android.rs) to share a run's recap: the PNG goes to the app's cache, ShareProvider lends
+     * it to the app picked in Android's share sheet, and {@code text} (UTF-8) goes with it as the post's words.
+     */
+    public void share(final byte[] png, final byte[] text) {
+        new Thread(() -> {
+            java.io.File dir = new java.io.File(getCacheDir(), ShareProvider.DIR);
+            dir.mkdirs();
+            long now = System.currentTimeMillis();
+            java.io.File[] old = dir.listFiles();
+            if (old != null) {
+                for (java.io.File f : old) {
+                    if (now - f.lastModified() > 86_400_000L) f.delete(); // a day is enough for any app to read it
+                }
+            }
+            java.io.File file = new java.io.File(dir, "medusa-run-" + now + ".png");
+            try (java.io.OutputStream out = new java.io.FileOutputStream(file)) {
+                out.write(png);
+            } catch (java.io.IOException full) {
+                file.delete();
+                runOnUiThread(() -> Toast.makeText(this, "No space to save the picture", Toast.LENGTH_LONG).show());
+                return;
+            }
+            Uri uri = new Uri.Builder().scheme("content").authority(ShareProvider.AUTHORITY).appendPath(file.getName()).build();
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("image/png");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_TEXT, utf8(text));
+            send.setClipData(ClipData.newRawUri(null, uri)); // carries the read permission through the chooser
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            runOnUiThread(() -> startActivity(Intent.createChooser(send, null)));
+        }, "share").start();
     }
 
     /**

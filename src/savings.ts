@@ -1,9 +1,19 @@
 // What a benchmark (bench.ts) found, in a form both the main process and the views can read.
-import type { Power } from './types'
+import type { CallRole, Power, Spent } from './types'
 
-export type Side = { usd: number; tokens: number; seconds: number; passed: number; total: number; error?: string }
+// The token parts (Spent) come from the CLIs when they report them; `by` splits a Medusa run by what each call was for.
+export type Side = Omit<Spent, 'usd' | 'tokens'> & {
+  usd: number
+  tokens: number
+  seconds: number
+  passed: number
+  total: number
+  error?: string
+  by?: Partial<Record<CallRole, Spent>>
+}
 export type Case = { name: string; plain?: Side; medusa?: Side }
-export type Bench = { at: number; power: Power; agent: string; running: boolean; cases: Case[]; error?: string }
+// `logs` is the folder holding each case's raw record (the plain call's output, the Medusa run as saved).
+export type Bench = { at: number; power: Power; agent: string; running: boolean; cases: Case[]; error?: string; logs?: string }
 
 // The totals the apps show: how much cheaper and faster Medusa was than the plain call (negative when it cost more),
 // and how many hidden checks each passed. Only finished cases count, so the numbers are measured, never filled in.
@@ -50,4 +60,79 @@ export function lines(b: Bench) {
       detail: 'Medusa ' + s.passed.medusa + ' of ' + s.passed.total + ', plain call ' + s.passed.plain,
     },
   ]
+}
+
+// Where the plain call did better than Medusa, one sentence each, per task and per measure. A published
+// benchmark always carries this list, even when it is short, so readers see the losses next to the wins.
+export function losses(b: Bench) {
+  const out: string[] = []
+  const usd = b.cases.some((c) => (c.plain?.usd ?? 0) > 0)
+  const cost = (x: Side) => (usd ? '$' + x.usd.toFixed(2) : x.tokens.toLocaleString('en-US') + ' tokens')
+  for (const c of b.cases) {
+    const p = c.plain
+    const m = c.medusa
+    if (!p || !m) continue
+    if (m.error) out.push(`${c.name}: the Medusa run did not finish (${m.error}).`)
+    if (p.passed > m.passed) out.push(`${c.name}: the plain call passed ${p.passed} of ${p.total} checks, Medusa ${m.passed}.`)
+    if (usd ? p.usd < m.usd : p.tokens < m.tokens) out.push(`${c.name}: the plain call cost ${cost(p)}, Medusa ${cost(m)}.`)
+    if (p.seconds < m.seconds) out.push(`${c.name}: the plain call took ${Math.round(p.seconds)} s, Medusa ${Math.round(m.seconds)} s.`)
+  }
+  return out
+}
+
+// What a benchmark run is published as: the totals, every task's raw numbers, where Medusa loses, and how it
+// was run. `meta` is filled in by the app at export time (versions, platform) so anyone can repeat it.
+export type Meta = { app: string; platform: string; exported: number }
+const roles: Record<CallRole, string> = { plan: 'planning', work: 'workers', review: 'reviews' }
+const num = (n?: number) => (n === undefined ? '-' : n.toLocaleString('en-US'))
+const parts = (x: Omit<Spent, 'usd'>) => [x.input, x.cacheWrite, x.cacheRead, x.output, x.calls].map(num).join(' | ')
+export function report(b: Bench, meta: Meta) {
+  const day = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+  const side = (x?: Side) =>
+    x
+      ? `$${x.usd.toFixed(2)} | ${x.tokens.toLocaleString('en-US')} | ${Math.round(x.seconds)} s | ${x.passed} of ${x.total}${x.error ? ' (' + x.error.replace(/\|/g, '/') + ')' : ''}`
+      : 'not run | | |'
+  const lost = losses(b)
+  const out = [
+    '# Medusa benchmark',
+    '',
+    `Run on ${day(b.at)} with ${b.agent || 'no agent'} at ${b.power} power, on Medusa ${meta.app} (${meta.platform}). Exported ${day(meta.exported)}.`,
+    '',
+  ]
+  if (b.error) out.push(`The run stopped early: ${b.error}`, '')
+  out.push(
+    '## Totals',
+    '',
+    ...lines(b).map((l) => `- **${l.label}:** ${l.value}. ${l.detail}.`),
+    '',
+    '## Every task',
+    '',
+    '| Task | Side | Cost | Tokens | Time | Checks passed |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...b.cases.flatMap((c) => [`| ${c.name} | Plain call | ${side(c.plain)} |`, `| ${c.name} | Medusa | ${side(c.medusa)} |`]),
+    '',
+    '## Where the tokens went',
+    '',
+    'Full-price input, cache writes, cache reads (cheap) and output, as each CLI reported them. A dash: the CLI did not report it.',
+    '',
+    '| Task | Side | Input | Cache write | Cache read | Output | Calls |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    ...b.cases.flatMap((c) => [
+      ...(c.plain ? [`| ${c.name} | Plain call | ${parts(c.plain)} |`] : []),
+      ...(c.medusa ? [`| ${c.name} | Medusa | ${parts(c.medusa)} |`] : []),
+      ...Object.entries(c.medusa?.by ?? {}).map(([role, x]) => `| ${c.name} | Medusa · ${roles[role as CallRole]} | ${parts(x!)} |`),
+    ]),
+    '',
+    '## Where Medusa loses',
+    '',
+    ...(lost.length
+      ? lost.map((l) => '- ' + l)
+      : ['In this run the plain call did not beat Medusa on any task or measure. One run is a small sample, so repeat it before relying on that.']),
+    '',
+    '## How to repeat it',
+    '',
+    "In Medusa, open Intelligence, choose Run benchmark, then Export results. The tasks and their hidden checks are in `src/bench.ts`, and the method is in `docs/BENCHMARK.md`. The files next to this report are each task's raw record: the plain call's output (`*-plain.log`) and the Medusa run as it was saved (`*-medusa.json`).",
+    '',
+  )
+  return out.join('\n')
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Linux version of build.ps1 for CI: release profile, signed with a debug key made for this build.
-# cargo-apk builds the native lib and manifest; this adds MedusaActivity.java as classes.dex, zipaligns and signs.
+# cargo-apk builds the native lib and manifest; this adds the Java in this folder as classes.dex and provider.xml to the
+# manifest (cargo-apk has no setting for a provider), zipaligns and signs.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 : "${ANDROID_HOME:?set ANDROID_HOME}" "${ANDROID_NDK_ROOT:?set ANDROID_NDK_ROOT}"
@@ -27,12 +28,19 @@ fi
 export CMAKE_TOOLCHAIN_FILE="$root/android/android.toolchain.cmake" WHISPER_DONT_GENERATE_BINDINGS=1 \
   GGML_NATIVE=OFF GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16
 cargo apk build --lib --release --features voice
-rm -rf "$tmp" && mkdir -p "$tmp/classes" "$tmp/dex"
-javac --release 11 -classpath "$jar" -d "$tmp/classes" android/MedusaActivity.java
+rm -rf "$tmp" && mkdir -p "$tmp/classes" "$tmp/dex" "$tmp/manifest"
+javac --release 11 -classpath "$jar" -d "$tmp/classes" android/*.java
 java -cp "$bt/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$jar" --output "$tmp/dex" \
   $(find "$tmp/classes" -name '*.class')
 cp "$out/medusa-remote-unaligned.apk" "$tmp/app.apk"
 (cd "$tmp/dex" && "$bt/aapt" add "$tmp/app.apk" classes.dex)
+# cargo-apk's manifest again, with the provider in it, compiled the same way and swapped in
+manifest="$(cat "$out/AndroidManifest.xml")"
+printf '%s' "${manifest/"</application>"/"$(cat android/provider.xml)</application>"}" > "$tmp/AndroidManifest.xml"
+"$bt/aapt" package -f -M "$tmp/AndroidManifest.xml" -S res -I "$jar" -F "$tmp/manifest.apk"
+(cd "$tmp/manifest" && jar xf ../manifest.apk AndroidManifest.xml && "$bt/aapt" remove "$tmp/app.apk" AndroidManifest.xml \
+  && "$bt/aapt" add "$tmp/app.apk" AndroidManifest.xml)
+"$bt/aapt" dump xmltree "$tmp/app.apk" AndroidManifest.xml | grep dev.medusa.remote.ShareProvider
 "$bt/zipalign" -f -p 4 "$tmp/app.apk" "$tmp/aligned.apk"
 "$bt/apksigner" sign --ks "$ks" --ks-key-alias androiddebugkey --ks-pass env:MEDUSA_KS_PASS \
   --out "$out/medusa-remote.apk" "$tmp/aligned.apk"

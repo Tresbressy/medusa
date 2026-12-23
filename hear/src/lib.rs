@@ -18,6 +18,12 @@ pub const FILES: [(&str, &str); 3] = [
     ("model-tiny-en-q80.gguf", "07997efe0b8d3577fc45d9b307ef578a01346f4088a5da4bd92377aaa3f72986"),
 ];
 
+/// The model files in `dir` that are missing or don't match their SHA-256, as (name, expected sum). Only these
+/// are downloaded; a file that is present and matches is used as it is.
+pub fn missing(dir: &Path) -> Vec<(&'static str, &'static str)> {
+    FILES.into_iter().filter(|(name, sum)| !std::fs::read(dir.join(name)).is_ok_and(|b| sha256(&b) == *sum)).collect()
+}
+
 /// The SHA-256 of `bytes` as lower-case hex.
 pub fn sha256(bytes: &[u8]) -> String {
     use sha2::Digest;
@@ -302,6 +308,20 @@ mod tests {
         for (name, sum) in FILES {
             assert!(sum.len() == 64 && sum.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{name}");
         }
+    }
+
+    #[test]
+    fn only_files_that_match_their_checksum_count_as_downloaded() {
+        let dir = std::env::temp_dir().join(format!("medusa-hear-missing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(missing(&dir).len(), 3, "an empty folder needs every file");
+        // A file with the right name but the wrong bytes (a cut download, a swapped file) is still missing.
+        std::fs::write(dir.join(FILES[0].0), b"not the model config").unwrap();
+        assert_eq!(missing(&dir).len(), 3);
+        // A leftover partial download is never mistaken for the file.
+        std::fs::write(dir.join(format!("{}.part", FILES[1].0)), b"half").unwrap();
+        assert!(missing(&dir).iter().any(|(n, _)| *n == FILES[1].0));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

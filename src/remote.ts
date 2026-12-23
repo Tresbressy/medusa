@@ -3,10 +3,11 @@ import type { Socket } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
-import { reasonUnavailable, type Limit, type State } from './types'
+import { reasonUnavailable, type Run, type State } from './types'
 import { progress, step } from './checklist'
 import { fromInt16, hearLimit } from './hear'
 import { lines } from './savings'
+import { hasRecap, type RecapShow } from './recap'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
@@ -39,54 +40,8 @@ export type PoolSnapshot = {
 // Only the selected repository is visible to the phone.
 export const projectRuns = (s: State) => s.runs.filter((r) => r.root === s.root)
 
-// A usage window as the phone shows it. `window` is "5h", "week" or a short name for any other limit.
-export type Window = { window: string; label: string; left: number | null; reset: number | null }
-const named: { window: string; label: string; match: RegExp }[] = [
-  // quota() names Codex windows "… 5h" / "… 7d" from windowDurationMins; Claude's rateLimitType is five_hour / seven_day.
-  { window: '5h', label: '5-hour', match: /(?:^|[\s_-])(?:5h|5[\s_-]?hours?|five[\s_-]?hours?|300m)$/i },
-  { window: 'week', label: 'Weekly', match: /(?:^|[\s_-])(?:7d|7[\s_-]?days?|seven[\s_-]?days?|weekly|week|10080m)$/i },
-]
-const human = (name: string) => {
-  const s = name
-    .replace(/[_-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    // Claude's model-specific windows: seven_day_opus reads "Opus weekly".
-    .replace(/^seven day (.+)$/i, '$1 weekly')
-    .replace(/^five hour (.+)$/i, '$1 5-hour')
-    .slice(0, 24)
-  return s ? s[0].toUpperCase() + s.slice(1) : 'Usage'
-}
-// Provider limits as at most four windows: 5-hour, then weekly, then the others. Several limits for one window
-// (e.g. per model group) count as the tightest one. The tightest window always stays in the list, in the last place
-// if the cap would drop it, so the snapshot's `left` is always the smallest `left` listed.
-export function windows(limits: Limit[], most = 4): Window[] {
-  const out: (Window & { order: number })[] = []
-  for (const l of limits) {
-    if (!l || typeof l.name !== 'string') continue
-    const kind = named.findIndex((k) => k.match.test(l.name.trim()))
-    const label = kind >= 0 ? named[kind].label : human(l.name)
-    const w: Window & { order: number } = {
-      window: kind >= 0 ? named[kind].window : label.toLowerCase().slice(0, 16),
-      label,
-      left: typeof l.left === 'number' && Number.isFinite(l.left) ? Math.max(0, Math.min(100, Math.floor(l.left))) : null,
-      reset: typeof l.reset === 'number' && Number.isFinite(l.reset) && l.reset > 0 ? l.reset : null,
-      order: kind >= 0 ? kind : named.length,
-    }
-    const same = out.findIndex((o) => o.window === w.window)
-    if (same < 0) out.push(w)
-    else if (w.left !== null && (out[same].left === null || w.left < out[same].left!)) out[same] = w
-  }
-  const sorted = out.sort((a, b) => a.order - b.order)
-  const kept = sorted.slice(0, most)
-  const low = tightest(sorted)
-  if (low !== null && tightest(kept) !== low && kept.length) kept[kept.length - 1] = sorted.find((w) => w.left === low)!
-  return kept.map(({ order, ...w }) => w)
-}
-const tightest = (ws: Window[]) => {
-  const known = ws.flatMap((w) => (w.left === null ? [] : [w.left]))
-  return known.length ? Math.min(...known) : null
-}
+export { windows, type Window } from './windows'
+import { tightest, windows } from './windows'
 
 export function snapshot(s: State, pool?: PoolSnapshot) {
   const runs = projectRuns(s)
@@ -296,6 +251,12 @@ export class Remote {
   // Paired phones, and a callback that saves the list whenever it changes (a pairing, a revoke, a day's first use).
   devices: Device[] = []
   onDevices: (d: Device[]) => void = () => {}
+  // Draws a finished run's recap: the PNG, and the words that go with it, which never hold the goal.
+  picture: (run: Run, show: RecapShow) => Promise<{ png: Buffer; text: string }> = async () => {
+    throw Error('Recaps are not set up on this PC')
+  }
+  // One picture at a time: each one opens a hidden window.
+  drawing: Promise<unknown> = Promise.resolve()
   // The open sockets of each paired phone, so revoking one cuts its event stream and keep-alive at once.
   sockets = new Map<Socket, string>()
   constructor(
@@ -473,6 +434,24 @@ export class Remote {
         if (!task) return send(404, { error: 'Task not found' }, fresh)
         const diff = task.diff ?? ''
         return send(200, { diff: diff.slice(0, diffLimit), cut: diff.length > diffLimit }, fresh)
+      }
+      // A finished run's recap, drawn here by the same code as the PC's share sheet, for the phone to share. The goal
+      // is in the picture only when the phone asks for it with goal=1.
+      if (req.method === 'GET' && url.pathname === '/api/recap') {
+        const run = projectRuns(this.state()).find((r) => r.id === url.searchParams.get('run'))
+        if (!run) return send(404, { error: 'Run not found' }, fresh)
+        if (!hasRecap(run)) return send(409, { error: 'The recap is ready once the run is' }, fresh)
+        const show = { goal: url.searchParams.get('goal') === '1', cost: url.searchParams.get('cost') !== '0' }
+        this.drawing = this.drawing.then(async () => {
+          if (res.destroyed) return // the phone closed its sheet while this waited its turn
+          try {
+            const { png, text } = await this.picture(run, show)
+            send(200, { png: png.toString('base64'), text }, fresh)
+          } catch (e: any) {
+            send(500, { error: e?.message || String(e) }, fresh)
+          }
+        })
+        return
       }
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, {

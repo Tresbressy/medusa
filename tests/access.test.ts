@@ -20,7 +20,7 @@ const fake: typeof probe = async (name) => ({
 const plan = JSON.stringify({
   tasks: [{ id: 't1', title: 'Write the checklist', files: ['notes.md'], minutes: 5, skill: 'Backend', depends: [], check: 'Present' }],
 })
-async function setup(agent: typeof invoke, settings: any = {}) {
+async function setup(agent: typeof invoke, settings: any = {}, from?: 'team') {
   const home = mkdtempSync(join(tmpdir(), 'medusa-access-'))
   const dir = join(home, 'repo')
   await git(home, 'init', '-b', 'main', dir)
@@ -28,7 +28,7 @@ async function setup(agent: typeof invoke, settings: any = {}) {
   const e = new Engine(new Store(join(home, 'db')), home, () => {}, agent, fake)
   await e.project(dir)
   await e.refresh()
-  e.start('test', { ...e.state.settings, enabled: ['Codex'], lead: 'Codex', ...settings })
+  e.start('test', { ...e.state.settings, enabled: ['Codex'], lead: 'Codex', ...settings }, [], from)
   const idle = async () => {
     while (e.controller) await new Promise((r) => setTimeout(r, 20))
   }
@@ -112,3 +112,33 @@ it('Ask for approval stops after planning with the plan shown, and Approve plan 
   expect(runActions(run).map((a) => a.label)).not.toContain('Approve plan')
   expect((snapshot(e.state) as any).runs[0].awaiting).toBeNull()
 }, 30000)
+
+it("a teammate's plan always waits for approval, whatever the approvals setting, and runs without the open sandbox", async () => {
+  for (const access of ['auto', 'full'] as const) {
+    const opened: boolean[] = []
+    const { e, run, idle } = await setup(
+      async (p, path, prompt, read, signal, progress, full = false) => {
+        if (read && prompt.startsWith('Plan')) return plan
+        if (read) return '{"pass":true,"reason":"ok"}'
+        opened.push(full)
+        writeFileSync(join(path, 'notes.md'), 'x\n')
+        return 'Wrote the checklist'
+      },
+      { access },
+      'team',
+    )
+    expect([run.from, run.settings.access, run.status, run.awaiting, opened.length], access).toEqual([
+      'team',
+      'ask',
+      'paused',
+      'plan',
+      0,
+    ])
+    // The project's own setting is untouched: your next goal of your own keeps it.
+    expect(e.state.settings.access, access).toBe('auto')
+    e.resume(run)
+    await idle()
+    expect(run.status, access).toBe('ready')
+    expect(opened, access).toEqual([false])
+  }
+}, 60000)
