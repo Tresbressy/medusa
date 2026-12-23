@@ -88,6 +88,8 @@ Returns a `Snapshot`:
   `null`. `lines` are the results as the desktop words them, measured and never estimated, at most three and empty
   until the first task is done: `{ "label": "Cost" | "Time" | "Checks passed", "value": "40% more", "detail":
   "Medusa $0.42, plain call $0.30" }`.
+- `stones` is the selected repository's work set in stone, newest first, at most 50 (see "Set in stone"). Desktops before
+  this field send none: read a missing one as "can't", and leave the feature out.
 - Run `status`: `planning | active | paused | blocked | testing | ready | cancelled | merged`.
 - Task `status`: `queued | running | reviewing | accepted | blocked`.
 - `rev` is a whole number that goes up by one each time the snapshot's content changes. It starts from the desktop's
@@ -117,6 +119,19 @@ A run that is still planning has `{ "done": 0, "total": 0 }` and no steps.
 
 Desktops before the checklist send none of these fields: read a missing `agent`, `step`, `result`, `reason`,
 `finished` or `progress` as `null` (count `progress` from `tasks`), and a missing `rev` as 0.
+
+### Set in stone
+
+Finished work the user has frozen: no agent can change it until it is released. The desktop holds the lines and checks
+every change against them; the phone only asks, shows and releases. `stones[]` is `{ "id", "seed", "title", "at": <epoch
+ms>, "detail": "src/login.tsx · 42 lines", "held": <times it stopped a change>, "note": "Held 2 times", "worn": <bool> }`,
+in the desktop's words and never with the lines themselves. `worn` means none of its lines are in the project any more,
+so it holds nothing. `seed` is what the stone's veins are drawn from, `<run id>:<task id>` for a step, so both apps draw
+the same stone.
+
+Each task also has `stone` (the id of the stone it is set in, or `null`), `settable` (whether it can be set: accepted, in
+a run that was not cancelled) and `stopped` (the ids of the stones its latest try ran into, usually empty). A step blocked
+by one goes on after `unstone` and then `resume`.
 
 ### Live updates
 
@@ -158,6 +173,8 @@ Body `{ "op": "...", "run": "<run id>", "goal": "<text>", "files": [{ "name": "a
 | `save` / `unsave` | `goal` | keeps a goal for the selected repo (newest first, at most 12) or forgets it |
 | `schedule` | `goal`, `at` (epoch ms), `daily` (bool) | asks at the PC, then the desktop starts `goal` at `at` (at most 10 per repo); answers at once with `note` |
 | `unschedule` | `id` | removes a schedule |
+| `stone` | `run`, `task` (a `settable` one) | sets what that step wrote in stone; `400` when later work has changed all of it |
+| `unstone` | `id` | releases a stone, so agents may change that work again (a merge is still confirmed at the PC) |
 | `access` | `level`: `ask` or `auto` (`full` is refused: `Turn on Full access on your PC`) | sets how far the selected repo's agents go without asking, remembered for that repo: `ask` keeps them in their worktree, offline, and the lead fails anything risky; `auto` (the default) has the lead fail only real bugs and real risk; `full` lets them use the internet and any file, and the lead checks only that the task is done |
 | `power` | `level`: `low`, `medium`, `high` or `max` | sets the selected repo's thinking power, remembered for that repo: the next run, started from the phone or the PC, picks its models and effort by it (`high` is the default). The lead stays on a strong model at every level (Claude Code: Opus, Fable at `max`) and only thinks less lower down; workers get lighter models too (Claude Code: Haiku, Sonnet, Opus, Fable from `low` to `max`). Each Claude Code pick has a second model to fall back to; Codex uses a light (workers only) or strongest model only when its account lists one, else its default |
 | `poolPause` | `root`, `revision` | pauses this member's contributions |

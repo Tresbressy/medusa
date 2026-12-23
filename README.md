@@ -20,6 +20,7 @@ Medusa runs the coding agent CLIs you already use (Claude Code, Codex, Cursor an
 - **Lead and workers:** the lead plans and reviews, workers code in parallel without editing each other's files. Up to 3 work at once, and you can set 1 to 4 in Run settings.
 - **Usage limits don't lose work:** when one agent runs out of usage mid-task, the next agent picks up its unfinished change instead of starting over. The checklist shows who picked it up.
 - **Agents that agree with each other:** when one agent decides a name, an interface or a library, every agent that works after it is told, so parallel agents don't build clashing code.
+- **Set in stone:** press and hold a finished step, on the PC or your phone, and it turns to stone. After that no agent, from any vendor, can change those lines until you release them.
 - **A recap you can share:** turn any finished run into a vertical picture showing which agents did what, and post it, copy it or save it, or share it from your phone. Your goal stays out of it unless you turn it on.
 - **Race two agents:** give two agents the same goal, compare time, tokens and tests side by side, and keep the change you prefer.
 - **A replay for reviewers:** save a run as one HTML file with the plan and every diff, ready to attach to a pull request.

@@ -11,13 +11,14 @@ import {
   Monitor,
   History as HistoryIcon,
   Globe,
+  Stone,
   type LucideIcon,
 } from 'lucide-react'
 import { progress, progressLabel } from './checklist'
 import type { Profile, Run, State } from './types'
 
 export type Place = 'Chat' | 'Tasks' | 'Outputs' | 'Desktop'
-export type DesktopPage = 'Agents' | 'Accounts' | 'Browser' | 'History' | 'Intelligence' | 'Team settings' | 'Team workspace'
+export type DesktopPage = 'Agents' | 'Accounts' | 'Browser' | 'Set in stone' | 'History' | 'Intelligence' | 'Team settings' | 'Team workspace'
 export type Page = Place | DesktopPage
 
 export type ModalName = '' | 'profile' | 'config' | 'start' | 'phone' | 'schedule' | 'shortcuts' | 'share' | 'shareRace'
@@ -58,6 +59,7 @@ export const destinations: { name: Page; icon: LucideIcon; blurb: string }[] = [
   { name: 'Agents', icon: Boxes, blurb: 'Manage your worker pool and inspect current assignments.' },
   { name: 'Accounts', icon: Users, blurb: 'Connect native profiles and track subscription limits.' },
   { name: 'Browser', icon: Globe, blurb: 'The web page your agents share, and the tokens it saved.' },
+  { name: 'Set in stone', icon: Stone, blurb: 'Finished work that no agent can change.' },
   { name: 'History', icon: HistoryIcon, blurb: 'Past runs, time taken and agent calls per provider.' },
   { name: 'Intelligence', icon: ChartNoAxesCombined, blurb: 'Performance measured from your local runs.' },
   { name: 'Team settings', icon: Layers, blurb: 'Share project decisions and manage organization spending.' },
@@ -67,6 +69,7 @@ export const desktopPages = (team: boolean): DesktopPage[] => [
   'Agents',
   'Accounts',
   'Browser',
+  'Set in stone',
   'History',
   'Intelligence',
   ...(team ? (['Team settings', 'Team workspace'] as const) : []),

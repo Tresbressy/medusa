@@ -3,6 +3,8 @@ import { Check, CircleAlert, Eye } from 'lucide-react'
 import { gsap } from 'gsap'
 import { ease, moving, ms } from './motion'
 import { progress, progressLabel, step } from './checklist'
+import { heldLine, settable, stoneOf, type Stone } from './stone'
+import { StoneFace, useHold } from './stone-view'
 import type { Run, Task } from './types'
 
 // What each state is called. Blocked and In review are also visible words; the other marks speak for themselves.
@@ -31,10 +33,22 @@ function Mark({ status }: { status: Task['status'] }) {
   )
 }
 
+// A step's row. Finished work turns to stone under a press and hold (stone.ts); the opened step has a button for it too.
+function Row({ run, t, stone, set, children }: { run: Run; t: Task; stone?: Stone; set?: (t: Task) => Promise<boolean>; children: ReactNode }) {
+  const hold = useHold(!!set && !stone && settable(run, t), () => set!(t))
+  const face = stone || hold.on
+  return (
+    <li className="step" data-step={t.id} data-status={t.status} data-stone={stone ? '' : undefined} data-hold={hold.state} {...hold.props}>
+      {face && <StoneFace seed={run.id + ':' + t.id} />}
+      {children}
+    </li>
+  )
+}
+
 // The run's checklist as one grouped list: a step per planned task, ticked off as the lead accepts each. A running
 // step shows its live line and who has it, a done step what it delivered, a blocked step why. `detail` fills the
 // part a step shows when opened (files, acceptance, assignment, diff).
-export function Checklist({ run, detail }: { run: Run; detail?: (t: Task) => ReactNode }) {
+export function Checklist({ run, detail, stones, set }: { run: Run; detail?: (t: Task) => ReactNode; stones?: Stone[]; set?: (t: Task) => Promise<boolean> }) {
   const count = progress(run)
   const list = useRef<HTMLDivElement>(null)
   // Steps already done when the list first shows stay still; only a step that ticks while watched animates.
@@ -71,9 +85,13 @@ export function Checklist({ run, detail }: { run: Run; detail?: (t: Task) => Rea
       >
         <i style={{ width: (100 * count.done) / count.total + '%' }} />
       </div>
+      {set && !stones?.length && run.tasks.some((t) => settable(run, t)) && (
+        <p className="stone-hint">Press and hold a finished step to set it in stone. No agent can change it after that.</p>
+      )}
       <ol className="steps">
         {run.tasks.map((t) => {
           const c = step(run, t)
+          const stone = stoneOf(stones, run.id, t.id)
           const line = c.step ?? c.result ?? (c.reason && (t.status === 'queued' ? 'Trying again: ' + c.reason : c.reason))
           const kind = c.step ? 'live' : c.result ? 'result' : 'reason'
           const meta = [
@@ -100,12 +118,18 @@ export function Checklist({ run, detail }: { run: Run; detail?: (t: Task) => Rea
                     {line}
                   </span>
                 )}
+                {stone && (
+                  <span className="step-stone">
+                    <b>Set in stone</b>
+                    {(stone.held > 0 || stone.worn) && ' · ' + heldLine(stone)}
+                  </span>
+                )}
               </span>
               {meta.length > 0 && <span className="step-meta">{meta.join(' · ')}</span>}
             </>
           )
           return (
-            <li className="step" key={t.id} data-step={t.id} data-status={t.status}>
+            <Row key={t.id} run={run} t={t} stone={stone} set={set}>
               {detail ? (
                 <details>
                   <summary>{row}</summary>
@@ -114,7 +138,7 @@ export function Checklist({ run, detail }: { run: Run; detail?: (t: Task) => Rea
               ) : (
                 <div className="step-row">{row}</div>
               )}
-            </li>
+            </Row>
           )
         })}
       </ol>

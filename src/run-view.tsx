@@ -23,7 +23,8 @@ import { moving } from './motion'
 import { runActions, taskMeta, type RunOp } from './labels'
 import { hasRecap } from './recap'
 import { isWorking, statusWords, type RunProps, type Send } from './navigation'
-import type { Run, Task } from './types'
+import { StoneButtons } from './stone-view'
+import type { Run, State, Task } from './types'
 import './run.css'
 const icons: Record<RunOp, React.ComponentType> = {
   open: FolderOpen,
@@ -86,7 +87,7 @@ export function RunStatus({ status }: { status: Run['status'] }) {
   )
 }
 // What a checklist step shows when opened, in the chat and in a review alike.
-const taskDetail = (run: Run, send: Send) => (t: Task) => (
+const taskDetail = (run: Run, send: Send, stones: State['stones']) => (t: Task) => (
   <>
     <p>{t.check}</p>
     <p>
@@ -95,7 +96,8 @@ const taskDetail = (run: Run, send: Send) => (t: Task) => (
     <p>{taskMeta(t.agent ?? run.profiles.find((p) => p.id === t.worker)?.provider, t.minutes)}</p>
     {t.reason && <p>{t.reason}</p>}
     {t.feedback && <pre>{t.feedback}</pre>}
-    <div className="row">
+    <div className="row wrap">
+      <StoneButtons run={run} t={t} stones={stones} send={send} />
       {t.path && (
         <button className="border" onClick={() => send('open', { run: run.id, task: t.id })}>
           Open task in editor <ArrowUpRight />
@@ -146,7 +148,7 @@ export function RunPanel(props: RunProps) {
         <RunControls {...props} />
       </div>
       <small>{[run.branch, run.settings.test].filter(Boolean).join(' · ')}</small>
-      <Checklist key={run.id} run={run} detail={taskDetail(run, send)} />
+      <Checklist key={run.id} run={run} detail={taskDetail(run, send, props.state.stones)} stones={props.state.stones} set={(t) => send('stone', { run: run.id, task: t.id })} />
       {run.testLog && <pre>{run.testLog}</pre>}
     </section>
   )
@@ -299,7 +301,7 @@ export function RunView(props: RunProps & { share?: () => void }) {
         <div className="run-side">
           <section className="run-plan" aria-label="Plan">
             {run.tasks.length ? (
-              <Checklist key={run.id} run={run} detail={taskDetail(run, send)} />
+              <Checklist key={run.id} run={run} detail={taskDetail(run, send, state.stones)} stones={state.stones} set={(t) => send('stone', { run: run.id, task: t.id })} />
             ) : (
               <>
                 <div className="checklist-head">

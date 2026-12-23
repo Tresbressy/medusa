@@ -6,6 +6,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Added
 
+- **Set in stone:** press and hold a finished step, on the PC or the phone, and it turns to stone: no agent can change the lines it wrote until you release it. Medusa checks every agent's change against them before it costs a review, again before it is accepted, and once more before a merge, so it holds for races and teammates' patches too. An agent that breaks one is told which lines to leave and gets another try. The **Set in stone** page lists everything that is held and how often it stopped a change, and can freeze whole files. You can still change the lines yourself.
 - When an agent runs out of usage partway through a task, Medusa hands its unfinished change to the next available agent, which picks up where it stopped. The cut-off attempt no longer counts against the task, and the checklist shows which agent's work was picked up.
 - Agents share decisions. A worker can note a decision, such as a name, an interface or a library, and once the lead accepts its change every later worker is told to follow it. The run page lists them under "Decisions the agents share".
 - **Share a recap** on a finished run makes a 1080 × 1920 picture of what the agents did, sized for a story or a short video, with the project's address inside the picture. Post on X or Bluesky opens a draft in your browser with the picture copied, or copy or save it. The goal is left out until you turn it on, and repository, branch, file and account names are never drawn.

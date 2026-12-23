@@ -56,7 +56,7 @@ Debug builds only (not in release):
   as the matching tap would, so `MEDUSA_SHOT_AT` can catch transitions mid-way (also `tasks`, `outputs`, `search`,
   `runs`, and `tick`, which has the demo desktop accept the running step so its checklist row ticks off).
 - `MEDUSA_TOUCH=390,35@1;44,831@3` taps a real finger at those screenshot pixels at those seconds (down on one
-  frame, up on the next), so any control can be pressed for a shot. `MEDUSA_DT=0.0167` runs the app's clock at that
+  frame, up on the next; `x,y@s+1` holds it for a second), so any control can be pressed for a shot. `MEDUSA_DT=0.0167` runs the app's clock at that
   many seconds per frame however slowly frames draw, so a film of `MEDUSA_SHOT_AT` frames shows every step of a
   transition, the same on any machine.
 

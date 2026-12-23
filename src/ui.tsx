@@ -26,6 +26,7 @@ import { RemoteSettings } from './remote-settings'
 import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
+import { StonePage } from './stone-page'
 import { Title, Home, Tasks, Outputs, Desktop, Agents, Accounts, Intelligence, Tray, readyProfiles, noAgents } from './pages'
 import { SharedBrowser } from './browser-view'
 import { ShareRace, ShareRun } from './share-dialog'
@@ -744,6 +745,7 @@ function App() {
         <Intelligence state={s} send={send} shareRace={() => open('shareRace')} review={() => navigate('Outputs')} />
       )}
       {below === 'Browser' && <SharedBrowser state={s} send={send} />}
+      {below === 'Set in stone' && <StonePage state={s} send={send} open={openRun} />}
       {below === 'History' && (
         <>
           <Title page="History" />

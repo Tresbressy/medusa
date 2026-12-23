@@ -26,27 +26,29 @@ static FRAMES: AtomicUsize = AtomicUsize::new(0);
 static TOUCHED: AtomicUsize = AtomicUsize::new(0);
 
 /// `MEDUSA_TOUCH=x,y@s` (or several, `;`-separated): a real finger tap at x,y (screenshot pixels) s seconds after
-/// the first frame: down on that frame, up on the next, so any control can be pressed for a shot.
+/// the first frame: down on that frame, up on the next, so any control can be pressed for a shot. `x,y@s+h` holds it for h
+/// seconds instead.
 pub fn touch(ctx: &Context, raw: &mut eframe::egui::RawInput) {
     use eframe::egui::{Event, Modifiers, PointerButton};
     let Ok(spec) = std::env::var("MEDUSA_TOUCH") else { return };
-    let taps: Vec<(Pos2, f64)> = spec
+    let taps: Vec<(Pos2, f64, f64)> = spec
         .split(';')
         .filter_map(|t| {
             let (xy, at) = t.split_once('@')?;
             let (x, y) = xy.split_once(',')?;
-            Some((pos2(x.trim().parse().ok()?, y.trim().parse().ok()?), at.trim().parse().ok()?))
+            let (at, held) = at.split_once('+').unwrap_or((at, "0"));
+            Some((pos2(x.trim().parse().ok()?, y.trim().parse().ok()?), at.trim().parse().ok()?, held.trim().parse().ok()?))
         })
         .collect();
     let n = TOUCHED.load(Ordering::SeqCst);
-    let Some(&(px, at)) = taps.get(n / 2) else { return };
+    let Some(&(px, at, held)) = taps.get(n / 2) else { return };
     let Some(now) = raw.time else { return };
     let start = *START.get_or_init(|| now);
-    if now - start < at {
+    let down = n.is_multiple_of(2);
+    if now - start < if down { at } else { at + held } {
         return;
     }
     let pos = (px.to_vec2() / ctx.pixels_per_point()).to_pos2();
-    let down = n.is_multiple_of(2);
     if down {
         raw.events.push(Event::PointerMoved(pos));
     }
@@ -199,6 +201,15 @@ pub(crate) fn act(app: &mut crate::App, ctx: &Context) {
             if let Some((r, t)) = app.snap.as_ref().and_then(|s| s.runs.first()).and_then(|r| r.tasks.iter().find(|t| t.status == "accepted").map(|t| (r.id.clone(), t.id.clone()))) {
                 app.task_focus = Some((r.clone(), t.clone(), ctx.input(|i| i.time))); // scrolled to it
                 app.changes = Some((r, t, Some(Ok((crate::demo::DIFF.into(), false)))));
+            }
+        }
+        "stones" => {
+            app.nav_hint = Some(Anchor::Page(Page::Stones));
+            (app.tab, app.page) = (Tab::Desktop, Some(Page::Stones));
+        }
+        "unstone" => {
+            if let Some(id) = app.snap.as_ref().and_then(|s| s.stones.as_ref()).and_then(|s| s.first()).map(|s| s.id.clone()) {
+                app.open_sheet(crate::Sheet::Unstone(id));
             }
         }
         "merge" => app.open_sheet(crate::Sheet::Merge("r2".into())),

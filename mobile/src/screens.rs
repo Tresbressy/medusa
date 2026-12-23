@@ -511,16 +511,24 @@ impl App {
                         let (r, _) = ui.allocate_exact_size(vec2(w, PROGRESS_H), Sense::hover());
                         widgets::bar_in(ui.painter(), r, shown, progress_color(&run.status));
                         ui.add_space(6.0);
+                        if snap.stones.as_ref().is_some_and(|s| s.is_empty()) && run.tasks.iter().any(|t| t.settable) {
+                            ui.add_space(4.0);
+                            crate::stone::hint(ui, "Press and hold a finished step to set it in stone. No agent can change it after that.");
+                        }
                         let n = run.tasks.len();
                         for (i, t) in run.tasks.iter().enumerate() {
                             let lit = focus.as_ref().filter(|(_, task, _)| *task == t.id).map(|(_, _, at)| *at);
-                            let (row, ticking) = checklist_row(ui, &run, t, i + 1 == n, now, time, live, lit);
+                            let k = self.stone_k(&run.id, t, time);
+                            let held = self.stone_of(t).map(|s| if s.held > 0 || s.worn { format!("Set in stone · {}", s.note) } else { "Set in stone".into() });
+                            let (row, ticking) = checklist_row(ui, &run, t, i + 1 == n, now, time, live, lit, (k, held));
                             timer |= ticking;
                             // a finished step opens its changes under it, fetched from the desktop on the tap
                             if t.status == "accepted" {
                                 let open = self.changes.as_ref().is_some_and(|(r, k, _)| *r == run.id && *k == t.id);
                                 let hit = ui.interact(row, Id::unique(("changes", &run.id, &t.id)), Sense::click());
-                                if tapped(&hit) && self.live() {
+                                spot(["done-step-0", "done-step-1", "done-step-2"][i.min(2)], row);
+                                let counts = self.hold_step(ctx, &run, t, &hit, time);
+                                if counts && tapped(&hit) && self.live() {
                                     android::haptic(android::Haptic::Select);
                                     self.changes = (!open).then(|| (run.id.clone(), t.id.clone(), None));
                                     if !open && self.demo {
@@ -532,6 +540,7 @@ impl App {
                                 if open {
                                     let got = self.changes.as_ref().and_then(|c| c.2.clone());
                                     changes_block(ui, got.as_ref(), time);
+                                    self.stone_button(ui, ctx, &run, t, time);
                                 }
                             }
                             if let Some(at) = lit {
@@ -578,6 +587,16 @@ impl App {
             rise(ui, step(4), |ui| {
                 ui.add_enabled_ui(!self.busy && self.live(), |ui| {
                     let bw = ((ui.available_width() - 8.0) / 2.0).min(220.0);
+                    // stopped by a stone: letting go of it is the way on, then Resume
+                    let hit = run.tasks.iter().filter(|t| t.status == "blocked").flat_map(|t| &t.stopped).find(|id| snap.stones.iter().flatten().any(|s| s.id == **id));
+                    if let Some(id) = hit.filter(|_| matches!(st, "blocked" | "paused")) {
+                        let b = pill(ui, "Release the stone", Some(Icon::Stone), Kind::Secondary, bw.max(190.0));
+                        spot("release-stone", b.rect);
+                        if tapped(&b) {
+                            self.hint(Anchor::Sheet, b.rect, b.rect.height() / 2.0, RAISED, time);
+                            self.open_sheet(Sheet::Unstone(id.clone()));
+                        }
+                    }
                     if crate::recap::has_recap(&run) {
                         let b = pill(ui, "Share a recap", Some(Icon::Share), Kind::Secondary, bw);
                         spot("share-recap", b.rect);
@@ -1002,12 +1021,15 @@ impl App {
             }
             ui.add_space(16.0);
             let done = snap.runs.iter().filter(|r| finished(&r.status)).count();
-            let rows: Vec<MoreRow> = vec![
+            let mut rows: Vec<MoreRow> = vec![
                 (Icon::Gear, "Settings", String::new(), Page::Settings),
                 (Icon::Activity, "Activity", format!("{} events", snap.events.len()), Page::Activity),
                 (Icon::History, "History", format!("{done} done"), Page::History),
                 (Icon::Info, "About", format!("v{}", env!("CARGO_PKG_VERSION")), Page::About),
             ];
+            if let Some(stones) = &snap.stones {
+                rows.insert(1, (Icon::Stone, "Set in stone", stones.len().to_string(), Page::Stones));
+            }
             rise(ui, motion::tween(time, at + 0.1, motion::ENTER), |ui| {
                 card_with(ui, Margin::ZERO, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -1073,6 +1095,7 @@ impl App {
                         ui.add_space(2.0);
                     }
                 }
+                Page::Stones => self.stones_page(ui, snap.stones.as_deref().unwrap_or_default(), at, time),
                 Page::Activity => {
                     big_title(ui, "Activity", Some((&format!("{} events", snap.events.len()), MUTED)));
                     if let Some(b) = &snap.bench {
@@ -1849,7 +1872,7 @@ fn changes_block(ui: &mut Ui, got: Option<&api::Diff>, time: f64) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f64, live: bool, lit: Option<f64>) -> (Rect, bool) {
+fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f64, live: bool, lit: Option<f64>, (stone, held): (f32, Option<String>)) -> (Rect, bool) {
     let w = ui.available_width();
     let x = 34.0;
     let who = t.who().map(str::to_string);
@@ -1874,7 +1897,8 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
     };
     let rw = right.as_ref().map_or(0.0, |r| ui.painter().layout_no_wrap(r.clone(), mono(12.0), MUTED).size().x + 8.0);
     let sub = line.as_ref().map(|l| widgets::wrapped(ui, l, caption(), line_color, w - x - rw, 2));
-    let h = 14.0 + title.size().y + sub.as_ref().map_or(0.0, |g| g.size().y + 3.0) + 10.0;
+    let held = held.map(|s| widgets::wrapped(ui, &s, caption(), crate::stone::STONE_TEXT, w - x, 2));
+    let h = 14.0 + title.size().y + sub.as_ref().map_or(0.0, |g| g.size().y + 3.0) + held.as_ref().map_or(0.0, |g| g.size().y + 3.0) + 10.0;
     let (r, _) = ui.allocate_exact_size(vec2(w, h.max(46.0)), Sense::hover());
     let p = ui.painter();
     if let Some(at) = lit {
@@ -1897,6 +1921,7 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
     };
     ui.ctx().data_mut(|d| d.insert_temp(id, Seen(t.status.clone(), ticked_at)));
     let c = pos2(r.left() + 11.0, r.top() + 14.0 + 10.0);
+    crate::stone::face(p, r.expand2(vec2(8.0, 0.0)).shrink2(vec2(0.0, 2.0)), R_CONTROL, &crate::stone::seed(&run.id, &t.id), c, stone);
     match t.status.as_str() {
         "accepted" => {
             let k = if motion::reduced() { 1.0 } else { ((time - ticked_at) / TICK_SECS).clamp(0.0, 1.0) as f32 };
@@ -1904,8 +1929,10 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
                 motion::busy();
             }
             let pop = 1.0 + 0.08 * (k * std::f32::consts::PI).sin(); // a small lift as it ticks, never a bounce
-            p.circle_filled(c, 10.0 * pop, OK);
-            check_w(p, c, 13.0, motion::ease(k), ON_ACCENT, 1.6); // the PC's tick: 13 at a stroke of 1.6
+            // in stone the mint has left it
+            let (disc, tick) = if stone >= 1.0 { (crate::stone::STONE_TEXT, crate::stone::STONE) } else { (OK, ON_ACCENT) };
+            p.circle_filled(c, 10.0 * pop, disc);
+            check_w(p, c, 13.0, motion::ease(k), tick, 1.6); // the PC's tick: 13 at a stroke of 1.6
         }
         "blocked" => {
             // the PC's blocked mark: the outline alert icon in full-strength text, with "Blocked" written out
@@ -1931,8 +1958,12 @@ fn checklist_row(ui: &mut Ui, run: &Run, t: &Task, last: bool, now: f64, time: f
     if let Some(who) = &who {
         let g = elided(ui, who, caption(), MUTED, chip_w - 18.0);
         let chip = Rect::from_min_size(pos2(r.right() - g.size().x - 18.0, r.top() + 13.0), vec2(g.size().x + 18.0, 22.0));
-        p.rect_filled(chip, 11.0, RAISED);
+        p.rect_filled(chip, 11.0, RAISED.gamma_multiply(1.0 - stone.min(1.0)));
         p.galley(pos2(chip.left() + 9.0, chip.center().y - g.size().y / 2.0), g, MUTED);
+    }
+    let sub_h = sub.as_ref().map_or(0.0, |g| g.size().y + 3.0);
+    if let Some(g) = held {
+        p.galley(pos2(r.left() + x, r.top() + 14.0 + title_h + sub_h + 3.0), g, crate::stone::STONE_TEXT);
     }
     if let Some(g) = sub {
         let y = r.top() + 14.0 + title_h + 3.0;

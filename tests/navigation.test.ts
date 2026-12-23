@@ -110,7 +110,7 @@ describe('search', () => {
 })
 
 describe('destinations', () => {
-  it('lists the four places then the seven Desktop pages', () => {
+  it('lists the four places then the eight Desktop pages', () => {
     expect(destinations.map((d) => d.name)).toEqual([
       'Chat',
       'Tasks',
@@ -119,6 +119,7 @@ describe('destinations', () => {
       'Agents',
       'Accounts',
       'Browser',
+      'Set in stone',
       'History',
       'Intelligence',
       'Team settings',
@@ -131,11 +132,12 @@ describe('destinations', () => {
     expect(destinations.slice(0, 4).map((d) => placeFor(d.name))).toEqual(['Chat', 'Tasks', 'Outputs', 'Desktop'])
   })
   it('offers Team settings and Team workspace only when the plan has it', () => {
-    expect(desktopPages(false)).toEqual(['Agents', 'Accounts', 'Browser', 'History', 'Intelligence'])
+    expect(desktopPages(false)).toEqual(['Agents', 'Accounts', 'Browser', 'Set in stone', 'History', 'Intelligence'])
     expect(desktopPages(true)).toEqual([
       'Agents',
       'Accounts',
       'Browser',
+      'Set in stone',
       'History',
       'Intelligence',
       'Team settings',

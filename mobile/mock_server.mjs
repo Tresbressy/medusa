@@ -13,7 +13,7 @@ const HOUR = 3600000;
 // Usage windows as the desktop sends them (API.md, agents[].limits); `left` is the tightest window.
 const win = (window, label, left, resetIn) => ({ window, label, left, reset: resetIn == null ? null : now() + resetIn });
 const state = {
-  app: 'Medusa', version: 1, root: 'C:/code/medusa-demo', access: 'auto', power: 'high', refreshing: false, saved: [], schedules: [], bench: null,
+  app: 'Medusa', version: 1, root: 'C:/code/medusa-demo', access: 'auto', power: 'high', refreshing: false, saved: [], schedules: [], bench: null, stones: [],
   agents: [
     { id: 'codex-default', provider: 'Codex', label: 'Codex', model: 'gpt-6.3-astra', ready: true, status: 'Ready', left: 64,
       limits: [win('5h', '5-hour', 64, 2 * HOUR + 10 * 60000), win('week', 'Weekly', 81, 3 * 24 * HOUR + 5 * HOUR)] },
@@ -37,6 +37,8 @@ function makeRun(goal, titles, status = 'active') {
       skill: ['Frontend', 'Backend', 'Tests'][i % 3], attempts: 0, started: null,
       // the checklist fields (API.md "Run checklist"): null until they apply
       agent: null, step: null, result: null, reason: null, finished: null,
+      // set in stone (API.md "Set in stone")
+      stone: null, stopped: [],
     })),
   };
 }
@@ -125,7 +127,7 @@ setInterval(() => {
 let rev = Date.now();
 const snap = () => ({
   ...state,
-  runs: state.runs.map((r) => ({ ...r, progress: { done: r.tasks.filter((t) => t.status === 'accepted').length, total: r.tasks.length } })),
+  runs: state.runs.map((r) => ({ ...r, tasks: r.tasks.map((t) => ({ ...t, settable: t.status === 'accepted' && r.status !== 'cancelled' })), progress: { done: r.tasks.filter((t) => t.status === 'accepted').length, total: r.tasks.length } })),
   rev,
 });
 const clients = new Set();
@@ -203,7 +205,19 @@ function exchange(req, res) {
   });
 }
 
-function act({ op, run: id, goal, level, at, daily, id: scheduleId }) {
+// Finished work no agent may change. The desktop checks each agent's change against its lines; here nothing changes any.
+function setInStone(run, task) {
+  const t = run.tasks.find((x) => x.id === task);
+  if (!t || t.status !== 'accepted' || run.status === 'cancelled') return 'Only finished work can be set in stone';
+  if (t.stone) return null;
+  t.stone = Math.random().toString(16).slice(2, 10);
+  state.stones = [{ id: t.stone, seed: `${run.id}:${t.id}`, title: t.title, at: now(), detail: 'src/theme.ts · 12 lines', held: 0, note: 'Nothing has tried to change it', worn: false }, ...state.stones];
+  log(`Set in stone · ${t.title}`, run.id);
+  changed();
+  return null;
+}
+
+function act({ op, run: id, goal, level, at, daily, task, id: scheduleId }) {
   const text = typeof goal === 'string' ? goal.trim() : ''
   if (op === 'save' || op === 'unsave') {
     if (!text) return 'Write the goal first'
@@ -257,8 +271,16 @@ function act({ op, run: id, goal, level, at, daily, id: scheduleId }) {
     log(`Started run "${r.goal}"`, r.id);
     return null;
   }
+  if (op === 'unstone') {
+    if (!state.stones.some((s) => s.id === scheduleId)) return 'Already released';
+    state.stones = state.stones.filter((s) => s.id !== scheduleId);
+    for (const t of state.runs.flatMap((r) => r.tasks)) if (t.stone === scheduleId) t.stone = null;
+    changed();
+    return null;
+  }
   const run = state.runs.find((r) => r.id === id);
   if (!run) return 'unknown run';
+  if (op === 'stone') return setInStone(run, task);
   if (op === 'again') {
     if (!['merged', 'cancelled'].includes(run.status)) return `cannot run a ${run.status} run again`;
     return act({ op: 'start', goal: run.goal });
