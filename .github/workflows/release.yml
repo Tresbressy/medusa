@@ -2,10 +2,12 @@ name: release
 
 # Builds the Windows installer, publishes it to agnsha/medusa-releases (the feed) and to Tresbressy/medusa (so copies
 # from before the feed moved update once more and land on it), then checks that the updater finds and pulls it.
-# Needs the repository secret RELEASES_TOKEN: a token that can write releases on both repositories.
+# Needs the repository secret RELEASES_TOKEN: a classic token with the "repo" scope, from an account that can write to
+# both repositories. A fine-grained token can't do it, because it only reaches repositories of one owner.
 # Runs in the "release" environment, so the owner can require an approval before anything is published
-# (Settings > Environments > release > Required reviewers). Adds SHA256SUMS to the feed release and, once the
-# repository is public, a signed build provenance attestation that anyone can check with `gh attestation verify`.
+# (Settings > Environments > release > Required reviewers; on a private repository that needs GitHub Enterprise).
+# Adds SHA256SUMS to the feed release and, once the repository is public, a signed build provenance attestation that
+# anyone can check with `gh attestation verify`.
 on:
   workflow_dispatch:
 
@@ -32,6 +34,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # npm ci leaves Electron's own files out, and packaging needs them in node_modules/electron/dist.
+      - run: npx install-electron
       # Without a tag, electron-builder would tag whatever main points at when the upload ends. Tag the commit being built.
       - name: Tag this commit
         shell: bash
@@ -39,6 +43,8 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases are built from main, not $GITHUB_REF"; exit 1; }
+          feed=$(gh api repos/agnsha/medusa-releases --jq '"\(.private) \(.permissions.push)"') || feed="not found"
+          [ "$feed" = "false true" ] || { echo "::error::agnsha/medusa-releases must exist, be public, and let RELEASES_TOKEN write to it"; exit 1; }
           tag="v$(node -p "require('./package.json').version")"
           if at=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null); then
             [ "$at" = "$GITHUB_SHA" ] || { echo "::error::$tag already points at $at. Merge the release pull request first, so the version is new."; exit 1; }
@@ -71,7 +77,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh label create "autorelease: tagged" --force
-          for pr in $(gh pr list --state merged --label "autorelease: pending" --json number --jq '.[].number'); do
+          prs=$(gh pr list --state merged --label "autorelease: pending" --json number --jq '.[].number')
+          for pr in $prs; do
             gh pr edit "$pr" --add-label "autorelease: tagged" --remove-label "autorelease: pending"
           done
   check:

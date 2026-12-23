@@ -15,10 +15,11 @@ const run = (t, args, answers = {}) => {
   writeFileSync(join(dir, 'fake.mjs'), `
     import { appendFileSync, readFileSync } from 'node:fs'
     const [, , , , method, path, input] = process.argv
-    appendFileSync(${JSON.stringify(join(dir, 'log'))}, JSON.stringify({ method, path, body: input ? JSON.parse(readFileSync(0, 'utf8')) : null }) + '\\n')
+    const body = input ? JSON.parse(readFileSync(0, 'utf8')) : null
+    appendFileSync(${JSON.stringify(join(dir, 'log'))}, JSON.stringify({ method, path, body }) + '\\n')
     const a = ${JSON.stringify(answers)}[method + ' ' + path]
-    if (a?.error) { console.error(a.error); process.exit(1) }
-    if (a) console.log(JSON.stringify(a))
+    if (a?.error && (!a.when || a.when in body)) { console.error(a.error); process.exit(1) }
+    else if (a && !a.error) console.log(JSON.stringify(a))
   `)
   writeFileSync(join(dir, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${join(dir, 'fake.mjs')}" "$@"\n`)
   chmodSync(join(dir, 'gh'), 0o755)
@@ -52,6 +53,56 @@ test('says which settings failed, and carries on with the rest', { skip }, (t) =
   assert.equal(status, 1)
   assert.match(stdout, /FAILED Dependabot alerts: gh: Upgrade to GitHub Pro/)
   assert.ok(log.some((l) => l.path === 'repos/o/r/rulesets' && l.method === 'POST'))
+})
+
+// GitHub's answers for a private repository on the free plan.
+const free = {
+  'GET repos/o/r': { private: true, permissions: { admin: true } },
+  'PUT repos/o/r/private-vulnerability-reporting': { error: 'gh: Not Found (HTTP 404)' },
+  'PATCH repos/o/r': { error: 'gh: Secret scanning is not available for this repository. (HTTP 422)', when: 'security_and_analysis' },
+  'GET repos/o/r/rulesets': { error: 'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)' },
+  'POST repos/o/r/rulesets': { error: 'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)' },
+  'GET users/sam': { id: 7 },
+  'PUT repos/o/r/environments/release': { error: 'gh: Validation Failed (HTTP 422)\nPlease ensure the billing plan supports the required reviewers protection rule.' },
+}
+
+test('on a private repository, leaves the public-only settings for later without failing', { skip }, (t) => {
+  const { status, stdout } = run(t, ['o/r', '--approver', 'sam'], free)
+  assert.equal(status, 0, stdout)
+  assert.deepEqual(stdout.match(/^later .*/gm), [
+    'later  Private vulnerability reporting: needs the repository to be public',
+    'later  Secret scanning and push protection: needs the repository to be public',
+    'later  Rules for main: pull requests, green checks, no force pushes: needs the repository to be public',
+    'later  Releases wait for sam: needs the repository to be public',
+  ])
+  assert.equal(stdout.match(/^on /gm).length, 4)
+  assert.doesNotMatch(stdout, /FAILED/)
+})
+
+test('on a public repository, the same refusals are failures', { skip }, (t) => {
+  const { status, stdout } = run(t, ['o/r', '--approver', 'sam'], { ...free, 'GET repos/o/r': { private: false, permissions: { admin: true } } })
+  assert.equal(status, 1)
+  assert.equal(stdout.match(/^FAILED /gm).length, 4)
+  assert.doesNotMatch(stdout, /^later/m)
+})
+
+test('on a private repository, real failures still fail', { skip }, (t) => {
+  const { status, stdout } = run(t, ['o/r', '--approver', 'sam'], {
+    ...free,
+    'PUT repos/o/r/vulnerability-alerts': { error: 'gh: Server Error (HTTP 500)' }, // not a public-only setting
+    'PUT repos/o/r/private-vulnerability-reporting': { error: 'gh: Bad credentials (HTTP 401)' }, // not a refusal
+    'POST repos/o/r/rulesets': { error: 'gh: API rate limit exceeded (HTTP 403)' },
+    'GET users/sam': { error: 'gh: Not Found (HTTP 404)' }, // a mistyped approver
+  })
+  assert.equal(status, 1)
+  for (const what of ['Dependabot alerts', 'Private vulnerability reporting', 'Rules for main', 'Releases wait for sam']) assert.match(stdout, new RegExp(`^FAILED ${what}`, 'm'))
+  assert.equal(stdout.match(/^later /gm).length, 1)
+})
+
+test('without admin rights nothing is put off until later', { skip }, (t) => {
+  const { status, stdout } = run(t, ['o/r'], { ...free, 'GET repos/o/r': { private: true, permissions: { admin: false } } })
+  assert.equal(status, 1)
+  assert.doesNotMatch(stdout, /^later/m)
 })
 
 test('a dry run calls nothing', { skip }, (t) => {

@@ -71,8 +71,8 @@ export function losses(b: Bench) {
   for (const c of b.cases) {
     const p = c.plain
     const m = c.medusa
+    if (m?.error) out.push(`${c.name}: the Medusa run did not finish (${m.error}).`)
     if (!p || !m) continue
-    if (m.error) out.push(`${c.name}: the Medusa run did not finish (${m.error}).`)
     if (p.passed > m.passed) out.push(`${c.name}: the plain call passed ${p.passed} of ${p.total} checks, Medusa ${m.passed}.`)
     if (usd ? p.usd < m.usd : p.tokens < m.tokens) out.push(`${c.name}: the plain call cost ${cost(p)}, Medusa ${cost(m)}.`)
     if (p.seconds < m.seconds) out.push(`${c.name}: the plain call took ${Math.round(p.seconds)} s, Medusa ${Math.round(m.seconds)} s.`)
@@ -127,7 +127,9 @@ export function report(b: Bench, meta: Meta) {
     '',
     ...(lost.length
       ? lost.map((l) => '- ' + l)
-      : ['In this run the plain call did not beat Medusa on any task or measure. One run is a small sample, so repeat it before relying on that.']),
+      : !b.cases.some((c) => c.plain && c.medusa)
+        ? ['No task finished on both sides, so this run compares nothing.']
+        : ['In this run the plain call did not beat Medusa on any task or measure. One run is a small sample, so repeat it before relying on that.']),
     '',
     '## How to repeat it',
     '',

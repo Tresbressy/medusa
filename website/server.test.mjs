@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from './server.mjs';
-import { page, pages } from './legal.mjs';
+import { page, pages, render } from './legal.mjs';
 import { readFileSync } from 'node:fs';
 
 const windowsPath = '/downloads/Medusa-Setup.exe';
@@ -142,23 +142,43 @@ test('the download buttons fall back to latest.json when there is no release API
   assert.equal(linksChecked, 1, 'the missing Android build disabled its links');
 });
 
-test('the privacy policy and terms are served and match the repository files', async (t) => {
+test('the privacy, terms and code signing pages are served and match the repository files', async (t) => {
   const { request } = await setup(t);
   for (const [file, title, source] of pages) {
     const markdown = readFileSync(new URL(`../${source}`, import.meta.url), 'utf8');
     // The committed page is what `node legal.mjs` writes from the .md file today.
-    assert.equal(readFileSync(new URL(file, import.meta.url), 'utf8'), page(title, markdown), `${file} is out of date: run node website/legal.mjs`);
+    assert.equal(readFileSync(new URL(file, import.meta.url), 'utf8'), page(title, markdown, source), `${file} is out of date: run node website/legal.mjs`);
     const response = await request('/' + file.replace('.html', ''));
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type'), /text\/html/);
     assert.match(response.headers.get('content-security-policy'), /default-src 'self'/);
     const html = await response.text();
-    assert.ok(html.includes(markdown.match(/Last updated: (.+)/)[1]), 'shows the same date as the .md file');
+    if (source !== 'docs/CODE_SIGNING.md') assert.ok(html.includes(markdown.match(/Last updated: (.+)/)[1]), 'shows the same date as the .md file');
     assert.ok(!/<script/.test(html), 'no scripts on the legal pages');
   }
   const home = await (await request('/')).text();
   assert.match(home, /href="\/privacy"/);
   assert.match(home, /href="\/terms"/);
+  assert.match(home, /href="\/code-signing">Code signing policy</);
+  const signing = await (await request('/code-signing')).text();
+  assert.match(signing, /<blockquote><p><strong>Status:<\/strong> draft/);
+  assert.match(signing, /<ol><li>A maintainer starts the <code>release<\/code> workflow/);
+  assert.match(signing, /<a href="\/privacy">privacy policy<\/a>/);
+});
+
+test('legal pages render numbered lists, quotes and links from the folder of their file', () => {
+  assert.equal(render('Steps:\n1. One\n2. **Two** & <three>\n\nEnd'), '<p>Steps:</p>\n<ol><li>One</li><li><strong>Two</strong> &amp; &lt;three&gt;</li></ol>\n<p>End</p>');
+  assert.equal(render('> One\n>\n> Two\n\nEnd'), '<blockquote><p>One</p>\n<p>Two</p></blockquote>\n<p>End</p>');
+  const blob = 'https://github.com/Tresbressy/medusa/blob/main/';
+  for (const [url, source, want] of [
+    ['../PRIVACY.md', 'docs/CODE_SIGNING.md', '/privacy'],
+    ['../TERMS.md', 'docs/CODE_SIGNING.md', '/terms'],
+    ['../SECURITY.md', 'docs/CODE_SIGNING.md', blob + 'SECURITY.md'],
+    ['BUILDING.md', 'docs/CODE_SIGNING.md', blob + 'docs/BUILDING.md'],
+    ['docs/CODE_SIGNING.md', 'TERMS.md', '/code-signing'],
+    ['SECURITY.md', 'PRIVACY.md', blob + 'SECURITY.md'],
+    ['https://signpath.org', 'docs/CODE_SIGNING.md', 'https://signpath.org'],
+  ]) assert.equal(render(`[x](${url})`, source), `<p><a href="${want}">x</a></p>`);
 });
 
 test('the Cloudflare Pages build carries the headers, pages and downloads the server would send', async (t) => {

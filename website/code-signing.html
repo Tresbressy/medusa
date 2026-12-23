@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080e0b">
+  <title>Code signing policy — Medusa</title>
+  <link rel="icon" href="assets/medusa.svg">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body class="legal">
+  <header class="wrap legal-head"><a class="brand" href="/"><img src="assets/medusa.svg" width="30" height="30" alt="">Medusa</a></header>
+  <main class="wrap legal-body">
+<!-- Generated from the repository by website/legal.mjs. Edit the .md file, not this page. -->
+<h1>Code signing policy</h1>
+<blockquote><p><strong>Status:</strong> draft, prepared for the SignPath Foundation application. Windows builds are not signed yet. Once SignPath approves the project, replace this note with the attribution line below.</p>
+<p>Attribution to add after approval: &quot;Free code signing provided by <a href="https://signpath.io">SignPath.io</a>, certificate by <a href="https://signpath.org">SignPath Foundation</a>.&quot;</p></blockquote>
+<h2>What we sign</h2>
+<p>Only the Windows installer and executables built by this repository's <code>release</code> workflow from this repository's source. We never sign files built on a personal computer, and we never sign third-party binaries under our certificate.</p>
+<h2>How a release is signed</h2>
+<ol><li>A maintainer starts the <code>release</code> workflow on GitHub Actions. Builds come only from CI, from a tagged commit on <code>main</code>.</li><li>The workflow runs in the protected <code>release</code> environment, so an approver must approve it before anything is built for publishing.</li><li>The signing request goes to SignPath, where an approver approves it again by hand. <strong>Every release needs manual approval.</strong></li><li>The signed installer, <code>SHA256SUMS</code> and a build provenance attestation are published to the release feed.</li></ol>
+<h2>Team roles</h2>
+<p>Every member uses multi-factor authentication on GitHub and SignPath.</p>
+<div class="legal-table"><table><thead><tr><th>Role</th><th>What they may do</th><th>Members</th></tr></thead><tbody><tr><td>Authors</td><td>Commit to the repository. Changes from anyone else need review first.</td><td>@agnsha, @advikrohella9-bit, @ojassrivastavaa</td></tr><tr><td>Reviewers</td><td>Review every pull request from people who aren't authors before it merges.</td><td>@agnsha, @advikrohella9-bit, @ojassrivastavaa</td></tr><tr><td>Approvers</td><td>Approve each release and each signing request.</td><td>@agnsha</td></tr></tbody></table></div>
+<h2>Privacy</h2>
+<p>Medusa sends no telemetry. Every network connection it makes, and the services of the agent CLIs it launches, are described in the <a href="/privacy">privacy policy</a>.</p>
+  </main>
+  <footer class="site-foot wrap"><nav aria-label="Footer navigation"><a href="/">Home</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/code-signing">Code signing policy</a></nav></footer>
+</body>
+</html>

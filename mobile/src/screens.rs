@@ -511,10 +511,6 @@ impl App {
                         let (r, _) = ui.allocate_exact_size(vec2(w, PROGRESS_H), Sense::hover());
                         widgets::bar_in(ui.painter(), r, shown, progress_color(&run.status));
                         ui.add_space(6.0);
-                        if snap.stones.as_ref().is_some_and(|s| s.is_empty()) && run.tasks.iter().any(|t| t.settable) {
-                            ui.add_space(4.0);
-                            crate::stone::hint(ui, "Press and hold a finished step to set it in stone. No agent can change it after that.");
-                        }
                         let n = run.tasks.len();
                         for (i, t) in run.tasks.iter().enumerate() {
                             let lit = focus.as_ref().filter(|(_, task, _)| *task == t.id).map(|(_, _, at)| *at);
@@ -550,6 +546,11 @@ impl App {
                                     ui.ctx().data_mut(|d| d.insert_temp(flag, true));
                                 }
                             }
+                        }
+                        // under the steps, so nothing jumps when the first one is set and this goes
+                        if snap.stones.as_ref().is_some_and(|s| s.is_empty()) && run.tasks.iter().any(|t| t.settable) {
+                            ui.add_space(4.0);
+                            crate::stone::hint(ui, "Press and hold a finished step to set it in stone. No agent can change it after that.");
                         }
                     });
                 });

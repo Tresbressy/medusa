@@ -3854,6 +3854,7 @@ fn a_press_and_hold_on_a_finished_step_sets_it_in_stone() {
     phone.idle(0.5);
     assert!(phone.app.hold.is_none());
     assert!(phone.frame(vec![]) > Duration::ZERO, "a stone at rest does not keep the phone painting");
+    let row = Phone::spot("done-step-0");
     // a second hold on the same step does nothing more, and a tap still opens it
     press(&mut phone, row.center(), 0.9);
     assert_eq!(phone.app.snap.as_ref().unwrap().stones.as_ref().unwrap().len(), 1);

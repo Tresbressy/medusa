@@ -85,9 +85,6 @@ export function Checklist({ run, detail, stones, set }: { run: Run; detail?: (t:
       >
         <i style={{ width: (100 * count.done) / count.total + '%' }} />
       </div>
-      {set && !stones?.length && run.tasks.some((t) => settable(run, t)) && (
-        <p className="stone-hint">Press and hold a finished step to set it in stone. No agent can change it after that.</p>
-      )}
       <ol className="steps">
         {run.tasks.map((t) => {
           const c = step(run, t)
@@ -142,6 +139,9 @@ export function Checklist({ run, detail, stones, set }: { run: Run; detail?: (t:
           )
         })}
       </ol>
+      {set && !stones?.length && run.tasks.some((t) => settable(run, t)) && (
+        <p className="stone-hint">Press and hold a finished step to set it in stone. No agent can change it after that.</p>
+      )}
     </div>
   )
 }

@@ -4,9 +4,14 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ## Unreleased
 
+**If you use the Team workspace, update every computer in it at the same time.** Shared files are now encrypted. Older copies can't read them, and this version refuses files that aren't encrypted.
+
 ### Added
 
 - **Set in stone:** press and hold a finished step, on the PC or the phone, and it turns to stone: no agent can change the lines it wrote until you release it. Medusa checks every agent's change against them before it costs a review, again before it is accepted, and once more before a merge, so it holds for races and teammates' patches too. An agent that breaks one is told which lines to leave and gets another try. The **Set in stone** page lists everything that is held and how often it stopped a change, and can freeze whole files. You can still change the lines yourself.
+- The Team workspace encrypts every file it writes to the shared folder. The team file opens only for the owner and active members, and a member's own requests open only for the owner. The service that syncs the folder can't read tasks, notes or patches. A member set to 0 calls loses access from the owner's next sync, and their computer drops its copy of the team.
+- The owner of a team can choose its two premium models with `MEDUSA_TEAM_CODING_MODEL` and `MEDUSA_TEAM_VISUAL_MODEL`. The [README](README.md#spending-and-routing) says how. Leave them unset to keep today's models.
+- The phone shows what each run cost, as the PC does.
 - When an agent runs out of usage partway through a task, Medusa hands its unfinished change to the next available agent, which picks up where it stopped. The cut-off attempt no longer counts against the task, and the checklist shows which agent's work was picked up.
 - Agents share decisions. A worker can note a decision, such as a name, an interface or a library, and once the lead accepts its change every later worker is told to follow it. The run page lists them under "Decisions the agents share".
 - **Share a recap** on a finished run makes a 1080 × 1920 picture of what the agents did, sized for a story or a short video, with the project's address inside the picture. Post on X or Bluesky opens a draft in your browser with the picture copied, or copy or save it. The goal is left out until you turn it on, and repository, branch, file and account names are never drawn.
@@ -27,6 +32,9 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Changed
 
+- A run started from a teammate's plan or answer always asks for your approval before any worker starts, even when the project is set to **Full access**. Running it again asks too. Goals you type yourself keep the project's setting.
+- The phone app fills the whole screen, with its header right under the status bar or notch. On a tablet, the composer and tab bar stay in a centred column. Its sizes and colours now match the PC.
+- Both apps use the Inter typeface, which now ships with the PC app, and the same calmer motion.
 - New runs use 3 workers unless you pick another number, instead of 4, because more than 2 or 3 mostly adds token cost. Repositories with saved run settings keep theirs, and **Max workers** in Run settings still goes up to 4.
 - Runs use fewer tokens:
   - The lead reviews a small patch (up to 6,000 characters in at most 3 files) on a lighter model at medium effort. Large patches, Max power and a model you chose on the account still get the lead's own model.
@@ -35,14 +43,42 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
   - Claude Code calls keep the same system prompt in every worktree, so later calls read the prompt cache. Planning and review calls get only the read tools, none of your own MCP servers, and at most 40 turns. An older Claude Code that refuses these flags runs the call without them.
   - The planning prompt carries at most 12,000 characters of AGENTS.md and TASKS.md, and says when the file list is cut. The reviewer no longer gets a patch the worker pasted into its summary, and only workers get the shared browser.
 - The run's cost and the benchmark split tokens into full-price input, cache writes, cache reads and output, and by planning, workers and reviews. Cursor's usage is now counted, and the benchmark has a fourth task that changes several files.
-- Releases now need an approval before they publish, and each one includes a `SHA256SUMS` file. The next version number comes from the titles of the merged pull requests.
+- Each release on the update feed includes a `SHA256SUMS` file, so you can check the installer you downloaded. The next version number comes from the titles of the merged pull requests.
 - CI checks every pull request for a sign-off, leaked secrets, dependency licences and known security advisories.
 
 ### Fixed
 
+- The benchmark uses one agent for both sides. With two agents turned on, Medusa's side could look cheaper than it was. Its raw logs now hold everything the agent printed and the code it wrote, and leave out your account and folder names.
+- The phone app no longer flashes white while it opens, or leaves an empty band above its header.
 - The recap no longer counts a patch the review sent back as work picked up after a usage limit.
 - The shared browser told a new agent call a page was "unchanged since you last read it" when only an earlier call of the same agent had read it.
 
-## 1.2.1
+## 1.2.1 (19 December 2026)
 
-Team pooling and a first-handoff guide. Earlier releases are listed on the [releases page](https://github.com/agnsha/medusa-releases/releases).
+### Added
+
+- Team pooling: send a task to a teammate, use an available local AI model, or share approved organization API calls. Each person controls their hours, their daily limits and when to pause. The desktop and the phone show the capacity left after pending offers and active work.
+- A guide to a first volunteer handoff, which needs no paid API key.
+
+There was no 1.2.0 release.
+
+## 1.1.1 (16 December 2026)
+
+### Changed
+
+- Updates download faster.
+
+## 1.1.0 (16 December 2026)
+
+This version had to be installed by hand. Later updates arrive inside the app.
+
+### Added
+
+- An update button.
+- The Home logo draws itself.
+
+### Fixed
+
+- Claude Code connects.
+- The three-dots menu closes properly.
+- Labels can no longer be selected.
