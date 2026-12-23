@@ -29,7 +29,29 @@ struct Assessment {
     reason: String,
     answer: String,
 }
-fn choose(a: Assessment) -> Result<V> {
+/// The two premium models, set at the PC with MEDUSA_TEAM_CODING_MODEL and MEDUSA_TEAM_VISUAL_MODEL (checklist #35).
+struct Models {
+    coding: String,
+    visual: String,
+}
+impl Models {
+    fn from(get: impl Fn(&str) -> Option<String>) -> Self {
+        let pick = |key: &str, default: &str| {
+            get(key)
+                .map(|m| m.trim().to_string())
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| default.into())
+        };
+        Models {
+            coding: pick("MEDUSA_TEAM_CODING_MODEL", "claude-opus-5-5"),
+            visual: pick("MEDUSA_TEAM_VISUAL_MODEL", "gpt-6.3-astra"),
+        }
+    }
+    fn env() -> Self {
+        Self::from(|k| std::env::var(k).ok())
+    }
+}
+fn choose(a: Assessment, m: &Models) -> Result<V> {
     if !(1..=5).contains(&a.complexity)
         || !(1..=10).contains(&a.work_units)
         || a.answer.trim().is_empty()
@@ -37,18 +59,19 @@ fn choose(a: Assessment) -> Result<V> {
         return Err("Invalid assessment".into());
     }
     let candidate = match a.category.as_str() {
-        "coding" => "claude-opus-5-5",
-        "visual" => "gpt-6.3-astra / max",
-        "general" => "",
+        "coding" => m.coding.clone(),
+        "visual" => format!("{} / max", m.visual),
+        "general" => String::new(),
         _ => return Err("Invalid category".into()),
     };
     let premium = a.complexity >= 4 && a.work_units >= 3 && !candidate.is_empty();
     Ok(
         json!({"category":a.category,"complexity":a.complexity,"size":a.work_units,"reason":a.reason,"answer":a.answer,
-        "candidate":if premium {candidate} else {""}}),
+        "candidate":if premium {candidate} else {String::new()}}),
     )
 }
 fn request(v: &V, premium: bool) -> Result<V> {
+    let models = Models::env();
     let token = v["key"]
         .as_str()
         .filter(|k| !k.is_empty())
@@ -66,12 +89,12 @@ fn request(v: &V, premium: bool) -> Result<V> {
     let opus = premium && v["category"] == "coding";
     let result = if opus {
         agent.post("https://api.anthropic.com/v1/messages").header("x-api-key",token).header("anthropic-version","2023-06-01")
-        .send_json(json!({"model":"claude-opus-5-5","max_tokens":4096,"system":prompt,"messages":[{"role":"user","content":content}]}))
+        .send_json(json!({"model":models.coding,"max_tokens":4096,"system":prompt,"messages":[{"role":"user","content":content}]}))
     } else {
         if premium && v["category"] != "visual" {
             return Err("Unknown challenger".into());
         }
-        let mut body = json!({"model":"gpt-6.3-astra","reasoning":{"effort":if premium{"max"}else{"low"}},"store":false,
+        let mut body = json!({"model":models.visual,"reasoning":{"effort":if premium{"max"}else{"low"}},"store":false,
             "max_output_tokens":4096,"instructions":prompt,"input":content});
         if !premium {
             body["instructions"] = json!(format!(
@@ -116,7 +139,7 @@ fn request(v: &V, premium: bool) -> Result<V> {
     let mut output = if premium {
         json!({"answer":answer})
     } else {
-        choose(serde_json::from_str(answer)?)?
+        choose(serde_json::from_str(answer)?, &models)?
     };
     output["tokens"] = json!(
         data["usage"]["input_tokens"].as_u64().unwrap_or_default()
@@ -184,7 +207,10 @@ mod tests {
                 reason: String::new(),
                 answer: "done".into(),
             };
-            assert_eq!(choose(a).unwrap()["candidate"], expected)
+            assert_eq!(
+                choose(a, &Models::from(|_| None)).unwrap()["candidate"],
+                expected
+            )
         }
     }
     #[test]
@@ -197,7 +223,38 @@ mod tests {
                 reason: String::new(),
                 answer: "done".into(),
             };
-            assert!(choose(a).is_err(), "complexity {c}, work units {w}");
+            assert!(
+                choose(a, &Models::from(|_| None)).is_err(),
+                "complexity {c}, work units {w}"
+            );
         }
+    }
+    #[test]
+    fn premium_models_come_from_the_pc_settings() {
+        let set = |k: &str| match k {
+            "MEDUSA_TEAM_CODING_MODEL" => Some(" custom-coding-model ".to_string()),
+            "MEDUSA_TEAM_VISUAL_MODEL" => Some(String::new()), // blank keeps the default
+            _ => None,
+        };
+        let m = Models::from(set);
+        assert_eq!(
+            (m.coding.as_str(), m.visual.as_str()),
+            ("custom-coding-model", "gpt-6.3-astra")
+        );
+        let a = |cat: &str| Assessment {
+            category: cat.into(),
+            complexity: 5,
+            work_units: 5,
+            reason: String::new(),
+            answer: "done".into(),
+        };
+        assert_eq!(
+            choose(a("coding"), &m).unwrap()["candidate"],
+            "custom-coding-model"
+        );
+        assert_eq!(
+            choose(a("visual"), &m).unwrap()["candidate"],
+            "gpt-6.3-astra / max"
+        );
     }
 }
