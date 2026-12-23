@@ -120,6 +120,34 @@ test('a long-poll wakes on the next change, and the checklist advances over time
   assert.notEqual(JSON.stringify(live(next)?.tasks.map((t) => [t.status, t.step])), before, 'a step moved')
 })
 
+test('finished work can be set in stone and released', async () => {
+  const state = async () => (await fetch(base + '/api/state', { headers: auth })).json()
+  const act = async (body) => fetch(base + '/api/action', json(body))
+  const s = await state()
+  assert.deepEqual(s.stones, [])
+  for (const t of s.runs.flatMap((r) => r.tasks)) {
+    assert.equal(t.stone, null)
+    assert.equal(typeof t.settable, 'boolean')
+    assert.ok(Array.isArray(t.stopped))
+    if (t.status !== 'accepted') assert.equal(t.settable, false)
+  }
+  const run = s.runs.find((r) => r.tasks.some((t) => t.settable))
+  const t = run.tasks.find((t) => t.settable)
+  assert.equal((await act({ op: 'stone', run: run.id, task: t.id })).status, 200)
+  const set = await state()
+  assert.equal(set.stones.length, 1)
+  const [stone] = set.stones
+  assert.deepEqual(Object.keys(stone).sort(), ['at', 'detail', 'held', 'id', 'note', 'seed', 'title', 'worn'])
+  assert.equal(stone.title, t.title)
+  assert.equal(stone.seed, `${run.id}:${t.id}`)
+  assert.equal(set.runs.find((r) => r.id === run.id).tasks.find((x) => x.id === t.id).stone, stone.id)
+  const queued = s.runs.flatMap((r) => r.tasks.map((t) => [r, t])).find(([, t]) => t.status === 'queued')
+  assert.equal((await act({ op: 'stone', run: queued[0].id, task: queued[1].id })).status, 400)
+  assert.equal((await act({ op: 'unstone', id: stone.id })).status, 200)
+  assert.deepEqual((await state()).stones, [])
+  assert.equal((await act({ op: 'unstone', id: stone.id })).status, 400)
+})
+
 test('saved goals, schedules and a step\'s changes', async () => {
   const state = async () => (await fetch(base + '/api/state', { headers: auth })).json()
   const ok = async (body) => assert.deepEqual(await (await fetch(base + '/api/action', json(body))).json(), { ok: true })

@@ -129,6 +129,7 @@ export function resultLine(...texts: (string | undefined)[]) {
 const reasons: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Review:\s*(.*)$/i, (m) => 'The lead turned it down: ' + (m[1] || 'no reason given')],
   [/^Outside task ownership:\s*(.*)$/i, (m) => 'It changed files outside its paths: ' + m[1]],
+  [/^Set in stone:\s*(.*)$/i, (m) => 'It tried to change work you set in stone: ' + m[1]],
   [/^No changes to review/i, () => 'The agent made no changes.'],
   [/^Changes differ from reviewed patch/i, () => 'Its files changed after the review.'],
   [/^Worker changed Git history/i, () => 'The agent changed Git history.'],

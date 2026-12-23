@@ -50,6 +50,8 @@ pub enum Icon {
     Search,
     Mic,
     Share,
+    /// Set in stone: a boulder with its edges.
+    Stone,
 }
 
 /// Draws `kind` centred on `c`, `size` points tall, as lines.
@@ -166,6 +168,12 @@ pub fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
             ring(6.0, 7.0, 3.0);
             line(&[(-3.4, 1.5), (3.4, 5.5)]);
             line(&[(3.4, -5.5), (-3.4, -1.5)]);
+        }
+        Icon::Stone => {
+            // the PC's stone icon (lucide stone)
+            closed(&[(-0.7, -9.8), (-3.5, -9.6), (-5.6, -7.8), (-9.6, 0.2), (-9.9, 3.1), (-8.2, 5.3), (-2.2, 9.3), (0.0, 9.9), (2.2, 9.3), (8.2, 5.3), (9.7, 3.2), (9.8, 0.7), (7.8, -5.3), (6.9, -6.9), (5.3, -7.8)]);
+            line(&[(0.0, 9.9), (2.0, 0.0), (9.8, 3.2)]);
+            line(&[(2.0, 0.0), (-3.5, -9.6)]);
         }
         Icon::Branch => {
             ring(-5.0, 7.0, 2.3);
@@ -381,7 +389,7 @@ fn rrect_rot(p: &Painter, c: Pos2, len: f32, w: f32, s: Stroke) {
 
 /// Every icon, for the icon test.
 #[cfg(test)]
-const ALL: [Icon; 40] = [
+const ALL: [Icon; 41] = [
     Icon::Menu,
     Icon::Compose,
     Icon::Agents,
@@ -422,6 +430,7 @@ const ALL: [Icon; 40] = [
     Icon::Search,
     Icon::Mic,
     Icon::Share,
+    Icon::Stone,
 ];
 
 #[cfg(test)]

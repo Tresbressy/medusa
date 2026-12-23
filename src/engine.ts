@@ -12,6 +12,8 @@ import { isMore } from './agents'
 import { record, settled } from './decisions'
 import { direct } from './direct'
 import { planPrompt, reviewPrompt, workPrompt } from './prompts'
+import { lineCount, MAX_STONES, PREFIX, settable, stoneOf, type Stone } from './stone'
+import { carve, cracks, note as stoneNote, StoneError, survey } from './stone-guard'
 import { agentName, redact, resultLine, stepLine, withoutPatch } from './checklist'
 import { claimed, clean, commit, dirty, git, head, inspect, integrate, parse, plan, ranked, recover, rules, RULES_BUDGET, tree, trim, verify } from './work'
 import {
@@ -108,6 +110,7 @@ export class Engine {
   ) {
     this.state = store.load()
     this.attachments = new AttachmentFiles(home)
+    this.state.stones = this.stored()
   }
   save(run: Run, message?: string) {
     this.store.put('runs', run.id, run)
@@ -121,6 +124,89 @@ export class Engine {
       this.store.db.prepare('INSERT INTO events VALUES(?,?,?)').run(event.at, run.id, event.message)
     }
     this.notify()
+  }
+  // Set in stone (stone.ts): the finished work of the selected repository that no agent may change.
+  private stored() {
+    return this.state.root ? (this.store.get<Stone[]>('projects', 'stones:' + this.state.root) ?? []) : []
+  }
+  private keepStones(stones: Stone[]) {
+    this.state.stones = stones
+    this.store.put('projects', 'stones:' + this.state.root, stones)
+    this.notify()
+  }
+  private addStone(stone: Omit<Stone, 'id' | 'at' | 'lines' | 'held'>) {
+    const stones = this.state.stones ?? []
+    if (stones.length >= MAX_STONES) throw Error(`You can set ${MAX_STONES} things in stone. Release one first.`)
+    const made: Stone = { ...stone, id: randomUUID().slice(0, 8), at: Date.now(), lines: lineCount(stone.files), held: 0 }
+    this.keepStones([made, ...stones])
+    return made
+  }
+  // Freezes what one finished step wrote, as it stands now: in the project once merged, in the run's branch before.
+  async setInStone(r: Run, task: string) {
+    this.mine(r)
+    const t = r.tasks.find((x) => x.id === task)
+    if (!t || !settable(r, t)) throw Error('Only finished work can be set in stone')
+    const files = await (r.status === 'merged' ? carve(r.root, 'HEAD', t) : carve(r.path, r.head, t))
+    this.mine(r)
+    if (stoneOf(this.state.stones, r.id, t.id)) return
+    if (!files.length) throw Error('Nothing of this step is left to set in stone: later work changed its lines')
+    this.addStone({ title: t.title, files, run: r.id, task: t.id })
+    this.save(r, 'Set in stone · ' + t.title)
+  }
+  // Whole files, for work made before Medusa or by hand. `paths` are relative to the repository, with forward slashes.
+  async setFilesInStone(paths: string[]) {
+    const root = this.state.root
+    if (!root) throw Error('Select a repository first')
+    for (const path of paths) {
+      if ((this.state.stones ?? []).some((s) => s.files.some((f) => !f.blocks && f.path === path))) continue
+      await git(root, 'cat-file', '-e', 'HEAD:' + path).catch(() => {
+        throw Error(path + ' is not in your last commit. Commit it first.')
+      })
+      if (root !== this.state.root) throw Error('Repository changed')
+      this.addStone({ title: path.split('/').pop()!, files: [{ path }] })
+    }
+  }
+  release(id: string) {
+    const stones = this.state.stones ?? []
+    const stone = stones.find((s) => s.id === id)
+    if (!stone) throw Error('Already released')
+    this.keepStones(stones.filter((s) => s !== stone))
+    for (const r of this.state.runs)
+      if (r.root === this.state.root && r.status === 'ready' && r.note.startsWith(PREFIX)) {
+        r.note = 'Awaiting your merge approval'
+        this.save(r)
+      }
+    const r = this.state.runs.find((x) => x.id === stone.run)
+    if (r) this.save(r, 'Released from stone · ' + stone.title)
+  }
+  // Refuses a change that breaks a stone, before it costs a review and again before it is accepted.
+  private async guard(r: Run, t: Task, base: string) {
+    const found = await cracks(t.path!, this.state.stones ?? [], base)
+    if (!found.length) return
+    const hit = [...new Set(found.map((c) => c.stone.id))]
+    const by = (t.agent || 'An agent').split(' · ')[0]
+    t.stopped = hit
+    this.keepStones((this.state.stones ?? []).map((s) => (hit.includes(s.id) ? { ...s, held: s.held + 1, last: { at: Date.now(), by } } : s)))
+    this.save(r, `${by} tried to change ${[...new Set(found.map((c) => `"${c.stone.title}"`))].join(', ')}. The stone held.`)
+    throw new StoneError(found)
+  }
+  // Marks the stones whose lines are no longer in the project, say because you changed them: they hold nothing, and say so.
+  async weather() {
+    const { root, stones = [] } = this.state
+    if (!stones.length || !(await head(root).catch(() => ''))) return
+    const where = await survey(root, 'HEAD', stones)
+    if (root !== this.state.root) return
+    let changed = false
+    const next = (this.state.stones ?? []).map((s) => {
+      if (!stones.includes(s)) return s // set or released while Git was read
+      const run = this.state.runs.find((r) => r.id === s.run)
+      // Work still waiting in a run's branch is not in the project yet.
+      const worn = (!run || run.status === 'merged') && !where.some((w) => w.stone === s)
+      if (worn === !!s.worn) return s
+      changed = true
+      return { ...s, worn: worn || undefined }
+    })
+    if (changed) this.keepStones(next)
   }
   // Live progress (a step's activity line, a streamed usage reading) changes what the views show but nothing worth
   // keeping: no event, no write, and at most one notification every 250 ms however chatty the agent CLI is.
@@ -158,7 +244,7 @@ export class Engine {
         }
       }),
     )
-      .then(() => {})
+      .then(() => this.weather())
       .finally(() => {
         s.refreshing = false
         this.refreshing = undefined
@@ -250,6 +336,8 @@ export class Engine {
     this.state.root = root
     this.store.put('projects', 'last', root)
     this.state.settings = this.store.settings(root, this.state.profiles)
+    this.state.stones = this.stored()
+    await this.weather()
     this.notify()
   }
   settings(value: Settings, persist: boolean) {
@@ -409,6 +497,8 @@ export class Engine {
     if (this.current === r) this.controller?.abort()
     r.status = 'cancelled'
     r.note = 'Cancelled. Worktrees retained for inspection.'
+    // Its work never reaches the project, so there is nothing for its stones to hold.
+    if (this.state.stones?.some((s) => s.run === r.id)) this.keepStones(this.state.stones.filter((s) => s.run !== r.id))
     this.save(r, r.note)
   }
   // Only an explicit desktop review can import a signed patch. Sync never runs project code.
@@ -501,6 +591,13 @@ export class Engine {
         throw Error('Repository changed since review')
       const branch = (await git(r.root, 'symbolic-ref', '--short', 'HEAD')).trim()
       if (branch !== r.branchBase) throw Error('Switch back to ' + r.branchBase)
+      // The last gate, whatever made the change: a run, a race or a teammate's patch.
+      const found = await cracks(r.root, this.state.stones ?? [], r.base, r.head)
+      if (found.length) {
+        r.note = PREFIX + 'this run changes ' + [...new Set(found.map((c) => `"${c.stone.title}"`))].join(', ') + '. Release it to merge.'
+        this.save(r, r.note)
+        throw Error(r.note)
+      }
       // Uncommitted changes in the project stay put: git refuses, changing nothing, only when the merge would
       // overwrite one of them.
       const how = credit
@@ -514,6 +611,7 @@ export class Engine {
       r.status = 'merged'
       r.note = 'Merged into ' + branch
       this.save(r, r.note)
+      await this.weather().catch(() => {}) // the merge itself is done
     } finally {
       this.merging = false
     }
@@ -630,7 +728,7 @@ export class Engine {
         const start = Date.now()
         r.note = [lead!.provider, lead!.model, lead!.effort, 'is planning'].filter(Boolean).join(' ')
         this.save(r, r.note)
-        const files = `\nFiles:\n${tree(listing, 4500)}\n`
+        const files = `\nFiles:\n${tree(listing, 4500)}\n${stoneNote(await survey(r.path, r.head, this.state.stones ?? []))}`
         const limit = promptLimit(lead!.provider)
         // Codex puts AGENTS.md in front of the prompt itself, so its text isn't sent a second time.
         const loaded = loadsRules(lead!.provider, r.path)
@@ -716,6 +814,7 @@ export class Engine {
           if (chosen.p.id !== t.worker) t.reviewPending = t.approved = undefined
           t.reason = chosen.why
           t.lastReason = ''
+          t.stopped = undefined
           t.worker = chosen.p.id
           t.agent = agentName(chosen.p)
           t.status = 'running'
@@ -734,6 +833,7 @@ export class Engine {
         this.save(r, r.note)
         const base = r.head
         const reviewing = lead!.provider + ' is reviewing the change'
+        const stones = await survey(r.path, base, this.state.stones ?? [])
         const results = await Promise.allSettled(
           batch.map(async ({ t, p }) => {
             const reviewed = t.reviewPending
@@ -766,7 +866,8 @@ export class Engine {
               r,
               references ? { ...p, files: this.attachments.directory } : p,
               dir,
-              workPrompt(r, t, r.settings.access ?? 'auto', carried) +
+              // A task made straight from a small goal owns no paths yet ('.'), so it hears about every stone.
+              workPrompt(r, t, r.settings.access ?? 'auto', carried, stoneNote(stones, t.files[0] === '.' ? undefined : t.files)) +
                 references,
               false,
               signal,
@@ -775,6 +876,7 @@ export class Engine {
             t.step = 'Checking the change'
             this.notify()
             t.diff = await inspect(t, base)
+            await this.guard(r, t, base)
             signal.throwIfAborted()
             t.status = 'reviewing'
             t.step = reviewing
@@ -811,6 +913,7 @@ export class Engine {
             t.approved = undefined
             if (review.pass !== true) throw Error('Review: ' + String(review.reason || 'Rejected'))
             signal.throwIfAborted()
+            await this.guard(r, t, base) // again: it may have been set in stone during the review
             t.commit = await commit(t, base)
             // Written before the cherry-pick so a crash recovered on resume keeps it; shown once accepted.
             t.result = resultLine(result.value, typeof review.reason === 'string' ? review.reason : '')
@@ -835,10 +938,11 @@ export class Engine {
               t.status = t.attempts < 2 ? 'queued' : 'blocked'
               if (!limited(t.feedback)) this.score(p, t.skill, false, t.started!)
               // A patch the review turned down goes to the retry, which fixes it instead of starting over.
-              if (t.status === 'queued' && t.diff && t.rejected !== undefined)
-                t.handoff = { from: (t.agent || p.provider).split(' · ')[0], diff: t.diff, why: t.feedback.replace(/^Review: /, '') }
+              // So does one a stone stopped, to put the held lines back.
+              if (t.status === 'queued' && t.diff && (t.rejected !== undefined || e instanceof StoneError))
+                t.handoff = { from: (t.agent || p.provider).split(' · ')[0], diff: t.diff, why: e instanceof StoneError ? 'it changes lines set in stone, listed in the feedback above' : t.feedback.replace(/^Review: /, '') }
             }
-            this.save(r, t.title + ' · ' + t.feedback)
+            this.save(r, e instanceof StoneError ? undefined : t.title + ' · ' + t.feedback)
             continue
           }
           signal.throwIfAborted()

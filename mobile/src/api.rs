@@ -49,6 +49,34 @@ pub struct Snapshot {
     /// desktop.
     #[serde(deserialize_with = "nullable")]
     pub bench: Option<Bench>,
+    /// Finished work the agents may not change, newest first; None from a desktop that can't set work in stone.
+    #[serde(deserialize_with = "nullable")]
+    pub stones: Option<Vec<Stone>>,
+}
+
+/// Work set in stone, in the desktop's own words; the lines it holds stay on the desktop.
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Stone {
+    #[serde(deserialize_with = "nullable")]
+    pub id: String,
+    /// What its veins are drawn from (stone.rs).
+    #[serde(deserialize_with = "nullable")]
+    pub seed: String,
+    #[serde(deserialize_with = "nullable")]
+    pub title: String,
+    /// "src/login.tsx · 42 lines".
+    #[serde(deserialize_with = "nullable")]
+    pub detail: String,
+    /// "Held 2 times".
+    #[serde(deserialize_with = "nullable")]
+    pub note: String,
+    /// How many times it stopped a change.
+    #[serde(deserialize_with = "nullable")]
+    pub held: u32,
+    /// None of its lines are in the project any more.
+    #[serde(deserialize_with = "nullable")]
+    pub worn: bool,
 }
 
 /// A benchmark as the desktop words it: its lines are measured on the PC, never estimated (API.md).
@@ -393,6 +421,15 @@ pub struct Task {
     /// Who has it ("Codex"); older desktops only send `worker`.
     #[serde(deserialize_with = "line_40")]
     pub agent: Option<String>,
+    /// The stone it is set in (`Snapshot::stones`).
+    #[serde(deserialize_with = "nullable")]
+    pub stone: Option<String>,
+    /// Whether it can be set in stone.
+    #[serde(deserialize_with = "nullable")]
+    pub settable: bool,
+    /// The stones its latest try ran into.
+    #[serde(deserialize_with = "nullable")]
+    pub stopped: Vec<String>,
 }
 
 impl Task {

@@ -17,6 +17,7 @@ mod paint;
 mod recap;
 mod scanner;
 mod screens;
+mod stone;
 mod theme;
 mod usage;
 mod voice;
@@ -103,6 +104,8 @@ enum Page {
     Runs,
     Activity,
     History,
+    /// Work no agent may change (stone.rs).
+    Stones,
     Settings,
     About,
 }
@@ -130,6 +133,8 @@ enum Sheet {
     Unschedule(String),
     /// Sharing the recap of the run in `App::share`.
     Share,
+    /// Releasing a stone (its id), so agents may change that work again.
+    Unstone(String),
 }
 
 /// A row of the + sheet.
@@ -331,6 +336,8 @@ struct App {
     asked_alerts: bool,
     /// The task whose changes are open under its row on the run screen (run, task), and what the desktop sent.
     changes: Option<(String, String, Option<api::Diff>)>,
+    /// The finger resting on a finished step (stone.rs).
+    hold: Option<stone::Hold>,
     /// The share sheet's run, switches and pictures (recap.rs), kept until the sheet has slid away.
     share: Option<recap::Share>,
     /// The same one level up: the pair screen or the paired app.
@@ -460,7 +467,7 @@ impl Screen {
             Screen::Outputs => B::HISTORY,
             Screen::Desktop => B::AGENTS,
             Screen::Page(_, Page::Settings) => B::SETTINGS,
-            Screen::Page(_, Page::Runs | Page::Activity) => B::MORE,
+            Screen::Page(_, Page::Runs | Page::Activity | Page::Stones) => B::MORE,
             Screen::Page(_, Page::History) => B::HISTORY,
             Screen::Page(_, Page::About) => B::ABOUT,
         }
@@ -747,6 +754,7 @@ impl App {
             last_tabs: Vec::new(),
             asked_alerts: false,
             changes: None,
+            hold: None,
             share: None,
             root_shown: Root::Pair,
             root_nav: None,
@@ -1346,6 +1354,10 @@ impl App {
                 self.act(ctx, serde_json::json!({ "op": "unschedule", "id": id }));
                 return;
             }
+            Sheet::Unstone(id) => {
+                self.release_stone(ctx, id);
+                return;
+            }
             Sheet::Pool { op, root, revision, id, answer } => {
                 if self.live() && !self.busy {
                     if let Some(snap) = &self.snap {
@@ -1538,6 +1550,9 @@ impl App {
                         }
                         Err(e) => {
                             android::haptic(android::Haptic::Reject);
+                            if op == "stone" {
+                                self.stone_refused(now);
+                            }
                             toast = Some((e, ERR, 6.0));
                         }
                     }
@@ -1591,6 +1606,8 @@ fn done_message(op: &str) -> &'static str {
         "schedule" => "Scheduled",
         "unschedule" => "Schedule removed",
         "again" => "Starting again",
+        "stone" => "Set in stone. No agent can change it",
+        "unstone" => "Released. Agents can change it again",
         "poolPause" => "Pause requested",
         "poolAccept" => "Volunteer request sent",
         "poolApprove" => "Approval sent",
@@ -2977,6 +2994,11 @@ impl App {
                 let what = s.map_or("This goal".to_string(), |x| format!("“{}”", clip(&x.goal, 60)));
                 ("Remove this schedule?", format!("{what} no longer starts by itself. Runs it already started carry on."), "Remove", "Keep it", Kind::Danger)
             }
+            Sheet::Unstone(ref id) => {
+                let s = self.snap.as_ref().and_then(|s| s.stones.as_ref()).and_then(|s| s.iter().find(|x| &x.id == id));
+                let what = s.map_or("This work".to_string(), |x| format!("“{}”", clip(&x.title, 60)));
+                ("Release from stone?", format!("Agents will be able to change {what} again."), "Release", "Keep it", Kind::Primary)
+            }
             Sheet::Pool { op: "poolPause", .. } => (
                 "Pause sharing?", "Stop offering this desktop for new team tasks.".into(), "Pause", "Not now", Kind::Primary,
             ),
@@ -3454,7 +3476,7 @@ const PROJECT_GROUND: Color32 = HIGH;
 fn sheet_run(s: &Sheet) -> Option<&String> {
     match s {
         Sheet::Cancel(id) | Sheet::Merge(id) => Some(id),
-        Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule | Sheet::Share | Sheet::Unschedule(_) | Sheet::Pool { .. } => None,
+        Sheet::Prompts | Sheet::Access | Sheet::Power | Sheet::Schedule | Sheet::Share | Sheet::Unschedule(_) | Sheet::Unstone(_) | Sheet::Pool { .. } => None,
     }
 }
 
@@ -3880,6 +3902,7 @@ fn page_title(p: Page) -> &'static str {
         Page::Runs => "Runs",
         Page::Activity => "Activity",
         Page::History => "History",
+        Page::Stones => "Set in stone",
         Page::Settings => "Settings",
         Page::About => "About",
     }

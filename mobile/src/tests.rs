@@ -2512,7 +2512,7 @@ fn resting_screens() -> Vec<(&'static str, Phone)> {
     add("search", &|a| (a.tab, a.search) = (Tab::Tasks, Some("dark".into())));
     add("outputs", &|a| a.tab = Tab::Outputs);
     add("desktop", &|a| a.tab = Tab::Desktop);
-    for p in [Page::Runs, Page::Activity, Page::History, Page::Settings, Page::About] {
+    for p in [Page::Runs, Page::Activity, Page::History, Page::Stones, Page::Settings, Page::About] {
         add("page", &move |a| (a.tab, a.page) = (Tab::Desktop, Some(p)));
     }
     add("drawer", &|a| a.drawer = true);
@@ -3830,4 +3830,138 @@ fn the_share_sheet_fits_small_and_large_phones() {
             assert!(r.left() >= -0.5 && r.right() <= size.x + 0.5, "{size:?}: \"{t}\" runs off the side: {r:?}");
         }
     }
+}
+
+/// A finished run on a desktop that can set work in stone.
+fn stone_phone() -> Phone {
+    let mut phone = Phone::paired();
+    let mut run = run_with("ready", &["accepted", "accepted"]);
+    for (i, t) in run.tasks.iter_mut().enumerate() {
+        (t.id, t.title, t.settable) = (format!("t{i}"), format!("Step {i}"), true);
+    }
+    phone.app.snap = Some(Snapshot { runs: vec![run], stones: Some(vec![]), ..Default::default() });
+    phone.app.open_run("r9");
+    phone.idle(1.5);
+    phone
+}
+
+/// Finger down at `at` for `secs`, then lifted.
+fn press(phone: &mut Phone, at: Pos2, secs: f64) {
+    phone.drag(at, at, 1);
+    phone.idle(secs);
+    phone.lift(at);
+}
+
+#[test]
+fn a_press_and_hold_on_a_finished_step_sets_it_in_stone() {
+    let mut phone = stone_phone();
+    phone.app.demo = true; // no desktop here: the demo sets it on the phone
+    let row = Phone::spot("done-step-0");
+    press(&mut phone, row.center(), 0.9);
+    let snap = phone.app.snap.as_ref().unwrap();
+    let stones = snap.stones.as_ref().unwrap();
+    assert_eq!(stones.len(), 1);
+    assert_eq!((stones[0].title.as_str(), stones[0].seed.as_str()), ("Step 0", "r9:t0"));
+    assert_eq!(snap.runs[0].tasks[0].stone.as_ref(), Some(&stones[0].id));
+    assert!(phone.app.changes.is_none(), "the hold does not also open the step");
+    phone.idle(0.5);
+    assert!(phone.app.hold.is_none());
+    assert!(phone.frame(vec![]) > Duration::ZERO, "a stone at rest does not keep the phone painting");
+    let row = Phone::spot("done-step-0");
+    // a second hold on the same step does nothing more, and a tap still opens it
+    press(&mut phone, row.center(), 0.9);
+    assert_eq!(phone.app.snap.as_ref().unwrap().stones.as_ref().unwrap().len(), 1);
+    phone.tap(row.center());
+    assert!(phone.app.changes.is_some());
+    phone.idle(0.5);
+    phone.tap(Phone::spot("stone-button").center());
+    assert!(matches!(phone.app.sheet, Some(Sheet::Unstone(_))), "releasing asks first");
+    phone.idle(1.0);
+    phone.tap(Phone::spot("sheet-yes").center());
+    let snap = phone.app.snap.as_ref().unwrap();
+    assert!(snap.stones.as_ref().unwrap().is_empty() && snap.runs[0].tasks[0].stone.is_none());
+}
+
+#[test]
+fn letting_go_early_moving_or_a_slow_tap_sets_nothing() {
+    let mut phone = stone_phone();
+    phone.app.demo = true;
+    let none = |p: &Phone| p.app.snap.as_ref().unwrap().stones.as_ref().unwrap().is_empty();
+    let at = Phone::spot("done-step-0").center();
+    press(&mut phone, at, 0.5);
+    assert!(phone.app.hold.is_some(), "it goes back rather than vanishing");
+    phone.idle(0.6);
+    assert!(none(&phone) && phone.app.hold.is_none() && phone.app.changes.is_none());
+    // the finger wanders off
+    phone.drag(at, at, 1);
+    phone.idle(0.3);
+    phone.drag(at, at + vec2(60.0, 0.0), 4);
+    phone.idle(1.0);
+    phone.lift(at + vec2(60.0, 0.0));
+    phone.idle(0.6);
+    assert!(none(&phone) && phone.app.changes.is_none());
+    // a slow tap is a tap
+    press(&mut phone, at, 0.2);
+    phone.idle(0.6);
+    assert!(none(&phone));
+    assert!(phone.app.changes.is_some(), "a slow tap opens the step");
+}
+
+#[test]
+fn a_stone_the_desktop_refuses_goes_back_and_says_why() {
+    let mut phone = stone_phone();
+    let (tx, rx) = channel();
+    phone.app.link = Some((tx, rx));
+    let at = Phone::spot("done-step-1").center();
+    press(&mut phone, at, 0.9);
+    assert_eq!(phone.app.last_op, "stone", "the desktop was asked");
+    // nothing listens at this address, so the answer is an error, as fast as the network gives it
+    for _ in 0..200 {
+        if phone.app.in_flight == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+        phone.idle(0.05);
+    }
+    phone.idle(0.6);
+    assert!(phone.app.hold.is_none(), "the stone went back");
+    assert!(phone.app.toast.is_some(), "and the reason shows");
+    assert!(phone.app.snap.as_ref().unwrap().stones.as_ref().unwrap().is_empty());
+}
+
+#[test]
+fn an_older_desktop_offers_no_stone() {
+    let mut phone = stone_phone();
+    phone.app.demo = true;
+    let snap = phone.app.snap.as_mut().unwrap();
+    snap.stones = None;
+    for t in &mut snap.runs[0].tasks {
+        t.settable = false; // it does not send the field
+    }
+    phone.idle(0.2);
+    press(&mut phone, Phone::spot("done-step-0").center(), 0.9);
+    assert!(phone.app.hold.is_none() && phone.app.snap.as_ref().unwrap().stones.is_none());
+    let old: Snapshot = serde_json::from_str(r#"{"runs":[{"id":"r","tasks":[{"id":"t","status":"accepted","stone":null,"stopped":null}]}]}"#).unwrap();
+    assert!(old.stones.is_none() && !old.runs[0].tasks[0].settable && old.runs[0].tasks[0].stopped.is_empty());
+}
+
+#[test]
+fn a_run_stopped_by_a_stone_offers_to_release_it() {
+    let mut phone = Phone::paired();
+    let mut run = run_with("blocked", &["accepted", "blocked"]);
+    run.tasks[1].stopped = vec!["gone".into(), "s1".into()];
+    let stone = api::Stone { id: "s1".into(), seed: "r1:t1".into(), title: "Sign in".into(), detail: "src/login.ts · 4 lines".into(), note: "Held 2 times".into(), held: 2, worn: false };
+    phone.app.snap = Some(Snapshot { runs: vec![run], stones: Some(vec![stone]), ..Default::default() });
+    phone.app.open_run("r9");
+    phone.idle(1.5);
+    phone.tap(Phone::spot("release-stone").center());
+    assert_eq!(phone.app.sheet, Some(Sheet::Unstone("s1".into())), "the one that is still held");
+    phone.app.sheet = None;
+    phone.idle(1.0);
+    // and the page lists it
+    phone.app.go_tab(Tab::Desktop);
+    phone.app.page = Some(Page::Stones);
+    phone.idle(1.5);
+    phone.tap(Phone::spot("slab-0").center());
+    assert_eq!(phone.app.sheet, Some(Sheet::Unstone("s1".into())));
 }

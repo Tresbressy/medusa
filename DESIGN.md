@@ -241,6 +241,19 @@ move: opening the scanner turns the pairing tile into the viewfinder (the outlin
 brackets, the Medusa mark becomes the QR code's finder squares, the camera opens through an iris and the dimmed
 surround is uncovered behind a mint wavefront that sweeps the halo's dashes outward).
 
+## Stone
+
+Set in stone is the one place with a material. A finished step held under the finger (or the mouse button) turns to stone:
+after 160 ms it spreads as a circle from the step's tick over 650 ms, and the mint tick turns grey as it lands, because the
+colour leaves what is held. Let go early and it goes back in 240 ms. The phone gives a light tick when it starts and a firm
+one when it is set. The words "Set in stone" always come with it, and the opened step has a button that does the same
+without a hold.
+
+Stone is a neutral grey (`#2C312F` on dark, `#D3D5D4` on white) with 1 px veins cut into it, a light edge beside each cut,
+and a few grains: flat lines, no gradient, no texture image. Each stone's veins are drawn from its own seed, so no two look
+alike and the same one looks the same on both apps (`veins` in `src/stone.ts` and `mobile/src/stone.rs`). Text on it is
+white and `#DFE0DF` (`#080E0B` and `#1F2522` on white). Use it for nothing else.
+
 ## Icons
 
 Line icons, 1.75 px stroke at 24 px, round caps and joins, drawn on a 24 grid. Filled variants only for the

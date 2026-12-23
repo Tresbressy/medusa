@@ -119,6 +119,7 @@ export type Task = {
   // The unfinished change of an agent that ran out of usage partway, applied for the next agent to finish.
   handoff?: { from: string; diff: string; why?: string } // why: the review that turned the change down, if it was
   relay?: string // the agent whose unfinished change this step's latest attempt picked up
+  stopped?: string[] // the stones (stone.ts) this step's latest attempt ran into
   relayFix?: boolean // that change was one the review turned down, not one cut off by a usage limit
   // Checklist (checklist.ts): who has the step, what it is doing now, and what it delivered.
   agent?: string // human label of the assigned agent, e.g. "Codex" or "Codex · Work"
@@ -169,6 +170,7 @@ export type State = {
   bench?: import('./savings').Bench // the last benchmark (bench.ts), or the one running
   race?: import('./race').Race // the last race between two agents (racing.ts), or the one running
   connect?: { on: boolean; apps: import('./connect').ConnectedApp[] } // apps that use Medusa over MCP, set by main
+  stones?: import('./stone').Stone[] // the selected repository's work set in stone, newest first (stone.ts)
   browser?: import('./browser-hub').BrowserState & { on: boolean; visible: boolean } // the shared browser, set by main
 }
 export const defaults = (profiles: Profile[]): Settings => ({

@@ -13,7 +13,7 @@ import {
   nativeImage,
   Notification,
 } from 'electron'
-import { join, dirname } from 'node:path'
+import { join, dirname, relative, isAbsolute } from 'node:path'
 import { existsSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { CREDIT, Engine } from './engine'
@@ -479,8 +479,10 @@ async function phone(op: string, data: any) {
     if (!s.root) throw Error('Select a repository on the PC first')
     return void engine.settings({ ...s.settings, [op]: data.level }, true)
   }
+  if (op === 'unstone') return engine.release(String(data.id ?? ''))
   const r = s.runs.find((x) => x.id === data.run && x.root === s.root)
   if (!r) throw Error('Run not found')
+  if (op === 'stone') return engine.setInStone(r, String(data.task ?? ''))
   // Run again: the same goal as a new run, with the project's settings now (a teammate's plan still asks first).
   if (op === 'again') return engine.start(r.goal, s.settings, [], r.from, r.by)
   if (op === 'merge') {
@@ -788,6 +790,23 @@ async function action(op: string, data: any) {
       if (Object.hasOwn(links, data)) await shell.openExternal(links[data as Provider]!)
       else if (Object.hasOwn(agents, data)) await shell.openExternal(agents[data as MoreProvider].site)
       return
+    case 'unstone':
+      return engine.release(String(data?.id ?? ''))
+    // Whole files the person picks, for work that did not come from a run.
+    case 'stoneFiles': {
+      const root = s.root
+      if (!root) throw Error('Select a repository first')
+      const picked = await dialog.showOpenDialog(main, {
+        title: 'Set files in stone',
+        buttonLabel: 'Set in stone',
+        defaultPath: root,
+        properties: ['openFile', 'multiSelections', 'dontAddToRecent'],
+      })
+      if (picked.canceled) return
+      const paths = picked.filePaths.map((p) => relative(root, p).replaceAll('\\', '/'))
+      if (paths.some((p) => !p || p.startsWith('../') || isAbsolute(p))) throw Error('Pick files inside this repository')
+      return engine.setFilesInStone(paths)
+    }
     case 'star':
       return shell.openExternal(repoUrl)
     case 'handoff':
@@ -848,6 +867,8 @@ async function action(op: string, data: any) {
       return engine.resume(r)
     case 'approve':
       return engine.approve(r, data.task)
+    case 'stone':
+      return engine.setInStone(r, String(data.task ?? ''))
     case 'cancel':
       return engine.cancel(r)
     case 'pin':
