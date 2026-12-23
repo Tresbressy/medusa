@@ -8,10 +8,11 @@ import { progress, step } from './checklist'
 import { fromInt16, hearLimit } from './hear'
 import { lines } from './savings'
 import { hasRecap, type RecapShow } from './recap'
+import { detail, heldLine, seedOf, settable, stoneOf } from './stone'
 
 // Phone remote over the local network. Contract: mobile/API.md.
 export const port = 47821
-export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'access', 'power', 'save', 'unsave', 'schedule', 'unschedule', 'again', 'poolPause', 'poolAccept', 'poolApprove', 'poolRelease', 'poolAnswer']
+export const ops = ['start', 'pause', 'resume', 'cancel', 'merge', 'refresh', 'access', 'power', 'save', 'unsave', 'schedule', 'unschedule', 'again', 'stone', 'unstone', 'poolPause', 'poolAccept', 'poolApprove', 'poolRelease', 'poolAnswer']
 export const poolAnswerMaxBytes = 24576
 export type PoolSnapshot = {
   revision: number
@@ -57,6 +58,8 @@ export function snapshot(s: State, pool?: PoolSnapshot) {
     // Goals kept to start again in one tap, and goals set to start at a time (daily ones repeat).
     saved: s.settings.saved ?? [],
     schedules: (s.settings.schedules ?? []).map(({ id, goal, at, daily }) => ({ id, goal, at, daily })),
+    // Finished work set in stone (stone.ts): what it is and how often it stopped a change, never the lines themselves.
+    stones: (s.stones ?? []).slice(0, 50).map((x) => ({ id: x.id, seed: seedOf(x), title: x.title, at: x.at, detail: detail(x), held: x.held, note: heldLine(x), worn: !!x.worn })),
     pool,
     refreshing: s.refreshing,
     // The last benchmark (bench.ts): Medusa against one plain agent call, measured on the PC.
@@ -125,6 +128,10 @@ export function snapshot(s: State, pool?: PoolSnapshot) {
           result: c.result,
           reason: c.reason,
           finished: c.finished,
+          // Set in stone: its stone, whether it can be set now, and the stones that stopped its latest try.
+          stone: stoneOf(s.stones, r.id, t.id)?.id ?? null,
+          settable: settable(r, t),
+          stopped: t.stopped ?? [],
         }
       }),
     })),

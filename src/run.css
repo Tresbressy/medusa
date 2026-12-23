@@ -422,6 +422,9 @@
 .step-detail > p:first-child {
   margin-top: 0;
 }
+.step-detail > .row > select {
+  width: auto;
+}
 .step-detail > .row,
 .step-detail > pre {
   margin-top: var(--s3);

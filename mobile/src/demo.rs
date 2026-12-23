@@ -20,6 +20,11 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
     let done = |mut t: Task, result: &str, ago: f64| {
         t.result = Some(result.into());
         t.finished = Some(now - ago * M);
+        t.settable = true;
+        t
+    };
+    let set = |mut t: Task| {
+        t.stone = Some("s1".into());
         t
     };
     let r1 = Run {
@@ -32,7 +37,7 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
         lead: "Claude Code · opus · high".into(),
         awaiting: String::new(),
         tasks: vec![
-            done(task("t1", "Theme tokens for dark", "accepted", "Codex"), "Added 14 dark tokens and mapped every surface to them", 31.0),
+            set(done(task("t1", "Theme tokens for dark", "accepted", "Codex"), "Added 14 dark tokens and mapped every surface to them", 31.0)),
             done(task("t2", "Read the system setting", "accepted", "Claude Code"), "Follows the system theme until the user picks one", 22.0),
             done(task("t3", "Settings toggle", "accepted", "Codex"), "Toggle in Settings › Appearance, saved per device", 9.0),
             Task { step: Some("Wiring the toggle to the theme store".into()), started: Some(now - 6.0 * M), ..task("t4", "Switch themes without a reload", "running", "Codex") },
@@ -108,6 +113,15 @@ pub(crate) fn demo(now: f64) -> crate::api::Snapshot {
         ],
         saved: vec!["Review the latest changes and fix anything that looks wrong".into(), "Update the dependencies and fix what breaks".into()],
         schedules: vec![crate::api::Schedule { id: "s1".into(), goal: "Update the dependencies and fix what breaks".into(), at: now + 9.0 * 3_600_000.0, daily: true }],
+        stones: Some(vec![crate::api::Stone {
+            id: "s1".into(),
+            seed: "r1:t1".into(),
+            title: "Theme tokens for dark".into(),
+            detail: "src/theme.ts · 38 lines".into(),
+            note: "Held 2 times".into(),
+            held: 2,
+            worn: false,
+        }]),
         // screenshot sample only, not a measurement
         pool: None,
         bench: Some(crate::api::Bench {

@@ -2,6 +2,7 @@
 // work. No engine state here, so docs/TOKENS.md can be measured and tests can read every word that is sent.
 import { CHECK, section } from './decisions'
 import { clip } from './checklist'
+import { PREFIX } from './stone'
 import type { Access, Run, Skill, Task } from './types'
 
 // What the lead fails a patch for, by the run's approval level. The lead judges the patch, not the wording of the
@@ -82,7 +83,7 @@ export function partners(t: Task, tasks: Task[]) {
 // A task made straight from a small goal (direct.ts) has the goal itself as what must be done, so it is written once.
 const asked = (t: Task) => (t.files[0] === '.' ? [`Task: ${t.check}`] : [`Task: ${t.title}`, `Allowed paths: ${JSON.stringify(t.files)}`, `Acceptance: ${t.check}`])
 
-export function workPrompt(r: Pick<Run, 'goal' | 'tasks' | 'decisions'>, t: Task, access: Access, carried: string) {
+export function workPrompt(r: Pick<Run, 'goal' | 'tasks' | 'decisions'>, t: Task, access: Access, carried: string, stones = '') {
   const limits =
     access === 'full'
       ? 'Do not commit, push or change Git state. You may use the internet and install what the task needs.'
@@ -91,10 +92,13 @@ export function workPrompt(r: Pick<Run, 'goal' | 'tasks' | 'decisions'>, t: Task
     `Implement only your task. Follow AGENTS.md. ${limits} Test your change where possible. ${SMALLEST} ${playbook[t.skill]}`,
     t.files[0] === '.' ? '' : `Overall goal: ${r.goal}`,
     ...asked(t),
-    carried || (t.feedback ? `Previous feedback: ${t.feedback}` : ''),
+    // A carried patch says why it was turned down, except which lines a stone holds: only the feedback lists those.
+    t.feedback && (!carried || t.feedback.startsWith(PREFIX)) ? `Previous feedback: ${t.feedback}` : '',
+    carried,
     handover(t, r.tasks),
     partners(t, r.tasks),
     section(r.decisions),
+    stones.trim(),
     REPORT,
   ]
     .filter(Boolean)
