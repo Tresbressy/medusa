@@ -1,3 +1,4 @@
+import type { Decision } from './decisions'
 export const providers = ['Codex', 'Claude Code', 'Antigravity', 'Cursor', 'ChatGPT'] as const
 export type Provider = (typeof providers)[number]
 export type Limit = { name: string; left: number | null; reset?: number; detail?: string }
@@ -23,6 +24,7 @@ export type Profile = {
   effort?: string
   fallback?: string // the model a run falls back to when this one is busy or unavailable (power.ts)
   power?: Power // the thinking power that picked this profile's model and effort for a run (power.ts)
+  browser?: string // for one call: the address of the shared browser's tools (browser-mcp.ts)
 }
 // How far agents may go without asking (the composer's approval pill), kept per project. Unset reads as 'auto'.
 export const accessLevels = ['ask', 'auto', 'full'] as const
@@ -78,6 +80,9 @@ export type Task = {
   reviewPending?: string // worker summary of a patch the lead failed to review
   rejected?: string // worker summary of the patch the lead last turned down, which you may approve once
   approved?: boolean // you approved the patch in its worktree: it is accepted without the lead
+  // The unfinished change of an agent that ran out of usage partway, applied for the next agent to finish.
+  handoff?: { from: string; diff: string }
+  relay?: string // the agent whose unfinished change this step's latest attempt picked up
   // Checklist (checklist.ts): who has the step, what it is doing now, and what it delivered.
   agent?: string // human label of the assigned agent, e.g. "Codex" or "Codex · Work"
   step?: string // latest meaningful progress line while running or reviewing
@@ -108,6 +113,7 @@ export type Run = {
   pending?: { task: string; sha: string; base: string } // saved before each cherry-pick
   warning?: string // set after planning when the plan takes paths TASKS.md assigns to someone else; never a block
   spent?: Spent // what every agent call of the run cost, added up as the calls finish
+  decisions?: Decision[] // what the agents decided for each other (decisions.ts), shared with every later worker
 }
 export type State = {
   root: string
@@ -120,6 +126,7 @@ export type State = {
   history: { provider: Provider; at: number; limits: Limit[]; identity?: string }[]
   refreshing: boolean
   bench?: import('./savings').Bench // the last benchmark (bench.ts), or the one running
+  browser?: import('./browser-hub').BrowserState & { on: boolean; visible: boolean } // the shared browser, set by main
 }
 export const defaults = (profiles: Profile[]): Settings => ({
   access: 'auto',

@@ -29,6 +29,7 @@ import { moving as morphing } from './morph'
 import { leftLabel } from './history'
 import { suggestions } from './shell'
 import { RunMark } from './run-view'
+import { Logo } from './logo'
 import { currentPlan } from './plan'
 import { lines } from './savings'
 import { progress, progressLabel } from './checklist'
@@ -77,41 +78,6 @@ export const readyProfiles = (state: State, cfg: Settings) =>
   state.profiles.filter(
     (p) => cfg.enabled.includes(p.id) && !reasonUnavailable(p, state.probes[p.provider], cfg.reserve),
   )
-function Logo({ name }: { name: Provider }) {
-  return (
-    <span className={'logo l' + providers.indexOf(name)}>
-      {name === 'Claude Code' ? (
-        <svg viewBox="0 0 32 32">
-          {Array.from({ length: 13 }, (_, i) => (
-            <path
-              key={i}
-              stroke="currentColor"
-              strokeWidth="3"
-              d="M16 16L16 2"
-              transform={'rotate(' + (i * 360) / 13 + ' 16 16)'}
-            />
-          ))}
-        </svg>
-      ) : name === 'Antigravity' ? (
-        <svg viewBox="0 0 32 32">
-          <path
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="4.5"
-            strokeLinecap="round"
-            d="M4 24C10 23 11 7 16 7S22 23 28 24"
-          />
-        </svg>
-      ) : name === 'Cursor' ? (
-        <Boxes />
-      ) : name === 'Codex' ? (
-        <Command />
-      ) : (
-        <Orbit />
-      )}
-    </span>
-  )
-}
 // At 20 % left or less the reading says so in words; the bar itself stays one treatment.
 const isLow = (left: number | null) => left !== null && left <= 20
 function Low({ left }: { left: number | null }) {
@@ -703,7 +669,7 @@ export function Accounts({
   )
 }
 // How Medusa compares with one plain agent call on the same tasks: measured, never estimated (bench.ts).
-function Benchmark({ bench, start }: { bench?: State['bench']; start: () => void }) {
+function Benchmark({ bench, start, save }: { bench?: State['bench']; start: () => void; save: () => void }) {
   const rows = bench ? lines(bench) : []
   const done = bench?.cases.filter((c) => c.plain && c.medusa).length ?? 0
   return (
@@ -731,6 +697,11 @@ function Benchmark({ bench, start }: { bench?: State['bench']; start: () => void
             {done} of {bench!.cases.length} tasks · {bench!.agent} · {bench!.power} power · {date(bench!.at)}
             {bench!.error && ' · ' + bench!.error}
           </small>
+          {!bench!.running && (
+            <button className="link" onClick={save}>
+              Export results
+            </button>
+          )}
         </>
       ) : (
         <div className="empty">
@@ -746,7 +717,7 @@ export function Intelligence({ state, send }: { state: State; send: (op: string)
   return (
     <>
       <Title page="Intelligence" />
-      <Benchmark bench={state.bench} start={() => send('bench')} />
+      <Benchmark bench={state.bench} start={() => send('bench')} save={() => send('benchExport')} />
       <section className="panel card section">
         <h2>Model outcomes</h2>
         <p>

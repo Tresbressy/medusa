@@ -12,10 +12,14 @@ import {
   Notification,
 } from 'electron'
 import { join, dirname } from 'node:path'
-import { existsSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { Engine } from './engine'
-import { bench } from './bench'
+import { recap } from './recap'
+import { taskbar } from './taskbar'
+import { recapPng } from './recap-image'
+import { bench, exportBench } from './bench'
+import { release } from 'node:os'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
@@ -25,6 +29,9 @@ import { Updater } from './update'
 import { saveAttachments } from './attach'
 import { Hear, FILES_READY, voiceWords } from './hear'
 import { attachmentCount, type RunAttachment } from './attachments'
+import { BrowserHub, type Page } from './browser-hub'
+import { serve } from './browser-mcp'
+import { electronPage, sharedWindow } from './browser-page'
 const organization = {
   openai: process.env.MEDUSA_ORG_OPENAI_KEY ?? process.env.NEXUS_ORG_OPENAI_KEY,
   anthropic: process.env.MEDUSA_ORG_ANTHROPIC_KEY ?? process.env.NEXUS_ORG_ANTHROPIC_KEY,
@@ -38,6 +45,19 @@ let hear: Hear
 let remote: Remote | undefined
 let updater: Updater
 let pickingAttachments: AbortController | undefined
+// The shared browser (browser-hub.ts): one page every agent reads, in a window of its own that opens on first use.
+let shared: BrowserWindow | undefined
+let browser: BrowserHub
+const sharedWin = () => (shared && !shared.isDestroyed() ? shared : (shared = sharedWindow(() => !quitting, icon)))
+const sharedPage: Page = {
+  load: (url) => electronPage(sharedWin()).load(url),
+  read: () => electronPage(sharedWin()).read(),
+  back: () => electronPage(sharedWin()).back(),
+}
+const browserOn = () => engine.store.get<{ on: boolean }>('projects', 'browser')?.on !== false
+function browserState() {
+  engine.state.browser = { ...browser.state, on: browserOn(), visible: !!shared && !shared.isDestroyed() && shared.isVisible() }
+}
 const seen = new Map<string, string>()
 const alerts: Record<string, string> = {
   ready: 'Ready to review and merge',
@@ -46,6 +66,7 @@ const alerts: Record<string, string> = {
 }
 import { freshPath } from './providers'
 import { Store } from './store'
+import { repoUrl } from './star'
 import type { Provider } from './types'
 const smoke = !app.isPackaged && process.env.MEDUSA_SMOKE
 if (smoke) app.setPath('userData', smoke)
@@ -135,14 +156,24 @@ function broadcast() {
   observeWorkspace()
   for (const w of [main, popup]) if (w && !w.isDestroyed()) w.webContents.send('state', engine.state)
   remote?.push()
+  // The taskbar button: progress of the work under way, and the count in the window title.
+  if (main && !main.isDestroyed()) {
+    const bar = taskbar(engine.state.runs.filter((r) => r.root === engine.state.root))
+    main.setProgressBar(bar.progress, { mode: bar.mode })
+    if (main.getTitle() !== bar.title) main.setTitle(bar.title)
+  }
   // One Windows toast when a run reaches a state that needs the user.
   for (const r of engine.state.runs) {
     const was = seen.get(r.id)
     seen.set(r.id, r.status)
-    if (was && was !== r.status && alerts[r.status] && Notification.isSupported() && !main?.isFocused())
-      new Notification({ title: r.goal.slice(0, 80), body: alerts[r.status], icon })
-        .on('click', () => show())
-        .show()
+    if (was && was !== r.status && alerts[r.status] && !main?.isFocused()) {
+      // The taskbar button flashes until the window is focused, even with notifications turned off.
+      if (main && !main.isDestroyed()) main.flashFrame(true)
+      if (Notification.isSupported())
+        new Notification({ title: r.goal.slice(0, 80), body: alerts[r.status], icon })
+          .on('click', () => show())
+          .show()
+    }
   }
 }
 // Pairing token is kept encrypted with the Windows profile, like the organization keys.
@@ -446,6 +477,22 @@ async function action(op: string, data: any) {
       if (choice.response === 1) void bench(engine).catch((e) => console.error('Benchmark:', e.message))
       return
     }
+    // Saves the last benchmark's numbers, report and raw records to a folder the person picks.
+    case 'benchExport': {
+      if (!s.bench) throw Error('Run the benchmark first')
+      const picked = await dialog.showOpenDialog(main, {
+        title: 'Export benchmark results',
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      if (picked.canceled || !picked.filePaths[0]) return
+      const dir = exportBench(s.bench, picked.filePaths[0], {
+        app: app.getVersion(),
+        platform: `${process.platform} ${release()} ${process.arch}`,
+        exported: Date.now(),
+      })
+      shell.showItemInFolder(join(dir, 'REPORT.md'))
+      return dir
+    }
     // Voice typing: {warm} as recording starts (loads the model meanwhile), then {pcm} with what was said.
     case 'hear':
       if (data?.warm) return void hear.warm()
@@ -518,6 +565,8 @@ async function action(op: string, data: any) {
     case 'dashboard':
       if (Object.hasOwn(links, data)) await shell.openExternal(links[data as Provider])
       return
+    case 'star':
+      return shell.openExternal(repoUrl)
     case 'handoff':
       if (typeof data === 'string' && data.trim()) {
         clipboard.writeText(data)
@@ -531,6 +580,38 @@ async function action(op: string, data: any) {
   switch (op) {
     case 'open':
       return openIDE(t?.path || r.path, r.profiles.find((p) => p.id === t?.worker)?.provider)
+    // Saves a vertical picture of a finished run, sized for a phone story or a short video.
+    case 'recap': {
+      if (!['ready', 'merged'].includes(r.status)) throw Error('The recap is ready once the run is')
+      const day = new Date(r.created).toISOString().slice(0, 10)
+      const picked = await dialog.showSaveDialog(main, {
+        title: 'Save run recap',
+        defaultPath: join(app.getPath('pictures'), `medusa-run-${day}.png`),
+        filters: [{ name: 'PNG image', extensions: ['png'] }],
+      })
+      if (picked.canceled || !picked.filePath) return
+      writeFileSync(picked.filePath, await recapPng(recap(r)))
+      shell.showItemInFolder(picked.filePath)
+      return picked.filePath
+    }
+    case 'browser': {
+      if (data?.op === 'on') engine.store.put('projects', 'browser', { on: data.on !== false })
+      if (data?.op === 'show') {
+        const w = sharedWin()
+        if (!browser.state.url) await w.loadURL('about:blank')
+        w.show()
+        w.focus()
+        w.once('hide', () => (browserState(), broadcast()))
+      }
+      if (data?.op === 'shot') {
+        if (!shared || shared.isDestroyed() || !browser.state.url) return ''
+        const img = await shared.webContents.capturePage()
+        return img.resize({ width: 640 }).toJPEG(72).toString('base64')
+      }
+      browserState()
+      broadcast()
+      return true
+    }
     case 'pause':
       return engine.pause(r)
     case 'again':
@@ -620,6 +701,11 @@ app.whenReady().then(() => {
   const home = app.getPath('userData')
   const database = existsSync(join(home, 'nexus.sqlite')) ? 'nexus.sqlite' : 'medusa.sqlite'
   engine = new Engine(new Store(join(home, database)), home, broadcast)
+  browser = new BrowserHub(sharedPage, () => (browserState(), broadcast()))
+  browserState()
+  serve(browser)
+    .then((server) => (engine.browser = (agent) => (browserOn() ? server.url(browser.key(agent)) : undefined)))
+    .catch((e) => console.error('Shared browser:', e.message))
   const voice = join(home, 'voice')
   hear = new Hear(
     app.isPackaged
@@ -671,6 +757,9 @@ app.whenReady().then(() => {
   main = windowFor(false)
   popup = windowFor(true)
   main.once('ready-to-show', () => show())
+  // The title shows run progress (taskbar.ts), so the page's own <title> doesn't replace it.
+  main.on('page-title-updated', (e) => e.preventDefault())
+  main.on('focus', () => main?.flashFrame(false))
   popup.on('blur', () => popup.hide())
   tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 24, height: 24 }))
   tray.setToolTip('Medusa · Agent usage')

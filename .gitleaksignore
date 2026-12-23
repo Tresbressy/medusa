@@ -1,0 +1,4 @@
+# Reviewed false positives (2026-12-20): a model file sha256 checksum and a made-up token in a test.
+d9965771a99041fdc17e5e8d383d301ea891a14a:hear/src/lib.rs:generic-api-key:17
+7170c7b6fca18bb0b68e0915d2ce11f97ad47de2:tests/regressions-review.test.ts:curl-auth-header:134
+38155d62068a7effc6529976c7d06fe2f636f1a5:tests/regressions-review.test.ts:curl-auth-header:134

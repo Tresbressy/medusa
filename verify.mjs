@@ -43,6 +43,7 @@ step('desktop', 'Voice typing build', 'cargo', ['build', '--locked', '--release'
 step('desktop', 'Desktop tests (vitest)', ...npx('vitest', 'run', 'tests', '--testTimeout=30000'))
 step('desktop', 'Desktop bundle (build.mjs)', process.execPath, ['build.mjs'])
 step('website', 'Website tests (node:test)', process.execPath, ['--test', 'website/server.test.mjs'])
+step('website', 'Launch metrics tests (node:test)', process.execPath, ['--test', '.github/scripts/metrics.test.mjs'])
 step('phone', 'Phone lint (clippy)', 'cargo', ['clippy', '--locked', '--manifest-path', phone, '--all-targets', '--', '-D', 'warnings'])
 // The Android glue (JNI, haptics, deep links) only compiles for Android. Type-check it when the target is
 // installed (`rustup target add aarch64-linux-android`); building the APK itself needs the Android SDK.

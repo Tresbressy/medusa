@@ -1,0 +1,9 @@
+# gitleaks settings: the default rules, plus files that are generated from package metadata.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated files"
+# THIRD_PARTY_NOTICES.md is written by notices.mjs from licence files. Long lists of crate names in its
+# headings look like API keys to the generic rule.
+paths = ['''^THIRD_PARTY_NOTICES\.md$''']

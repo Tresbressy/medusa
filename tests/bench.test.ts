@@ -1,10 +1,11 @@
 import { it, expect } from 'vitest'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Store } from '../src/store'
 import { Engine } from '../src/engine'
-import { bench, summary, tasks } from '../src/bench'
+import { bench, exportBench, slug, summary, tasks } from '../src/bench'
+import { losses, report } from '../src/savings'
 import type { invoke, probe } from '../src/providers'
 
 const fake: typeof probe = async (name) => ({ installed: true, identity: name, updated: Date.now(), status: 'Connected', limits: [{ name: 'test', left: 80 }], models: [] })
@@ -63,3 +64,58 @@ it('a benchmark left running when Medusa closed reads as stopped', () => {
   store.put('projects', 'bench', { at: 1, power: 'high', agent: '', running: true, cases: [] })
   expect(store.load().bench).toMatchObject({ running: false, error: 'Stopped when Medusa closed' })
 })
+
+it('lists every task and measure where the plain call beat Medusa', () => {
+  const plain = { usd: 0.1, tokens: 100, seconds: 20, passed: 5, total: 5 }
+  const b = {
+    at: 0,
+    power: 'high' as const,
+    agent: 'Claude Code',
+    running: false,
+    cases: [
+      { name: 'Fix a bug', plain, medusa: { ...plain, usd: 0.3, seconds: 90, passed: 4 } },
+      { name: 'Add a feature', plain, medusa: { ...plain, usd: 0.05, seconds: 10 } },
+    ],
+  }
+  expect(losses(b)).toEqual([
+    'Fix a bug: the plain call passed 5 of 5 checks, Medusa 4.',
+    'Fix a bug: the plain call cost $0.10, Medusa $0.30.',
+    'Fix a bug: the plain call took 20 s, Medusa 90 s.',
+  ])
+  const text = report(b, { app: '1.2.1', platform: 'win32 10.0.26100 x64', exported: 0 })
+  expect(text).toContain('## Where Medusa loses\n\n- Fix a bug: the plain call passed 5 of 5 checks, Medusa 4.')
+  expect(text).toContain('| Add a feature | Medusa | $0.05 | 100 | 10 s | 5 of 5 |')
+  // With no losses the section is still there and says so, instead of disappearing.
+  const won = { ...b, cases: [b.cases[1]] }
+  expect(losses(won)).toEqual([])
+  expect(report(won, { app: '1.2.1', platform: 'linux', exported: 0 })).toMatch(/## Where Medusa loses\n\nIn this run the plain call did not beat Medusa/)
+})
+
+it('exports the numbers, the report and every raw record to one folder', async () => {
+  const agent: typeof invoke = async (_p, path, prompt, read, _signal, progress) => {
+    progress('working on it', undefined, { usd: 0.01, tokens: 10 })
+    if (prompt.startsWith('Plan')) {
+      const [file] = right[which(prompt)]
+      return JSON.stringify({ tasks: [{ id: 't1', title: 'Do it', files: [file], minutes: 5, skill: 'Backend', depends: [], check: 'Checks pass' }] })
+    }
+    if (read) return JSON.stringify({ pass: true, reason: 'Looks good' })
+    const [file, text] = right[which(prompt)]
+    writeFileSync(join(path, file), text)
+    return 'done'
+  }
+  const home = mkdtempSync(join(tmpdir(), 'medusa-bench-export-'))
+  const e = new Engine(new Store(join(home, 'db')), home, () => {}, agent, fake)
+  await e.refresh()
+  const b = await bench(e, 'low')
+  const dir = exportBench(b, home, { app: '1.2.1', platform: 'linux', exported: 1 })
+  const files = readdirSync(dir).sort()
+  expect(files).toEqual(['REPORT.md', 'results.json', ...tasks.flatMap((t) => [slug(t.name) + '-medusa.json', slug(t.name) + '-plain.log'])].sort())
+  const saved = JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'))
+  expect(saved.meta.app).toBe('1.2.1')
+  expect(saved.bench.logs).toBeUndefined() // a path on this computer, not part of the result
+  expect(saved.tasks).toHaveLength(3)
+  expect(readFileSync(join(dir, slug(tasks[0].name) + '-plain.log'), 'utf8')).toContain('working on it')
+  expect(JSON.parse(readFileSync(join(dir, slug(tasks[0].name) + '-medusa.json'), 'utf8')).status).toBe('ready')
+  expect(readFileSync(join(dir, 'REPORT.md'), 'utf8')).toContain('## Where Medusa loses')
+  expect(() => exportBench({ ...b, running: true }, home, { app: '', platform: '', exported: 0 })).toThrow('Wait')
+}, 120000)

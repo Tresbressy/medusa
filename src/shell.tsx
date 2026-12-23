@@ -47,6 +47,7 @@ import {
 import { accessLabels, reviewCount } from './labels'
 import { powerLabels } from './power'
 import { RunMark } from './run-view'
+import { UsageRings, type Ring } from './usage-rings'
 import type { Access, Power, Run, Update } from './types'
 import type { Attachment } from './attachments'
 import { useVoice } from './voice'
@@ -107,7 +108,11 @@ export function Sidebar({
   close,
   update,
   act,
+  usage = [],
+  openAccounts,
 }: {
+  usage?: Ring[]
+  openAccounts?: () => void
   rail?: boolean
   page: Page
   runs: Run[]
@@ -201,6 +206,7 @@ export function Sidebar({
         </div>
       )}
       <footer>
+        <UsageRings list={usage} open={() => (openAccounts ?? (() => navigate('Accounts')))()} />
         {['available', 'downloading', 'ready'].includes(update.status) && <UpdateButton update={update} act={act} />}
         <button data-settings="" title={rail ? 'Settings' : undefined} onClick={settings}>
           <Gear />

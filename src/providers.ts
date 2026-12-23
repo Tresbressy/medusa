@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { join, dirname, isAbsolute } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import type { Provider, Profile, Limit, Probe, Spent } from './types'
+import { SERVER, tools as browserTools } from './browser-mcp'
 
 export function locate(name: string): { file: string; args: string[] } | undefined {
   try {
@@ -358,6 +359,18 @@ export const refused =
   /unknown (option|argument)|unrecognized|invalid (model|value|effort|choice)|model\b.{0,80}\b(not found|not available|does not exist|not supported|unsupported|no access)|do not have access to (the )?model/i
 
 const model = (p: Profile) => (p.model ? ['--model', p.model] : [])
+// The shared browser (browser-mcp.ts) for the CLIs that take an MCP server by address.
+export const browsable = (provider: Provider) => provider === 'Claude Code' || provider === 'Codex'
+const claudeBrowser = (p: Profile) =>
+  p.browser
+    ? [
+        '--mcp-config',
+        JSON.stringify({ mcpServers: { [SERVER]: { type: 'http', url: p.browser } } }),
+        '--allowedTools',
+        browserTools.map((t) => `mcp__${SERVER}__${t.name}`).join(','),
+      ]
+    : []
+const codexBrowser = (p: Profile) => (p.browser ? ['-c', `mcp_servers.medusa_browser.url="${p.browser}"`] : [])
 type Bin = NonNullable<ReturnType<typeof locate>>
 // One entry per agent CLI. To add a provider, add its name to `providers` in types.ts, an entry
 // here and a logo colour (.l5, .l6 …) in ui.css. ChatGPT has no entry: it is monitor-only.
@@ -418,6 +431,7 @@ const adapters: Partial<Record<Provider, Adapter>> = {
         readonly ? 'read-only' : full ? 'danger-full-access' : 'workspace-write',
         ...model(p),
         ...(p.effort ? ['-c', 'model_reasoning_effort="' + p.effort + '"'] : []),
+        ...codexBrowser(p),
         '-',
       ],
       input: prompt,
@@ -437,6 +451,7 @@ const adapters: Partial<Record<Provider, Adapter>> = {
         ...model(p),
         ...(p.fallback ? ['--fallback-model', p.fallback] : []),
         ...(p.effort ? ['--effort', p.effort] : []),
+        ...claudeBrowser(p),
       ],
       input: prompt,
     }),

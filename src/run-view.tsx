@@ -13,6 +13,7 @@ import {
   Play,
   RotateCw,
   RotateCcw,
+  ImageDown,
 } from 'lucide-react'
 import { Feed, elapsed } from './feed'
 import { Checklist } from './checklist-view'
@@ -282,6 +283,11 @@ export function RunView(props: RunProps) {
             Started {new Date(run.created).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
           </small>
           <Reply run={run} show={show} />
+          {(run.status === 'ready' || run.status === 'merged') && run.tasks.some((t) => t.status === 'accepted') && (
+            <button className="border recap" onClick={() => send('recap', { run: run.id })}>
+              <ImageDown /> Save a recap image
+            </button>
+          )}
         </section>
         <div className="run-side">
           <section className="run-plan" aria-label="Plan">
@@ -297,6 +303,19 @@ export function RunView(props: RunProps) {
             )}
             {run.testLog && <pre aria-label="Integration check output">{run.testLog}</pre>}
           </section>
+          {(run.decisions?.length ?? 0) > 0 && (
+            <section className="run-decisions" aria-label="Decisions">
+              <h4>Decisions the agents share</h4>
+              <ul>
+                {run.decisions!.map((d) => (
+                  <li key={d.task + d.text}>
+                    <span>{d.text}</span>
+                    <small>{d.by}</small>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <section className="run-activity" aria-label="Activity">
             <h4>Activity</h4>
             <Feed key={run.id} run={run} state={state} />

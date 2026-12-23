@@ -834,6 +834,12 @@ dialog::backdrop {
 .error span {
   flex: 1;
 }
+.star-prompt {
+  flex-wrap: wrap;
+}
+.star-prompt button {
+  min-height: 32px;
+}
 .error-icon {
   color: var(--err-ink);
 }

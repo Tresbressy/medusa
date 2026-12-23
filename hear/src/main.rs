@@ -5,7 +5,7 @@
 //!                                  samples (16 kHz mono). Each answer is one JSON line on stdout: {"text", "ms"} or
 //!                                  {"error"}. While it downloads it writes {"getting", "of"} lines, then {"ready"}.
 //!   medusa-hear file <dir> <wav>   prints what a 16 kHz mono 16-bit WAV says, and how long that took.
-use medusa_hear::{Ear, FILES, Result, SOURCE, from_i16, sha256};
+use medusa_hear::{Ear, Result, SOURCE, from_i16, missing, sha256};
 use serde_json::json;
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
@@ -34,11 +34,8 @@ fn say(v: serde_json::Value) {
 /// cut or changed download never counts.
 fn fetch(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir)?;
-    for (name, sum) in FILES {
+    for (name, sum) in missing(dir) {
         let path = dir.join(name);
-        if std::fs::read(&path).is_ok_and(|b| sha256(&b) == sum) {
-            continue;
-        }
         let res = ureq::get(format!("{SOURCE}{name}")).call()?;
         let total: u64 = res.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse().ok()).unwrap_or(0);
         let mut body = res.into_body().into_with_config().limit(200 << 20).reader();

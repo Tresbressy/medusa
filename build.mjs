@@ -2,15 +2,18 @@ import { build } from 'esbuild'
 import { Resvg } from '@resvg/resvg-js'
 import { mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 mkdirSync('dist', { recursive: true })
-await build({
+// Both bundles' inputs go to dist/meta.json (not shipped) so notices.mjs can list exactly what is bundled.
+const main = await build({
   entryPoints: ['src/main.ts', 'src/preload.ts'],
   platform: 'node',
   external: ['electron'],
   bundle: true,
   outdir: 'dist',
   outExtension: { '.js': '.cjs' },
+  metafile: true,
 })
-await build({ entryPoints: ['src/ui.tsx'], bundle: true, minify: true, loader: { '.svg': 'text' }, outfile: 'dist/ui.js' })
+const ui = await build({ entryPoints: ['src/ui.tsx'], bundle: true, minify: true, loader: { '.svg': 'text' }, outfile: 'dist/ui.js', metafile: true })
+writeFileSync('dist/meta.json', JSON.stringify({ inputs: [...new Set([...Object.keys(main.metafile.inputs), ...Object.keys(ui.metafile.inputs)])].sort() }, null, 1))
 copyFileSync('src/index.html', 'dist/index.html')
 // Windows shell surfaces require ICO. Render each size directly from the SVG.
 copyFileSync('src/medusa.svg', 'dist/medusa.svg')

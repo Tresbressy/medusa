@@ -1,0 +1,60 @@
+name: Bug report
+description: Something in Medusa doesn't work the way it should.
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting. Please leave out passwords, tokens, pairing codes and private code.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Medusa version
+      description: Shown in Settings, or in the installer's file name.
+      placeholder: "1.2.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where did it happen?
+      options:
+        - Windows desktop app
+        - Linux desktop app
+        - Android phone app
+        - Website
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent CLI in use
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+        - Cursor
+        - Antigravity
+        - Other or none
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste relevant log lines or attach screenshots. Remove anything private first.
+      render: text
