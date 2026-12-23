@@ -7,7 +7,7 @@ Medusa itself doesn't. The agent CLIs you set up (Claude Code, Codex and others)
 No. Medusa is free and open source. You use your own subscriptions to the agent CLIs.
 
 **Which agents does it work with?**
-Claude Code, Codex, Cursor and Antigravity, plus a ChatGPT handoff that copies your goal into the website. Adapters live in `src/providers.ts`, so adding another CLI is one table entry and its parser.
+Claude Code, Codex, Cursor and Antigravity, plus a ChatGPT handoff that copies your goal into the website. Adapters live in `src/providers.ts`, so adding another CLI is one table entry and its parser. OpenCode, Gemini CLI and other agents that speak the Agent Client Protocol can join from the Connections page, and apps such as VS Code can start a run from their side. [CONNECTIONS.md](CONNECTIONS.md) lists each one and whether it was tested.
 
 **How do parallel agents avoid editing the same files?**
 Each worker gets its own git worktree and branch. The lead agent plans which files each task touches, reviews every patch before it lands in an integration worktree, and nothing reaches your branch until you approve a fast-forward merge.

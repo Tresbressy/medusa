@@ -294,13 +294,15 @@ export class Engine {
   }
   // `from` is 'team' when the goal came from a Team workspace draft: another member wrote it, so the run always
   // waits for your approval of its plan before any worker starts, whatever the approvals pill says (checklist #12).
-  start(goal: string, settings: Settings, files: unknown = [], from?: 'team') {
+  // `by` names the connected app that asked for the run. The person said yes to its goal, not to letting words from
+  // another program work without limits, so such a run never has Full access.
+  start(goal: string, settings: Settings, files: unknown = [], from?: 'team', by?: string) {
     const s = this.state
     if (this.controller || this.merging || !s.root || !goal.trim() || goal.length > 8000)
       throw Error('Select a repository and enter an objective while idle')
     // a run keeps neither list: they belong to the repository
     const value = this.settings(
-      { ...settings, saved: undefined, schedules: undefined, ...(from === 'team' ? { access: 'ask' as const } : {}) },
+      { ...settings, saved: undefined, schedules: undefined, ...(from === 'team' ? { access: 'ask' as const } : by && settings.access === 'full' ? { access: 'auto' as const } : {}) },
       false,
     )
     const attachments = this.attachments.manifest(files)
@@ -322,6 +324,7 @@ export class Engine {
       tasks: [],
       note: 'Checking the repository and accounts',
       ...(from === 'team' ? { from } : {}),
+      ...(by ? { by } : {}),
     }
     if (attachments.length) {
       this.store.saveAttachedRun(run, attachments)

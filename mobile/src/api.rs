@@ -31,6 +31,10 @@ pub struct Snapshot {
     pub refreshing: bool,
     #[serde(deserialize_with = "nullable")]
     pub agents: Vec<Agent>,
+    /// Editors and agents on the PC that use Medusa (its Connections page). Empty while that is off or from an older
+    /// desktop.
+    #[serde(deserialize_with = "nullable")]
+    pub connections: Vec<Connection>,
     #[serde(deserialize_with = "nullable")]
     pub runs: Vec<Run>,
     #[serde(deserialize_with = "nullable")]
@@ -142,6 +146,20 @@ pub struct PoolJob {
     pub can_release: bool,
     #[serde(deserialize_with = "nullable")]
     pub can_answer: bool,
+}
+
+/// An app on the PC that was set up to use Medusa. The phone only shows it; connecting is done on the PC.
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Connection {
+    #[serde(deserialize_with = "nullable")]
+    pub app: String,
+    /// The app is open now and has reached Medusa.
+    #[serde(deserialize_with = "nullable")]
+    pub live: bool,
+    /// It has used Medusa at least once.
+    #[serde(deserialize_with = "nullable")]
+    pub used: bool,
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]

@@ -1,4 +1,4 @@
-import { spawn, execFileSync } from 'node:child_process'
+import { execFile, spawn, execFileSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { createHash } from 'node:crypto'
 import { join, dirname, isAbsolute } from 'node:path'
@@ -30,6 +30,14 @@ export function locate(name: string): { file: string; args: string[] } | undefin
     const node = locate('node')
     if (node) return { file: node.file, args: [entry] }
   } catch {}
+}
+// Which of these commands are on PATH, asked in one go: a page that lists many agents never starts a process for each.
+export async function installed(names: string[]) {
+  const out = await new Promise<string>((ok) =>
+    execFile('where.exe', names.map((n) => '$PATH:' + n), { windowsHide: true, encoding: 'utf8', timeout: 10_000 }, (_, s) => ok(s ?? '')),
+  )
+  const have = new Set(out.split(/\r?\n/).map((p) => /([^\\/]+)\.(exe|cmd)$/i.exec(p.trim())?.[1].toLowerCase()))
+  return names.filter((n) => have.has(n.toLowerCase()))
 }
 // PATH as it is now, with the folders Windows has saved since Medusa started added at the end: an agent CLI installed
 // meanwhile (its installer adds its folder for new programs only) is then found without restarting Medusa.
@@ -76,7 +84,8 @@ export function command(
 ) {
   return new Promise<string>((resolve, reject) => {
     signal?.throwIfAborted()
-    const child = spawn(file, args, { cwd, windowsHide: true, stdio: 'pipe' })
+    // MEDUSA_WORKER: a connected app's bridge started in here offers no tools (connect-bridge.ts).
+    const child = spawn(file, args, { cwd, windowsHide: true, stdio: 'pipe', env: { ...process.env, MEDUSA_WORKER: '1' } })
     let out = '',
       err = '',
       failure = ''

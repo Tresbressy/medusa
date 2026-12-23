@@ -100,7 +100,12 @@ function body(req: IncomingMessage, limit = 65536) {
   })
 }
 
-export async function serve(hub: BrowserHub) {
+// The browser's own server: the secret, not the name, is who reads, since each agent call has its own (BrowserHub.key).
+export const serve = (hub: BrowserHub) => serveRpc((key) => !!hub.agent(key), (key, m) => answer(hub, key, m))
+
+// MCP over HTTP on this PC: `known` says whether a secret is good, `reply` answers one message sent with it. Used by
+// the shared browser and by the apps that connect to Medusa (connect.ts).
+export async function serveRpc(known: (key: string) => boolean, reply: (key: string, m: Rpc) => Promise<object | undefined>) {
   let port = 0
   const send = (res: ServerResponse, status: number, data?: unknown) => {
     res.writeHead(status, data === undefined ? {} : { 'content-type': 'application/json' })
@@ -109,8 +114,7 @@ export async function serve(hub: BrowserHub) {
   const server = createServer(async (req, res) => {
     // Only local clients, addressed by number: a web page can't reach it through a DNS name or from its own origin.
     const key = /^\/mcp\/([\w-]{20,})$/.exec(req.url ?? '')?.[1]
-    const agent = key && hub.agent(key)
-    if (req.headers.host !== '127.0.0.1:' + port || req.headers.origin || !agent) return send(res, 403)
+    if (req.headers.host !== '127.0.0.1:' + port || req.headers.origin || !key || !known(key)) return send(res, 403)
     if (req.method === 'DELETE') return send(res, 200)
     if (req.method !== 'POST') return send(res, 405)
     let input: unknown
@@ -120,8 +124,7 @@ export async function serve(hub: BrowserHub) {
       return send(res, 400, failure(null, -32700, 'Parse error'))
     }
     const list = Array.isArray(input) ? input : [input]
-    // The secret, not the name, is who reads: each agent call has its own (BrowserHub.key).
-    const out = (await Promise.all(list.map((m) => answer(hub, key!, m as Rpc)))).filter(Boolean)
+    const out = (await Promise.all(list.map((m) => reply(key, m as Rpc)))).filter(Boolean)
     if (!out.length) return send(res, 202)
     send(res, 200, Array.isArray(input) ? out : out[0])
   })
@@ -130,6 +133,10 @@ export async function serve(hub: BrowserHub) {
   return {
     port,
     url: (key: string) => `http://127.0.0.1:${port}/mcp/${key}`,
-    close: () => new Promise<void>((ok) => server.close(() => ok())),
+    close: () =>
+      new Promise<void>((ok) => {
+        server.close(() => ok())
+        server.closeAllConnections()
+      }),
   }
 }

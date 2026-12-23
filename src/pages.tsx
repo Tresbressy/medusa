@@ -49,6 +49,7 @@ import {
   type Send,
 } from './navigation'
 import {
+  moreProviders,
   providers,
   remaining,
   percentLeft,
@@ -219,7 +220,9 @@ const newest = (a: Run, b: Run) => b.created - a.created
 // The agents that can do a run's work (ChatGPT is a manual hand-off). First run: when the PC has checked them all and
 // found none, Home says how to install one (checklist #30), since a run can't start without one.
 const agentClis: Provider[] = ['Claude Code', 'Codex', 'Antigravity', 'Cursor']
-export const noAgents = (probes: State['probes']) => agentClis.every((p) => probes[p] && !probes[p]!.installed)
+// One added on the Connections page counts too.
+export const noAgents = (probes: State['probes']) =>
+  agentClis.every((p) => probes[p] && !probes[p]!.installed) && !moreProviders.some((p) => probes[p]?.installed)
 // The official PowerShell installers, from each CLI's own install page.
 export const installs = [
   { name: 'Claude Code', command: 'irm https://claude.ai/install.ps1 | iex' },
@@ -249,7 +252,7 @@ function AgentSetup({ checking, recheck }: { checking: boolean; recheck: () => v
             </button>
           </div>
         ))}
-        <small>Antigravity and Cursor work too once their CLIs are installed.</small>
+        <small>Antigravity and Cursor work too once their CLIs are installed. OpenCode, Gemini CLI and others are added in Desktop, Connections.</small>
         <button className="border" disabled={checking} onClick={recheck}>
           <RefreshCw size={16} />
           {checking ? 'Checking' : 'Check again'}
@@ -544,10 +547,10 @@ export function Desktop({ team, navigate, phone, settings }: DesktopProps) {
       <Title page="Desktop" />
       <small className="machine-line">Local workspace · Windows · {currentPlan().name}</small>
       <div className="groups">
-        <div className="group card">{pagesOn.filter((p) => ['Agents', 'Accounts'].includes(p)).map(page)}</div>
+        <div className="group card">{pagesOn.filter((p) => ['Agents', 'Accounts', 'Connections'].includes(p)).map(page)}</div>
         {pagesOn.includes('Team workspace') && <div className="group card">{page('Team workspace')}</div>}
         <div className="group card">
-          {pagesOn.filter((p) => !['Agents', 'Accounts', 'Team workspace'].includes(p)).map(page)}
+          {pagesOn.filter((p) => !['Agents', 'Accounts', 'Connections', 'Team workspace'].includes(p)).map(page)}
         </div>
         <div className="group card">
           {row('Phone remote', <Smartphone className="lead" />, 'Pair a phone and manage remote access.', phone)}

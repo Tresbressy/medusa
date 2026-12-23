@@ -90,6 +90,8 @@ export function snapshot(s: State, pool?: PoolSnapshot) {
           limits,
         }
       }),
+    // Editors and agents on the PC that use Medusa (connect.ts), while that is on. Only shown, never changed from here.
+    connections: s.connect?.on ? s.connect.apps.map((c) => ({ app: c.app, live: c.live, used: c.used !== null })) : [],
     runs: runs.slice(0, 20).map((r) => ({
       id: r.id,
       goal: r.goal,
@@ -98,6 +100,7 @@ export function snapshot(s: State, pool?: PoolSnapshot) {
       // 'plan' while a run on Ask for approval waits for its plan to be approved (resume approves it).
       awaiting: r.awaiting ?? null,
       created: r.created,
+      by: r.by ?? null, // the connected app that asked for the run
       branch: r.branch,
       progress: progress(r),
       // the lead that plans and reviews, with its model and effort, apart from the workers on each step

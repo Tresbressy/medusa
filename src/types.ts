@@ -145,6 +145,7 @@ export type Run = {
   awaiting?: 'plan'
   // 'team' when the goal is a teammate's plan from the Team workspace: it and any run again always ask for approval.
   from?: 'team'
+  by?: string // the connected app that asked for the run (connect.ts)
   head: string
   testLog?: string
   review?: string
@@ -166,6 +167,7 @@ export type State = {
   refreshing: boolean
   bench?: import('./savings').Bench // the last benchmark (bench.ts), or the one running
   race?: import('./race').Race // the last race between two agents (racing.ts), or the one running
+  connect?: { on: boolean; apps: import('./connect').ConnectedApp[] } // apps that use Medusa over MCP, set by main
   browser?: import('./browser-hub').BrowserState & { on: boolean; visible: boolean } // the shared browser, set by main
 }
 export const defaults = (profiles: Profile[]): Settings => ({

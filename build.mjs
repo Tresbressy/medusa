@@ -4,9 +4,11 @@ import { mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 mkdirSync('dist', { recursive: true })
 // Both bundles' inputs go to dist/meta.json (not shipped) so notices.mjs can list exactly what is bundled.
 const main = await build({
-  entryPoints: ['src/main.ts', 'src/preload.ts'],
+  entryPoints: ['src/main.ts', 'src/preload.ts', 'src/connect-bridge.ts'],
   platform: 'node',
   external: ['electron'],
+  // Its default build for Node loads its own files at run time, which a bundle doesn't have.
+  alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' },
   bundle: true,
   outdir: 'dist',
   outExtension: { '.js': '.cjs' },

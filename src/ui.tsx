@@ -23,6 +23,7 @@ import {
 import { Palette, usePaletteHotkey, type Command as PaletteCommand } from './palette'
 import { History } from './history'
 import { RemoteSettings } from './remote-settings'
+import { ConnectionsPage } from './connections-view'
 import './ui.css'
 import { Sidebar, Preferences, Header, Composer, suggestions } from './shell'
 import { RunPanel, RunView } from './run-view'
@@ -743,6 +744,7 @@ function App() {
       {below === 'Intelligence' && (
         <Intelligence state={s} send={send} shareRace={() => open('shareRace')} review={() => navigate('Outputs')} />
       )}
+      {below === 'Connections' && <ConnectionsPage state={s} />}
       {below === 'Browser' && <SharedBrowser state={s} send={send} />}
       {below === 'History' && (
         <>

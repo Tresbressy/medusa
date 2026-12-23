@@ -6,6 +6,8 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 ### Added
 
+- **Connections:** start, follow and stop Medusa runs from other apps, such as VS Code, OpenCode, Claude Code, Codex and Gemini CLI, over one MCP connection. It is off until you turn it on, answers only on your PC, and every run an app asks for waits for your yes. Your phone's Desktop tab shows which apps are connected. [docs/CONNECTIONS.md](docs/CONNECTIONS.md) says which apps were tested and which weren't.
+- More agents can work in a run: OpenCode, Gemini CLI, Qwen Code, Kilo Code and Kimi Code, and, untested so far, Cline, GitHub Copilot, Goose, Kiro, Auggie, Factory Droid, Junie, Mistral Vibe, Grok Build, Qoder, OpenHands or any other agent that speaks the Agent Client Protocol.
 - When an agent runs out of usage partway through a task, Medusa hands its unfinished change to the next available agent, which picks up where it stopped. The cut-off attempt no longer counts against the task, and the checklist shows which agent's work was picked up.
 - Agents share decisions. A worker can note a decision, such as a name, an interface or a library, and once the lead accepts its change every later worker is told to follow it. The run page lists them under "Decisions the agents share".
 - **Share a recap** on a finished run makes a 1080 × 1920 picture of what the agents did, sized for a story or a short video, with the project's address inside the picture. Post on X or Bluesky opens a draft in your browser with the picture copied, or copy or save it. The goal is left out until you turn it on, and repository, branch, file and account names are never drawn.

@@ -28,7 +28,8 @@ Lead agent ──► plan (tasks, files, acceptance checks)
                                            You approve a fast-forward merge
 ```
 
-- **Agents are the CLIs you already use** (Claude Code, Codex, Cursor, Antigravity). Medusa launches them as separate processes under your own sign-in. It never calls model APIs for runs itself.
+- **Agents are the CLIs you already use** (Claude Code, Codex, Cursor, Antigravity). Medusa launches them as separate processes under your own sign-in. It never calls model APIs for runs itself. Others join through one client for the Agent Client Protocol (`src/acp.ts`).
+- **Other apps can ask, only you can approve.** An editor connected over MCP can ask for a run and follow it. Starting, approving a plan and merging stay with you ([CONNECTIONS.md](CONNECTIONS.md)).
 - **Workers can't trample each other.** Each one works in a separate git worktree on its own branch. Only patches the lead accepts reach the integration worktree, and nothing touches your branch until you approve the merge.
 - **You choose how much agents may do** with the access level on each project: ask before acting, run automatically, or full access.
 - **Thinking power** picks lighter or stronger models per role: the lead stays strong, workers get lighter at low settings (`src/power.ts`).

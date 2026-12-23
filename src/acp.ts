@@ -87,7 +87,7 @@ const isPlan = (id: string) => /(^|[#/])plan$/i.test(id)
 export function acp(o: AcpCall): Promise<string> {
   return new Promise((done, fail) => {
     o.signal.throwIfAborted()
-    const child = spawn(o.file, o.args, { cwd: o.cwd, windowsHide: true, stdio: 'pipe', env: { ...process.env, ...o.env } })
+    const child = spawn(o.file, o.args, { cwd: o.cwd, windowsHide: true, stdio: 'pipe', env: { ...process.env, MEDUSA_WORKER: '1', ...o.env } })
     const waiting = new Map<number, { ok: (r: any) => void; no: (e: Error) => void }>()
     let next = 0
     let err = ''

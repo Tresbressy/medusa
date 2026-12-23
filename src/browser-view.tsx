@@ -7,7 +7,7 @@ import { Title } from './pages'
 import type { State } from './types'
 
 const icons: Record<string, typeof Globe> = { open: Globe, read: BookOpen, find: Search, click: MousePointerClick, back: ArrowLeft }
-const ago = (at: number) => {
+export const ago = (at: number) => {
   const s = Math.round((Date.now() - at) / 1000)
   return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'
 }

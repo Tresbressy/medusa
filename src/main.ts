@@ -37,6 +37,10 @@ import { attachmentCount, type RunAttachment } from './attachments'
 import { BrowserHub, type Page } from './browser-hub'
 import { serve } from './browser-mcp'
 import { electronPage, sharedWindow } from './browser-page'
+import { Connect } from './connect'
+import { apps, snippet, type Command } from './apps'
+import { change, found, row, setup } from './connect-setup'
+import { accessLabels } from './labels'
 const organization = {
   openai: process.env.MEDUSA_ORG_OPENAI_KEY ?? process.env.NEXUS_ORG_OPENAI_KEY,
   anthropic: process.env.MEDUSA_ORG_ANTHROPIC_KEY ?? process.env.NEXUS_ORG_ANTHROPIC_KEY,
@@ -63,14 +67,128 @@ const browserOn = () => engine.store.get<{ on: boolean }>('projects', 'browser')
 function browserState() {
   engine.state.browser = { ...browser.state, on: browserOn(), visible: !!shared && !shared.isDestroyed() && shared.isVisible() }
 }
+// The apps that use Medusa over MCP (connect.ts).
+let connect: Connect
+const connectState = () => (engine.state.connect = { on: !!connect.server, apps: connect.apps() })
+// What an app runs to reach Medusa: this very program as plain Node, with the bridge and the file that holds its key.
+const bridge = (name: string): Command => ({
+  command: process.execPath,
+  args: [app.isPackaged ? join(process.resourcesPath, 'connect-bridge.cjs') : join(__dirname, 'connect-bridge.cjs'), connect.file(name)],
+  env: { ELECTRON_RUN_AS_NODE: '1' },
+})
+const dirs = () => ({ home: app.getPath('home'), appData: app.getPath('appData') })
+const joined = (name: string) => connect.list.some((c) => c.app === name)
+async function connectInfo() {
+  const names = Object.values(agents).flatMap((a) => a.bin || [])
+  const have = await installed([...names, 'claude', 'codex'])
+  return {
+    apps: apps.map((a) => {
+      const how = a.cli ? 'command' : a.files ? 'file' : 'paste'
+      const at = a.files ? setup(a, dirs(), bridge(a.name)) : joined(a.name) ? 'yes' : 'no'
+      return {
+        name: a.name,
+        how,
+        found: a.cli ? have.includes(a.cli.bin) : found(a, dirs()),
+        // Set up only when both sides agree: the app's settings name Medusa, and Medusa still has a key for it.
+        setup: at === 'no' ? 'no' : at === 'yes' && joined(a.name) ? 'yes' : 'stale',
+        then: a.then,
+        tried: a.tried ?? false,
+      }
+    }),
+    agents: Object.entries(agents).map(([name, a]) => ({
+      name,
+      command: [a.bin, ...a.args].join(' ').trim(),
+      found: !!a.bin && have.includes(a.bin),
+      joined: engine.state.profiles.some((p) => p.provider === name),
+      signIn: a.signIn,
+      lead: !!a.lead,
+      tried: !!a.tried,
+    })),
+  }
+}
+// The app's own command, for the two that do their settings themselves. Taken out first, since both refuse a name
+// they already have.
+async function setupByCommand(name: string, on: boolean) {
+  const { cli } = row(name)
+  const bin = locate(cli!.bin)
+  if (!bin) throw Error(name + ' is not installed on this PC')
+  const run = (args: string[]) => command(bin.file, [...bin.args, ...args], dirs().home, undefined, '', 30_000)
+  await run(cli!.remove).catch(() => {})
+  if (on) await run(cli!.add(bridge(name)))
+}
+// An app asked for a run: the person reads the whole goal here and decides. It is asked every time.
+async function startFor(name: string, goal: string) {
+  const s = engine.state
+  const root = s.root
+  if (main.isMinimized()) main.restore()
+  main.show()
+  main.flashFrame(true)
+  const answer = await dialog.showMessageBox(main, {
+    type: 'question',
+    buttons: ['Not now', 'Start run'],
+    cancelId: 0,
+    defaultId: 0,
+    message: name + ' wants to start a run',
+    detail: `${goal}\n\n${root}\nIt uses your agents\u2019 usage and can change code in its own copy. Approvals: ${accessLabels[s.settings.access === 'full' ? 'auto' : (s.settings.access ?? 'auto')].label}. You still approve the merge.`,
+  })
+  if (answer.response !== 1) return
+  if (s.root !== root) throw Error('The project was switched meanwhile')
+  return engine.start(goal, s.settings, [], undefined, name)
+}
+async function connectAction(data: any) {
+  switch (data?.op) {
+    case 'on': {
+      const on = data.on === true
+      if (on) await connect.open()
+      else await connect.close()
+      engine.store.put('projects', 'connect', { on })
+      break
+    }
+    case 'add':
+    case 'remove': {
+      const a = row(data.app)
+      const on = data.op === 'add'
+      if (on && !connect.server) throw Error('Turn on Let other apps use Medusa first')
+      if (on) connect.add(a.name)
+      try {
+        if (a.cli) await setupByCommand(a.name, on)
+        else if (a.files) change(a, dirs(), on ? bridge(a.name) : undefined, join(app.getPath('userData'), 'connect-backups'))
+        else if (on) clipboard.writeText(snippet(bridge(a.name)))
+      } catch (e) {
+        if (on) connect.remove(a.name)
+        throw e
+      }
+      if (!on) connect.remove(a.name)
+      break
+    }
+    // The settings as text, for an app whose file Medusa could not change or doesn't know.
+    case 'copy': {
+      const a = row(data.app)
+      if (!connect.server) throw Error('Turn on Let other apps use Medusa first')
+      if (!joined(a.name)) connect.add(a.name)
+      clipboard.writeText(snippet(bridge(a.name)))
+      break
+    }
+    case 'join':
+      await engine.joinAgent(data.agent, data.on === true)
+      break
+    case 'other':
+      setOther(String(data.command ?? ''))
+      engine.store.put('projects', 'other-agent', { command: String(data.command ?? '') })
+      break
+  }
+  connectState()
+  broadcast()
+  return connectInfo()
+}
 const seen = new Map<string, string>()
 const alerts: Record<string, string> = {
   ready: 'Ready to review and merge',
   blocked: 'Blocked and waiting for you',
   merged: 'Merged',
 }
-import { freshPath } from './providers'
-import { agents } from './agents'
+import { command, freshPath, installed, locate } from './providers'
+import { agents, setOther } from './agents'
 import { Store } from './store'
 import { repoUrl } from './star'
 import type { MoreProvider, Provider, Run } from './types'
@@ -160,6 +278,7 @@ async function syncSelected() {
 }
 function broadcast() {
   observeWorkspace()
+  connect?.push()
   for (const w of [main, popup]) if (w && !w.isDestroyed()) w.webContents.send('state', engine.state)
   remote?.push()
   // The taskbar button: progress of the work under way, and the count in the window title.
@@ -327,7 +446,7 @@ async function phone(op: string, data: any) {
   const r = s.runs.find((x) => x.id === data.run && x.root === s.root)
   if (!r) throw Error('Run not found')
   // Run again: the same goal as a new run, with the project's settings now (a teammate's plan still asks first).
-  if (op === 'again') return engine.start(r.goal, s.settings, [], r.from)
+  if (op === 'again') return engine.start(r.goal, s.settings, [], r.from, r.by)
   if (op === 'merge') {
     if (r.status !== 'ready') throw Error('Run is not ready to merge')
     return confirmAtPC(
@@ -564,6 +683,8 @@ async function action(op: string, data: any) {
     case 'remote':
       if (typeof data?.revoke === 'string') return revokePhone(data.revoke)
       return data && typeof data.on === 'boolean' ? setRemote(data.on, !!data.reset) : remoteInfo()
+    case 'connect':
+      return connectAction(data)
     case 'remotePair':
       if (!remote) throw Error('Turn on the phone remote first')
       return remote.issuePair()
@@ -684,7 +805,7 @@ async function action(op: string, data: any) {
     case 'pause':
       return engine.pause(r)
     case 'again':
-      return engine.start(r.goal, s.settings, [], r.from)
+      return engine.start(r.goal, s.settings, [], r.from, r.by)
     case 'resume':
       return engine.resume(r)
     case 'approve':
@@ -756,6 +877,7 @@ app.on('before-quit', (e) => {
   clearTimeout(syncTimer)
   remote?.stop()
   hear?.stop()
+  void connect?.close()
 })
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
@@ -768,6 +890,22 @@ app.whenReady().then(() => {
   serve(browser)
     .then((server) => (engine.browser = (agent) => (browserOn() ? server.url(browser.key(agent)) : undefined)))
     .catch((e) => console.error('Shared browser:', e.message))
+  setOther(engine.store.get<{ command: string }>('projects', 'other-agent')?.command ?? '')
+  connect = new Connect(join(home, 'connect'), {
+    state: () => engine.state,
+    busy: () => !!(engine.controller || engine.racing || engine.merging),
+    start: startFor,
+    control: (what, r) => (what === 'pause' ? engine.pause(r) : what === 'resume' ? engine.resume(r) : engine.cancel(r)),
+    save: (list) => engine.store.put('projects', 'connect-apps', list),
+    changed: () => (connectState(), broadcast()),
+  })
+  connect.load(engine.store.get<{ app: string; used?: number }[]>('projects', 'connect-apps') ?? [])
+  connectState()
+  if (engine.store.get<{ on: boolean }>('projects', 'connect')?.on)
+    connect
+      .open()
+      .then(() => (connectState(), broadcast()))
+      .catch((e) => console.error('Connected apps:', e.message))
   const voice = join(home, 'voice')
   hear = new Hear(
     app.isPackaged

@@ -172,8 +172,8 @@ export function ProfileForm({
           {providers
             .filter((n) => !isMore(n) || state.profiles.some((p) => p.provider === n))
             .map((n) => (
-            <option key={n}>{n}</option>
-          ))}
+              <option key={n}>{n}</option>
+            ))}
         </select>
       </label>
       <label>
