@@ -819,7 +819,8 @@ pub struct Recap {
 /// when the user switched it on.
 pub fn spawn_recap(base: String, token: String, run: String, show: crate::recap::Show, tx: Sender<Msg>, ctx: Context) {
     std::thread::spawn(move || {
-        let res = action_agent()
+        let (cert, token) = credentials(&token);
+        let res = action_agent(cert)
             .get(format!("{base}/api/recap"))
             .query("run", &run)
             .query("goal", if show.0 { "1" } else { "0" })

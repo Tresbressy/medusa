@@ -1,5 +1,7 @@
 # Medusa team assignments
 
+2026-12-23 · Android #3 · Codex updated [PR #50](https://github.com/Tresbressy/medusa/pull/50) against main. Fixed the recap TLS client and unused widget, regenerated notices, installed Electron for updater checks, pinned signing actions, required private main for release signing and enabled strict AAB verification. Android and host Clippy, workflow lint, 18 API contract checks and notices passed. Local public certificate matches the configured fingerprint. GitHub rejected the Android retry for billing before execution. Merge and production APK/AAB verification remain pending.
+
 ## Advik Rohella — Website
 
 **Assigned 2026-12-15 · Website implemented and verified locally**

@@ -312,25 +312,12 @@ pub fn switch_row(ui: &mut Ui, title: &str, hint: &str, on: bool, h: f32, time: 
     resp
 }
 
-/// Labelled text field: caption label, raised fill, a flat accent ring while focused. `kind` picks the phone's
-/// keyboard for it (an address, a number, a token, which is also shown masked).
-pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, kind: ime::Field) -> Response {
-    field_inner(ui, None, label, value, hint, kind)
-}
-
 /// A field with a fixed id, so it keeps its focus and cursor wherever it moves on the screen.
 pub fn field_with_id(ui: &mut Ui, id: Id, label: &str, value: &mut String, hint: &str, kind: ime::Field) -> Response {
-    field_inner(ui, Some(id), label, value, hint, kind)
-}
-
-fn field_inner(ui: &mut Ui, id: Option<Id>, label: &str, value: &mut String, hint: &str, kind: ime::Field) -> Response {
     ui.label(RichText::new(label).font(caption()).color(MUTED));
     ui.add_space(-2.0);
-    let mut edit = egui::TextEdit::singleline(value);
-    if let Some(id) = id {
-        edit = edit.id(id);
-    }
-    let resp = edit
+    let resp = egui::TextEdit::singleline(value)
+        .id(id)
         .hint_text(RichText::new(hint).color(MUTED))
         .password(kind == ime::Field::Secret)
         .font(FontId::proportional(16.0))

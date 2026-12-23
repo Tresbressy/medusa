@@ -20,4 +20,4 @@ cert=$("$signer" verify --print-certs signed/Medusa.apk | awk '/certificate SHA-
 [[ "$cert" == "$expected" ]] || { echo 'APK certificate mismatch'; exit 1; }
 jarsigner -keystore "$ks" -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD \
   -signedjar signed/Medusa.aab unsigned.aab "$ANDROID_KEY_ALIAS"
-jarsigner -verify -keystore "$ks" -storepass:env ANDROID_KEYSTORE_PASSWORD signed/Medusa.aab "$ANDROID_KEY_ALIAS"
+jarsigner -verify -strict -keystore "$ks" -storepass:env ANDROID_KEYSTORE_PASSWORD signed/Medusa.aab "$ANDROID_KEY_ALIAS"
