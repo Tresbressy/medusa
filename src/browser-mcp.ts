@@ -120,7 +120,8 @@ export async function serve(hub: BrowserHub) {
       return send(res, 400, failure(null, -32700, 'Parse error'))
     }
     const list = Array.isArray(input) ? input : [input]
-    const out = (await Promise.all(list.map((m) => answer(hub, agent, m as Rpc)))).filter(Boolean)
+    // The secret, not the name, is who reads: each agent call has its own (BrowserHub.key).
+    const out = (await Promise.all(list.map((m) => answer(hub, key!, m as Rpc)))).filter(Boolean)
     if (!out.length) return send(res, 202)
     send(res, 200, Array.isArray(input) ? out : out[0])
   })

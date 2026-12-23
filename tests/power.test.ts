@@ -124,7 +124,8 @@ it('a Low run plans and reviews on a strong lead, works on light workers, shows 
   while (e.controller) await new Promise((r) => setTimeout(r, 20))
   const run = e.state.runs[0]
   expect(run.status, run.note).toBe('ready')
-  expect(calls).toEqual({ lead: new Set(['opus low']), worker: new Set(['haiku']) }) // plan and review, then the task
+  // The lead plans; its review of this one-line patch runs on Sonnet (power.ts reviewer); the task on Haiku.
+  expect(calls).toEqual({ lead: new Set(['opus low', 'sonnet low']), worker: new Set(['haiku']) })
   expect([run.leadAgent, run.tasks[0].agent]).toEqual(['Claude Code · opus · low', 'Claude Code · haiku'])
   const shown = snapshot(e.state).runs[0]
   expect([shown.lead, shown.tasks[0].agent]).toEqual(['Claude Code · opus · low', 'Claude Code · haiku'])

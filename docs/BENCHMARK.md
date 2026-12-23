@@ -4,7 +4,7 @@ Medusa's benchmark answers one question: on the same task, is a Medusa run bette
 
 ## What it does
 
-The benchmark runs three small JavaScript tasks from [`src/bench.ts`](../src/bench.ts): write a module, fix a bug and add a feature. Each task runs twice, in a fresh Git repository in a temporary folder:
+The benchmark runs four small JavaScript tasks from [`src/bench.ts`](../src/bench.ts): write a module, fix a bug, add a feature and change several files. Each task runs twice, in a fresh Git repository in a temporary folder:
 
 1. **Plain call:** the task's goal goes to one agent once, on the CLI's default model, with full access.
 2. **Medusa run:** the same goal goes through a full Medusa run (plan, workers, review) at the thinking power you have set.
@@ -28,7 +28,7 @@ For each side the benchmark records:
 
 The export creates a `medusa-bench-<date>` folder that holds:
 
-- `REPORT.md`: the totals, every task's numbers, **Where Medusa loses**, and how to repeat the run.
+- `REPORT.md`: the totals, every task's numbers, where the tokens went (full-price input, cache writes, cache reads and output, split by planning, workers and reviews), **Where Medusa loses**, and how to repeat the run.
 - `results.json`: the same numbers, plus the app version, platform, thinking power, agent and the exact tasks and checks.
 - `<task>-plain.log`: everything the plain call printed, followed by its final answer or error.
 - `<task>-medusa.json`: the Medusa run exactly as it was saved, including its plan, its tasks and the review notes.
@@ -41,7 +41,7 @@ A benchmark only builds trust if a reader can check it. Before you quote a numbe
 - **Keep the "Where Medusa loses" section,** even when it is short. If it is empty, say that it was one run.
 - **Run it at least three times** on the same agent and power, and report every run, not the best one.
 - **Name the agent, the model, the thinking power and the Medusa version.** These all change the result.
-- **Say what it doesn't cover:** three small JavaScript tasks, one agent at a time, and costs as the CLIs report them.
+- **Say what it doesn't cover:** four small JavaScript tasks, one agent at a time, and costs as the CLIs report them.
 
 ## What it doesn't tell you
 

@@ -38,7 +38,7 @@ export class BrowserHub {
   state: BrowserState = { url: '', title: '', version: 0, reads: 0, saved: 0, log: [] }
   private page?: Reading & { hash: string }
   private keys = new Map<string, string>() // secret in the agent's server address -> the agent it was given to
-  private seen = new Map<string, string>() // agent -> the page hash it last read in full
+  private seen = new Map<string, string>() // reader (one call's secret) -> the page hash it last read in full
   private queue: Promise<unknown> = Promise.resolve()
   private spared = 0 // tokens the last reply did not send again
 
@@ -47,9 +47,9 @@ export class BrowserHub {
     private changed: () => void = () => {},
   ) {}
 
-  // A new secret for one agent. Its tools are only answered with it, and its actions are logged under its name.
+  // A new secret for one agent call. Its tools are only answered with it, and its actions are logged under the
+  // agent's name. One per call, so "unchanged since you last read it" only ever means this same session read it.
   key(agent: string) {
-    for (const [k, a] of this.keys) if (a === agent) return k
     const k = randomBytes(18).toString('base64url')
     this.keys.set(k, agent)
     return k
@@ -67,9 +67,10 @@ export class BrowserHub {
     this.queue = next.catch(() => {})
     return next
   }
-  private note(agent: string, action: string, detail: string, saved = 0) {
+  // Hub actions take the reader: a call's secret from the MCP server, or a plain name.
+  private note(reader: string, action: string, detail: string, saved = 0) {
     this.state.saved += saved
-    this.state.log.unshift({ at: Date.now(), agent, action, detail: detail.slice(0, 160), saved })
+    this.state.log.unshift({ at: Date.now(), agent: this.keys.get(reader) ?? reader, action, detail: detail.slice(0, 160), saved })
     this.state.log.length = Math.min(this.state.log.length, 40)
     this.changed()
   }

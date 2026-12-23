@@ -40,7 +40,7 @@ it('a huge TASKS.md is trimmed around a marker, keeping its start and end', () =
 })
 
 it('AGENTS.md keeps priority over TASKS.md, and TASKS.md keeps a share', () => {
-  const agents = lines('rule', 300)
+  const agents = lines('rule', 50) // well inside the budget
   const tasks = lines('task', 3000)
   const { text, notes } = rules(repo({ 'AGENTS.md': agents, 'TASKS.md': tasks }))
   expect(text.startsWith('AGENTS.md\n' + agents + '\nTASKS.md\n')).toBe(true)

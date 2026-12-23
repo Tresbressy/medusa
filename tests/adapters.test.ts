@@ -95,7 +95,7 @@ it('Claude Code usage is read from every window it reports', async () => {
   })
   expect(said).toBe('ready')
   // The call's own price and tokens, for the run's cost and the benchmark.
-  expect(spent).toEqual([{ usd: 0.0123, tokens: 100 }])
+  expect(spent).toEqual([{ usd: 0.0123, tokens: 100, input: 10, output: 20, cacheWrite: 30, cacheRead: 40, calls: 1 }])
   expect(limits).toEqual([
     { name: 'five_hour', left: 77, reset: 1797376800000 },
     { name: 'seven_day', left: 97, reset: 1797645600000 },

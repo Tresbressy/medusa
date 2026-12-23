@@ -1,7 +1,16 @@
 // What a benchmark (bench.ts) found, in a form both the main process and the views can read.
-import type { Power } from './types'
+import type { CallRole, Power, Spent } from './types'
 
-export type Side = { usd: number; tokens: number; seconds: number; passed: number; total: number; error?: string }
+// The token parts (Spent) come from the CLIs when they report them; `by` splits a Medusa run by what each call was for.
+export type Side = Omit<Spent, 'usd' | 'tokens'> & {
+  usd: number
+  tokens: number
+  seconds: number
+  passed: number
+  total: number
+  error?: string
+  by?: Partial<Record<CallRole, Spent>>
+}
 export type Case = { name: string; plain?: Side; medusa?: Side }
 // `logs` is the folder holding each case's raw record (the plain call's output, the Medusa run as saved).
 export type Bench = { at: number; power: Power; agent: string; running: boolean; cases: Case[]; error?: string; logs?: string }
@@ -74,6 +83,9 @@ export function losses(b: Bench) {
 // What a benchmark run is published as: the totals, every task's raw numbers, where Medusa loses, and how it
 // was run. `meta` is filled in by the app at export time (versions, platform) so anyone can repeat it.
 export type Meta = { app: string; platform: string; exported: number }
+const roles: Record<CallRole, string> = { plan: 'planning', work: 'workers', review: 'reviews' }
+const num = (n?: number) => (n === undefined ? '-' : n.toLocaleString('en-US'))
+const parts = (x: Omit<Spent, 'usd'>) => [x.input, x.cacheWrite, x.cacheRead, x.output, x.calls].map(num).join(' | ')
 export function report(b: Bench, meta: Meta) {
   const day = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
   const side = (x?: Side) =>
@@ -98,6 +110,18 @@ export function report(b: Bench, meta: Meta) {
     '| Task | Side | Cost | Tokens | Time | Checks passed |',
     '| --- | --- | --- | --- | --- | --- |',
     ...b.cases.flatMap((c) => [`| ${c.name} | Plain call | ${side(c.plain)} |`, `| ${c.name} | Medusa | ${side(c.medusa)} |`]),
+    '',
+    '## Where the tokens went',
+    '',
+    'Full-price input, cache writes, cache reads (cheap) and output, as each CLI reported them. A dash: the CLI did not report it.',
+    '',
+    '| Task | Side | Input | Cache write | Cache read | Output | Calls |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    ...b.cases.flatMap((c) => [
+      ...(c.plain ? [`| ${c.name} | Plain call | ${parts(c.plain)} |`] : []),
+      ...(c.medusa ? [`| ${c.name} | Medusa | ${parts(c.medusa)} |`] : []),
+      ...Object.entries(c.medusa?.by ?? {}).map(([role, x]) => `| ${c.name} | Medusa · ${roles[role as CallRole]} | ${parts(x!)} |`),
+    ]),
     '',
     '## Where Medusa loses',
     '',

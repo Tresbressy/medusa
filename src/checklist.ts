@@ -82,6 +82,8 @@ function withoutDiff(lines: string[]) {
     return !diffHeader.test(line)
   })
 }
+// A worker summary without any patch pasted into it: the reviewer already gets the patch itself.
+export const withoutPatch = (s: string) => withoutDiff(String(s ?? '').split('\n')).join('\n')
 // Openers that carry no information on their own.
 const empty = /^(?:done|ok|okay|finished|complete|completed|all set|all done|summary|changes|results?|here(?:'s| is) (?:a |the )?summary)\W*$/i
 
