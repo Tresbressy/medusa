@@ -1,5 +1,7 @@
 # Medusa team assignments
 
+2026-12-23 · Private app backup by Codex on codex/medusa-app-private-backup. Includes desktop, Android and website changes, diagnostics and Phone Remote tests, verification configuration and Git exclusions. Website diagnostics require MEDUSA_WEBSITE_DSN in this snapshot. Seven website tests and three targeted app tests passed, one skipped. No release or merge.
+
 ## Advik Rohella — Website
 
 **Assigned 2026-12-15 · Website implemented and verified locally**

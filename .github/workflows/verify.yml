@@ -35,4 +35,13 @@ jobs:
       # Electron's own download is not needed to verify; the bundle and tests run on Node.
       - run: npm ci --ignore-scripts
       - run: npm ci --prefix website --ignore-scripts
+      - name: Configure Android C compiler for rustls
+        shell: bash
+        run: |
+          host=linux-x86_64
+          suffix=
+          if [[ "$RUNNER_OS" == Windows ]]; then host=windows-x86_64; suffix=.cmd; fi
+          bin="${ANDROID_NDK_LATEST_HOME}/toolchains/llvm/prebuilt/$host/bin"
+          echo "CC_aarch64_linux_android=$bin/aarch64-linux-android26-clang$suffix" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
       - run: node verify.mjs

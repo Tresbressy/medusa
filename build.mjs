@@ -5,6 +5,7 @@ mkdirSync('dist', { recursive: true })
 await build({
   entryPoints: ['src/main.ts', 'src/preload.ts'],
   platform: 'node',
+  define: { 'process.env.MEDUSA_DESKTOP_DSN': JSON.stringify(process.env.MEDUSA_DESKTOP_DSN || '') },
   external: ['electron'],
   bundle: true,
   outdir: 'dist',

@@ -67,6 +67,126 @@ public class MedusaActivity extends NativeActivity {
         System.loadLibrary("medusa_remote"); // same .so NativeActivity loads, so the JNI symbols below resolve
     }
 
+    private static native void onRemoteSecret(String value);
+    private static final String REMOTE_KEY = "medusa.remote.v2";
+
+    // Android Keystore holds the non-exportable key. Only authenticated ciphertext goes to preferences.
+    public void remoteSecret(byte[] value) {
+        android.content.SharedPreferences vault = getSharedPreferences(REMOTE_KEY, MODE_PRIVATE);
+        try {
+            java.security.KeyStore store = java.security.KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            if (value != null && value.length == 0) {
+                vault.edit().clear().commit();
+                store.deleteEntry(REMOTE_KEY);
+                return;
+            }
+            if (value == null && !vault.contains("sealed")) return;
+            if (!store.containsAlias(REMOTE_KEY)) {
+                if (value == null) return;
+                javax.crypto.KeyGenerator generator = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore");
+                generator.init(new android.security.keystore.KeyGenParameterSpec.Builder(REMOTE_KEY,
+                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
+                generator.generateKey();
+            }
+            java.security.Key key = store.getKey(REMOTE_KEY, null);
+            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            java.util.Base64.Encoder encoder = java.util.Base64.getEncoder();
+            if (value != null) {
+                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key);
+                if (vault.edit().putString("iv", encoder.encodeToString(cipher.getIV()))
+                        .putString("sealed", encoder.encodeToString(cipher.doFinal(value))).commit()) onRemoteSecret("saved");
+                else vault.edit().clear().commit();
+            } else {
+                java.util.Base64.Decoder decoder = java.util.Base64.getDecoder();
+                cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, new javax.crypto.spec.GCMParameterSpec(128,
+                    decoder.decode(vault.getString("iv", ""))));
+                onRemoteSecret(new String(cipher.doFinal(decoder.decode(vault.getString("sealed", ""))),
+                    java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (Exception unavailable) {
+            vault.edit().clear().commit();
+        }
+    }
+
+    private static native void onDiagnostics(int value);
+    private static volatile java.net.HttpURLConnection sending;
+    private static volatile boolean optedIn;
+    private static boolean installed;
+
+    // Store a fixed category only. Never serialize the exception or the activity.
+    public void initDiagnostics(byte[] raw) {
+        String dsn = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+        if (!dsn.matches("https://[a-f0-9]{32}@[a-z0-9.-]+\\.ingest(\\.[a-z]+)?\\.sentry\\.io/[0-9]+")) return;
+        android.content.SharedPreferences prefs = getSharedPreferences("diagnostics", MODE_PRIVATE);
+        optedIn = prefs.getBoolean("enabled", false);
+        onDiagnostics(optedIn ? 1 : 0);
+        if (!installed) {
+            installed = true;
+            Thread.UncaughtExceptionHandler prior = Thread.getDefaultUncaughtExceptionHandler();
+            if (prior != null) Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+                try { markCrash(prefs, "java-exception"); }
+                finally { prior.uncaughtException(thread, error); }
+            });
+        }
+        String pending = prefs.getString("pending", "");
+        prefs.edit().remove("pending").commit();
+        if (optedIn && ("java-exception".equals(pending) || "rust-panic".equals(pending))) {
+            new Thread(() -> sendCrash(dsn, pending), "diagnostics").start();
+        }
+    }
+
+    private static void markCrash(android.content.SharedPreferences prefs, String kind) {
+        if (optedIn) prefs.edit().putString("pending", kind).commit();
+    }
+
+    public void recordPanic() {
+        markCrash(getSharedPreferences("diagnostics", MODE_PRIVATE), "rust-panic");
+    }
+
+    public void setDiagnostics(int value) {
+        boolean enable = value == 1;
+        optedIn = false;
+        java.net.HttpURLConnection current = sending;
+        if (current != null) current.disconnect();
+        optedIn = getSharedPreferences("diagnostics", MODE_PRIVATE).edit()
+            .remove("pending").putBoolean("enabled", enable).commit() && enable;
+        onDiagnostics(optedIn ? 1 : 0);
+    }
+
+    private void sendCrash(String dsn, String kind) {
+        java.net.HttpURLConnection connection = null;
+        try {
+            java.net.URL url = new java.net.URL(dsn);
+            String id = java.util.UUID.randomUUID().toString().replace("-", "");
+            String release = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            org.json.JSONObject header = new org.json.JSONObject().put("event_id", id).put("dsn", dsn);
+            org.json.JSONObject event = new org.json.JSONObject().put("event_id", id).put("platform", "java")
+                .put("level", "error").put("message", kind).put("release", "medusa-android@" + release)
+                .put("tags", new org.json.JSONObject().put("android_api", android.os.Build.VERSION.SDK_INT));
+            byte[] body = (header + "\n{\"type\":\"event\"}\n" + event + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            connection = (java.net.HttpURLConnection) new java.net.URL("https://" + url.getHost()
+                + "/api" + url.getPath() + "/envelope/").openConnection();
+            sending = connection;
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(4000);
+            connection.setReadTimeout(4000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/x-sentry-envelope");
+            if (!optedIn) return;
+            try (java.io.OutputStream stream = connection.getOutputStream()) {
+                if (optedIn) stream.write(body);
+            }
+            connection.getResponseCode();
+        } catch (Exception ignored) {
+            // Offline reports are dropped.
+        } finally {
+            if (connection != null) connection.disconnect();
+            sending = null;
+        }
+    }
+
     private static native void onLink(String uri);
 
     private static native void onMotion(boolean enabled);

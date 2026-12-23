@@ -5,6 +5,7 @@ import {
   Menu,
   dialog,
   ipcMain,
+  powerMonitor,
   shell,
   screen,
   clipboard,
@@ -14,13 +15,15 @@ import {
 import { join, dirname } from 'node:path'
 import { existsSync, watch, type FSWatcher } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
+import { diagnostics } from './diagnostics'
 import { Engine } from './engine'
 import { bench } from './bench'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Workspace, overlaps } from './team'
 import { exportPatch } from './pool-worker'
-import { Remote, addresses, port, refreshNetworks, type Device } from './remote'
+import { networks, identity, invite, type Network } from './phone-network'
+import { Remote, port, type Device } from './remote'
 import { Updater } from './update'
 import { saveAttachments } from './attach'
 import { Hear, FILES_READY, voiceWords } from './hear'
@@ -145,68 +148,102 @@ function broadcast() {
         .show()
   }
 }
-// Pairing token is kept encrypted with the Windows profile, like the organization keys.
-type RemoteSaved = { on: boolean; token: string }
-function remoteSaved(): { on: boolean; token: string } | undefined {
-  const saved = engine.store.get<RemoteSaved>('projects', 'remote')
-  if (!saved?.token) return
-  try {
-    return { on: saved.on, token: safeStorage.decryptString(Buffer.from(saved.token, 'base64')) }
-  } catch {
-    return
-  }
-}
-// Paired phones (remote.ts Device), kept apart from the token. Expired ones are dropped as they are read.
+// Approval belongs to this process and the exact network selected in Settings.
+let grant: Network | undefined
+let certificate = ''
+let generation = 0
+let watchNetwork: NodeJS.Timeout | undefined
+let lastCheck = 0
+let networkNotice = ''
+const deviceKey = 'remote-tls-devices'
 function devices(): Device[] {
-  const list = engine.store.get<Device[]>('projects', 'remote-devices')
-  return Array.isArray(list) ? list.filter((d) => d && /^[0-9a-f]{64}$/.test(d.hash) && d.expires > Date.now()) : []
+  return (engine.store.get<Device[]>('projects', deviceKey) || []).filter(d => d.expires > Date.now())
 }
-const saveDevices = (list: Device[]) => engine.store.put('projects', 'remote-devices', list)
-// Asks Windows which networks are Public each time, since joining another Wi-Fi changes the answer.
+const saveDevices = (list: Device[]) => engine.store.put('projects', deviceKey, list)
+function closeRemote(reason = '') {
+  generation++
+  clearInterval(watchNetwork)
+  remote?.stop()
+  remote = undefined
+  grant = undefined
+  certificate = ''
+  networkNotice = reason
+  if (reason && main && !main.isDestroyed()) main.webContents.send('remote-pair', { disconnected: true })
+}
 async function remoteInfo() {
-  const blocked = await refreshNetworks()
-  const phones = (remote?.devices ?? devices()).map(({ id, created, expires, used }) => ({ id, created, expires, used }))
-  return { on: !!remote?.server, token: remoteSaved()?.token || '', addresses: addresses(), port, publicNets: [...blocked], devices: phones }
+  const phones = (remote?.devices ?? devices()).map(({id, created, expires, used}) => ({id, created, expires, used}))
+  const available = grant ? [grant] : await networks()
+  return { on: !!grant, networks: available, devices: phones, notice: networkNotice, port }
 }
 function revokePhone(id: string) {
   if (remote) remote.revoke(id)
-  else saveDevices(devices().filter((d) => d.id !== id))
+  else saveDevices(devices().filter(d => d.id !== id))
   return remoteInfo()
 }
-async function setRemote(on: boolean, reset = false) {
-  let token = remoteSaved()?.token
-  if (!token || reset) token = randomBytes(24).toString('hex')
-  engine.store.put('projects', 'remote', {
-    on,
-    token: safeStorage.encryptString(token).toString('base64'),
+async function setRemote(on: boolean, id?: string) {
+  closeRemote()
+  if (!on) return remoteInfo()
+  const epoch = generation
+  const selected = (await networks()).find(n => n.id === id)
+  if (!selected) throw Error('Network changed. Refresh and select your trusted network.')
+  const consent = await dialog.showMessageBox(main, {
+    type: 'warning', title: 'Phone remote', message: 'Allow Phone Remote on this network?',
+    detail: selected.name + ' · ' + selected.profile + ' · ' + selected.address +
+      '\nOnly approve a trusted home or office network. Paired phones can view code and control runs. Windows settings stay unchanged. Approval ends on network change or app exit.',
+    buttons: ['Cancel', 'Allow this network'], defaultId: 0, cancelId: 0,
   })
-  remote?.stop()
-  remote = undefined
-  // A new token signs out every phone, paired ones included.
-  if (reset) saveDevices([])
-  if (on) {
-    // Pairing results go to the settings panel, which ignores events for a code it no longer shows.
-    const next = new Remote(
-      () => engine.state,
-      phone,
-      token,
-      (e) => {
-        if (!main.isDestroyed()) main.webContents.send('remote-pair', e)
-      },
-      (pcm) => hear.hear(pcm, voiceWords(engine.state.root)),
-      () => workspace.snapshot(engine.state.root),
-    )
-    next.devices = devices()
-    next.onDevices = saveDevices
-    try {
-      await refreshNetworks()
-      await next.start()
-    } catch (e: any) {
-      engine.store.put('projects', 'remote', { on: false, token: safeStorage.encryptString(token).toString('base64') })
-      throw Error(e?.code === 'EADDRINUSE' ? 'Port ' + port + ' is in use by another program' : e?.message)
-    }
-    remote = next
+  if (consent.response !== 1 || epoch !== generation) return remoteInfo()
+  if (!safeStorage.isEncryptionAvailable()) throw Error('Secure key storage unavailable.')
+  const key = 'remote-tls-identity'
+  const stored = engine.store.get<string>('projects', key)
+  const saved = stored ? JSON.parse(safeStorage.decryptString(Buffer.from(stored,'base64'))) : undefined
+  const tls = await identity(selected.address, saved)
+  if (epoch !== generation || !(await networks()).some(n => n.id === id) || epoch !== generation)
+    throw Error('Network changed. Select it again.')
+  if (saved?.cert !== tls.cert) {
+    saveDevices([])
+    engine.store.put('projects', key, safeStorage.encryptString(JSON.stringify(tls)).toString('base64'))
   }
+  const next = new Remote(() => engine.state, phone, randomBytes(32).toString('hex'), e => {
+    if (!main.isDestroyed()) main.webContents.send('remote-pair', e)
+  }, pcm => hear.hear(pcm, voiceWords(engine.state.root)), () => workspace.snapshot(engine.state.root))
+  next.devices = devices()
+  next.onDevices = saveDevices
+  lastCheck = Date.now()
+  const valid = () => generation === epoch && Date.now() >= lastCheck && Date.now() - lastCheck < 15000
+  try {
+    await next.start(port, { network: selected, ...tls, valid, approve: async (ip, code) => {
+      if (!valid()) return false
+      show()
+      const result = await dialog.showMessageBox(main, {
+        type: 'question', title: 'Medusa', message: 'Approve a new phone?',
+        detail: 'Phone address ' + ip + '\nVerification number ' + code + '\nOnly approve if the number matches your phone. The phone can read workspace data and control runs for 30 days.',
+        buttons: ['Decline','Approve phone'], defaultId: 0, cancelId: 0,
+      })
+      return result.response === 1 && valid()
+    }})
+    if (!valid()) throw Error('Network approval expired.')
+  } catch (err: any) {
+    next.stop()
+    throw Error(err.code === 'EADDRINUSE' ? 'Another program is using port ' + port : err.message)
+  }
+  remote = next
+  certificate = tls.cert
+  grant = selected
+  let checking = false
+  watchNetwork = setInterval(async () => {
+    if (generation !== epoch) return
+    const stop = () => closeRemote('Network changed or could not be verified. Approve a trusted network again.')
+    if (!valid()) return stop()
+    for (const d of next.devices) if (d.expires <= Date.now()) next.revoke(d.id)
+    if (checking || Date.now() - lastCheck < 4000) return
+    checking = true
+    const available = await networks().catch(() => [])
+    if (generation !== epoch) return
+    checking = false
+    if (!valid() || !available.some(n => n.id === id)) return stop()
+    lastCheck = Date.now()
+  }, 1000)
   return remoteInfo()
 }
 // Asks at the PC before a phone's merge or new schedule goes ahead, and answers the phone at once: the phone reads
@@ -453,10 +490,12 @@ async function action(op: string, data: any) {
       return hear.hear(data.pcm, voiceWords(s.root))
     case 'remote':
       if (typeof data?.revoke === 'string') return revokePhone(data.revoke)
-      return data && typeof data.on === 'boolean' ? setRemote(data.on, !!data.reset) : remoteInfo()
+      return data && typeof data.on === 'boolean' ? setRemote(data.on, data.network) : remoteInfo()
     case 'remotePair':
       if (!remote) throw Error('Turn on the phone remote first')
-      return remote.issuePair()
+      if (!grant) throw Error('Approve a network first')
+      const challenge = remote.issuePair()
+      return { ...challenge, invitation: invite(grant.address + ':' + port, certificate, challenge.code) }
     case 'show':
       show(data)
       return
@@ -611,7 +650,7 @@ app.on('before-quit', (e) => {
   quitting = true
   watcher?.close()
   clearTimeout(syncTimer)
-  remote?.stop()
+  closeRemote()
   hear?.stop()
 })
 app.whenReady().then(() => {
@@ -620,6 +659,14 @@ app.whenReady().then(() => {
   const home = app.getPath('userData')
   const database = existsSync(join(home, 'nexus.sqlite')) ? 'nexus.sqlite' : 'medusa.sqlite'
   engine = new Engine(new Store(join(home, database)), home, broadcast)
+  const crashes = diagnostics(engine.store, process.env.MEDUSA_DESKTOP_DSN || '', app.getVersion(), app.isPackaged)
+  process.on('uncaughtExceptionMonitor', crashes.markFatal)
+  app.on('render-process-gone', (_, __, details) => {
+    if (['crashed', 'oom', 'abnormal-exit'].includes(details.reason)) void crashes.report('renderer-crash')
+  })
+  app.on('child-process-gone', (_, details) => {
+    if (['crashed', 'oom', 'abnormal-exit'].includes(details.reason)) void crashes.report('child-crash')
+  })
   const voice = join(home, 'voice')
   hear = new Hear(
     app.isPackaged
@@ -660,6 +707,11 @@ app.whenReady().then(() => {
     )
       throw Error('Invalid sender')
     try {
+      if (op === 'diagnostics') return { value: crashes.settings(data) }
+      if (op === 'renderer-error' || op === 'renderer-rejection') {
+        void crashes.report(op)
+        return {}
+      }
       return { value: await action(op, data) }
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) }
@@ -692,8 +744,8 @@ app.whenReady().then(() => {
     popup.focus()
     if (!smoke) void engine.refresh()
   })
-  if (remoteSaved()?.on)
-    setRemote(true).catch((e) => console.error('Phone remote:', e.message))
+  // Network approval never survives app exit or system sleep.
+  powerMonitor.on('suspend', () => closeRemote('Approve the network again after sleep.'))
   if (!smoke) {
     observeWorkspace(true)
     setInterval(() => {

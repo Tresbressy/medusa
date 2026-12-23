@@ -1,5 +1,7 @@
 # Advik Rohella — Medusa work log
 
+2026-12-23 · Private app backup by Codex on codex/medusa-app-private-backup. Includes desktop, Android and website changes, diagnostics and Phone Remote tests, verification configuration and Git exclusions. Website diagnostics require MEDUSA_WEBSITE_DSN in this snapshot. Seven website tests and three targeted app tests passed, one skipped. No release or merge.
+
 See [AGENTS.md](AGENTS.md) for Advik's website assignments. Entries appear newest first.
 
 ## 2026-12-17 · Website verification in CI

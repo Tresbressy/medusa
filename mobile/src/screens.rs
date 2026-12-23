@@ -122,7 +122,8 @@ impl App {
         let code = self.pair_mode == PairMode::Code;
         let step = |i: usize| motion::stagger(time, at + 0.35, i, 0.4);
         rise(ui, step(0), |ui| {
-            if let Some(i) = widgets::segmented(ui, Id::unique("pair-mode"), &["Scan QR", "Enter code"], code as usize, time) {
+            if let Some(i) = widgets::segmented(ui, Id::unique("pair-mode"), &["Scan QR", "Paste invite"], code as usize, time) {
+                if matches!(self.pair, PairState::Error(..)) { self.pair = PairState::Idle; }
                 self.pair_mode = if i == 1 { PairMode::Code } else { PairMode::Scan };
                 if i == 0 {
                     ctx.memory_mut(|m| m.focused().map(|f| m.surrender_focus(f))); // closes the keyboard
@@ -130,6 +131,9 @@ impl App {
             }
         });
         ui.add_space(14.0);
+        if self.pair_to.is_some() {
+            ui.label(RichText::new(format!("Approve only if your PC shows {}.", self.verification)).font(body()).color(TEXT));
+        }
         let steps = if code { CODE_STEPS } else { SCAN_STEPS };
         for (i, text) in steps.iter().enumerate() {
             rise(ui, step(i + 1), |ui| step_row(ui, i + 1, text));
@@ -177,9 +181,9 @@ impl App {
         });
     }
 
-    /// The "Enter code" half: address and port, the six code boxes, Pair, and the token way behind a quiet link.
+    /// The invitation supplies the TLS trust anchor. Compare the code on the trusted PC.
     fn code_entry(&mut self, ui: &mut Ui, ctx: &egui::Context, time: f64, error: Option<&str>, shake: f32) {
-        host_port(ui, "pair", ("Desktop IP", &mut self.pair_host), &mut self.pair_port);
+        widgets::field_with_id(ui, Id::unique("invite"), "Secure invitation", &mut self.pair_token, "Paste from your desktop", ime::Field::Secret);
         ui.label(RichText::new("Code").font(caption()).color(MUTED));
         ui.with_visual_transform(TSTransform::from_translation(vec2(shake, 0.0)), |ui| {
             code_boxes(ui, &mut self.code, error.is_some(), time);
@@ -197,48 +201,14 @@ impl App {
         spot("pair", resp.rect);
         if resp.clicked() && self.pair != PairState::Pairing {
             android::haptic(android::Haptic::Tap);
-            match api::pair_target(self.pair_host.trim(), self.pair_port.trim(), &self.code) {
+            match api::parse_link(self.pair_token.trim()).filter(|t| !t.cert.is_empty()).ok_or("Paste a secure invitation from your PC.")
+                .and_then(|t| if t.code == self.code { Ok(t) } else { Err("Enter the matching code shown on your PC.") }) {
                 Ok(t) => self.begin_pair(ctx, t),
                 Err(e) => {
                     self.pair = PairState::Error(e.into(), time);
                     android::haptic(android::Haptic::Reject);
                 }
             }
-        }
-        ui.add_space(4.0);
-        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::click());
-        spot("token", r);
-        let k = if motion::reduced() { self.advanced as u8 as f32 } else { ui.ctx().animate_bool_with_time(Id::unique("advanced-k"), self.advanced, 0.2) };
-        let p = ui.painter();
-        let label = "Use a token instead";
-        let g = elided(ui, label, medium(15.0), MUTED, (r.width() - 60.0).max(1.0));
-        let x = r.center().x - (g.size().x + 44.0) / 2.0;
-        icon(p, Icon::Key, pos2(x + 9.0, r.center().y), 18.0, MUTED);
-        p.galley(pos2(x + 26.0, r.center().y - g.size().y / 2.0), g.clone(), MUTED);
-        // the chevron turns as the section opens
-        let cc = pos2(x + 26.0 + g.size().x + 14.0, r.center().y);
-        let a = k * std::f32::consts::FRAC_PI_2;
-        let pts: Vec<Pos2> = [(-2.5, -5.0), (3.0, 0.0), (-2.5, 5.0)].iter().map(|&(x, y)| cc + egui::emath::Rot2::from_angle(a) * vec2(x, y)).collect();
-        paint::round_line(p, &pts, Stroke::new(1.75, FAINT));
-        if resp.clicked() {
-            android::haptic(android::Haptic::Select);
-            self.advanced = !self.advanced;
-        }
-        if k > 0.0 {
-            rise(ui, k, |ui| {
-                card(ui, |ui| {
-                    widgets::field(ui, "Token", &mut self.pair_token, "From Settings › Phone remote", ime::Field::Secret);
-                    let ready = !self.pair_host.trim().is_empty() && !self.pair_token.trim().is_empty();
-                    ui.add_space(4.0);
-                    ui.add_enabled_ui(ready, |ui| {
-                        if tapped(&pill(ui, "Connect with token", Some(Icon::Link), Kind::Secondary, ui.available_width())) {
-                            (self.host, self.port, self.token) = (self.pair_host.trim().into(), self.pair_port.trim().into(), self.pair_token.trim().into());
-                            self.cancel_pair();
-                            self.connect(ctx);
-                        }
-                    });
-                });
-            });
         }
     }
 
@@ -1080,9 +1050,9 @@ impl App {
                     section(ui, "Desktop");
                     card(ui, |ui| {
                         host_port(ui, "settings", ("Host / IP", &mut self.edit_host), &mut self.edit_port);
-                        widgets::field_with_id(ui, Id::unique(("settings", "token")), "Token", &mut self.edit_token, "Pairing token", ime::Field::Secret);
+                        ui.label(RichText::new("Only the paired desktop certificate is trusted. Pair again if it changes.").font(caption()).color(MUTED));
                         ui.add_space(6.0);
-                        let ready = !self.edit_host.trim().is_empty() && !self.edit_token.trim().is_empty();
+                        let ready = !self.edit_host.trim().is_empty() && !self.token.trim().is_empty() && !self.demo;
                         ui.add_enabled_ui(ready, |ui| {
                             if tapped(&pill(ui, "Save and reconnect", Some(Icon::Refresh), Kind::Primary, ui.available_width())) {
                                 self.save_settings(ctx, time);
@@ -1090,6 +1060,21 @@ impl App {
                         });
                     });
                     ui.add_space(4.0);
+                    #[cfg(target_os = "android")]
+                    {
+                        section(ui, "Privacy & diagnostics");
+                        let status = android::diagnostics();
+                        let mut enabled = status == 1;
+                        ui.add_enabled_ui(status >= 0, |ui| {
+                            if ui.checkbox(&mut enabled, "Send crash reports").changed() {
+                                android::set_diagnostics(enabled);
+                            }
+                        });
+                        let note = if status < 0 { "Crash reporting is unavailable in this build." } else {
+                            "Share crash category, version and platform with Sentry on restart. No messages, files or credentials."
+                        };
+                        ui.label(RichText::new(note).font(caption()).color(MUTED));
+                    }
                     section(ui, "Pairing");
                     card_with(ui, Margin::ZERO, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
@@ -1523,7 +1508,7 @@ fn pair_button(ui: &mut Ui, state: &PairState, time: f64, label: &str) -> egui::
 
 /// The pair screen's steps, one list per half of the toggle. Words between `**` are the ones to look for.
 const SCAN_STEPS: [&str; 3] = ["Open **Medusa** on your desktop", "Go to **Settings › Phone remote**", "Tap **Scan QR code** and aim at the QR"];
-const CODE_STEPS: [&str; 3] = ["Open **Medusa** on your desktop", "Go to **Settings › Phone remote**", "Type the **IP** and **code** it shows"];
+const CODE_STEPS: [&str; 3] = ["Open **Phone remote** on the PC", "Copy the **secure invitation** privately", "Paste it and enter the **code** shown"];
 
 /// A numbered step: the number in a small disc, the words muted and the key words bright.
 fn step_row(ui: &mut Ui, n: usize, text: &str) {

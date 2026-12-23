@@ -7,12 +7,51 @@ use eframe::egui::Context;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(target_os = "android")]
+static DIAGNOSTICS: AtomicI32 = AtomicI32::new(-1);
+
+#[cfg(target_os = "android")]
+pub fn diagnostics() -> i32 {
+    DIAGNOSTICS.load(Ordering::Relaxed)
+}
+
+#[cfg(target_os = "android")]
+pub fn set_diagnostics(enabled: bool) {
+    jni_exports::call_activity(c"setDiagnostics", c"(I)V", &[jni_sys::jvalue { i: enabled as i32 }]);
+}
+
+#[cfg(target_os = "android")]
+static VAULT: Mutex<Option<String>> = Mutex::new(None);
+
+// Synchronous activity call on the UI thread. None reads, an empty string forgets.
+#[cfg(target_os = "android")]
+pub fn remote_secret(value: Option<&str>) -> Option<String> {
+    VAULT.lock().ok()?.take();
+    if let Some(text) = value {
+        jni_exports::call_activity_text(c"remoteSecret", c"([B)V", text, |v| vec![v]);
+    } else {
+        jni_exports::call_activity(c"remoteSecret", c"([B)V", &[jni_sys::jvalue { l: std::ptr::null_mut() }]);
+    }
+    VAULT.lock().ok()?.take()
+}
+
 static LINK: Mutex<Option<String>> = Mutex::new(None);
 static CTX: OnceLock<Context> = OnceLock::new();
 
 /// Wakes egui when a link arrives. Also reads the debug-only MEDUSA_LINK / MEDUSA_REDUCED test switches.
 pub fn register(ctx: &Context) {
     let _ = CTX.set(ctx.clone());
+    #[cfg(target_os = "android")]
+    if let Some(dsn) = option_env!("MEDUSA_ANDROID_DSN").filter(|s| !s.is_empty()) {
+        jni_exports::call_activity_text(c"initDiagnostics", c"([B)V", dsn, |v| vec![v]);
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if diagnostics() == 1 {
+                jni_exports::call_activity(c"recordPanic", c"()V", &[]);
+            }
+            previous(info);
+        }));
+    }
     #[cfg(all(debug_assertions, not(target_os = "android")))]
     {
         if let Ok(l) = std::env::var("MEDUSA_LINK") {
@@ -352,6 +391,19 @@ mod jni_exports {
             release(env, uri, chars);
             super::deliver(s);
         }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onRemoteSecret(env: *mut JNIEnv, _: jclass, value: jstring) {
+        if let Ok(mut slot) = super::VAULT.lock() {
+            // SAFETY: Java supplies a local reference for the duration of this native call.
+            *slot = unsafe { java_string(env, value) };
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_medusa_remote_MedusaActivity_onDiagnostics(_: *mut JNIEnv, _: jclass, value: jint) {
+        super::DIAGNOSTICS.store(value, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[unsafe(no_mangle)]

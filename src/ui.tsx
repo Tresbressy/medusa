@@ -59,6 +59,8 @@ declare global {
   }
 }
 const api = window.medusa
+window.addEventListener('error', () => void api.send('renderer-error').catch(() => {}))
+window.addEventListener('unhandledrejection', () => void api.send('renderer-rejection').catch(() => {}))
 const tray = location.hash === '#tray'
 const wide = matchMedia('(min-width: 760px)')
 const rowsOf = (list: HTMLElement | null, id: string) =>

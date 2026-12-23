@@ -221,6 +221,28 @@ export function Sidebar({
   )
 }
 // The settings panel's contents, in the same <aside>.
+function Diagnostics() {
+  const [state, setState] = React.useState<{ enabled: boolean; available: boolean }>()
+  const [error, setError] = React.useState(false)
+  const update = (value?: boolean) => {
+    window.medusa.send('diagnostics', value).then(result => {
+      setState(result)
+      setError(false)
+    }).catch(() => setError(true))
+  }
+  React.useEffect(() => update(), [])
+  return <>
+    <h3>Privacy &amp; diagnostics</h3>
+    <label>Send crash reports
+      <input type="checkbox" checked={state?.enabled ?? false} disabled={!state?.available}
+        onChange={e => update(e.target.checked)} />
+    </label>
+    <small>{error ? 'Could not save diagnostics settings.' : state && !state.available ?
+      'Crash reporting is unavailable in this build.' :
+      'Share error category, version and platform with Sentry. No prompts, files or credentials. Turn off anytime.'}</small>
+  </>
+}
+
 export function Preferences({
   dark,
   recent,
@@ -310,6 +332,7 @@ export function Preferences({
         <small>
           {enter ? 'Shift+Enter adds a new line.' : 'Ctrl+Enter opens run review.'}
         </small>
+        <Diagnostics />
         <h3>More</h3>
         <button onClick={config}>
           <SlidersHorizontal />

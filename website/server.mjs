@@ -1,3 +1,4 @@
+import { configureSite, info } from './domain.mjs';
 import express from 'express';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -6,14 +7,17 @@ import { filenames, getRelease } from './releases.mjs';
 
 const websiteDir = fileURLToPath(new URL('.', import.meta.url));
 const publicFiles = [
-  'motion.js', 'downloads.js', 'remote.js', 'remote.css',
-  'index.html', 'site.css', 'site.js', 'desktop.css', 'desktop.js', 'phone.css', 'phone.js',
+  'diagnostics.js', 'motion.js', 'downloads.js', 'remote.js', 'remote.css',
+  'site.css', 'site.js', 'desktop.css', 'desktop.js', 'phone.css', 'phone.js',
   'assets/mark.svg', 'assets/medusa.svg', 'assets/OFL.txt',
   'assets/Inter-Medium.otf', 'assets/Inter-Regular.otf', 'assets/Inter-SemiBold.otf',
   'assets/InterDisplay-Bold.otf', 'assets/InterDisplay-SemiBold.otf',
 ];
 
-export function createApp({ downloadsDir = resolve(websiteDir, 'downloads') } = {}) {
+export function createApp({ dsn = process.env.MEDUSA_WEBSITE_DSN ?? '', domain = process.env.SITE_DOMAIN, mail = process.env.CONTACTS_READY === 'true', downloadsDir = resolve(websiteDir, 'downloads') } = {}) {
+  if (dsn && !/^https:\/\/[a-f0-9]{32}@[a-z0-9.-]+\.ingest(?:\.[a-z]+)?\.sentry\.io\/\d+$/.test(dsn))
+    throw Error('Invalid website DSN');
+  const connect = dsn ? "; connect-src 'self' " + new URL(dsn).origin : '';
   const app = express();
   app.disable('x-powered-by');
   app.enable('strict routing');
@@ -21,13 +25,14 @@ export function createApp({ downloadsDir = resolve(websiteDir, 'downloads') } = 
 
   app.use((_req, res, next) => {
     res.set({
-      'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'",
+      'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'" + connect,
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
     });
     next();
   });
 
+  const render = configureSite(app, domain, mail, dsn);
   app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
   app.get('/api/releases', async (_req, res) => {
     res.set('Cache-Control', 'no-cache');
@@ -35,17 +40,16 @@ export function createApp({ downloadsDir = resolve(websiteDir, 'downloads') } = 
     res.json({ releases });
   });
 
-  app.get('/', (_req, res) => res.sendFile('index.html', { root: websiteDir }));
+  app.get(['/', '/index.html', '/sand'], async (req, res) => {
+    const html = render(await readFile(resolve(websiteDir, 'index.html'), 'utf8'));
+    res.type('html').send(req.path === '/sand' ? html.replace('<body>', '<body class="sand-theme">') : html);
+  });
   app.get('/anime.js', (_req, res) => {
     res.sendFile('node_modules/animejs/dist/bundles/anime.umd.min.js', { root: websiteDir });
   });
   app.get('/sand/', (_req, res) => res.redirect('/sand'));
-  app.get('/sand', async (_req, res) => {
-    const html = await readFile(resolve(websiteDir, 'index.html'), 'utf8');
-    res.type('html').send(html.replace('<body>', '<body class="sand-theme">'));
-  });
   for (const file of publicFiles) {
-    app.get(`/${file}`, (_req, res) => res.sendFile(file, { root: websiteDir }));
+    app.get(`/${file}`, (_req, res) => res.sendFile(file, { root: websiteDir, maxAge: '1h' }));
   }
   // Written by `npm run latest`; the API above is the live answer, this is the copy static hosts serve.
   app.get('/downloads/latest.json', (_req, res, next) => {
@@ -63,7 +67,11 @@ export function createApp({ downloadsDir = resolve(websiteDir, 'downloads') } = 
     });
   }
 
-  app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
+  app.use((req, res) => {
+    res.status(404);
+    if (req.get('accept')?.includes('text/html')) return res.send(info('Page not found', '<p>Check the address or return to the homepage.</p>'));
+    res.json({ error: 'Not found' });
+  });
   app.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);
     const status = error.status >= 400 && error.status < 500 ? error.status : 500;

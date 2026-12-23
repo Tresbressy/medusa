@@ -187,3 +187,10 @@ dialog .actions{margin-top:26px}
   .site-head .pill svg{width:14px;height:14px}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.pill,.site-head nav a[href^="#"],.site-head nav a[href^="#"]::after{transition:none}.pill:hover,.pill:active,.site-head nav a[href^="#"]:hover,.site-head nav a[href^="#"]:focus-visible,.site-head nav a[href^="#"]:active{transform:none}}
+
+.site-foot,.site-foot nav{flex-wrap:wrap}
+.site-foot .contacts{flex-basis:100%;gap:12px 24px}
+.info-page{max-width:680px;padding-block:12vh;line-height:1.65}
+.info-page h1{font-size:clamp(32px,6vw,54px);line-height:1.1;margin:28px 0}
+.info-page p{margin:18px 0;color:var(--site-muted)}
+.info-page a{color:var(--site-mint);text-decoration:underline}

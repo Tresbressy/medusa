@@ -11,10 +11,10 @@ const windowsPath = '/downloads/Medusa-Setup.exe';
 const androidPath = '/downloads/Medusa.apk';
 const checksum = (body) => createHash('sha256').update(body).digest('hex');
 
-async function setup(t) {
+async function setup(t, options = {}) {
   const downloadsDir = await mkdtemp(join(tmpdir(), 'medusa-website-'));
   t.after(() => rm(downloadsDir, { recursive: true, force: true }));
-  const server = createApp({ downloadsDir }).listen(0, '127.0.0.1');
+  const server = createApp({ downloadsDir, dsn: null, domain: null, mail: false, ...options }).listen(0, '127.0.0.1');
   t.after(() => new Promise((resolve, reject) => {
     server.close((error) => error ? reject(error) : resolve());
   }));
@@ -138,4 +138,86 @@ test('the download buttons fall back to latest.json when there is no release API
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(asked, ['/api/releases', '/downloads/latest.json']);
   assert.equal(linksChecked, 1, 'the missing Android build disabled its links');
+});
+
+test('production identity, contacts and redirects use only the configured domain', async t => {
+  assert.throws(() => createApp({ domain: 'bad"><script>' }));
+  const { request } = await setup(t, { domain: 'medusa.test', mail: true });
+  for (const path of ['/', '/index.html', '/sand']) {
+    const html = await (await request(path)).text();
+    assert.ok(html.includes('rel="canonical" href="https://medusa.test/"'));
+    assert.equal(html.match(/mailto:/g).length, 5);
+    assert.equal(html.includes('class="sand-theme"'), path === '/sand');
+  }
+  assert.match(await (await request('/privacy')).text(), /off by default/);
+  assert.match(await (await request('/robots.txt')).text(), /sitemap.xml/);
+  assert.match(await (await request('/sitemap.xml')).text(), /medusa.test\/privacy/);
+  const missing = await request('/missing', { headers: { accept: 'text/html' } });
+  assert.equal(missing.status, 404);
+  assert.match(await missing.text(), /Page not found/);
+  const { get } = await import('node:http');
+  for (const [host, path, expected] of [['www','/sand?a=1','/sand?a=1'], ['download','/','/#download']]) {
+    const response = await new Promise((resolve, reject) =>
+      get((new URL(path, missing.url)), { headers: { host: host + '.medusa.test' } }, resolve).on('error', reject));
+    response.resume();
+    assert.equal(response.statusCode, 308);
+    assert.equal(response.headers.location, 'https://medusa.test' + expected);
+  }
+});
+
+test('Cloudflare preflights all changes and preserves conflicting records', async () => {
+  const { provision } = await import('./cloudflare.mjs');
+  const env = { SITE_DOMAIN: 'medusa.test', ORIGIN_HOST: 'app.host.test', CF_ZONE_ID: 'a'.repeat(32),
+    MAIL_DESTINATION: 'test@inbox.test', CF_API_TOKEN: 'test' };
+  const writes = [];
+  let conflict = false;
+  const request = async (url, opts) => {
+    if (opts.method === 'POST') writes.push(JSON.parse(opts.body));
+    const result = url.includes('/dns_records') ? (conflict ? [{ type: 'A' }] : []) :
+      url.includes('/rules') ? [] : url.includes('/addresses') ? [{ email: env.MAIL_DESTINATION, verified: true }] :
+      url.endsWith('/routing') ? { enabled: true } : url.includes('/settings/') ? { value: url.endsWith('/ssl') ? 'strict' : 'on' } :
+      { name: env.SITE_DOMAIN, status: 'active', account: { id: 'test' } };
+    return Response.json({ success: true, result });
+  };
+  assert.equal((await provision(env, false, request)).length, 8);
+  assert.equal(writes.length, 0);
+  conflict = true;
+  await assert.rejects(provision(env, true, request), /conflict/);
+  assert.equal(writes.length, 0);
+  conflict = false;
+  await provision(env, true, request);
+  assert.equal(writes.filter(r => r.proxied).length, 3);
+  assert.equal(writes.filter(r => r.actions).length, 5);
+});
+
+test('website reporting requires consent and never forwards event contents', async t => {
+  const { runInNewContext } = await import('node:vm');
+  const dsn = 'https://' + 'a'.repeat(32) + '@o1.ingest.us.sentry.io/123';
+  assert.throws(() => createApp({ dsn: 'https://example.com' }));
+  const { request } = await setup(t, { dsn });
+  const privacy = await request('/privacy');
+  assert.match(await privacy.text(), /report-errors/);
+  assert.ok(privacy.headers.get('content-security-policy').includes('https://o1.ingest.us.sentry.io'));
+  const calls = [], events = {};
+  let preference;
+  const toggle = { addEventListener: (name, fn) => events[name] = fn };
+  runInNewContext(await (await request('/diagnostics.js')).text(), {
+    window: toggle, document: { currentScript: { dataset: { dsn } }, querySelector: () => toggle },
+    localStorage: { getItem: () => preference, setItem: (_, value) => preference = value },
+    URL, location: { hostname: 'localhost' }, AbortController, crypto, fetch: async (url, opts) => calls.push({ url, opts }),
+  });
+  events.error('secret');
+  assert.equal(calls.length, 0);
+  toggle.checked = true;
+  events.change();
+  events.error('secret');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://o1.ingest.us.sentry.io/api/123/envelope/');
+  assert.ok(!calls[0].opts.body.includes('secret'));
+  assert.equal(JSON.parse(calls[0].opts.body.split('\n')[2]).environment, 'development');
+  toggle.checked = false;
+  events.change();
+  events.unhandledrejection('secret');
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].opts.signal.aborted);
 });

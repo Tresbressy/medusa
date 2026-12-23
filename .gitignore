@@ -11,3 +11,23 @@ update-check/update.cjs
 update-check/dev-app-update.yml
 mobile/target/
 website/downloads/
+
+# Local signing material and credentials
+Private Signing/
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+*.dpapi
+*.dpai
+medusa-release.js
+open*password*.cmd
+Vault.ps1
+key.properties
+local.properties
+.env
+.env.*
+!.env.example
+!.env.template
