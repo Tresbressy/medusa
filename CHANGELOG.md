@@ -36,7 +36,7 @@ Notable changes to Medusa, newest first. Each release follows [RELEASING.md](REL
 
 - Every agent call opens smaller: a Claude Code worker with 56% fewer tokens and Codex with 21% fewer, because the tools and instructions nobody can use in a run are left out. Your own skills, memory and MCP servers stay. [docs/TOKENS.md](docs/TOKENS.md) has what was measured, what was tried and dropped, and what still needs a paid run.
 - A short goal that names one or two files goes straight to one worker, without a planning call. The lead still reviews the patch. Ask for approval, Max power and runs with attached files are always planned.
-- The planner sees every folder of the repository instead of the first files by name, and TASKS.md takes at most 4,000 characters plus a line for every path it assigns.
+- The planner sees every folder of the repository instead of the first files by name, and TASKS.md takes at most 4,000 characters, with every path it assigns kept in when it is cut.
 - A run started from a teammate's plan or answer always asks for your approval before any worker starts, even when the project is set to **Full access**. Running it again asks too. Goals you type yourself keep the project's setting.
 - The phone app fills the whole screen, with its header right under the status bar or notch. On a tablet, the composer and tab bar stay in a centred column. Its sizes and colours now match the PC.
 - Both apps use the Inter typeface, which now ships with the PC app, and the same calmer motion.

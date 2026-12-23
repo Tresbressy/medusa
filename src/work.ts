@@ -30,8 +30,8 @@ export async function clean(path: string) {
 // refused: past the budget each keeps its start and end around a "[trimmed N characters]" marker, AGENTS.md first.
 // 12k keeps the rules and current assignments; the planner can read the files for the rest (the prompt says so).
 export const RULES_BUDGET = 12000
-// TASKS.md is mostly a log of finished work, so it gets no more than this, plus a line for every path it gives to an
-// owner: those are what the planner needs from it, wherever in the file they stand.
+// TASKS.md is mostly a log of finished work, so it gets no more than this. When it is cut, part of that goes to a
+// line for every path it gives to an owner: what the planner needs from it, wherever in the file it stands.
 export const TASKS_BUDGET = 4000
 // TASKS.md keeps at least this share of the budget when AGENTS.md alone would fill it.
 const TASKS_SHARE = 0.25
@@ -65,10 +65,11 @@ export function rules(root: string, budget = RULES_BUDGET, loaded = false): Rule
   const text = files
     .map((f, i) => {
       if (!f.s || (loaded && f === agents)) return ''
-      const kept = trim(f.s, limits[i])
+      const own = f === tasks && f.s.length > limits[i] ? owners(f.s, limits[i] / 2) : ''
+      const kept = trim(f.s, limits[i] - own.length)
       if (kept !== f.s)
         notes.push(f.name + ' trimmed to ' + kept.length + ' of ' + f.s.length + ' characters for planning')
-      return f.name + '\n' + kept + (f === tasks && kept !== f.s ? owners(f.s, limits[i] / 2) : '')
+      return f.name + '\n' + kept + own
     })
     .filter(Boolean)
     .join('\n')

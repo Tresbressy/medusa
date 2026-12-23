@@ -66,7 +66,7 @@ it('a trimmed TASKS.md still names every path it gives to an owner, wherever it 
   const tasks = lines('log', 400) + '\n| Owner | Files |\n| --- | --- |\n| Ana | `src/a.ts`, `src/b/` |\n| Ben | `lib/c.py` |\n\n' + lines('log', 400)
   const { text } = rules(repo({ 'TASKS.md': tasks }))
   expect(text).toContain('Paths TASKS.md assigns, from the whole file:\n- Ana: src/a.ts, src/b\n- Ben: lib/c.py\n')
-  expect(text.length).toBeLessThan(TASKS_BUDGET * 1.5 + 20)
+  expect(text.length).toBeLessThanOrEqual(TASKS_BUDGET + 'TASKS.md\n'.length)
 })
 
 it('a lead that reads AGENTS.md itself is not sent it again, and TASKS.md gains nothing by that', () => {
