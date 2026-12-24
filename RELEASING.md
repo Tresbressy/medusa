@@ -21,6 +21,19 @@ Set these up once. A release run stops before it tags anything if the feed isn't
 6. **Show it.** Paste the changelog section into the GitHub Release notes. Record a 60 to 90 second clip of the main change and attach it or link it.
 7. **Say it once.** Post the clip and one line in GitHub Discussions (Announcements) and the Discord announcements channel. Don't repost the same release to Hacker News or Reddit. Save those for big milestones.
 
+## When GitHub isn't starting workflows
+
+A failed payment on the account stops every workflow, so neither release-please nor `release` can run. An owner can publish from a Windows PC instead. It needs Node 22, Rust and [`gh`](https://cli.github.com), signed in to an account that can write to `agnsha/medusa-releases` and `Tresbressy/medusa`. No token has to be made.
+
+```sh
+git switch main
+git pull
+npm run release:pc             # tests everything and builds the installer; publishes nothing
+npm run release:pc -- 1.3.0    # the same, then asks you to type the version before it publishes
+```
+
+The second command moves everything under "Unreleased" in the changelog to the new version, commits with your sign-off, pushes the tag, publishes the installer and adds `SHA256SUMS`. If publishing fails, run it again within two hours. A release made this way has no build provenance attestation, because only GitHub's machines can make one. Say so in the release notes.
+
 ## Repository protections
 
 An admin signed in to `gh` turns these on with one command. `--approver` names who must approve each release.
@@ -29,7 +42,7 @@ An admin signed in to `gh` turns these on with one command. `--approver` names w
 node .github/scripts/protect.mjs Tresbressy/medusa --approver <github username>
 ```
 
-Run it now, and again as soon as the repository is public. It is safe to repeat, and `--dry-run` only prints the calls. On GitHub's free plan, a private repository can't have rules for `main`, private vulnerability reporting, secret scanning or required reviewers, so those lines say `later` until then. A line that says `FAILED` is a real problem.
+Run it now, and again as soon as the repository is public. It is safe to repeat, and `--dry-run` only prints the calls. On GitHub's free plan, a private repository can't have rules for `main`, private vulnerability reporting, secret scanning or required reviewers, so those lines say `later` until then. Once it's public, green checks before a merge also say `later` until the newest `verify` run on `main` has passed, because a required check that GitHub isn't starting would stop every merge. A line that says `FAILED` is a real problem.
 
 It also lets GitHub Actions open pull requests, which release-please needs for the release pull request.
 

@@ -79,6 +79,18 @@ if (!dry)
   try {
     existing = gh('GET', at('rulesets')).find((r) => r.name === ruleset.name)?.id
   } catch {} // the call below fails too, and says why
+// A required check that GitHub isn't starting, over a failed payment for example, would stop every merge.
+if (!dry && !isPrivate) {
+  let green = false
+  try {
+    green = gh('GET', at('actions/workflows/verify.yml/runs?branch=main&status=completed&per_page=1')).workflow_runs[0].conclusion === 'success'
+  } catch {} // no answer is no proof that the checks run
+  if (!green) {
+    ruleset.rules = ruleset.rules.filter((r) => r.type !== 'required_status_checks')
+    later++
+    console.log('later  Green checks before every merge: the last "verify" run on main has to pass first')
+  }
+}
 set('Rules for main: pull requests, green checks, no force pushes', existing ? 'PUT' : 'POST', at('rulesets') + (existing ? `/${existing}` : ''), ruleset, [403])
 if (approver)
   set(`Releases wait for ${approver}`, 'PUT', at('environments/release'), () => ({
@@ -86,6 +98,6 @@ if (approver)
   }), [403, 422])
 else console.log('skip   Release approver: pass --approver <github username>')
 
-if (later) console.log(`\n${later} setting(s) wait for the repository to be public. Run this again then.`)
+if (later) console.log(`\n${later} setting(s) can't be on yet. Run this again when what they wait for is done.`)
 if (failed) console.log(`\n${failed} setting(s) not turned on.`)
 process.exit(failed ? 1 : 0)
