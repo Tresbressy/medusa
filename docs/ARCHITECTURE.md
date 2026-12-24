@@ -30,7 +30,7 @@ Lead agent ──► plan (tasks, files, acceptance checks)
 
 A short goal that names one or two files skips the plan and goes to one worker. The lead still reviews it.
 
-- **Agents are the CLIs you already use** (Claude Code, Codex, Cursor, Antigravity). Medusa launches them as separate processes under your own sign-in. It never calls model APIs for runs itself. Others join through one client for the Agent Client Protocol (`src/acp.ts`).
+- **Agents are the CLIs you already use** (Claude Code, Codex, Cursor, Antigravity). Medusa launches them as separate processes under your own sign-in. It never calls model APIs for runs itself. Others join through one client for the Agent Client Protocol (`src/acp.ts`). The **Open model** provider is the Codex CLI pointed at a model someone shares with you, a friend's PC or a team OpenRouter key ([SHARED-MODELS.md](SHARED-MODELS.md)).
 - **Other apps can ask, only you can approve.** An editor connected over MCP can ask for a run and follow it. Starting, approving a plan and merging stay with you ([CONNECTIONS.md](CONNECTIONS.md)).
 - **Workers can't trample each other.** Each one works in a separate git worktree on its own branch. Only patches the lead accepts reach the integration worktree, and nothing touches your branch until you approve the merge.
 - **You choose how much agents may do** with the access level on each project: ask before acting, run automatically, or full access.

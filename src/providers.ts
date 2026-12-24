@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { join, dirname, isAbsolute } from 'node:path'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import type { Provider, Profile, Limit, Probe, Spent } from './types'
+import type { Borrowed } from './open-models'
 import { SERVER, tools as browserTools } from './browser-mcp'
 import { acp } from './acp'
 import { agents, isMore } from './agents'
@@ -81,11 +82,12 @@ export function command(
   input = '',
   timeout = 900000,
   onLine?: (s: string) => void,
+  env?: Record<string, string>, // added to Medusa's own environment
 ) {
   return new Promise<string>((resolve, reject) => {
     signal?.throwIfAborted()
     // MEDUSA_WORKER: a connected app's bridge started in here offers no tools (connect-bridge.ts).
-    const child = spawn(file, args, { cwd, windowsHide: true, stdio: 'pipe', env: { ...process.env, MEDUSA_WORKER: '1' } })
+    const child = spawn(file, args, { cwd, windowsHide: true, stdio: 'pipe', env: { ...process.env, MEDUSA_WORKER: '1', ...env } })
     let out = '',
       err = '',
       failure = ''
@@ -240,6 +242,7 @@ export async function probe(provider: Provider, cwd: string, old?: Probe): Promi
     status: provider === 'ChatGPT' ? 'Manual handoff' : bin ? 'Native login' : 'CLI unavailable',
   }
   const adapter = adapters[provider]
+  if (provider === 'Open model' && !shared.borrowed?.()) q.status = 'Not connected'
   // The agents of agents.ts give no way to read an account or its limits, so the probe stops at "installed".
   if (!bin || !adapter) return q
   const run = (args: string[]) => command(bin.file, [...bin.args, ...args], cwd, undefined, '', 15000)
@@ -383,7 +386,7 @@ export async function invoke(
   const once = async (q: Profile) => {
     result = failure = ''
     const { args, input } = adapter.args(q, readonly, prompt, full && !readonly)
-    const out = await command(bin.file, [...bin.args, ...args], cwd, signal, input, 1800000, onLine)
+    const out = await command(bin.file, [...bin.args, ...args], cwd, signal, input, 1800000, onLine, adapter.env?.())
     if (adapter.read) {
       const r = adapter.read(out)
       ;({ result, failure } = r)
@@ -490,6 +493,8 @@ type Adapter = {
   bin: string // command name looked up on PATH
   // Arguments for one call, and the prompt on stdin when the CLI reads it there.
   args: (p: Profile, readonly: boolean, prompt: string, full: boolean) => { args: string[]; input?: string }
+  // Secrets for one call, passed in the environment so they never show in the list of running programs.
+  env?: () => Record<string, string>
   // For CLIs that print one JSON result instead of streaming events.
   read?: (out: string) => { result: string; failure: string; spent?: Spent }
   // Fills in sign-in status, identity and usage limits.
@@ -543,6 +548,13 @@ const oneShot: Pick<Adapter, 'args' | 'read' | 'maxPrompt'> = {
     }
   },
 }
+// The model someone shares with this PC, set by main (open-models.ts).
+export const shared: {
+  borrowed?: () => Borrowed | undefined
+  probe?: () => Promise<Pick<Probe, 'status' | 'limits' | 'models'>> | undefined
+} = {}
+const KEY = 'MEDUSA_MODEL_KEY'
+const toml = (s: string) => JSON.stringify(s)
 const adapters: Partial<Record<Provider, Adapter>> = {
   Codex: {
     bin: 'codex',
@@ -605,6 +617,45 @@ const adapters: Partial<Record<Provider, Adapter>> = {
       if (data.email) q.identity = fingerprint(data.email)
     },
     probeFailed: 'Usage unavailable',
+  },
+  // The Codex CLI on another server's model. Nothing here needs an OpenAI account.
+  'Open model': {
+    bin: 'codex',
+    args: (p, readonly, prompt, full) => {
+      const b = shared.borrowed?.()
+      if (!b) throw Error('No shared model is connected')
+      const set = (key: string, value: string) => ['-c', key + '=' + value]
+      return {
+        args: [
+          'exec',
+          '--json',
+          '--ephemeral',
+          '-s',
+          readonly ? 'read-only' : full ? 'danger-full-access' : 'workspace-write',
+          '--model',
+          p.model || b.models[0],
+          ...set('model_provider', toml('medusa')),
+          ...set('model_providers.medusa.name', toml('Medusa')),
+          ...set('model_providers.medusa.base_url', toml(b.url)),
+          ...set('model_providers.medusa.env_key', toml(KEY)),
+          ...set('model_providers.medusa.wire_api', toml('responses')),
+          // A friend's PC answers one request at a time, so a call may wait for its turn.
+          ...set('model_providers.medusa.stream_idle_timeout_ms', '900000'),
+          ...set('web_search', toml('disabled')), // OpenAI's own search, which other servers don't have
+          // Commands the agent runs don't see the key.
+          ...set('shell_environment_policy.set.' + KEY, toml('')),
+          '-',
+        ],
+        input: prompt,
+      }
+    },
+    env: () => ({ [KEY]: shared.borrowed?.()?.key ?? '' }),
+    probe: async (q) => {
+      const b = shared.borrowed?.()
+      if (!b) return
+      q.identity = fingerprint(b.kind + b.key)
+      Object.assign(q, await shared.probe!())
+    },
   },
   Cursor: {
     bin: 'cursor-agent',

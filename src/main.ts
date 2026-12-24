@@ -24,7 +24,7 @@ import { replay } from './replay'
 import { posts, type ShareTo } from './card'
 import { taskbar } from './taskbar'
 import { cardPng } from './card-image'
-import { bench, exportBench } from './bench'
+import { bench, exportBench, quick, tasks } from './bench'
 import { release } from 'node:os'
 import { safeStorage } from 'electron'
 import { randomBytes } from 'node:crypto'
@@ -38,6 +38,9 @@ import { Hear, FILES_READY, voiceWords } from './hear'
 import { attachmentCount, type RunAttachment } from './attachments'
 import { BrowserHub, type Page } from './browser-hub'
 import { serve } from './browser-mcp'
+import { OpenModels, type TeamView } from './open-models'
+import { currentPlan } from './plan'
+import { shared as sharedModel } from './providers'
 import { electronPage, sharedWindow } from './browser-page'
 import { Connect } from './connect'
 import { apps, snippet, type Command } from './apps'
@@ -52,6 +55,7 @@ delete process.env.NEXUS_ORG_ANTHROPIC_KEY
 delete process.env.MEDUSA_ORG_OPENAI_KEY
 delete process.env.MEDUSA_ORG_ANTHROPIC_KEY
 let workspace: Workspace
+let openModels: OpenModels
 let hear: Hear
 let remote: Remote | undefined
 let updater: Updater
@@ -518,6 +522,7 @@ const links: Partial<Record<Provider, string>> = {
   Antigravity: 'https://antigravity.google/',
   Cursor: 'https://cursor.com/settings',
   ChatGPT: 'https://chatgpt.com/',
+  'Open model': 'https://openrouter.ai/settings/management-keys',
 }
 const day = (at: number) => new Date(at).toISOString().slice(0, 10)
 const mark = () => readFileSync(join(__dirname, 'medusa.svg'), 'utf8')
@@ -542,6 +547,11 @@ async function shareCard(svg: string, text: string, name: string, to: ShareTo) {
 async function action(op: string, data: any) {
   const s = engine.state
   switch (op) {
+    // Models shared between PCs: a friend's graphics card and the team's key pool (open-models.ts).
+    case 'models':
+      if (data?.op && ['connect', 'pick', 'disconnect'].includes(data.op) && engine.controller)
+        throw Error('Finish the current run before changing the shared model')
+      return openModels.act(data?.op ?? 'get', data)
     case 'team': {
       const root = s.root
       if (!root) throw Error('Choose a repository first')
@@ -660,16 +670,17 @@ async function action(op: string, data: any) {
     // Benchmark (bench.ts): real agent calls on the person's accounts, so it asks first.
     case 'bench': {
       const choice = await dialog.showMessageBox(main, {
-        buttons: ['Cancel', 'Run benchmark'],
+        buttons: ['Cancel', `${quick} tasks`, `All ${tasks.length} tasks`],
         defaultId: 0,
         cancelId: 0,
         message: 'Benchmark Medusa?',
-        detail:
-          'Medusa does four small coding tasks twice in temporary folders: once as one plain agent call and once as a full Medusa run at your thinking power. It uses your agents\u2019 usage and can take a while.',
+        detail: `Medusa does each coding task twice in temporary folders: once as one plain agent call and once as a full Medusa run at your thinking power. It uses your agents\u2019 usage. All ${tasks.length} tasks take hours and a lot of usage, so start with ${quick}. You can stop at any time and keep the tasks already measured.`,
       })
-      if (choice.response === 1) void bench(engine).catch((e) => console.error('Benchmark:', e.message))
+      if (choice.response) void bench(engine, undefined, choice.response === 1 ? quick : tasks.length).catch((e) => console.error('Benchmark:', e.message))
       return
     }
+    case 'benchStop':
+      return engine.benching?.abort()
     // A race (racing.ts): real agent calls on the person's accounts, so it asks first.
     case 'race': {
       const choice = await dialog.showMessageBox(main, {
@@ -738,7 +749,7 @@ async function action(op: string, data: any) {
       if (data === 'check') await updater.check(true)
       if (data === 'download') await updater.download()
       if (data === 'restart') {
-        if (engine.controller || engine.racing || engine.merging || workspace.busy)
+        if (engine.controller || engine.racing || engine.benching || engine.merging || workspace.busy)
           throw Error('Pause or finish the active run before updating')
         updater.restart()
       }
@@ -925,7 +936,7 @@ app.on('second-instance', () => {
   if (main) show()
 })
 app.on('before-quit', (e) => {
-  if ((engine?.controller || engine?.racing || engine?.merging || workspace?.busy) && !quitting) {
+  if ((engine?.controller || engine?.racing || engine?.benching || engine?.merging || workspace?.busy) && !quitting) {
     e.preventDefault()
     show()
     dialog.showErrorBox('Work in progress', 'Wait for the active operation to finish or pause the active run before quitting.')
@@ -937,6 +948,7 @@ app.on('before-quit', (e) => {
   closeRemote()
   hear?.stop()
   void connect?.close()
+  openModels?.gateway.stop()
 })
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
@@ -998,6 +1010,21 @@ app.whenReady().then(() => {
     },
     organization,
   )
+  openModels = new OpenModels(
+    engine.store,
+    {
+      lock: (text) => safeStorage.encryptString(text).toString('base64'),
+      unlock: (text) => safeStorage.decryptString(Buffer.from(text, 'base64')),
+    },
+    () => workspace.seed(),
+    () => {
+      const t = engine.store.get<{ team?: TeamView }>('projects', 'team:' + engine.state.root)?.team
+      return currentPlan().team ? t : undefined
+    },
+    () => engine.state.root,
+    (model) => engine.opened(model),
+  )
+  Object.assign(sharedModel, { borrowed: () => openModels.borrowed(), probe: () => openModels.probe() })
   ipcMain.handle('medusa', async (e, op, data) => {
     if (
       ![main.webContents, popup.webContents].includes(e.sender) ||
@@ -1043,6 +1070,8 @@ app.whenReady().then(() => {
   // Network approval never survives app exit or system sleep.
   powerMonitor.on('suspend', () => closeRemote('Approve the network again after sleep.'))
   if (!smoke) {
+    void openModels.keepSharing()
+    setInterval(() => void openModels.keepSharing(), 30000)
     observeWorkspace(true)
     setInterval(() => {
       if (!watcher) observeWorkspace(true)
