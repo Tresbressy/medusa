@@ -13,7 +13,7 @@
     "pages:before-release": "node pages.mjs --before-release"
   },
   "dependencies": {
-    "animejs": "^4.5.0",
+    "animejs": "^5.1.0",
     "express": "^5.3.0"
   }
 }
