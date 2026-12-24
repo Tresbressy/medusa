@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from './server.mjs';
 import { page, pages, render } from './legal.mjs';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const windowsPath = '/downloads/Medusa-Setup.exe';
 const androidPath = '/downloads/Medusa.apk';
@@ -198,11 +198,28 @@ test('the Cloudflare Pages build carries the headers, pages and downloads the se
   const headers = await read('_headers');
   for (const [k, v] of Object.entries(securityHeaders)) assert.ok(headers.includes(`  ${k}: ${v}\n`), k);
   for (const [file] of pages) assert.equal(await read(file), readFileSync(new URL(file, import.meta.url), 'utf8')); // Pages serves privacy.html at /privacy
-  assert.match(await read('sand/index.html'), /<body class="sand-theme">/);
+  assert.match(await read('sand.html'), /<body class="sand-theme">/); // not sand/index.html: Pages serves that at /sand/, where the page's own files are missing
   assert.equal(await read('downloads/Medusa.apk'), 'android build');
   assert.equal(await read('_redirects'), '/downloads/Medusa-Setup.exe https://example.com/v1/Medusa-Setup.exe 302\n');
   const { releases } = JSON.parse(await read('downloads/latest.json'));
   assert.equal(releases.find((r) => r.platform === 'android').sha256, checksum('android build'));
   assert.equal(releases.find((r) => r.platform === 'windows').bytes, 26 * 1024 * 1024);
   assert.ok((await read('anime.js')).includes('Anime.js'));
+});
+
+test('before the first release the site offers no downloads, private links or placeholders', async (t) => {
+  const { buildPages, beforeRelease } = await import('./pages.mjs');
+  const { readFile, readdir } = await import('node:fs/promises');
+  const outDir = await mkdtemp(join(tmpdir(), 'medusa-pages-out-'));
+  t.after(() => rm(outDir, { recursive: true, force: true }));
+  await buildPages({ outDir, released: false });
+  const files = await readdir(outDir);
+  assert.ok(!files.includes('code-signing.html') && !files.includes('downloads'));
+  for (const file of ['index.html', 'sand.html', 'privacy.html', 'terms.html']) {
+    const html = await readFile(join(outDir, file), 'utf8');
+    assert.doesNotMatch(html, /github\.com\/Tresbressy|EMAIL\]|href="downloads\/|code-signing/, file);
+    // Everything a page loads or links to on this site is there.
+    for (const [, path] of html.matchAll(/(?:src|href)="\/?([^"#:]+)"/g)) assert.ok(existsSync(join(outDir, path)) || existsSync(join(outDir, path + '.html')), `${file}: ${path}`);
+  }
+  assert.throws(() => beforeRelease('terms.html', '<p>Rewritten</p>'), /no longer has/);
 });

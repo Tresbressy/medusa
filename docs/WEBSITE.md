@@ -17,3 +17,7 @@ Cloudflare Pages builds the site from this repository and publishes it on every 
 `npm run pages` writes the same pages and security headers that `server.mjs` serves. Pull requests get a preview address of their own.
 
 The installer and the phone app aren't in Git, so their download buttons stay off until the site can find them. To offer them, put the files in `website/downloads` and deploy from your own computer: set `PAGES_DOWNLOAD_BASE` to the release that holds the installer, because Pages refuses files over 25 MiB, then run `npm run pages && npx wrangler pages deploy dist`.
+
+## Before the first public release
+
+`npm run pages:before-release` builds the same site without download buttons, without links to this repository while it is private, and without the code signing policy, which is still a draft. The privacy and terms pages say that a contact address will follow. In the Cloudflare dashboard, upload what it writes to `dist` as a new deployment. It needs no access to GitHub. After the release, use `npm run pages`.
