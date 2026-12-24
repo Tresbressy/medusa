@@ -108,7 +108,7 @@ export async function walkthrough(d) {
   await page.locator('.shared-models').evaluate((n) => n.scrollIntoView({ behavior: 'smooth', block: 'start' }))
   await beat(6)
 
-  say('Follow and steer runs from your phone.\nThe link is encrypted and stays on your own network.')
+  say('Follow and steer runs from your phone.\nIt stays on your own network.')
   await d.palette('Phone remote')
   phone()
   await beat(8)
