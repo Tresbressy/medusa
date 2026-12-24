@@ -28,9 +28,10 @@ const run = (t, args, answers = {}) => {
   return { ...r, log }
 }
 const skip = process.platform === 'win32'
+const verify = (conclusion) => ({ 'GET repos/o/r/actions/workflows/verify.yml/runs?branch=main&status=completed&per_page=1': { workflow_runs: [{ conclusion }] } })
 
 test('turns every protection on and makes the approver a required reviewer', { skip }, (t) => {
-  const { status, stdout, log } = run(t, ['o/r', '--approver', 'sam'], { 'GET repos/o/r/rulesets': [], 'GET users/sam': { id: 7 } })
+  const { status, stdout, log } = run(t, ['o/r', '--approver', 'sam'], { ...verify('success'), 'GET repos/o/r/rulesets': [], 'GET users/sam': { id: 7 } })
   assert.equal(status, 0, stdout)
   const call = (method, path) => log.find((l) => l.method === method && l.path === path)
   for (const path of ['vulnerability-alerts', 'automated-security-fixes', 'private-vulnerability-reporting']) assert.ok(call('PUT', `repos/o/r/${path}`), path)
@@ -80,7 +81,7 @@ test('on a private repository, leaves the public-only settings for later without
 })
 
 test('on a public repository, the same refusals are failures', { skip }, (t) => {
-  const { status, stdout } = run(t, ['o/r', '--approver', 'sam'], { ...free, 'GET repos/o/r': { private: false, permissions: { admin: true } } })
+  const { status, stdout } = run(t, ['o/r', '--approver', 'sam'], { ...free, ...verify('success'), 'GET repos/o/r': { private: false, permissions: { admin: true } } })
   assert.equal(status, 1)
   assert.equal(stdout.match(/^FAILED /gm).length, 4)
   assert.doesNotMatch(stdout, /^later/m)
@@ -100,7 +101,7 @@ test('on a private repository, real failures still fail', { skip }, (t) => {
 })
 
 test('without admin rights nothing is put off until later', { skip }, (t) => {
-  const { status, stdout } = run(t, ['o/r'], { ...free, 'GET repos/o/r': { private: true, permissions: { admin: false } } })
+  const { status, stdout } = run(t, ['o/r'], { ...free, ...verify('success'), 'GET repos/o/r': { private: true, permissions: { admin: false } } })
   assert.equal(status, 1)
   assert.doesNotMatch(stdout, /^later/m)
 })
@@ -109,4 +110,14 @@ test('a dry run calls nothing', { skip }, (t) => {
   const { status, log } = run(t, ['o/r', '--approver', 'sam', '--dry-run'])
   assert.equal(status, 0)
   assert.deepEqual(log, [])
+})
+
+test('checks that GitHub is not running are not required, so merging still works', { skip }, (t) => {
+  for (const answers of [verify('failure'), {}]) {
+    const { status, stdout, log } = run(t, ['o/r'], { ...answers, 'GET repos/o/r/rulesets': [] })
+    assert.equal(status, 0, stdout)
+    const { rules } = log.find((l) => l.method === 'POST' && l.path === 'repos/o/r/rulesets').body
+    assert.deepEqual(rules.map((r) => r.type), ['deletion', 'non_fast_forward', 'pull_request'])
+    assert.match(stdout, /^later  Green checks/m)
+  }
 })
