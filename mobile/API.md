@@ -1,10 +1,6 @@
 # Medusa remote API (LAN)
 
-The desktop app serves this when **Settings > Phone remote** is on. Port `47821`, all interfaces.
-Every request needs the pairing token shown in Settings:
-`Authorization: Bearer <token>` (the events stream also accepts `?token=<token>`).
-Wrong, missing, signed-out or expired token: `401`. Plain HTTP on the local network only.
-The only exceptions are the two public pairing routes, `GET /pair` and `POST /api/pair` (see [Pairing](#pairing)).
+The desktop serves HTTPS on the approved interface address, TCP 47821. Clients validate the certificate from the invitation and send Authorization: Bearer <token> on authenticated requests, including events. Missing or expired credentials return 401. Query tokens are rejected. Only POST /api/pair exchanges a challenge without a token.
 
 ## GET /api/state
 
@@ -165,6 +161,8 @@ Errors are `{ "error": "..." }` with `500`. An older desktop answers `404`.
 
 ## POST /api/action
 
+Send a fresh X-Medusa-Request header of 32 lowercase hexadecimal characters per action. Reusing a recent identifier returns 409.
+
 Body `{ "op": "...", "run": "<run id>", "goal": "<text>", "files": [{ "name": "a.pdf", "data": "<base64>" }] }`.
 
 | op | needs | does |
@@ -216,76 +214,6 @@ the request. Changes may still need workspace sync.
 
 ## Pairing
 
-The phone scans a QR code on the desktop, the browser opens a landing page, and its **Open Medusa** link hands
-host and code to the app, which trades the code for the token. The app's own scanner reads the same QR directly and
-skips the landing page; it accepts exactly `http://<LAN IPv4>:<port>/pair?code=<code>` (or the `medusa://pair` link
-below) under the same rules as the link. No token is ever in a URL or QR code.
+Scan the desktop QR or paste the full medusa://pair?host=<IPv4>:<port>&code=<challenge>&cert=<base64url-DER> invitation and confirm the code. The certificate is the trust root for this desktop. No HTTP landing page is required. A phone posts JSON {"code":"<challenge>","verify":"<six digits>"} over HTTPS to /api/pair. The user must compare the phone-generated number and approve on the PC. A successful response contains a single device token. The PC keeps its hash. Android protects the credential with Android Keystore.
 
-### Pairing challenge
-
-- Desktop-generated, six uppercase characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`.
-- One active challenge per server, valid for 300 seconds.
-- Single use. Five incorrect well-formed guesses invalidate it globally.
-- Regeneration invalidates the previous challenge immediately.
-- No public endpoint issues challenges.
-
-### `GET /pair?code=K7MW3P`
-
-Public browser landing page. QR contents:
-
-```text
-http://192.168.1.20:47821/pair?code=K7MW3P
-```
-
-Returns `200 text/html; charset=utf-8` with the submitted code, desktop address, manual instructions and an
-**Open Medusa** button targeting:
-
-```text
-intent://pair?host=192.168.1.20:47821&code=K7MW3P#Intent;scheme=medusa;package=dev.medusa.remote;end
-```
-
-A real user-tapped link, because [Chrome can block automatic intent redirects](https://developer.chrome.com/docs/android/intents).
-The app receives `medusa://pair?host=192.168.1.20:47821&code=K7MW3P` and accepts only that shape: host a private
-LAN IPv4 literal (10/8, 172.16/12, 192.168/16) with a port, a code in the alphabet above, each parameter once,
-nothing else.
-
-- Derive the address from the accepted socket's local IPv4 address and listening port. Never interpolate arbitrary `Host` headers.
-- Validate syntax before rendering. Missing/malformed code returns `400`.
-- GET neither checks challenge validity nor consumes attempts. This prevents browser previews from redeeming codes and avoids a guessing oracle.
-- Set `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a restrictive CSP. No external assets, token, analytics or request URL logging.
-
-### `POST /api/pair`
-
-Public, `Content-Type: application/json`, maximum 1 KiB body. The phone sends no `Authorization` header and follows no redirects.
-
-```json
-{"code":"K7MW3P"}
-```
-
-| HTTP | JSON response | Meaning |
-|---|---|---|
-| 200 | `{"token":"<a new token for this phone>"}` | Challenge consumed |
-| 400 | `{"error":"invalid_request"}` | Malformed JSON or invalid code format |
-| 401 | `{"error":"invalid_code"}` | Incorrect guess, attempts remaining |
-| 410 | `{"error":"code_expired"}` | Expired, consumed, invalidated or absent challenge |
-| 413 | `{"error":"body_too_large"}` | Body exceeds limit |
-| 415 | `{"error":"unsupported_media_type"}` | Expected JSON |
-| 429 | `{"error":"too_many_attempts"}` | Fifth incorrect guess, challenge invalidated |
-
-Responses use `Cache-Control: no-store`. Subsequent attempts after a `429` return `410` until regeneration.
-
-Validate the fixed-length ASCII format, then use [Node's `timingSafeEqual`](https://nodejs.org/api/crypto.html#cryptotimingsafeequala-b)
-on equal-length buffers. Check expiry, compare, increment attempts or consume synchronously before sending the
-response. Concurrent successful exchanges must be impossible.
-
-After success, the phone uses the existing bearer-authenticated SSE and action endpoints. On any failure it keeps
-its previous host, port, token and live connection.
-
-**Security boundary:** retain the trusted-Wi-Fi warning. The one-time code limits reuse, but
-[plain HTTP permits interception](https://developer.android.com/privacy-and-security/risks/cleartext-communications)
-of the returned bearer token. Pairing does not provide transport encryption.
-
-Each pairing returns a token for that phone alone (48 hex characters, like the manual token). It works for 30 days
-from pairing, and the PC can sign one phone out under Paired phones in settings, which also closes its open
-connections. After that, or after 30 days, every request answers `401` and the phone asks to pair again. Making a
-new token in settings signs out every phone. The manual token in settings keeps working until it is replaced.
+The invitation expires and is consumed after successful use. Five incorrect guesses invalidate it. Device grants expire after 30 days. Revoke lost phones in desktop Settings. Approval of the network lasts only for this session and ends on detected network changes or sleep.

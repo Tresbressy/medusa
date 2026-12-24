@@ -49,8 +49,9 @@ import {
   type Send,
 } from './navigation'
 import {
+  coreProviders,
   moreProviders,
-  providers,
+  offered,
   remaining,
   percentLeft,
   reasonUnavailable,
@@ -63,6 +64,7 @@ import {
   type Provider,
   type Probe,
 } from './types'
+import { SharedModels } from './shared-models'
 import mark from './medusa.svg'
 import './pages.css'
 const time = (n: number) => new Date(n).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -75,6 +77,7 @@ const cli: Partial<Record<Provider, string>> = {
   Antigravity: 'agy',
   Cursor: 'cursor-agent',
   ChatGPT: 'web',
+  'Open model': 'codex',
 }
 // The profiles a run with these settings can use right now.
 export const readyProfiles = (state: State, cfg: Settings) =>
@@ -159,9 +162,11 @@ function Account({ p, state, send, edit }: { p: Profile; state: State; send: Sen
       <Limits q={matched ? q : undefined} />
       <div className="line">
         <small>{matched && q ? 'Checked ' + time(q.updated) : 'No active reading'}</small>
-        <button className="link" onClick={() => send('dashboard', p.provider)}>
-          Open usage page <ExternalLink />
-        </button>
+        {p.provider !== 'Open model' && (
+          <button className="link" onClick={() => send('dashboard', p.provider)}>
+            Open usage page <ExternalLink />
+          </button>
+        )}
       </div>
     </article>
   )
@@ -170,7 +175,7 @@ function Account({ p, state, send, edit }: { p: Profile; state: State; send: Sen
 function AccountCards(props: { state: State; send: Send; edit: EditProfile }) {
   return (
     <div className="accounts group card">
-      {props.state.profiles.map((p) => (
+      {props.state.profiles.filter((p) => offered(p.provider, props.state.probes)).map((p) => (
         <Account key={p.id} p={p} {...props} />
       ))}
     </div>
@@ -587,13 +592,16 @@ export function Agents({
     )?.worker
     return id ? state.profiles.find((p) => p.id === id) || current!.profiles.find((p) => p.id === id) : undefined
   }
-  // The four Medusa lists from the start, then the agents the person added (agents.ts).
-  const workers = [...providers.slice(0, 4), ...state.profiles.map((p) => p.provider).filter(isMore)].map(
-      (name) =>
-        assigned(name) ||
-        active.find((p) => p.provider === name) ||
-        state.profiles.find((p) => p.provider === name)!,
-    )
+  // The ones Medusa lists from the start, a model someone shares, then the agents the person added (agents.ts).
+  const workers = [
+    ...coreProviders.filter((name) => name !== 'ChatGPT' && offered(name, state.probes)),
+    ...state.profiles.map((p) => p.provider).filter(isMore),
+  ].map(
+    (name) =>
+      assigned(name) ||
+      active.find((p) => p.provider === name) ||
+      state.profiles.find((p) => p.provider === name)!,
+  )
   return (
     <>
       <Title page="Agents">{refresh}</Title>
@@ -669,24 +677,31 @@ export function Accounts({
         Sign in through each provider’s native application. Refresh after switching accounts.
         Medusa keeps a masked identity and never imports login credentials.
       </p>
+      <SharedModels state={state} />
     </>
   )
 }
 // How Medusa compares with one plain agent call on the same tasks: measured, never estimated (bench.ts).
-function Benchmark({ bench, start, save }: { bench?: State['bench']; start: () => void; save: () => void }) {
+function Benchmark({ bench, start, stop, save }: { bench?: State['bench']; start: () => void; stop: () => void; save: () => void }) {
   const rows = bench ? lines(bench) : []
   const done = bench?.cases.filter((c) => c.plain && c.medusa).length ?? 0
   return (
     <section className="panel card">
       <h2 className="row">
         Benchmark
-        <button className="primary" disabled={bench?.running} onClick={start}>
-          {bench?.running ? 'Running…' : bench ? 'Run again' : 'Run benchmark'}
-        </button>
+        {bench?.running ? (
+          <button className="border" onClick={stop}>
+            Stop
+          </button>
+        ) : (
+          <button className="primary" onClick={start}>
+            {bench ? 'Run again' : 'Run benchmark'}
+          </button>
+        )}
       </h2>
       <p>
-        Four small coding tasks, each done once by one plain agent call and once by a full Medusa run, then scored
-        by hidden checks. Cost and time are what your agents report and the clock measures.
+        Coding tasks, most of them changes Medusa itself needed, each done once by one plain agent call and once by a
+        full Medusa run, then scored by hidden checks. Cost and time are what your agents report and the clock measures.
       </p>
       {rows.length ? (
         <>
@@ -698,6 +713,7 @@ function Benchmark({ bench, start, save }: { bench?: State['bench']; start: () =
             </div>
           ))}
           <small>
+            {bench!.running && 'Working on task ' + (done + 1) + ' · '}
             {done} of {bench!.cases.length} tasks · {bench!.agent} · {bench!.power} power · {date(bench!.at)}
             {bench!.error && ' · ' + bench!.error}
           </small>
@@ -710,7 +726,7 @@ function Benchmark({ bench, start, save }: { bench?: State['bench']; start: () =
       ) : (
         <div className="empty">
           <Activity />
-          <b>{bench?.running ? 'Measuring the first task' : 'No benchmark yet'}</b>
+          <b>{bench?.running ? 'Measuring the first task' : bench ? 'Nothing measured' : 'No benchmark yet'}</b>
           <small>{bench?.error ?? 'It uses your agents\u2019 usage, and asks before it starts.'}</small>
         </div>
       )}
@@ -722,7 +738,7 @@ export function Intelligence({ state, send, shareRace, review }: { state: State;
     <>
       <Title page="Intelligence" />
       <RacePanel state={state} send={send} share={shareRace} review={review} />
-      <Benchmark bench={state.bench} start={() => void send('bench')} save={() => void send('benchExport')} />
+      <Benchmark bench={state.bench} start={() => void send('bench')} stop={() => void send('benchStop')} save={() => void send('benchExport')} />
       <section className="panel card section">
         <h2>Model outcomes</h2>
         <p>

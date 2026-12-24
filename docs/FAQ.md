@@ -9,6 +9,9 @@ No. Medusa is free and open source. You use your own subscriptions to the agent 
 **Which agents does it work with?**
 Claude Code, Codex, Cursor and Antigravity, plus a ChatGPT handoff that copies your goal into the website. Adapters live in `src/providers.ts`, so adding another CLI is one table entry and its parser. OpenCode, Gemini CLI and other agents that speak the Agent Client Protocol can join from the Connections page, and apps such as VS Code can start a run from their side. [CONNECTIONS.md](CONNECTIONS.md) lists each one and whether it was tested.
 
+**Can I use open models?**
+Yes, when someone shares one with you. A friend can share models from the Ollama on their PC over Tailscale, or your team's owner can give you an OpenRouter key with a monthly limit. Both run through the Codex CLI and need no OpenAI account. See [Shared models](SHARED-MODELS.md).
+
 **How do parallel agents avoid editing the same files?**
 Each worker gets its own git worktree and branch. The lead agent plans which files each task touches, reviews every patch before it lands in an integration worktree, and nothing reaches your branch until you approve a fast-forward merge.
 

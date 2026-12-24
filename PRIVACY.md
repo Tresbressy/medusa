@@ -21,7 +21,7 @@ All of this is kept in the Medusa folder in your user profile. Nothing is copied
 | Run history, plans, settings and schedules, in a local SQLite database | So you can see and resume your work |
 | Copies of files you attach to a run | So the agents can read them |
 | A masked form of each agent account's email address (for example `a•••@example.com` with a short fingerprint) | To tell your agent accounts apart. Medusa never reads or copies the agents' login files. |
-| Phone pairing tokens: only a one-way hash of each phone's token, plus the manual token encrypted with Windows' own data protection | So paired phones can connect, without the saved list being usable to sign in |
+| Phone pairing tokens: only a one-way hash of each phone's token, plus your PC's certificate and private key for the phone link, encrypted with Windows' own data protection | So paired phones can connect, without the saved list being usable to sign in |
 | The voice typing model, once downloaded | So voice typing works offline |
 
 Your project files stay where they are. Medusa works in git worktrees inside your own repository.
@@ -33,8 +33,11 @@ Your project files stay where they are. Medusa works in git worktrees inside you
 | Update check | GitHub, the `agnsha/medusa-releases` release feed | When the app starts, then every 4 hours | A normal request for the release list. Downloads start only when you choose to update. |
 | Voice typing model | Hugging Face, a pinned revision of `lmz/candle-whisper` | The first time you use voice typing | A download request. Your voice is transcribed on your own computer and never leaves it. |
 | Agent CLIs | The service each agent CLI that you set up uses, such as Anthropic, OpenAI, Cursor or Google | During a run | Your task, project files and prompts, sent **by that CLI** under your own account and its maker's terms. Medusa adds nothing of its own. |
-| Phone link | Your phone, on your local network only | While the phone link is on | Run status, the actions you take, and a recap picture when you share one from the phone. The desktop only answers private network addresses and refuses Windows "Public" networks. The link uses plain HTTP on your local network, protected by a token for each phone. |
+| Phone link | Your phone, on your local network only | While the phone link is on | Run status, the actions you take, and a recap picture when you share one from the phone. The desktop answers only on the network you approve for that session, and you approve each new phone on your PC. The link is encrypted (TLS). Your phone checks your PC's certificate, and each phone has its own token. |
 | Local model (team compute) | Ollama on your own computer (`127.0.0.1:11434`) | Only if you offer local compute to your team | The task text and shared project context |
+| Share my GPU | Friends you invite, over Tailscale only | While you have sharing switched on | Their prompts arrive, and your Ollama's answers go back. Medusa keeps a count of requests per friend and none of the text. It listens on your Tailscale address and nowhere else. |
+| A model shared with you | Your friend's PC over Tailscale, or `openrouter.ai` with your team's key | During a run, once you connect an invite, and every few minutes to read what is left | Your task, project files and prompts, sent by the Codex CLI. Your friend's PC or OpenRouter and the model's host can read them. |
+| Team key pool | `openrouter.ai`, with the team owner's management key | When the owner opens Accounts, or gives, limits or takes away a key | Each member's name and monthly limit |
 | Team workspace | The shared folder your team chose, synced by your own sync service | When you sync | Signed requests, offers and results, encrypted for the team members who should read them. The folder's host and anyone else with access to it can see file names, sizes, dates and which members can read each file, but not what is inside. |
 | Organization API calls | `api.anthropic.com` or `api.openai.com`, with your organization's key | Only after an owner or manager approves a paid request | The approved task |
 | Shared browser | The web pages your agents ask it to open, from your own computer | During a run, when an agent opens a page (you can switch it off on the Browser page) | A normal page request, like any browser. Its cookies are kept only until Medusa closes, it downloads nothing, and it refuses camera, microphone, location and notification requests. Its tools answer only on `127.0.0.1`, to the agents of your run. |
@@ -42,11 +45,11 @@ Your project files stay where they are. Medusa works in git worktrees inside you
 | Post on X or Bluesky | `x.com` or `bsky.app`, in your web browser | When you choose Post on X or Post on Bluesky while sharing a recap or a race | A draft post you can edit, in the address: agent names, task counts, times and tokens, never your goal. The picture is copied to your clipboard and goes nowhere until you paste it. |
 | Links you click | Your web browser | When you click a link, such as a usage page | Nothing beyond opening the page |
 
-Like any internet request, these let the service at the other end see your IP address. GitHub, Hugging Face and your agent providers handle that under their own privacy policies.
+Like any internet request, these let the service at the other end see your IP address. GitHub, Hugging Face, OpenRouter and your agent providers handle that under their own privacy policies.
 
 ## The Android app
 
-The Android app connects only to your own desktop, over your local network. It saves the desktop's address and its pairing token on the phone. Voice typing runs on the phone. When you share a recap, Android's share sheet gives the picture and a line of text to the app you pick, under that app's own terms. The text never holds your goal, and the picture holds it only if you turn that on. The phone keeps the picture in the app's cache and clears it when you share again a day or more later.
+The Android app connects only to your own desktop, over your local network. It saves the desktop's address, its certificate and its pairing token on the phone, encrypted with a key kept in Android Keystore. Voice typing runs on the phone. When you share a recap, Android's share sheet gives the picture and a line of text to the app you pick, under that app's own terms. The text never holds your goal, and the picture holds it only if you turn that on. The phone keeps the picture in the app's cache and clears it when you share again a day or more later.
 
 ## The website
 

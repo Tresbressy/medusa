@@ -1,6 +1,20 @@
 # Advik Rohella — Medusa work log
 
+2026-12-23 · Android #3 · Codex updated [PR #50](https://github.com/Tresbressy/medusa/pull/50) against main. Fixed the recap TLS client and unused widget, regenerated notices, installed Electron for updater checks, pinned signing actions, required private main for release signing and enabled strict AAB verification. Android and host Clippy, workflow lint, 18 API contract checks and notices passed. Local public certificate matches the configured fingerprint. GitHub rejected the Android retry for billing before execution. Merge and production APK/AAB verification remain pending.
+
 See [AGENTS.md](AGENTS.md) for Advik's website assignments. Entries appear newest first.
+
+## 2026-12-22 · PR #50 updater checks · Codex
+
+The updater job skipped its private download after the repository transfer and received HTTP 404 from the configured public feed. Updated .github/workflows/updates.yml to check the current repository's installer and checksum in Electron. PRs warn when the public repository returns 404. Manual and release runs still require the public feed. Restore the anonymous feed before distribution. Four updater tests, bundling and workflow parsing passed locally. See [PR #50](https://github.com/Tresbressy/medusa/pull/50) for live CI results.
+
+## 2026-12-22 · Android signing #3 and Phone Remote · Codex
+
+**Signing.** Configured the Tresbressy/medusa android-release environment for the main branch. Verified the upload alias and key passwords locally and confirmed four GitHub environment secret names and the certificate fingerprint variable. The release key remains outside Git. The local debug key stays separate. The Android workflow and .github/scripts/android-*.sh use disposable test signing on PRs and check the permanent certificate for manually requested release builds. The release summary includes the APK certificate digest and both artifact hashes. Shell syntax and workflow parsing passed. Main has no branch protection and release reviewers are not configured. The owner should review these permissions before release. After merge, run android-apk on main with release selected and verify the APK, Play bundle and upgrade path.
+
+**Phone Remote.** On trusted Wi-Fi marked Public, enabling the previous remote could still leave the phone unable to connect. The old network policy excluded Public. Firewall and router behavior can also affect connectivity. Updated src/main.ts, src/phone-network.ts, src/remote*, mobile/src, mobile/android/MedusaActivity.java, manifests and dependencies. Approve one network per session, pair again using the secure QR and compare both screens before granting full controls. The app checks the network about every four seconds and rejects stale approval after 15 seconds. See the [security plan](docs/Phone-Remote-security-plan.md) and [API](mobile/API.md).
+
+**Checks.** Local integrated workspace passed TypeScript, desktop build, 30 network tests including Rust to Node TLS, 178 mobile library tests and 16 legacy mock checks. Verified the debug APK signature and installed and launched the ARM64 build on a Galaxy M30s. The phone reached the temporary Electron listener on Public without firewall changes. The device test build omitted offline voice. Physical QR approval, authenticated device controls, network roaming and signed release upgrades remain unverified. The isolated review branch excludes unrelated diagnostics and website edits.
 
 ## 2026-12-17 · Website verification in CI
 

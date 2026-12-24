@@ -235,3 +235,8 @@
     transition: none;
   }
 }
+
+.remote .qr-frame canvas { width: 100% !important; height: auto !important; }
+.remote .qr, .remote .qr-frame { width: min(248px, 100%); height: auto; aspect-ratio: 1; }
+.remote .pairing { grid-template-columns: 1fr; justify-items: center; }
+.remote .pair-info { min-width: 0; max-width: 100%; }
