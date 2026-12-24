@@ -9,7 +9,8 @@
     "start": "node server.mjs",
     "latest": "node releases.mjs",
     "test": "node --test server.test.mjs",
-    "pages": "node pages.mjs"
+    "pages": "node pages.mjs",
+    "pages:before-release": "node pages.mjs --before-release"
   },
   "dependencies": {
     "animejs": "^4.5.0",
