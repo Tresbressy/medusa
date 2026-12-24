@@ -69,6 +69,49 @@ public class MedusaActivity extends NativeActivity {
         System.loadLibrary("medusa_remote"); // same .so NativeActivity loads, so the JNI symbols below resolve
     }
 
+    private static native void onRemoteSecret(String value);
+    private static final String REMOTE_KEY = "medusa.remote.v2";
+
+    // Android Keystore holds the non-exportable key. Only authenticated ciphertext goes to preferences.
+    public void remoteSecret(byte[] value) {
+        android.content.SharedPreferences vault = getSharedPreferences(REMOTE_KEY, MODE_PRIVATE);
+        try {
+            java.security.KeyStore store = java.security.KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            if (value != null && value.length == 0) {
+                vault.edit().clear().commit();
+                store.deleteEntry(REMOTE_KEY);
+                return;
+            }
+            if (value == null && !vault.contains("sealed")) return;
+            if (!store.containsAlias(REMOTE_KEY)) {
+                if (value == null) return;
+                javax.crypto.KeyGenerator generator = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore");
+                generator.init(new android.security.keystore.KeyGenParameterSpec.Builder(REMOTE_KEY,
+                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
+                generator.generateKey();
+            }
+            java.security.Key key = store.getKey(REMOTE_KEY, null);
+            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            java.util.Base64.Encoder encoder = java.util.Base64.getEncoder();
+            if (value != null) {
+                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key);
+                if (vault.edit().putString("iv", encoder.encodeToString(cipher.getIV()))
+                        .putString("sealed", encoder.encodeToString(cipher.doFinal(value))).commit()) onRemoteSecret("saved");
+                else vault.edit().clear().commit();
+            } else {
+                java.util.Base64.Decoder decoder = java.util.Base64.getDecoder();
+                cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, new javax.crypto.spec.GCMParameterSpec(128,
+                    decoder.decode(vault.getString("iv", ""))));
+                onRemoteSecret(new String(cipher.doFinal(decoder.decode(vault.getString("sealed", ""))),
+                    java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (Exception unavailable) {
+            vault.edit().clear().commit();
+        }
+    }
+
     private static native void onLink(String uri);
 
     private static native void onMotion(boolean enabled);

@@ -1,3 +1,7 @@
+# Android signing #3 and Phone Remote (2026-12-22)
+
+Codex configured main-only Android release secrets and tested secure pairing in automation. The Galaxy reached the test listener on Public. Physical pairing and a signed main release remain pending. See [the work log](AdvikRohellaChanges.md).
+
 # Pool capacity verification (2026-12-19)
 
 Codex reproduced a phone snapshot showing one free volunteer after a task occupied their only slot. Desktop also overstated open slots when pending offers consumed the daily allowance. The scheduler, desktop workspace and phone snapshot now use `src/pool-capacity.ts` to count occupied slots and pending reservations. Accepted jobs occupy a slot and already count toward daily usage.

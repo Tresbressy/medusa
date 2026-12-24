@@ -447,7 +447,7 @@ impl App {
                     }
                     self.cancel_pair(); // a scan wins over an exchange still in flight
                     (self.pair_host, self.pair_port, self.code) = (t.host.clone(), t.port.clone(), t.code.clone());
-                    (self.advanced, self.drawer, self.sheet) = (false, false, None);
+                    (self.drawer, self.sheet) = (false, None);
                     self.pair_open = self.paired; // keep the pair screen up over a paired app while it pairs
                     self.begin_pair(ctx, t);
                     return;
@@ -621,10 +621,10 @@ impl App {
                 CamState::Off | CamState::Starting | CamState::Running => {
                     ("Point at the QR code", "On your computer: Medusa › Settings › Phone remote.")
                 }
-                CamState::Denied => ("Camera access is off", "Medusa uses the camera only to read the pairing code. Allow it, or enter the code instead."),
-                CamState::DeniedForever => ("Camera access is off", "Turn on Camera for Medusa in Android settings, or enter the code instead."),
+                CamState::Denied => ("Camera access is off", "Medusa uses the camera only to read the pairing code. Allow it, or paste a secure invitation instead."),
+                CamState::DeniedForever => ("Camera access is off", "Turn on Camera for Medusa in Android settings, or paste a secure invitation instead."),
                 CamState::NoCamera => ("No camera available", "This device has no camera Medusa can use. Enter the code shown under the QR code instead."),
-                CamState::Failed => ("The camera stopped", "Another app may be using it. Restart the camera, or enter the code instead."),
+                CamState::Failed => ("The camera stopped", "Another app may be using it. Restart the camera, or paste a secure invitation instead."),
             };
             let text_w = (screen.width() - 2.0 * GUTTER).min(400.0);
             let mut y = vf.bottom() + 28.0;
@@ -687,7 +687,7 @@ impl App {
                 {
                     act = Some(a);
                 }
-                if tapped(&pill(ui, "Enter the code instead", Some(Icon::Key), Kind::Secondary, w)) && ready {
+                if tapped(&pill(ui, "Paste an invitation", Some(Icon::Key), Kind::Secondary, w)) && ready {
                     act = Some(Act::Close);
                 }
             });
@@ -809,6 +809,16 @@ pub(crate) mod tests {
             }
         }
         img
+    }
+
+    #[test]
+    fn decodes_secure_invitation_with_certificate() {
+        let cert = "aBcd09_-".repeat(78);
+        let url = format!("medusa://pair?host=192.168.1.20:47821&code=K7MW3P&cert={cert}");
+        let img = qr_image(&url, 640, 480, (100.0, 20.0), 4.0, 0.0, 8);
+        let texts = decode(&img, 640, 480);
+        assert_eq!(texts, vec![url]);
+        assert_eq!(api::parse_scanned(&texts[0]).unwrap().cert, cert);
     }
 
     #[test]

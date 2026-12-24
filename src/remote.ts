@@ -1,4 +1,6 @@
-import { createServer, type Server, type ServerResponse } from 'node:http'
+import { createServer, type Server, type ServerResponse, type RequestListener } from 'node:http'
+import { createServer as httpsServer } from 'node:https'
+import { subnet, type SecureLink } from './phone-network'
 import type { Socket } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { execFile } from 'node:child_process'
@@ -343,9 +345,15 @@ export class Remote {
     this.onDevices(this.devices)
     return true
   }
-  start(on = port) {
+  private connections = new Set<Socket>()
+  private pending = false
+  private seen = new Map<string, number>()
+  start(on = port, secure?: SecureLink) {
     if (this.server) return Promise.resolve()
-    const server = createServer((req, res) => {
+    const peerAllowed = secure && subnet(secure.network)
+    const counts = new Map<string, number>()
+    let resetAt = Date.now() + 60000
+    const handle: RequestListener = (req, res) => {
       const send = (code: number, body: unknown, headers = {}) => {
         res.writeHead(code, { 'content-type': 'application/json', ...headers })
         res.end(JSON.stringify(body))
@@ -358,9 +366,20 @@ export class Remote {
       } catch {
         return send(400, { error: 'Bad request' }, { connection: 'close' })
       }
+      if (secure) {
+        if (!secure.valid()) return send(503, { error: 'Network approval expired' })
+        if (req.headers.origin || req.headers.host !== secure.network.address + ':' + req.socket.localPort)
+          return send(403, { error: 'Use the paired app' })
+        if (Date.now() >= resetAt) { counts.clear(); resetAt = Date.now() + 60000 }
+        const pairing = url.pathname === '/api/pair'
+        const key = req.socket.remoteAddress + (pairing ? '/pair' : '')
+        const count = (counts.get(key) || 0) + 1
+        if (count > (pairing ? 10 : 240) || counts.size >= 2048) return send(429, { error: 'Slow down' }, {connection:'close'})
+        counts.set(key, count)
+      }
       const fresh = { 'cache-control': 'no-store' }
       // Public pairing routes. GET never checks the code, so link previews can't redeem or probe it.
-      if (req.method === 'GET' && url.pathname === '/pair') {
+      if (!secure && req.method === 'GET' && url.pathname === '/pair') {
         const codes = url.searchParams.getAll('code')
         if (codes.length !== 1 || !codeShape.test(codes[0]))
           return send(400, { error: 'invalid_request' }, fresh)
@@ -387,20 +406,35 @@ export class Remote {
           if (size <= 1024) chunks.push(d)
           else if (size > 65536) req.destroy()
         })
-        req.on('end', () => {
+        req.on('end', async () => {
           if (size > 1024) return send(413, { error: 'body_too_large' }, fresh)
-          let code: unknown
+          let code: unknown, verify: unknown
           try {
-            code = JSON.parse(Buffer.concat(chunks).toString('utf8'))?.code
+            const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+            code = payload?.code
+            verify = payload?.verify
           } catch {}
+          if (secure && this.challenge && code === this.challenge.code && Date.now() < this.challenge.expires) {
+            if (typeof verify !== 'string' || !/^\d{6}$/.test(verify)) return send(400, {error:'verification_required'}, fresh)
+            if (this.pending) return send(409, {error:'approval_pending'}, fresh)
+            const challenge = this.challenge
+            this.pending = true
+            let ok = false
+            try { ok = await secure.approve(req.socket.remoteAddress!, verify) }
+            catch { /* closing the dialog denies access */ }
+            finally { this.pending = false }
+            if (!ok || this.challenge !== challenge || this.server !== server || !secure.valid() || res.destroyed)
+              return send(403, {error:'approval_denied'}, fresh)
+          }
           const r = this.consumePair(code)
           send(r.status, r.body, fresh)
         })
         return
       }
       // Only the events stream takes the token in the URL (EventSource cannot set headers).
-      const query = url.pathname === '/api/events' ? url.searchParams.get('token') : null
+      const query = !secure && url.pathname === '/api/events' ? url.searchParams.get('token') : null
       const who = this.authorized(req.headers.authorization, query)
+      if (secure && (who === 'manual' || !req.headers.authorization?.startsWith('Bearer ') || url.searchParams.has('token'))) return send(401, { error: 'Pair again' })
       if (!who) return send(401, { error: 'Pair this phone again from Medusa settings' })
       if (who !== 'manual' && !this.sockets.has(req.socket)) {
         this.sockets.set(req.socket, who)
@@ -550,6 +584,17 @@ export class Remote {
               )
                 throw Error('Enter a non-empty answer up to 24 KiB.')
             }
+            if (secure) {
+              if (!secure.valid() || this.server !== server || !this.devices.some(d => d.id === who && d.expires > Date.now()))
+                return send(401, {error:'Pair again'})
+              const key = req.headers['x-medusa-request']
+              if (typeof key !== 'string' || !/^[a-f0-9]{32}$/.test(key)) return send(400, {error:'Missing request ID'})
+              const id = who + ':' + key
+              for (const [k, until] of this.seen) if (until <= Date.now()) this.seen.delete(k)
+              if (this.seen.has(id)) return send(409, {error:'Duplicate action'})
+              if (this.seen.size >= 4096) return send(429, {error:'Too many actions'})
+              this.seen.set(id, Date.now() + 300000)
+            }
             const result: any = await this.act(data.op, data)
             // A note is what the phone says instead of its own "done" line ("Confirm on your PC").
             send(200, typeof result?.note === 'string' ? { ok: true, note: result.note } : { ok: true })
@@ -560,10 +605,21 @@ export class Remote {
         return
       }
       send(404, { error: 'Not found' })
-    })
-    // Before any byte is read: a peer outside the private network, or one that came in on a Public network, is cut.
-    server.on('connection', (socket) => {
-      if (!reaches(socket.remoteAddress, socket.localAddress)) socket.destroy()
+    }
+    // The legacy HTTP fixture is restricted to loopback. The app always supplies a TLS link.
+    const server = secure ? httpsServer({
+      key: secure.key, cert: secure.cert, minVersion: 'TLSv1.2', handshakeTimeout: 5000,
+    }, handle) : createServer(handle)
+    server.maxConnections = 48
+    server.headersTimeout = 10000
+    server.requestTimeout = 30000
+    server.on('connection', (socket: Socket) => {
+      if (secure ? !secure.valid() || !peerAllowed!(socket.remoteAddress || '') : !reaches(socket.remoteAddress, socket.localAddress))
+        return socket.destroy()
+      if (secure) {
+        this.connections.add(socket)
+        socket.once('close', () => this.connections.delete(socket))
+      }
     })
     this.server = server
     return new Promise<void>((ok, fail) => {
@@ -571,7 +627,7 @@ export class Remote {
         this.server = undefined
         fail(e)
       })
-      this.server!.listen(on, '0.0.0.0', () => ok())
+      this.server!.listen(on, secure?.network.address ?? '127.0.0.1', () => ok())
     })
   }
   stop() {
@@ -579,6 +635,8 @@ export class Remote {
     for (const wake of [...this.waiters]) wake('off')
     for (const c of this.clients.keys()) c.end()
     this.clients.clear()
+    for (const socket of this.connections) socket.destroy()
+    this.connections.clear()
     this.server?.close()
     this.server = undefined
   }

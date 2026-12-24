@@ -476,9 +476,25 @@ pub enum Msg {
 
 // Every request goes straight to a LAN address. ureq would otherwise take HTTP_PROXY, HTTPS_PROXY or ALL_PROXY
 // from the environment (even HTTPS_PROXY for plain http), sending the bearer token and pairing via that proxy.
-fn stream_agent() -> ureq::Agent {
+// Each agent trusts only the desktop certificate from the out-of-band invitation.
+fn pinned(cert: &str) -> ureq::tls::TlsConfig {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use ureq::tls::{Certificate, RootCerts, TlsConfig};
+    let roots = URL_SAFE_NO_PAD.decode(cert).ok().filter(|v| !v.is_empty())
+        .map(|der| Certificate::from_der(&der).to_owned()).into_iter().collect();
+    TlsConfig::builder().root_certs(RootCerts::Specific(std::sync::Arc::new(roots))).build()
+}
+
+fn credentials(value: &str) -> (&str, &str) {
+    value.split_once('.').unwrap_or(("", value))
+}
+
+fn stream_agent(cert: &str) -> ureq::Agent {
     ureq::Agent::config_builder()
         .proxy(None)
+        .tls_config(pinned(cert))
+        .max_redirects(0)
+        .https_only(!cfg!(test))
         .timeout_connect(Some(Duration::from_secs(5)))
         // server pings every 15 s, so a silent minute means the link is dead
         .timeout_per_read(Some(Duration::from_secs(40)))
@@ -486,21 +502,26 @@ fn stream_agent() -> ureq::Agent {
         .into()
 }
 
-fn action_agent() -> ureq::Agent {
+fn action_agent(cert: &str) -> ureq::Agent {
     ureq::Agent::config_builder()
         .proxy(None)
+        .tls_config(pinned(cert))
+        .max_redirects(0)
+        .https_only(!cfg!(test))
         .timeout_global(Some(Duration::from_secs(15)))
         .http_status_as_error(false)
         .build()
         .into()
 }
 
-fn pair_agent() -> ureq::Agent {
+fn pair_agent(cert: &str) -> ureq::Agent {
     ureq::Agent::config_builder()
         .proxy(None)
-        .timeout_global(Some(Duration::from_secs(10)))
-        .http_status_as_error(false)
+        .tls_config(pinned(cert))
         .max_redirects(0)
+        .https_only(!cfg!(test))
+        .timeout_global(Some(Duration::from_secs(60)))
+        .http_status_as_error(false)
         .build()
         .into()
 }
@@ -508,14 +529,15 @@ fn pair_agent() -> ureq::Agent {
 /// Reads `/api/events` until the receiver is dropped, reconnecting with backoff.
 pub fn spawn_stream(base: String, token: String, tx: Sender<Msg>, ctx: Context) {
     std::thread::spawn(move || {
-        let agent = stream_agent();
+        let (cert, token) = credentials(&token);
+        let agent = stream_agent(cert);
         let mut backoff = 1;
         // kept across reconnects, so a run that became ready while the link was down still says so once back
         let mut watch = Watch::default();
         loop {
             // a fresh slot per connection: a notice queued before a drop must not hand out a later snapshot
             let slot = Slot::default();
-            let reason = match read_stream(&agent, &base, &token, &tx, &slot, &ctx, &mut backoff, &mut watch) {
+            let reason = match read_stream(&agent, &base, token, &tx, &slot, &ctx, &mut backoff, &mut watch) {
                 Some(r) => r,
                 None => return, // UI dropped this connection
             };
@@ -613,14 +635,15 @@ pub const UNPAIRED: &str = "This phone isn't paired. Pair it again from Medusa s
 fn reason(e: &ureq::Error) -> String {
     use ureq::Error::*;
     match e {
+        Rustls(_) => "Desktop identity verification failed. Scan a fresh invitation from the PC.".into(),
         StatusCode(401) => UNPAIRED.into(),
         StatusCode(404) => "This desktop has no phone remote. Update Medusa".into(),
         StatusCode(s) => format!("The desktop answered HTTP {s}"),
         Io(io) => lost(io),
         Timeout(_) => "The desktop stopped answering".into(),
         BodyExceedsLimit(_) => "The desktop sent an update that is too large".into(),
-        Http(_) | BadUri(_) => "Check the address and token you entered".into(), // never sent
-        _ => "Can't reach the desktop. Same Wi-Fi? Is Phone remote on in Medusa?".into(),
+        Http(_) | BadUri(_) => "Check the address and pair again".into(), // never sent
+        _ => "Can't reach the desktop. Check Phone Remote approval, firewall and Wi-Fi isolation.".into(),
     }
 }
 
@@ -633,7 +656,7 @@ fn lost(e: &std::io::Error) -> String {
     match e.kind() {
         TimedOut | WouldBlock => "The desktop stopped answering".into(),
         ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof => "Connection lost".into(),
-        _ => "Can't reach the desktop. Same Wi-Fi? Is Phone remote on in Medusa?".into(),
+        _ => "Can't reach the desktop. Check Phone Remote approval, firewall and Wi-Fi isolation.".into(),
     }
 }
 
@@ -687,8 +710,12 @@ fn read_sse(mut reader: impl BufRead, mut on: impl FnMut(Option<Box<Snapshot>>) 
 /// The desktop may first get its speech model (about 42 MB, once), so this waits up to three minutes.
 pub fn spawn_hear(base: String, token: String, pcm: Vec<u8>, tx: Sender<Msg>, ctx: Context) {
     std::thread::spawn(move || {
+        let (cert, token) = credentials(&token);
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .proxy(None)
+        .tls_config(pinned(cert))
+        .max_redirects(0)
+        .https_only(!cfg!(test))
             .timeout_global(Some(Duration::from_secs(180)))
             .http_status_as_error(false)
             .build()
@@ -719,8 +746,16 @@ pub fn spawn_hear(base: String, token: String, pcm: Vec<u8>, tx: Sender<Msg>, ct
 pub fn spawn_action(base: String, token: String, body: serde_json::Value, tx: Sender<Msg>, ctx: Context) {
     let op = body["op"].as_str().unwrap_or_default().to_string();
     std::thread::spawn(move || {
-        let res = action_agent()
+        let (cert, token) = credentials(&token);
+        let mut nonce = [0u8; 16];
+        if getrandom::getrandom(&mut nonce).is_err() {
+            let _ = tx.send(Msg::Done(op, Err("Could not create a request ID".into())));
+            ctx.request_repaint();
+            return;
+        }
+        let res = action_agent(cert)
             .post(format!("{base}/api/action"))
+            .header("X-Medusa-Request", format!("{:032x}", u128::from_be_bytes(nonce)))
             .header("Authorization", format!("Bearer {token}"))
             .content_type("application/json")
             .send(body.to_string());
@@ -749,7 +784,8 @@ pub type Diff = Result<(String, bool), String>;
 /// Fetches one task's changes (`GET /api/diff`); the snapshot leaves diffs out to stay small.
 pub fn spawn_diff(base: String, token: String, run: String, task: String, tx: Sender<Msg>, ctx: Context) {
     std::thread::spawn(move || {
-        let res = action_agent()
+        let (cert, token) = credentials(&token);
+        let res = action_agent(cert)
             .get(format!("{base}/api/diff"))
             .query("run", &run)
             .query("task", &task)
@@ -783,7 +819,8 @@ pub struct Recap {
 /// when the user switched it on.
 pub fn spawn_recap(base: String, token: String, run: String, show: crate::recap::Show, tx: Sender<Msg>, ctx: Context) {
     std::thread::spawn(move || {
-        let res = action_agent()
+        let (cert, token) = credentials(&token);
+        let res = action_agent(cert)
             .get(format!("{base}/api/recap"))
             .query("run", &run)
             .query("goal", if show.0 { "1" } else { "0" })
@@ -817,6 +854,7 @@ pub struct Target {
     pub host: String,
     pub port: String,
     pub code: String,
+    pub cert: String,
 }
 
 pub const CODE_CHARS: &str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -834,7 +872,7 @@ pub fn pair_target(host: &str, port: &str, code: &str) -> Result<Target, &'stati
     if code.len() != 6 || !code.chars().all(|c| CODE_CHARS.contains(c)) {
         return Err("The code is 6 letters and digits, shown under the QR code");
     }
-    Ok(Target { host: host.into(), port: port.into(), code: code.into() })
+    Ok(Target { host: host.into(), port: port.into(), code: code.into(), cert: String::new() })
 }
 
 /// Accepts exactly `medusa://pair?host=<LAN IPv4>:<port>&code=<code>` (parameters in any order, each once).
@@ -843,12 +881,13 @@ pub fn parse_link(uri: &str) -> Option<Target> {
     if query.contains(['#', '@', '/', '\\', ' ', '+']) {
         return None;
     }
-    let (mut host, mut code) = (None, None);
+    let (mut host, mut code, mut cert) = (None, None, None);
     for kv in query.split('&') {
         let (k, v) = kv.split_once('=')?;
         let slot = match k {
             "host" => &mut host,
             "code" => &mut code,
+            "cert" => &mut cert,
             _ => return None,
         };
         if slot.replace(v).is_some() {
@@ -861,7 +900,12 @@ pub fn parse_link(uri: &str) -> Option<Target> {
     if host.contains('%') {
         return None;
     }
-    pair_target(h, p, code?).ok()
+    let mut target = pair_target(h, p, code?).ok()?;
+    if let Some(value) = cert {
+        if !(200..=1800).contains(&value.len()) || !value.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') { return None; }
+        target.cert = value.into();
+    }
+    Some(target)
 }
 
 /// Shown when a scanned QR code is something else (a web link, Wi-Fi details, another app's code).
@@ -901,34 +945,44 @@ pub fn parse_scanned(text: &str) -> Result<Target, &'static str> {
 /// What the user should do about a failed exchange (API.md status table).
 pub fn pair_error(status: u16, error: &str) -> String {
     match (status, error) {
+        (403, _) => "Pairing declined or network changed. Confirm on the desktop.".into(),
+        (409, _) => "Another phone is waiting for approval.".into(),
         (401, _) | (_, "invalid_code") => "Wrong code. Check the 6 characters on the desktop and try again.".into(),
         (410, _) | (_, "code_expired") => "This code expired or was already used. Tap New code on the desktop and scan again.".into(),
         (429, _) | (_, "too_many_attempts") => "Too many wrong tries, so the code was cancelled. Make a new code on the desktop.".into(),
         (400, _) => "The desktop did not accept that code. Check it and try again.".into(),
-        (404, _) => "This desktop app has no QR pairing yet. Update Medusa, or use a token under Advanced.".into(),
+        (404, _) => "This desktop app has no QR pairing yet. Update Medusa on both devices.".into(),
         _ => format!("Pairing failed (HTTP {status}). Try a new code on the desktop."),
     }
 }
 
 /// POST /api/pair with no bearer token and no redirects; the result is the desktop's token or a message to show.
-pub fn spawn_pair(t: Target, tx: Sender<Result<String, String>>, ctx: Context) {
+pub fn spawn_pair(t: Target, verification: String, tx: Sender<Result<String, String>>, ctx: Context) {
     std::thread::spawn(move || {
-        let res = pair_agent()
-            .post(format!("http://{}:{}/api/pair", t.host, t.port))
+        let scheme = if cfg!(test) && t.host == "127.0.0.1" && t.cert.is_empty() { "http" } else { "https" };
+        if t.cert.is_empty() && scheme == "https" {
+            let _ = tx.send(Err("Old invitation. Update the desktop and scan its secure QR code.".into()));
+            ctx.request_repaint();
+            return;
+        }
+        let res = pair_agent(&t.cert)
+            .post(format!("{scheme}://{}:{}/api/pair", t.host, t.port))
             .content_type("application/json")
-            .send(serde_json::json!({ "code": t.code }).to_string());
+            .send(serde_json::json!({ "code": t.code, "verify": verification }).to_string());
         let out = match res {
             Ok(mut r) => {
                 let body = r.body_mut().with_config().limit(4096).read_to_string().unwrap_or_default();
                 let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
                 let token = v["token"].as_str().unwrap_or_default();
                 if r.status() == 200 && valid_token(token) {
-                    Ok(token.to_string())
+                    Ok(format!("{}.{token}", t.cert))
                 } else {
                     Err(pair_error(r.status().as_u16(), v["error"].as_str().unwrap_or_default()))
                 }
             }
-            Err(_) => Err(format!("Can't reach {}:{}. Same Wi-Fi? Is Phone remote on in Medusa?", t.host, t.port)),
+            Err(ureq::Error::Timeout(_)) => Err("Timed out. Check network access and approve the phone on the PC.".into()),
+            Err(ureq::Error::Rustls(_)) => Err("Desktop identity mismatch. Scan a fresh invitation on your PC.".into()),
+            Err(_) => Err(format!("Cannot connect securely to {}:{}. Check network approval, firewall and Wi-Fi isolation.", t.host, t.port)),
         };
         let _ = tx.send(out);
         ctx.request_repaint();
@@ -946,7 +1000,7 @@ mod tests {
 
     #[test]
     fn links_accept_only_lan_pairing() {
-        let ok = Target { host: "192.168.1.20".into(), port: "47821".into(), code: "K7MW3P".into() };
+        let ok = Target { host: "192.168.1.20".into(), port: "47821".into(), code: "K7MW3P".into(), cert: String::new() };
         assert_eq!(parse_link("medusa://pair?host=192.168.1.20:47821&code=K7MW3P"), Some(ok.clone()));
         assert_eq!(parse_link("medusa://pair?code=K7MW3P&host=192.168.1.20%3A47821"), Some(ok));
         assert!(parse_link("medusa://pair?host=10.0.0.5:80&code=ABCDEF").is_some());
@@ -984,7 +1038,7 @@ mod tests {
 
     #[test]
     fn scanned_codes_accept_the_desktop_qr_and_the_deep_link_only() {
-        let ok = Target { host: "192.168.1.20".into(), port: "47821".into(), code: "K7MW3P".into() };
+        let ok = Target { host: "192.168.1.20".into(), port: "47821".into(), code: "K7MW3P".into(), cert: String::new() };
         assert_eq!(parse_scanned("http://192.168.1.20:47821/pair?code=K7MW3P"), Ok(ok.clone()));
         assert_eq!(parse_scanned("medusa://pair?host=192.168.1.20:47821&code=K7MW3P"), Ok(ok.clone()));
         assert_eq!(parse_scanned("medusa://pair?code=K7MW3P&host=192.168.1.20%3A47821"), Ok(ok));
@@ -1064,7 +1118,7 @@ mod tests {
         assert!(pair_error(401, "invalid_code").starts_with("Wrong code"));
         assert!(pair_error(410, "code_expired").contains("New code"));
         assert!(pair_error(429, "too_many_attempts").contains("new code"));
-        assert!(pair_error(404, "").contains("Advanced"));
+        assert!(pair_error(404, "").contains("Update Medusa"));
         assert!(pair_error(500, "").contains("HTTP 500"));
         assert!(valid_token("0123456789abcdef"));
         assert!(!valid_token("has space inside"));
@@ -1466,8 +1520,24 @@ mod tests {
             spawn_stream(base.into(), token.into(), tx, Context::default());
             let Ok(Msg::Down(why)) = rx.recv_timeout(Duration::from_secs(10)) else { panic!("no Down") };
             assert_plain(&why);
-            assert!(why.contains("address and token"), "{base}: {why}");
+            assert!(why.contains("address and pair again"), "{base}: {why}");
         }
+    }
+
+    #[test]
+    #[ignore = "run against the temporary TLS server using MEDUSA_TEST_INVITE"]
+    fn secure_pairing_interop() {
+        let link = std::env::var("MEDUSA_TEST_INVITE").unwrap();
+        let mut target = parse_link(&link).unwrap();
+        target.host = "127.0.0.1".into(); // fixture never opens a LAN port
+        let addr = format!("https://{}:{}", target.host,target.port);
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_pair(target, "123456".into(), tx, Context::default());
+        let session = rx.recv_timeout(Duration::from_secs(12)).unwrap().unwrap();
+        let (cert,token) = credentials(&session);
+        let status = action_agent(cert).get(format!("{addr}/api/state")).header("Authorization", format!("Bearer {token}")).call().unwrap().status();
+        assert_eq!(status, 200);
+        assert!(action_agent("").get(format!("{addr}/api/state")).call().is_err());
     }
 
     #[test]
@@ -1476,17 +1546,17 @@ mod tests {
         let (base, accept) = fake_desktop();
         let port = base.rsplit(':').next().unwrap().to_string();
         // pair_target only builds LAN targets; the exchange itself is tested against 127.0.0.1
-        let t = Target { host: "127.0.0.1".into(), port, code: "K7MW3P".into() };
+        let t = Target { host: "127.0.0.1".into(), port, code: "K7MW3P".into(), cert: String::new() };
         let (tx, rx) = std::sync::mpsc::channel();
-        spawn_pair(t, tx, Context::default());
+        spawn_pair(t, "123456".into(), tx, Context::default());
         let (mut sock, head) = accept();
         let lower = head.to_ascii_lowercase();
         assert!(head.starts_with("POST /api/pair HTTP/1.1\r\n"), "{head}");
         assert!(!lower.contains("authorization"), "no bearer token on pairing: {head}");
         assert!(lower.contains("content-type: application/json"), "{head}");
-        let mut body = [0u8; 17];
+        let mut body = [0u8; 35];
         std::io::Read::read_exact(&mut sock, &mut body).unwrap();
-        assert_eq!(&body, br#"{"code":"K7MW3P"}"#);
+        assert_eq!(&body, br#"{"code":"K7MW3P","verify":"123456"}"#);
         sock.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nlocation: http://203.0.113.9/api/pair\r\ncontent-length: 0\r\n\r\n").unwrap();
         let res = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(res.as_ref().is_err_and(|e| e.contains("HTTP 307")), "{res:?}");
@@ -1495,10 +1565,10 @@ mod tests {
     #[test]
     fn lan_requests_never_go_through_an_environment_proxy() {
         // HTTP(S)_PROXY / ALL_PROXY on the PC would otherwise carry the bearer token and pairing to a proxy
-        for agent in [stream_agent(), action_agent(), pair_agent()] {
+        for agent in [stream_agent(""), action_agent(""), pair_agent("")] {
             assert!(agent.config().proxy().is_none(), "{:?}", agent.config().proxy());
         }
-        assert_eq!(pair_agent().config().max_redirects(), 0, "pairing follows no redirects");
+        assert_eq!(pair_agent("").config().max_redirects(), 0, "pairing follows no redirects");
     }
 
     #[test]
