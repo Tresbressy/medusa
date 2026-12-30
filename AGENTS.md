@@ -48,13 +48,13 @@ Share the website source, assets, lockfile and tests with the team through GitHu
 
 Direct all future desktop work to the current `codex/team-pool-1.1.1` branch based on `pc-phone-ui`. Before making changes, check the app version in [package.json](package.json) (1.1.1) and read [HANDOFF.md](HANDOFF.md). Do not return to the `1.0.0` `main` branch by accident.
 
-**2026-12-17 · Desktop integration verified locally** — The branch combines Team workspace and business budgets with the desktop attachments and plan previews from [GitHub](https://github.com/agnsha/medusa/commit/7170c7b). See [TASKS.md](TASKS.md) for checks and remaining verification.
+**2026-12-17 · Desktop integration verified locally** — The branch combines Team workspace and business budgets with the desktop attachments and plan previews from [GitHub](https://github.com/agnsha/medusa/commit/7170c7b).
 
 **2026-12-22 · Android signing and Phone Remote** — Codex configured android-release, added secure network approval and pairing with both owners coordinated, and verified automated checks. See [remaining checks](AdvikRohellaChanges.md).
 
 ## Handoffs
 
-Before editing, check [TASKS.md](TASKS.md) for ownership and active assignments. Read recent entries in [AdvikRohellaChanges.md](AdvikRohellaChanges.md) for relevant fixes and open issues. Respect other contributors' assigned files and uncommitted work.
+Before editing, read recent entries in [AdvikRohellaChanges.md](AdvikRohellaChanges.md) for relevant fixes and open issues. Respect other contributors' assigned files and uncommitted work.
 
 After each website task, update its status here and add a dated entry at the top of [AdvikRohellaChanges.md](AdvikRohellaChanges.md). Identify the contributor or agent who did the work. Keep related code and notes together in the same commit or PR when committing. Preserve other contributors' entries.
 
