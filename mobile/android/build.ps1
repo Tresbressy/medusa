@@ -2,14 +2,14 @@
 # provider.xml to the manifest, zipaligns and signs again (cargo-apk can do neither).
 #   powershell -ExecutionPolicy Bypass -File android\build.ps1           release, signed with D:\Android\medusa-release.jks
 #   powershell -ExecutionPolicy Bypass -File android\build.ps1 -Debug    debug, signed with the SDK debug key
-param([switch]$Debug)
+param([switch]$Debug, [switch]$TestSigning)
 $ErrorActionPreference = 'Continue'
 $root = Split-Path $PSScriptRoot -Parent
 if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = 'D:\Android\Sdk' }
-if (-not $env:ANDROID_NDK_ROOT) { $env:ANDROID_NDK_ROOT = "$env:ANDROID_HOME\ndk\27.2.12479018" }
+if (-not $env:ANDROID_NDK_ROOT) { $env:ANDROID_NDK_ROOT = "$env:ANDROID_HOME\ndk\28.2.13676358" }
 if (-not $env:JAVA_HOME) { $env:JAVA_HOME = 'C:\Program Files\Java\jdk-25.0.3' }
-$bt = "$env:ANDROID_HOME\build-tools\34.0.0"
-$jar = "$env:ANDROID_HOME\platforms\android-34\android.jar"
+$bt = "$env:ANDROID_HOME\build-tools\36.0.0"
+$jar = "$env:ANDROID_HOME\platforms\android-36\android.jar"
 
 # runs a native command, stops on a non-zero exit (a script block, so PowerShell passes --flags through untouched)
 function Step([scriptblock]$cmd) {
@@ -17,9 +17,19 @@ function Step([scriptblock]$cmd) {
     if ($LASTEXITCODE) { throw "failed ($LASTEXITCODE): $cmd" }
 }
 
+if ($Debug -and $TestSigning) { throw 'Choose -Debug or -TestSigning.' }
 if ($Debug) {
     $profileDir, $cargoFlags = 'debug', @()
     $ks, $alias, $env:MEDUSA_KS_PASS = "$env:USERPROFILE\.android\debug.keystore", 'androiddebugkey', 'android'
+} elseif ($TestSigning) {
+    $profileDir, $cargoFlags = 'release', @('--release')
+    $ks, $alias, $env:MEDUSA_KS_PASS = "$root\target\android-test.keystore", 'androiddebugkey', 'android'
+    if (-not (Test-Path -LiteralPath $ks)) {
+        New-Item -ItemType Directory -Path "$root\target" -Force | Out-Null
+        Step { & "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore $ks -alias $alias -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Medusa Android Test' }
+    }
+    $env:CARGO_APK_RELEASE_KEYSTORE = $ks
+    $env:CARGO_APK_RELEASE_KEYSTORE_PASSWORD = $env:MEDUSA_KS_PASS
 } else {
     $profileDir, $cargoFlags = 'release', @('--release')
     $ks = 'D:\Android\medusa-release.jks'
@@ -51,9 +61,18 @@ try {
     $sdkCmake = Get-ChildItem "$env:ANDROID_HOME\cmake" -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
     if ($sdkCmake) { $env:PATH = "$($sdkCmake.FullName)\bin;$env:PATH" }
     $env:CMAKE_GENERATOR = 'Ninja'
-    Step { cargo apk build --lib @cargoFlags --features voice }
+    $nativeBuildDir = & "$root\android\prepare-windows-host.ps1" -MobileRoot $root
+    Push-Location -LiteralPath $nativeBuildDir
+    try {
+        Step { cargo apk build --manifest-path "$root\Cargo.toml" --target-dir "$root\target" --lib @cargoFlags --features voice }
+    } finally { Pop-Location }
 
-    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $tmp) {
+        $resolved = (Resolve-Path -LiteralPath $tmp).Path
+        if (-not $resolved.StartsWith("$root\target\", [StringComparison]::OrdinalIgnoreCase) -or
+            (Get-Item -LiteralPath $tmp).LinkType) { throw "Unexpected APK staging directory: $resolved" }
+        Remove-Item -Recurse -Force -LiteralPath $resolved
+    }
     New-Item -ItemType Directory "$tmp\classes", "$tmp\dex", "$tmp\manifest" | Out-Null
     $java = @((Get-ChildItem "$root\android" -Filter *.java).FullName)
     # -parameters: JDK 21+ otherwise writes unnamed parameters for anonymous classes, and this d8 crashes on them
@@ -66,6 +85,7 @@ try {
     Copy-Item "$out\medusa-remote-unaligned.apk" "$tmp\app.apk"
     Push-Location "$tmp\dex"
     try { Step { & "$bt\aapt.exe" add "$tmp\app.apk" classes.dex } } finally { Pop-Location }
+    Step { python android/page-alignment/manifest.py "$out\AndroidManifest.xml" }
     # cargo-apk's manifest again, with the provider in it, compiled the same way and swapped in (as in build.sh)
     $manifest = [IO.File]::ReadAllText("$out\AndroidManifest.xml").Replace('</application>', [IO.File]::ReadAllText("$root\android\provider.xml") + '</application>')
     [IO.File]::WriteAllText("$tmp\AndroidManifest.xml", $manifest) # UTF-8 without a BOM, which aapt needs
@@ -76,9 +96,11 @@ try {
         Step { & "$bt\aapt.exe" remove "$tmp\app.apk" AndroidManifest.xml }
         Step { & "$bt\aapt.exe" add "$tmp\app.apk" AndroidManifest.xml }
     } finally { Pop-Location }
-    Step { & "$bt\zipalign.exe" -f -p 4 "$tmp\app.apk" "$tmp\aligned.apk" }
+    Step { & "$bt\zipalign.exe" -f -P 16 4 "$tmp\app.apk" "$tmp\aligned.apk" }
     Step { & "$bt\apksigner.bat" sign --ks $ks --ks-key-alias $alias --ks-pass env:MEDUSA_KS_PASS --out "$out\medusa-remote.apk" "$tmp\aligned.apk" }
     Step { & "$bt\apksigner.bat" verify --print-certs "$out\medusa-remote.apk" }
+    Step { & "$bt\zipalign.exe" -c -P 16 4 "$out\medusa-remote.apk" }
+    Step { python android/page-alignment/check.py "$out\medusa-remote.apk" }
     Write-Host "APK: $out\medusa-remote.apk"
 } finally {
     Remove-Item Env:MEDUSA_KS_PASS, Env:CARGO_APK_RELEASE_KEYSTORE_PASSWORD -ErrorAction SilentlyContinue

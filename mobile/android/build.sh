@@ -5,8 +5,8 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 : "${ANDROID_HOME:?set ANDROID_HOME}" "${ANDROID_NDK_ROOT:?set ANDROID_NDK_ROOT}"
-bt="$ANDROID_HOME/build-tools/34.0.0"
-jar="$ANDROID_HOME/platforms/android-34/android.jar"
+bt="$ANDROID_HOME/build-tools/36.0.0"
+jar="$ANDROID_HOME/platforms/android-36/android.jar"
 ks="$root/target/ci-debug.keystore"
 export MEDUSA_KS_PASS=android
 mkdir -p "$root/target"
@@ -34,6 +34,7 @@ java -cp "$bt/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "
   $(find "$tmp/classes" -name '*.class')
 cp "$out/medusa-remote-unaligned.apk" "$tmp/app.apk"
 (cd "$tmp/dex" && "$bt/aapt" add "$tmp/app.apk" classes.dex)
+python3 android/page-alignment/manifest.py "$out/AndroidManifest.xml"
 # cargo-apk's manifest again, with the provider in it, compiled the same way and swapped in
 manifest="$(cat "$out/AndroidManifest.xml")"
 printf '%s' "${manifest/"</application>"/"$(cat android/provider.xml)</application>"}" > "$tmp/AndroidManifest.xml"
@@ -41,8 +42,10 @@ printf '%s' "${manifest/"</application>"/"$(cat android/provider.xml)</applicati
 (cd "$tmp/manifest" && jar xf ../manifest.apk AndroidManifest.xml && "$bt/aapt" remove "$tmp/app.apk" AndroidManifest.xml \
   && "$bt/aapt" add "$tmp/app.apk" AndroidManifest.xml)
 "$bt/aapt" dump xmltree "$tmp/app.apk" AndroidManifest.xml | grep dev.medusa.remote.ShareProvider
-"$bt/zipalign" -f -p 4 "$tmp/app.apk" "$tmp/aligned.apk"
+"$bt/zipalign" -f -P 16 4 "$tmp/app.apk" "$tmp/aligned.apk"
 "$bt/apksigner" sign --ks "$ks" --ks-key-alias androiddebugkey --ks-pass env:MEDUSA_KS_PASS \
   --out "$out/medusa-remote.apk" "$tmp/aligned.apk"
 "$bt/apksigner" verify --print-certs "$out/medusa-remote.apk"
+"$bt/zipalign" -c -P 16 4 "$out/medusa-remote.apk"
+python3 android/page-alignment/check.py "$out/medusa-remote.apk"
 ls -l "$out/medusa-remote.apk"

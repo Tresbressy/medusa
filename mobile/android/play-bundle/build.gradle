@@ -1,0 +1,124 @@
+import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.transform.TransformerFactory
+import javax.xml.transform.dom.DOMSource
+import javax.xml.transform.stream.StreamResult
+
+plugins {
+    id 'com.android.application' version '8.11.1'
+}
+
+def mobile = file('../..')
+def apkDir = file("${mobile}/target/release/apk")
+def apk = new File(apkDir, 'medusa-remote.apk')
+def cargoManifest = new File(apkDir, 'AndroidManifest.xml')
+def voiceModel = new File(mobile, 'assets/voice.bin')
+def androidNs = 'http://schemas.android.com/apk/res/android'
+def nativeInputs = layout.buildDirectory.dir('generated/medusa').get().asFile
+
+def loadManifest = {
+    def factory = DocumentBuilderFactory.newInstance()
+    factory.namespaceAware = true
+    factory.setFeature('http://apache.org/xml/features/disallow-doctype-decl', true)
+    factory.newDocumentBuilder().parse(cargoManifest)
+}
+
+if (!cargoManifest.isFile() || !apk.isFile() || !voiceModel.isFile()) {
+    throw new GradleException('Run the Medusa Android release APK build first to generate the native inputs.')
+}
+def sourceManifest = loadManifest()
+def sourceSdk = sourceManifest.getElementsByTagName('uses-sdk').item(0)
+if (sourceSdk?.getAttributeNS(androidNs, 'targetSdkVersion') != '36') {
+    throw new GradleException('The APK inputs use an older target SDK. Rebuild the Android release APK.')
+}
+if (sourceManifest.getElementsByTagName('application').item(0)?.getAttributeNS(androidNs, 'enableOnBackInvokedCallback') != 'false') {
+    throw new GradleException('Rebuild the Android release APK with the Android 16 Back handling set in the manifest.')
+}
+def appId = sourceManifest.documentElement.getAttribute('package')
+
+// Play upload signing is separate from the key used for local APKs.
+def signingValues = ['KEYSTORE', 'STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'].collectEntries { name ->
+    [(name): providers.environmentVariable("MEDUSA_PLAY_${name}").orNull]
+}
+def signForPlay = signingValues.values().every { it }
+if (!signForPlay && signingValues.values().any { it }) {
+    throw new GradleException('Supply all four MEDUSA_PLAY_* signing values or leave them all unset.')
+}
+
+android {
+    namespace appId
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId appId
+        minSdk Integer.parseInt(sourceSdk.getAttributeNS(androidNs, 'minSdkVersion'))
+        targetSdk 36
+        versionCode Integer.parseInt(sourceManifest.documentElement.getAttributeNS(androidNs, 'versionCode'))
+        versionName sourceManifest.documentElement.getAttributeNS(androidNs, 'versionName')
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    if (signForPlay) {
+        signingConfigs {
+            upload {
+                storeFile file(signingValues.KEYSTORE)
+                storePassword signingValues.STORE_PASSWORD
+                keyAlias signingValues.KEY_ALIAS
+                keyPassword signingValues.KEY_PASSWORD
+            }
+        }
+        buildTypes.release.signingConfig = signingConfigs.upload
+    }
+
+    sourceSets.main {
+        manifest.srcFile new File(nativeInputs, 'AndroidManifest.xml')
+        java.srcDirs = [new File(nativeInputs, 'java')]
+        res.srcDirs = [new File(mobile, 'res')]
+        assets.srcDirs = [new File(mobile, 'assets')]
+        jniLibs.srcDirs = [new File(nativeInputs, 'lib')]
+    }
+
+    packaging {
+        jniLibs.useLegacyPackaging = false
+        // Cargo has already stripped the release libraries.
+        jniLibs.keepDebugSymbols += ['**/*.so']
+    }
+}
+
+def prepareNativeInputs = tasks.register('prepareNativeInputs', Sync) {
+    from('..') {
+        include '*.java'
+        into 'java'
+    }
+    from(zipTree(apk)) {
+        include 'lib/arm64-v8a/*.so'
+    }
+    into nativeInputs
+    inputs.file cargoManifest
+    inputs.file file('../provider.xml')
+    doLast {
+        def library = new File(destinationDir, 'lib/arm64-v8a/libmedusa_remote.so')
+        if (!library.isFile()) throw new GradleException('The release APK must include the arm64-v8a Medusa library.')
+
+        def manifest = loadManifest()
+        def root = manifest.documentElement
+        root.removeAttribute('package')
+        root.removeAttributeNS(androidNs, 'versionCode')
+        root.removeAttributeNS(androidNs, 'versionName')
+        root.removeChild(manifest.getElementsByTagName('uses-sdk').item(0))
+        def app = manifest.getElementsByTagName('application').item(0)
+        app.removeAttributeNS(androidNs, 'debuggable')
+        def factory = DocumentBuilderFactory.newInstance()
+        factory.namespaceAware = true
+        factory.setFeature('http://apache.org/xml/features/disallow-doctype-decl', true)
+        def markup = "<resources xmlns:android='"+androidNs+"'>" + file('../provider.xml').getText('UTF-8') + "</resources>"
+        def provider = factory.newDocumentBuilder().parse(new ByteArrayInputStream(markup.getBytes('UTF-8'))).getElementsByTagName('provider').item(0)
+        app.appendChild(manifest.importNode(provider, true))
+        TransformerFactory.newInstance().newTransformer().transform(
+            new DOMSource(manifest), new StreamResult(new File(destinationDir, 'AndroidManifest.xml'))
+        )
+    }
+}
+
+tasks.named('preBuild') { dependsOn prepareNativeInputs }
