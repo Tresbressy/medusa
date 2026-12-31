@@ -755,13 +755,33 @@ async function action(op: string, data: any) {
       }
       return updater.state
     case 'select': {
-      if (workspace.busy) throw Error('Finish the active team operation first')
-      const picked = await dialog.showOpenDialog(main, {
-        properties: ['openDirectory'],
-        title: 'Select a trusted Git repository',
-      })
-      if (!picked.canceled) await engine.project(picked.filePaths[0])
-      return !picked.canceled
+      let defaultPath = s.root || undefined
+      for (;;) {
+        if (workspace.busy) throw Error('Finish the active team operation first')
+        const picked = await dialog.showOpenDialog(main, {
+          defaultPath,
+          properties: ['openDirectory'],
+          title: 'Select a trusted Git repository',
+        })
+        if (picked.canceled) return false
+        if (workspace.busy) throw Error('Finish the active team operation first')
+        const dir = picked.filePaths[0]
+        try {
+          await engine.project(dir)
+          return true
+        } catch (error) {
+          if (!(error instanceof Error) || !/not a git repository/i.test(error.message))
+            throw error
+        }
+        const choice = await dialog.showMessageBox(main, {
+          message: 'Choose a project repository',
+          detail: dir + '\n\nThis folder can contain projects. Select a project with a committed Git branch to start an agent run.',
+          buttons: ['Browse inside', 'Cancel'],
+          cancelId: 1,
+        })
+        if (choice.response !== 0) return false
+        defaultPath = dir
+      }
     }
     case 'account':
       return engine.account(data.profile, data.link)

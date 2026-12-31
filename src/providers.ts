@@ -136,13 +136,14 @@ export function quota(data: any): Limit[] {
     if (!x || typeof x !== 'object') return
     const used = x.usedPercent ?? x.used_percentage ?? x.usedPercentage
     const left = x.remainingPercent ?? x.remaining_percentage ?? x.remainingPercentage
+    const fraction = x.remainingFraction ?? x.remaining_fraction
     const n =
       used != null
         ? 100 - Number(used)
         : left != null
           ? Number(left)
-          : x.remainingFraction != null
-            ? 100 * x.remainingFraction
+          : fraction != null
+            ? 100 * fraction
             : typeof x.remaining === 'number' && x.limit > 0
               ? (100 * x.remaining) / x.limit
               : null
@@ -613,7 +614,7 @@ const adapters: Partial<Record<Provider, Adapter>> = {
     ...oneShot,
     probe: async (q, run) => {
       const data = JSON.parse(await run(['usage', '--json']))
-      q.limits = quota(data)
+      q.limits = quota(data.command?.data ?? data)
       if (data.email) q.identity = fingerprint(data.email)
     },
     probeFailed: 'Usage unavailable',

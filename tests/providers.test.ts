@@ -8,7 +8,22 @@ vi.mock('node:child_process', async (actual) => ({
   ...(await actual<typeof import('node:child_process')>()),
   execFileSync: (_: string, [query]: string[]) => where[query.split(':').pop()!] ?? '',
 }))
-const { cli } = await import('../src/providers')
+const { cli, quota } = await import('../src/providers')
+
+it('reads Antigravity quota fractions, including exhausted and unavailable buckets', () => {
+  const resetTime = '2026-12-21T13:33:06Z'
+  const limits = quota({
+    groups: [{
+      buckets: [
+        { name: 'Weekly Limit Remaining', remaining_fraction: 0.9, reset_time: resetTime },
+        { name: 'Five Hour Limit Remaining', remaining_fraction: 0, reset_time: resetTime },
+        { name: 'Unknown', reset_time: resetTime },
+      ],
+    }],
+  })
+  expect(limits.map((limit) => limit.left)).toEqual([90, 0, null])
+  expect(limits[0].reset).toBe(Date.parse(resetTime))
+})
 
 it('BUG G: finds Claude Code, Antigravity and Cursor installed as npm shims', () => {
   const bin = mkdtempSync(join(tmpdir(), 'medusa-npm-'))
