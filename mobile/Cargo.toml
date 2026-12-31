@@ -37,7 +37,7 @@ eframe = { version = "0.38", default-features = false, features = ["default_font
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence", "android-native-activity"] }
 winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
-jni-sys = "0.3" # MedusaActivity.java callbacks (src/android.rs)
+jni-sys = "0.4" # MedusaActivity.java callbacks (src/android.rs)
 
 [profile.release]
 opt-level = "s"

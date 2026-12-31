@@ -1254,7 +1254,7 @@ dependencies = [
  "base64 0.22.1",
  "eframe",
  "getrandom 0.2.17",
- "jni-sys 0.3.1",
+ "jni-sys 0.4.1",
  "qrcode",
  "rqrr",
  "serde",
