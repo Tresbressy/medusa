@@ -11,6 +11,7 @@
     "start": "npm run build && electron .",
     "smoke": "npm run build && node smoke.mjs",
     "package": "npm run build && electron-builder --win nsis --x64",
+    "package:msix": "npm run build && electron-builder --win --x64 --dir --publish never --config.directories.output=release/msix-build && node scripts/msix/package.mjs",
     "release": "npm run package -- --publish always",
     "release:pc": "node .github/scripts/release-pc.mjs",
     "verify": "node verify.mjs",

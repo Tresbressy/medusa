@@ -746,6 +746,9 @@ async function action(op: string, data: any) {
       freshPath()
       return engine.refresh()
     case 'update':
+      if (process.windowsStore && ['check', 'download', 'restart'].includes(data)) {
+        throw Error('Use Windows to update this installation')
+      }
       if (data === 'check') await updater.check(true)
       if (data === 'download') await updater.download()
       if (data === 'restart') {
@@ -1057,7 +1060,7 @@ app.whenReady().then(() => {
       return { error: err instanceof Error ? err.message : String(err) }
     }
   })
-  updater = new Updater(app.getVersion(), app.isPackaged, () => {
+  updater = new Updater(app.getVersion(), app.isPackaged && !process.windowsStore, () => {
     if (main && !main.isDestroyed()) main.webContents.send('update', updater.state)
   })
   main = windowFor(false)
